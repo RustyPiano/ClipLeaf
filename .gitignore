@@ -32,7 +32,7 @@ src-tauri/gen/
 *.sln
 *.sw?
 
-# User-specific tool configs
+# User-specific tool configs (shared project hooks/settings ARE committed)
 
 # OS generated files
 .DS_Store
