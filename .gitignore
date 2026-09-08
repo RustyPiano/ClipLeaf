@@ -54,3 +54,6 @@ ClipMan-signing/
 *_CERTIFICATE.base64.txt
 
 # the committed manifest that reproduces them).
+# Browser regression artifacts
+/test-results/
+/playwright-report/
