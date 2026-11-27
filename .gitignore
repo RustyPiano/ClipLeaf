@@ -13,6 +13,7 @@ node_modules/
 .svelte-kit/
 build/
 dist/
+website/dist/
 dist-ssr/
 
 src-tauri/target/
@@ -44,3 +45,5 @@ ClipMan-signing/
 
 /test-results/
 /playwright-report/
+.vercel
+.env*
