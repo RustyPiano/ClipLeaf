@@ -116,6 +116,7 @@ bun tauri dev
 bun tauri build
 ```
 
+设计决策见 [docs/adr/](docs/adr/)。
 
 ## 路线图
 

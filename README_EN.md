@@ -113,6 +113,7 @@ bun tauri dev
 bun tauri build
 ```
 
+See [docs/adr/](docs/adr/) for design decisions.
 
 ## Roadmap
 
