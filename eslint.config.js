@@ -62,6 +62,7 @@ export default [
     ignores: [
       'dist/',
       'website/dist/',
+      'website/dist-ssr/',
       'node_modules/',
       'src-tauri/target/',
       'src-tauri/gen/',

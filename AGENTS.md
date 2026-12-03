@@ -16,7 +16,7 @@ ClipLeaf is a local-first desktop clipboard manager (macOS / Windows / Linux) in
 | --- | --- | --- |
 | [`docs/dev/STATUS.md`](docs/dev/STATUS.md) | Current state, TODOs, known issues | **Read first every session.** Update whenever code or release/CI state changes; keep ≤ 100 lines and delete stale items. |
 | `AGENTS.md` | Commands, enforced conventions, non-inferable gotchas | Update when tooling or core conventions change. Do not duplicate ADR rationales here. |
-| `docs/adr/` | Architectural & platform design decisions (0001–0024) | Read the relevant ADR before modifying capture, paste/focus, SQLite schema, macOS windowing, settings, release flows, or app identity/naming; update or replace ADRs when decisions change. |
+| `docs/adr/` | Architectural & platform design decisions (0001–0025) | Read the relevant ADR before modifying capture, paste/focus, SQLite schema, macOS windowing, settings, release flows, app identity/naming, or website rendering/SEO; update or replace ADRs when decisions change. |
 | `README.md` / `README_EN.md` | User-facing feature & install docs | Update at release time when user-visible features change. |
 
 If a doc contradicts the code, the code is truth — fix or delete the stale doc in the same session.
@@ -32,6 +32,8 @@ bun run build          # frontend bundle -> dist/ (required before `cargo test` 
 bun tauri build        # platform installers under src-tauri/target/release/bundle/
 bun run format         # prettier --write "src/**/*.{ts,svelte}"
 ```
+
+`bun run website:build` prerenders `/` (Chinese) and `/en/` (English) and hydrates them in the browser (`docs/adr/0025`), so website components must not touch `window` or `document` at the top level of `<script>`.
 
 The website ships the Latin variable fonts from `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` 5.3.0. Its Noto Serif SC 600 subset comes from `@fontsource/noto-serif-sc` 5.3.1. When adding title characters, collect the text of all `.font-serif` elements in both languages into `headings.txt`, then run the following with the source WOFF2 from that package.
 
