@@ -102,6 +102,7 @@ useTauriMock('main', () => {
     if (cmd === 'get_app_icon') return args.name === 'Editor' ? appIcon : null;
     if (cmd === 'get_pinned_clips') return structuredClone(clips.filter((item) => item.isPinned));
     const matchesFilter = (item: (typeof clips)[number], filter?: string) => {
+      if (args.sourceApp && item.sourceApp !== args.sourceApp) return false;
       if (!filter || filter === 'all') return true;
       if (filter === 'image') return item.contentType === 'image';
       if (filter === 'files') return item.contentType === 'files';
@@ -204,7 +205,12 @@ useTauriMock('main', () => {
       return {
         id: args.id,
         contentType: 'text',
-        text: item ? decodeContent(item.content) : `Detail for ${args.id}`,
+        text:
+          args.id === 'needle'
+            ? 'A wrapped line\n'.repeat(120) + 'needle at the end'
+            : item
+              ? decodeContent(item.content)
+              : `Detail for ${args.id}`,
         filePaths: [],
         truncated: args.id === 'large',
         imageUrl: null,
@@ -396,6 +402,13 @@ test('multi-selection is distinct from keyboard focus and exposes image skipping
     .getByRole('button', { name: 'Select / deselect' })
     .click();
   await expect(page.locator('.quickbar-panel > footer')).toContainText('Merge skips 1 image(s)');
+  await page
+    .locator('#clip-item-clip-1')
+    .getByRole('button', { name: 'Select / deselect' })
+    .click();
+  await expect(page.locator('#clip-item-clip-0 .clip-check')).toHaveText('1');
+  await expect(page.locator('#clip-item-clip-2 .clip-check')).toHaveText('');
+  await expect(page.locator('#clip-item-clip-1 .clip-check')).toHaveText('2');
 });
 
 test('multi-selection works from the keyboard and Enter pastes it after mouse toggles', async ({
@@ -487,6 +500,7 @@ test('row mouse actions show immediate pin badge, pinned count, and keep row hei
   const recorded = await page.evaluate(() => (window as any).calls);
   expect(recorded.find((call: any) => call.cmd === 'copy_to_system_clipboard').args).toEqual({
     clipId: 'clip-1',
+    joinLines: false,
   });
   expect(recorded.find((call: any) => call.cmd === 'set_clip_label').args).toEqual({
     id: 'clip-1',
@@ -592,6 +606,48 @@ test('duplicate file preview paths render both entries and keep the total count'
     .toEqual([
       { cmd: 'paste_clip', args: { id: 'duplicate-files', mode: 'default', plain: false } },
     ]);
+});
+
+test('preview scrolls to a late match and copies joined lines from the original clip', async ({
+  page,
+}) => {
+  await page.getByRole('combobox').fill('needle');
+  const preview = page.locator('aside');
+  const body = preview.locator('[aria-busy]');
+  await expect(preview.locator('pre')).toContainText('needle at the end');
+  await expect(preview.locator('mark')).toHaveText('needle');
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  await expect(preview.locator('mark')).toBeInViewport();
+  await preview.getByRole('button', { name: 'Copy with joined lines' }).click();
+  await expect
+    .poll(() => calls(page, 'copy_to_system_clipboard'))
+    .toEqual([{ cmd: 'copy_to_system_clipboard', args: { clipId: 'needle', joinLines: true } }]);
+  await expect(preview.locator('pre')).toContainText('A wrapped line\nA wrapped line', {
+    useInnerText: false,
+  });
+});
+
+test('source and category filters combine and each file copies its own path', async ({ page }) => {
+  await page.getByRole('button', { name: 'Show clips from Editor', exact: true }).click();
+  const clear = page.getByRole('button', { name: 'Clear source filter (Editor)' });
+  await expect(clear).toBeVisible();
+  await page.getByRole('button', { name: 'Links', exact: true }).click();
+  await expect(page.getByRole('row')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await page
+    .locator('aside li')
+    .filter({ hasText: 'budget.xlsx' })
+    .getByRole('button', { name: 'Copy path' })
+    .click();
+  await expect
+    .poll(() => calls(page, 'copy_plain_text'))
+    .toEqual([{ cmd: 'copy_plain_text', args: { text: '/tmp/budget.xlsx' } }]);
+  await clear.click();
+  await expect(clear).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Files', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
 });
 
 test('metadata starts with the source app icon and name', async ({ page }) => {

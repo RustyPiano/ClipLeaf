@@ -13,6 +13,7 @@
     fileBasename,
     fileDirname,
     formatBytes,
+    firstTextMatch,
     isSingleUrl,
     looksLikeCode,
     looksLikeDirectory,
@@ -29,13 +30,17 @@
     Pencil,
     Star,
     Trash2,
+    WrapText,
     X,
   } from 'lucide-svelte';
 
   const AUTO_LOAD_IMAGE_BYTES = 4 * 1024 * 1024;
   const MAX_EDITABLE_TEXT_BYTES = 1024 * 1024;
 
-  let { item }: { item: ClipItem | undefined } = $props();
+  let {
+    item,
+    onFilterSource,
+  }: { item: ClipItem | undefined; onFilterSource: (app: string) => void } = $props();
   const t = $derived(i18n.t);
   let detail = $state.raw<ClipDetail | null>(null);
   let loading = $state(false);
@@ -111,6 +116,25 @@
         : item
           ? decodeFilePaths(item).join('\n')
           : '')
+  );
+  const query = $derived(clipboardStore.activeSearchQuery);
+  const match = $derived(itemType === 'text' ? firstTextMatch(text, query) : null);
+  let matchElement: HTMLElement | undefined = $state();
+
+  $effect(() => {
+    if (!body || !match || !matchElement) return;
+    body.scrollTop +=
+      matchElement.getBoundingClientRect().top -
+      body.getBoundingClientRect().top -
+      body.clientHeight / 2;
+  });
+
+  const textIsPartial = $derived(
+    full ? full.truncated : new TextEncoder().encode(text).length < itemBytes
+  );
+  const canJoinLines = $derived(
+    item?.contentType === 'text' &&
+      (textIsPartial || /\S[ \t]*(?:\r\n|[\r\n\u2028])[ \t]*\S/.test(text))
   );
   const filePaths = $derived(
     item?.contentType === 'files' ? (full?.filePaths ?? decodeFilePaths(item)) : []
@@ -223,6 +247,15 @@
       clearTimeout(copyTimer);
       copyTimer = setTimeout(() => (copiedItem = false), 1500);
     }
+  }
+
+  async function copyFilePath(index: number) {
+    if (!item) return;
+    const id = item.id;
+    const loaded = full ?? (await clipboardStore.fetchFullClip(id));
+    if (item?.id !== id || !loaded) return;
+    if (await clipboardStore.copyPlainText(loaded.filePaths[index]))
+      toastStore.add(t.copied, 'success');
   }
 
   async function copyColorFormat(key: string, value: string) {
@@ -400,6 +433,16 @@
               <button
                 type="button"
                 class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
+                title={t.copyPath}
+                aria-label={t.copyPath}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => void copyFilePath(index)}
+              >
+                <Copy class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
                 title={isMac ? t.revealInFinder : t.revealInFolder}
                 aria-label={isMac ? t.revealInFinder : t.revealInFolder}
                 onmousedown={(event) => event.preventDefault()}
@@ -416,7 +459,12 @@
             ? 'font-mono text-[12px] leading-[1.6]'
             : isUrl
               ? 'qb-link-text font-sans text-[13px] leading-[1.6]'
-              : 'font-sans text-[13px] leading-[1.65]'}">{text}</pre>
+              : 'font-sans text-[13px] leading-[1.65]'}">{#if match}{text.slice(
+              0,
+              match.index
+            )}<mark class="qb-mark" bind:this={matchElement}>{match[0]}</mark>{text.slice(
+              match.index + match[0].length
+            )}{:else}{text}{/if}</pre>
       {/if}
 
       {#if !editingContent && (!full || full.truncated)}
@@ -442,13 +490,24 @@
       <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         {#if item.sourceApp}
           <dt class="text-muted-foreground">{t.infoSource}</dt>
-          <dd class="flex min-w-0 items-center justify-end gap-1.5 text-foreground/90">
-            {#if appIcon}<img
-                src={appIcon}
-                alt=""
-                class="h-3.5 w-3.5 flex-none rounded-[3px]"
-              />{/if}
-            <span class="truncate">{item.sourceApp}</span>
+          <dd class="min-w-0 justify-self-end max-w-full">
+            <button
+              type="button"
+              class="flex max-w-full items-center gap-1.5 text-foreground/90 hover:underline"
+              title={i18n.format(t.filterSource, { app: item.sourceApp })}
+              aria-label={i18n.format(t.filterSource, { app: item.sourceApp })}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => {
+                if (item.sourceApp) onFilterSource(item.sourceApp);
+              }}
+            >
+              {#if appIcon}<img
+                  src={appIcon}
+                  alt=""
+                  class="h-3.5 w-3.5 flex-none rounded-[3px]"
+                />{/if}
+              <span class="truncate">{item.sourceApp}</span>
+            </button>
           </dd>
         {/if}
         <dt class="text-muted-foreground">{t.infoTime}</dt>
@@ -480,6 +539,17 @@
           </dd>
         {/if}
       </dl>
+      {#if canJoinLines && !editingContent}
+        <button
+          type="button"
+          class="preview-ghost-btn mt-2 gap-1"
+          disabled={clipboardStore.isUsing}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => void clipboardStore.copyToClipboard(item, true)}
+        >
+          <WrapText class="h-3.5 w-3.5" />{t.copyJoinedLines}
+        </button>
+      {/if}
     </div>
 
     <footer

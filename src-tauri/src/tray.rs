@@ -304,7 +304,9 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
 
             let app_clone = app.clone();
             tauri::async_runtime::spawn(async move {
-                match crate::paste::copy_clip_to_clipboard_internal(&app_clone, &clip_id).await {
+                match crate::paste::copy_clip_to_clipboard_internal(&app_clone, &clip_id, false)
+                    .await
+                {
                     Ok(_) => notify_copied(&app_clone),
                     Err(e) => log::error!("Failed to copy clip: {}", e),
                 }

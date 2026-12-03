@@ -32,6 +32,7 @@ class ClipboardStore {
   searchQuery = $state('');
   activeSearchQuery = $state('');
   filter = $state<ClipFilter>('all');
+  sourceApp = $state<string | null>(null);
   isLoading = $state(false);
   isSearchPending = $state(false);
   historyError = $state<string | null>(null);
@@ -57,7 +58,6 @@ class ClipboardStore {
   private pageRequests = new RequestSequencer();
   private pendingSearch: Promise<void> | null = null;
   private pendingSearchQuery = '';
-  private pendingSearchFilter: ClipFilter = 'all';
   private static readonly PAGE_SIZE = 100;
   private historyRequests = new RequestSequencer();
   private searchRequests = new RequestSequencer();
@@ -72,6 +72,17 @@ class ClipboardStore {
   private static readonly IMAGE_DETAIL_CACHE_LIMIT = 4;
   private static readonly MAX_CACHEABLE_CONTENT_LENGTH = 256 * 1024;
 
+  get hasFilter() {
+    return this.filter !== 'all' || this.sourceApp !== null;
+  }
+
+  private get filterArgs() {
+    return {
+      ...(this.filter !== 'all' ? { filter: this.filter } : {}),
+      ...(this.sourceApp !== null ? { sourceApp: this.sourceApp } : {}),
+    };
+  }
+
   get isEditing(): boolean {
     return this.editingClipId !== null || this.editingLabelId !== null || this.newFavoriteOpen;
   }
@@ -82,7 +93,7 @@ class ClipboardStore {
       searchResults: this.searchResults,
       recentItems: this.recentItems,
       pinnedItems: this.pinnedItems,
-    }).filter((item) => matchesClipFilter(item, this.filter))
+    }).filter((item) => matchesClipFilter(item, this.filter, this.sourceApp))
   );
 
   pinnedDisplayItems = $derived(
@@ -91,7 +102,7 @@ class ClipboardStore {
       searchResults: this.searchResults,
       recentItems: this.recentItems,
       pinnedItems: this.pinnedItems,
-    }).filter((item) => matchesClipFilter(item, this.filter))
+    }).filter((item) => matchesClipFilter(item, this.filter, this.sourceApp))
   );
 
   async initialize() {
@@ -121,7 +132,8 @@ class ClipboardStore {
 
     await listen('quickbar-hidden', () => {
       selectionStore.reset();
-      const hadFilter = this.filter !== 'all';
+      const hadFilter = this.hasFilter;
+      this.sourceApp = null;
       this.filter = 'all';
       void this.clearSearch({ reload: hadFilter });
       this.resetRecentPagination();
@@ -167,13 +179,12 @@ class ClipboardStore {
     this.historyError = null;
 
     const pageLimit = Math.max(ClipboardStore.PAGE_SIZE, this.recentItems.length);
-    const activeFilter = this.filter;
 
     try {
       const [recentRaw, pinned] = await Promise.all([
         invoke<ClipItem[]>('get_recent_clips', {
           limit: pageLimit + 1,
-          ...(activeFilter !== 'all' ? { filter: activeFilter } : {}),
+          ...this.filterArgs,
         }),
         invoke<ClipItem[]>('get_pinned_clips'),
       ]);
@@ -184,16 +195,10 @@ class ClipboardStore {
 
         let nextItems = { recentItems: recent, pinnedItems: pinned };
         for (const incoming of this.incomingEvents ?? []) {
-          if (
-            activeFilter !== 'all' &&
-            !incoming.isPinned &&
-            !matchesClipFilter(incoming, activeFilter)
-          ) {
-            continue;
-          }
           nextItems = applyClipboardChanged({
             ...nextItems,
             incoming,
+            includeRecent: matchesClipFilter(incoming, this.filter, this.sourceApp),
             maxHistoryItems: this.maxHistoryItems,
           });
         }
@@ -235,14 +240,12 @@ class ClipboardStore {
     this.historyError = null;
     const requestId = this.pageRequests.next();
 
-    const activeFilter = this.filter;
-
     try {
       const page = await invoke<ClipItem[]>('get_recent_clips', {
         limit: ClipboardStore.PAGE_SIZE + 1,
         beforeTimestamp: cursor.timestamp,
         beforeId: cursor.id,
-        ...(activeFilter !== 'all' ? { filter: activeFilter } : {}),
+        ...this.filterArgs,
       });
 
       if (!this.pageRequests.isCurrent(requestId)) return;
@@ -292,9 +295,11 @@ class ClipboardStore {
     }
   }
 
-  setFilter(next: ClipFilter) {
-    if (this.filter === next) return;
+  setFilter(next: ClipFilter, sourceApp: string | null = this.sourceApp) {
+    if (this.filter === next && this.sourceApp === sourceApp) return;
     this.filter = next;
+    this.sourceApp = sourceApp;
+    this.pendingSearch = null;
     selectionStore.resetSelection();
     if (this.searchQuery.trim()) {
       void this.search(this.searchQuery);
@@ -339,14 +344,12 @@ class ClipboardStore {
     if (
       this.pendingSearch &&
       this.pendingSearchQuery === query &&
-      this.pendingSearchFilter === this.filter &&
       this.searchQuery === query &&
       this.isSearchPending
     ) {
       return this.pendingSearch;
     }
     this.pendingSearchQuery = query;
-    this.pendingSearchFilter = this.filter;
     const task = this.runSearch(query, options);
     this.pendingSearch = task;
     void task.finally(() => {
@@ -370,11 +373,10 @@ class ClipboardStore {
     if (!silent) {
       this.isSearchPending = true;
     }
-    const activeFilter = this.filter;
     try {
       const results = await invoke<ClipItem[]>('search_clips', {
         query,
-        ...(activeFilter !== 'all' ? { filter: activeFilter } : {}),
+        ...this.filterArgs,
       });
       if (this.searchRequests.isCurrent(requestId)) {
         this.searchHasMore = results.length > 1000;
@@ -639,10 +641,10 @@ class ClipboardStore {
     }
   }
 
-  async copyToClipboard(item: ClipItem): Promise<boolean> {
+  async copyToClipboard(item: ClipItem, joinLines = false): Promise<boolean> {
     const succeeded = await this.performUse(
       'copy_to_system_clipboard',
-      { clipId: item.id },
+      { clipId: item.id, joinLines },
       this.autoPaste ? 'opposite' : 'default'
     );
     if (succeeded) {
@@ -721,14 +723,12 @@ class ClipboardStore {
 
   private applyIncomingItem(incoming: ClipItem) {
     this.incomingEvents?.push(incoming);
-    if (this.filter !== 'all' && !incoming.isPinned && !matchesClipFilter(incoming, this.filter)) {
-      return;
-    }
 
     const nextItems = applyClipboardChanged({
       recentItems: this.recentItems,
       pinnedItems: this.pinnedItems,
       incoming,
+      includeRecent: matchesClipFilter(incoming, this.filter, this.sourceApp),
       maxHistoryItems: this.maxHistoryItems,
     });
 
