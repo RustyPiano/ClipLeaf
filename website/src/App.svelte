@@ -19,8 +19,8 @@
     DOWNLOADS,
     RELEASES_URL,
     REPO_URL,
+    SITE_URL,
     createInitialClips,
-    detectLocale,
     detectMacArchitecture,
     detectMobile,
     detectOs,
@@ -28,12 +28,17 @@
     type Locale,
     type OsKind,
   } from './lib/i18n';
+  import { HTML_LANG, PAGE_PATH } from './lib/seo';
   import { themeStore, type ResolvedTheme } from './lib/theme.svelte';
 
-  let locale = $state<Locale>(detectLocale());
+  interface Props {
+    locale: Locale;
+  }
+
+  let { locale }: Props = $props();
+  let otherLocale = $derived<Locale>(locale === 'zh' ? 'en' : 'zh');
   const initialOs = detectOs();
   const isMobile = detectMobile();
-  const siteUrl = 'https://clipleaf.app';
 
   let detectedOs = $state<OsKind | null>(initialOs);
   let dialogOpenSignal = $state(0);
@@ -97,14 +102,6 @@
     return themeStore.init();
   });
 
-  $effect(() => {
-    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
-    document.title =
-      locale === 'zh'
-        ? 'ClipLeaf — 轻快、干净的本地剪贴板'
-        : 'ClipLeaf — The fast, clean local clipboard manager.';
-  });
-
   function selectTheme(next: ResolvedTheme, origin: HTMLElement): void {
     themeStore.set(next, origin);
   }
@@ -122,14 +119,14 @@
 
   async function copySiteLink(): Promise<void> {
     if (!navigator.clipboard?.writeText) {
-      mobileLinkStatus = copy.mobileLinkFailed(siteUrl);
+      mobileLinkStatus = copy.mobileLinkFailed(SITE_URL);
       return;
     }
     try {
-      await navigator.clipboard.writeText(siteUrl);
+      await navigator.clipboard.writeText(SITE_URL);
       mobileLinkStatus = copy.mobileLinkCopied;
     } catch {
-      mobileLinkStatus = copy.mobileLinkFailed(siteUrl);
+      mobileLinkStatus = copy.mobileLinkFailed(SITE_URL);
     }
   }
 
@@ -213,15 +210,15 @@
           </button>
         </div>
 
-        <button
-          type="button"
-          onclick={() => (locale = locale === 'zh' ? 'en' : 'zh')}
+        <a
+          href={PAGE_PATH[otherLocale]}
+          hreflang={HTML_LANG[otherLocale]}
           aria-label="Switch language"
           class="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--stage-bg)] px-3 text-xs font-medium text-[var(--ink-muted)] transition hover:text-[var(--ink)]"
         >
           <Globe class="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-          <span>{locale === 'zh' ? 'EN' : '中文'}</span>
-        </button>
+          <span lang={HTML_LANG[otherLocale]}>{locale === 'zh' ? 'EN' : '中文'}</span>
+        </a>
 
         <a
           href="#download"

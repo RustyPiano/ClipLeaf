@@ -24,6 +24,7 @@ export interface SandboxClip {
 
 export const RELEASE_VERSION = __RELEASE_VERSION__;
 export const RELEASE_TAG = `v${RELEASE_VERSION}`;
+export const SITE_URL = 'https://clipleaf.app';
 export const REPO_URL = 'https://github.com/RustyPiano/ClipLeaf';
 export const RELEASES_URL = 'https://github.com/RustyPiano/ClipLeaf/releases/latest';
 const RELEASE_DOWNLOAD_BASE = `${REPO_URL}/releases/download/${RELEASE_TAG}`;
@@ -93,11 +94,6 @@ export async function detectMacArchitecture(): Promise<'mac-arm' | 'mac-x64'> {
 
 export function splitPhrases(text: string): string[] {
   return text.match(/[^，、。：；！？]+[，、。：；！？]*/g) ?? [text];
-}
-
-export function detectLocale(): Locale {
-  if (typeof navigator === 'undefined') return 'zh';
-  return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
 export function createInitialClips(locale: Locale): SandboxClip[] {
@@ -260,6 +256,10 @@ export function createInitialClips(locale: Locale): SandboxClip[] {
 
 export const COPY = {
   zh: {
+    metaTitle: 'ClipLeaf：免费开源的剪贴板管理工具（macOS / Windows / Linux）',
+    metaDescription:
+      'ClipLeaf 是免费开源的剪贴板管理工具，支持 macOS、Windows 和 Linux。几万条剪贴板历史秒搜，粘贴进 Word / PPT 自动去格式，数据只存在本机。',
+    ogImageAlt: 'ClipLeaf 应用图标',
     navDownload: '下载',
     themePaper: '素纸',
     themeInk: '墨夜',
@@ -425,6 +425,10 @@ export const COPY = {
     footerIssues: 'Issues',
   },
   en: {
+    metaTitle: 'ClipLeaf — Free, open-source clipboard manager for Mac, Windows & Linux',
+    metaDescription:
+      'ClipLeaf is a free, open-source clipboard manager for macOS, Windows and Linux. Search thousands of clips instantly, paste clean plain text into Word and slides, and keep your history on your own computer.',
+    ogImageAlt: 'ClipLeaf app icon',
     navDownload: 'Download',
     themePaper: 'Paper',
     themeInk: 'Ink',

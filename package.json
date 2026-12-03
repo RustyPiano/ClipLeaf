@@ -13,7 +13,7 @@
     "test:types": "tsc -p tests/tsconfig.json --noEmit",
     "format": "prettier --write \"src/**/*.{ts,svelte}\"",
     "website:dev": "bun --bun vite --config website/vite.config.ts",
-    "website:build": "bun --bun vite build --config website/vite.config.ts",
+    "website:build": "bun --bun vite build --config website/vite.config.ts && bun --bun vite build --config website/vite.config.ts --ssr src/entry-server.ts --outDir dist-ssr && bun website/scripts/prerender.ts",
     "website:preview": "bun --bun vite preview --config website/vite.config.ts",
     "website:check": "bun --bun svelte-check --tsconfig ./website/tsconfig.json",
     "tauri": "tauri",

@@ -68,7 +68,8 @@
   const shortcutCaps = isApple ? ['⌘', '⇧', 'V'] : ['Ctrl', '⇧', 'V'];
   const shortcutLabel = isApple ? '⌘⇧V' : 'Ctrl+Shift+V';
   const copyCaps = isApple ? ['⌘', 'C'] : ['Ctrl', 'C'];
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion =
+    !import.meta.env.SSR && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   let copy = $derived(COPY[locale]);
 

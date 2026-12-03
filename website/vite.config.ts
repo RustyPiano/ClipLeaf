@@ -12,7 +12,7 @@ if (!latestManifest.ok) {
 }
 const { version: releaseVersion } = (await latestManifest.json()) as { version: string };
 
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
   root: websiteRoot,
   plugins: [tailwindcss(), svelte()],
   define: {
@@ -33,7 +33,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    copyPublicDir: !isSsrBuild,
     target: ['es2022', 'chrome117', 'safari17.4'],
     assetsInlineLimit: (filePath) => (/\.woff2?$/.test(filePath) ? false : undefined),
   },
-});
+}));

@@ -1,0 +1,41 @@
+# ClipLeaf
+
+> ClipLeaf is a free, open-source (MIT) clipboard manager for macOS, Windows and Linux. It keeps a searchable history of copied text, images, files and links in a local SQLite database, pastes clean plain text into Word and slides, and works without an account or network connection. It was previously named ClipMan.
+
+ClipLeaf 是免费开源（MIT）的剪贴板管理工具，支持 macOS、Windows 和 Linux。它把复制过的文字、图片、文件和链接保存在本机 SQLite 数据库中，可以秒搜历史记录，粘贴进 Word / PPT 时自动去格式，不需要注册账号，也不联网。旧名 ClipMan。
+
+## Features
+
+- QuickBar: press Cmd+Shift+V (macOS) or Ctrl+Shift+V (Windows, Linux) in any app to open the history, then press Enter to paste the selected clip back into the previous window. Auto-paste can be turned off to copy only.
+- Search: full-text search with highlighted matches across tens of thousands of clips, with Text, Images, Files and Links filters. Chinese, Japanese and Korean input methods work in the search box.
+- Plain-text paste: strip formatting from every copy, only when pasting from QuickBar, or for a single paste with Option+Enter.
+- Previews: copy colors as HEX, RGB or HSL; preview images; open links; reveal files in Finder or Explorer. macOS shows the source app icon of each clip.
+- Favorites: star snippets such as prompts, commands and replies, create snippets directly, add labels, edit text inline, and export or import favorites.
+- Batch actions: select several clips to favorite, delete or merge-paste them at once.
+- Tray menu: copy recent clips and favorites from the menu bar or system tray.
+- Themes: light, dark and pink themes, or follow the system.
+- Languages: English and Simplified Chinese.
+
+## Privacy
+
+- History is stored only in a local SQLite file. The storage folder can be changed. There is no account, telemetry or cloud sync.
+- Clips that password managers mark as confidential are skipped on macOS, Windows and Linux X11. Private keys and common API tokens are skipped too. On macOS, specific apps can be excluded.
+- Deleted clips are overwritten in the database and search index.
+
+## Requirements
+
+- macOS 13.3 or later, Apple silicon or Intel
+- Windows 10 or 11, 64-bit
+- Linux x86_64 with X11 or XWayland (AppImage, deb or rpm)
+
+## Download
+
+- [Website](https://clipleaf.app/en/): installers for every platform
+- [Latest release on GitHub](https://github.com/RustyPiano/ClipLeaf/releases/latest)
+- The macOS builds are not notarized by Apple. On first launch, right-click the app in Finder and choose Open. Auto-paste needs Accessibility permission in System Settings → Privacy & Security → Accessibility.
+
+## Project
+
+- [Source code](https://github.com/RustyPiano/ClipLeaf): Rust, Tauri 2 and Svelte 5
+- [Issues](https://github.com/RustyPiano/ClipLeaf/issues)
+- [中文主页](https://clipleaf.app/)
