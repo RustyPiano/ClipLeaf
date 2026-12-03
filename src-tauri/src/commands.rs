@@ -26,12 +26,13 @@ pub async fn get_recent_clips(
     before_timestamp: Option<f64>,
     before_id: Option<String>,
     filter: Option<String>,
+    source_app: Option<String>,
 ) -> Result<Vec<FrontendClipItem>, String> {
     let filter = ClipFilter::from_optional(filter.as_deref())?;
     with_storage(state.storage.clone(), move |storage| {
         let before = before_timestamp.zip(before_id.as_deref());
         let items = storage
-            .get_recent_clip_previews_page(limit, before, filter)
+            .get_recent_clip_previews_page(limit, before, filter, source_app.as_deref())
             .map_err(|e| e.to_string())?;
         Ok(items
             .into_iter()
@@ -82,11 +83,12 @@ pub async fn search_clips(
     state: State<'_, AppState>,
     query: String,
     filter: Option<String>,
+    source_app: Option<String>,
 ) -> Result<Vec<FrontendClipItem>, String> {
     let filter = ClipFilter::from_optional(filter.as_deref())?;
     with_storage(state.storage.clone(), move |storage| {
         let items = storage
-            .search_clip_previews_filtered(&query, filter)
+            .search_clip_previews_filtered(&query, filter, source_app.as_deref())
             .map_err(|e| e.to_string())?;
         Ok(items
             .into_iter()
@@ -197,8 +199,9 @@ pub async fn clear_non_pinned_history(
 pub async fn copy_to_system_clipboard(
     app: AppHandle,
     clip_id: String,
+    join_lines: bool,
 ) -> Result<crate::paste::UseOutcome, String> {
-    crate::paste::copy_clip_to_clipboard_internal(&app, &clip_id).await
+    crate::paste::copy_clip_to_clipboard_internal(&app, &clip_id, join_lines).await
 }
 
 #[tauri::command]
@@ -230,7 +233,7 @@ pub async fn paste_clip(
             ids: vec![id],
             mode,
             plain,
-            merge: false,
+            action: crate::paste::ClipAction::Single,
             hide: true,
         },
     )
@@ -251,7 +254,7 @@ pub async fn paste_clips(
             ids,
             mode,
             plain: true,
-            merge: true,
+            action: crate::paste::ClipAction::Merge,
             hide: true,
         },
     )

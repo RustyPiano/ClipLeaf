@@ -57,25 +57,26 @@ fn escape_like_query(query: &str) -> String {
 
 impl ClipStorage {
     pub fn get_recent_clip_previews(&self, limit: usize) -> Result<Vec<ClipPreviewItem>> {
-        self.get_recent_clip_previews_filtered(limit, ClipFilter::All)
+        self.get_recent_clip_previews_filtered(limit, ClipFilter::All, None)
     }
 
     pub fn get_recent_clip_previews_filtered(
         &self,
         limit: usize,
         filter: ClipFilter,
+        source_app: Option<&str>,
     ) -> Result<Vec<ClipPreviewItem>> {
         let columns = preview_columns(TEXT_HEAD_PREVIEW);
         let filter_sql = filter.sql_clause();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {columns}
              FROM clips
-             WHERE is_pinned = 0 AND ({filter_sql})
+             WHERE is_pinned = 0 AND ({filter_sql}) AND (?2 IS NULL OR source_app = ?2)
              ORDER BY timestamp DESC, id DESC
              LIMIT ?1"
         ))?;
 
-        let items = stmt.query_map([limit], Self::preview_from_row)?;
+        let items = stmt.query_map(params![limit, source_app], Self::preview_from_row)?;
         items.collect()
     }
 
@@ -84,9 +85,10 @@ impl ClipStorage {
         limit: usize,
         before: Option<(f64, &str)>,
         filter: ClipFilter,
+        source_app: Option<&str>,
     ) -> Result<Vec<ClipPreviewItem>> {
         let Some((before_timestamp, before_id)) = before else {
-            return self.get_recent_clip_previews_filtered(limit, filter);
+            return self.get_recent_clip_previews_filtered(limit, filter, source_app);
         };
 
         let columns = preview_columns(TEXT_HEAD_PREVIEW);
@@ -96,13 +98,14 @@ impl ClipStorage {
              FROM clips
              WHERE is_pinned = 0
                AND ({filter_sql})
+               AND (?4 IS NULL OR source_app = ?4)
                AND (timestamp < ?1 OR (timestamp = ?1 AND id < ?2))
              ORDER BY timestamp DESC, id DESC
              LIMIT ?3"
         ))?;
 
         let items = stmt.query_map(
-            params![before_timestamp, before_id, limit],
+            params![before_timestamp, before_id, limit, source_app],
             Self::preview_from_row,
         )?;
         items.collect()
@@ -123,23 +126,24 @@ impl ClipStorage {
     }
 
     pub fn search_clip_previews(&self, query: &str) -> Result<Vec<ClipPreviewItem>> {
-        self.search_clip_previews_filtered(query, ClipFilter::All)
+        self.search_clip_previews_filtered(query, ClipFilter::All, None)
     }
 
     pub fn search_clip_previews_filtered(
         &self,
         query: &str,
         filter: ClipFilter,
+        source_app: Option<&str>,
     ) -> Result<Vec<ClipPreviewItem>> {
         log::debug!("Searching previews ({} characters)", query.chars().count());
 
         let query = query.trim();
 
         if query.chars().count() < 3 {
-            return self.search_previews_with_like(query, filter);
+            return self.search_previews_with_like(query, filter, source_app);
         }
 
-        self.search_previews_with_fts(query, filter)
+        self.search_previews_with_fts(query, filter, source_app)
     }
 
     pub fn get_by_id(&self, id: &str) -> Result<Option<ClipItem>> {
@@ -310,6 +314,7 @@ impl ClipStorage {
         &self,
         query: &str,
         filter: ClipFilter,
+        source_app: Option<&str>,
     ) -> Result<Vec<ClipPreviewItem>> {
         let fts_query = escape_fts_query(query);
         let columns = preview_columns(TEXT_MATCH_EXCERPT);
@@ -320,12 +325,15 @@ impl ClipStorage {
              WHERE rowid IN (
                 SELECT rowid FROM clips WHERE (rowid, id) IN (
                     SELECT rowid, clip_id FROM clips_fts WHERE clips_fts MATCH ?1
-                ) AND ({filter_sql}) ORDER BY timestamp DESC, id DESC LIMIT 1001
+                ) AND ({filter_sql}) AND (?3 IS NULL OR source_app = ?3) ORDER BY timestamp DESC, id DESC LIMIT 1001
              )
              ORDER BY timestamp DESC, id DESC"
         ))?;
 
-        let items = stmt.query_map(params![fts_query, query], Self::preview_from_row)?;
+        let items = stmt.query_map(
+            params![fts_query, query, source_app],
+            Self::preview_from_row,
+        )?;
         items.collect()
     }
 
@@ -333,6 +341,7 @@ impl ClipStorage {
         &self,
         query: &str,
         filter: ClipFilter,
+        source_app: Option<&str>,
     ) -> Result<Vec<ClipPreviewItem>> {
         let like_query = format!("%{}%", escape_like_query(query));
         let columns = preview_columns(TEXT_MATCH_EXCERPT);
@@ -347,12 +356,15 @@ impl ClipStorage {
                 )
                 OR COALESCE(label, '') LIKE ?1 ESCAPE '\\'
              )
-             AND ({filter_sql})
+             AND ({filter_sql}) AND (?3 IS NULL OR source_app = ?3)
              ORDER BY timestamp DESC, id DESC
              LIMIT 1001"
         ))?;
 
-        let items = stmt.query_map(params![like_query, query], Self::preview_from_row)?;
+        let items = stmt.query_map(
+            params![like_query, query, source_app],
+            Self::preview_from_row,
+        )?;
         items.collect()
     }
 }
@@ -473,7 +485,7 @@ mod tests {
         storage.insert(&first, 100).unwrap();
         storage.insert(&next, 100).unwrap();
         let page = storage
-            .get_recent_clip_previews_page(1, None, ClipFilter::All)
+            .get_recent_clip_previews_page(1, None, ClipFilter::All, None)
             .unwrap();
         assert_eq!(page[0].id, "a-next");
         let rest = storage
@@ -481,6 +493,7 @@ mod tests {
                 10,
                 Some((page[0].timestamp, &page[0].id)),
                 ClipFilter::All,
+                None,
             )
             .unwrap();
         assert_eq!(
@@ -532,7 +545,7 @@ mod tests {
         loop {
             let before = cursor.as_ref().map(|(ts, id)| (*ts, id.as_str()));
             let page = storage
-                .get_recent_clip_previews_page(page_size, before, ClipFilter::All)
+                .get_recent_clip_previews_page(page_size, before, ClipFilter::All, None)
                 .unwrap();
             let Some(last) = page.last() else {
                 break;
@@ -807,7 +820,7 @@ mod tests {
             .unwrap();
 
         let page1 = storage
-            .get_recent_clip_previews_page(1, None, ClipFilter::Link)
+            .get_recent_clip_previews_page(1, None, ClipFilter::Link, None)
             .unwrap();
         assert_eq!(page1.len(), 1);
         assert_eq!(page1[0].id, "url2");
@@ -816,6 +829,7 @@ mod tests {
                 10,
                 Some((page1[0].timestamp, &page1[0].id)),
                 ClipFilter::Link,
+                None,
             )
             .unwrap();
         assert_eq!(
@@ -825,7 +839,7 @@ mod tests {
 
         assert_eq!(
             storage
-                .get_recent_clip_previews_filtered(10, ClipFilter::Image)
+                .get_recent_clip_previews_filtered(10, ClipFilter::Image, None)
                 .unwrap()
                 .iter()
                 .map(|i| i.id.as_str())
@@ -834,7 +848,7 @@ mod tests {
         );
         assert_eq!(
             storage
-                .get_recent_clip_previews_filtered(10, ClipFilter::Files)
+                .get_recent_clip_previews_filtered(10, ClipFilter::Files, None)
                 .unwrap()
                 .iter()
                 .map(|i| i.id.as_str())
@@ -843,14 +857,14 @@ mod tests {
         );
 
         let fts_links = storage
-            .search_clip_previews_filtered("alpha", ClipFilter::Link)
+            .search_clip_previews_filtered("alpha", ClipFilter::Link, None)
             .unwrap();
         assert_eq!(
             fts_links.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
             vec!["url2", "url1"]
         );
         let like_images = storage
-            .search_clip_previews_filtered("al", ClipFilter::Image)
+            .search_clip_previews_filtered("al", ClipFilter::Image, None)
             .unwrap();
         assert_eq!(
             like_images
@@ -860,6 +874,37 @@ mod tests {
             vec!["img1"]
         );
 
+        storage
+            .conn
+            .execute(
+                "UPDATE clips SET source_app = 'Safari' WHERE id IN ('url1', 't1')",
+                [],
+            )
+            .unwrap();
+        let safari = Some("Safari");
+        let recent = storage
+            .get_recent_clip_previews_page(1, None, ClipFilter::All, safari)
+            .unwrap();
+        assert_eq!(recent[0].id, "url1");
+        let older = storage
+            .get_recent_clip_previews_page(
+                1,
+                Some((recent[0].timestamp, &recent[0].id)),
+                ClipFilter::All,
+                safari,
+            )
+            .unwrap();
+        assert_eq!(older[0].id, "t1");
+        for query in ["al", "alpha"] {
+            let hits = storage
+                .search_clip_previews_filtered(query, ClipFilter::Link, safari)
+                .unwrap();
+            assert_eq!(
+                hits.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+                ["url1"]
+            );
+        }
+
         let long_url = format!("https://example.com/{}/tailneedle", "segment".repeat(40));
         storage
             .insert(
@@ -868,13 +913,13 @@ mod tests {
             )
             .unwrap();
         let tail_hits = storage
-            .search_clip_previews_filtered("tailneedle", ClipFilter::All)
+            .search_clip_previews_filtered("tailneedle", ClipFilter::All, None)
             .unwrap();
         assert_eq!(tail_hits.len(), 1);
         assert!(!tail_hits[0].preview_content.starts_with(b"https://"));
         assert!(tail_hits[0].is_link);
         assert!(!storage
-            .search_clip_previews_filtered("alpha", ClipFilter::All)
+            .search_clip_previews_filtered("alpha", ClipFilter::All, None)
             .unwrap()
             .iter()
             .find(|item| item.id == "url-multi" || item.id == "t1")

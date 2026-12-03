@@ -60,6 +60,7 @@ function resetStore() {
   clipboardStore.searchQuery = '';
   clipboardStore.activeSearchQuery = '';
   clipboardStore.filter = 'all';
+  clipboardStore.sourceApp = null;
   clipboardStore.isLoading = false;
   clipboardStore.isSearchPending = false;
   clipboardStore.historyError = null;
@@ -725,11 +726,12 @@ describe('clipboard store races', () => {
       return [];
     });
 
-    clipboardStore.setFilter('image');
+    clipboardStore.setFilter('image', 'Editor');
     await Promise.resolve();
     expect(calls.find((c) => c.cmd === 'get_recent_clips')?.args).toEqual({
       limit: 101,
       filter: 'image',
+      sourceApp: 'Editor',
     });
 
     calls.length = 0;
@@ -738,6 +740,7 @@ describe('clipboard store races', () => {
     expect(calls.find((c) => c.cmd === 'search_clips')?.args).toEqual({
       query: 'cat',
       filter: 'image',
+      sourceApp: 'Editor',
     });
   });
 });

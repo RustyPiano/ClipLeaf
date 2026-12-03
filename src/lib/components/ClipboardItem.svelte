@@ -53,6 +53,7 @@
     selected = false,
     multiSelected = false,
     multiSelecting = false,
+    mergePosition,
     showReorder = false,
     canMoveUp = false,
     canMoveDown = false,
@@ -70,6 +71,7 @@
     selected?: boolean;
     multiSelected?: boolean;
     multiSelecting?: boolean;
+    mergePosition?: number;
     showReorder?: boolean;
     canMoveUp?: boolean;
     canMoveDown?: boolean;
@@ -211,7 +213,9 @@
       type="button"
       class="clip-glyph flex h-6 w-6 items-center justify-center rounded-md"
       title={t.toggleSelection}
-      aria-label={t.toggleSelection}
+      aria-label={mergePosition
+        ? `${t.toggleSelection} · ${i18n.format(t.mergePosition, { n: mergePosition })}`
+        : t.toggleSelection}
       aria-pressed={multiSelected}
       tabindex={selected ? 0 : -1}
       disabled={busy || editing}
@@ -228,7 +232,9 @@
           : 'hidden group-hover:flex'}"
         aria-hidden="true"
       >
-        {#if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
+        {#if mergePosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums"
+            >{mergePosition}</span
+          >{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
       </span>
       <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover:hidden'}>
         {#if color}
@@ -519,7 +525,7 @@
     color: var(--foreground);
   }
   .clip-check {
-    width: 15px;
+    min-width: 15px;
     height: 15px;
     box-shadow: inset 0 0 0 1.3px color-mix(in srgb, var(--muted-foreground) 70%, transparent);
   }

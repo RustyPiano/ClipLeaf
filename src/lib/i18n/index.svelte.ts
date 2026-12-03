@@ -21,6 +21,11 @@ const zh = {
   settings: '设置',
 
   copy: '复制',
+  copyJoinedLines: '合并换行并复制',
+  copyPath: '复制路径',
+  filterSource: '只看来自 {app} 的记录',
+  clearSourceFilter: '清除来源筛选（{app}）',
+  mergePosition: '合并顺序：第 {n} 项',
   copied: '已复制',
   pin: '收藏',
   unpin: '取消收藏',
@@ -294,6 +299,11 @@ const en: Translations = {
   settings: 'Settings',
 
   copy: 'Copy',
+  copyJoinedLines: 'Copy with joined lines',
+  copyPath: 'Copy path',
+  filterSource: 'Show clips from {app}',
+  clearSourceFilter: 'Clear source filter ({app})',
+  mergePosition: 'Merge position {n}',
   copied: 'Copied',
   pin: 'Favorite',
   unpin: 'Unfavorite',

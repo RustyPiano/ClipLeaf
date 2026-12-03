@@ -72,11 +72,18 @@ pub enum UseOutcome {
     CopiedOnly,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ClipAction {
+    Single,
+    Merge,
+    JoinLines,
+}
+
 pub struct UseRequest {
     pub ids: Vec<String>,
     pub mode: String,
     pub plain: bool,
-    pub merge: bool,
+    pub action: ClipAction,
     pub hide: bool,
 }
 
@@ -89,7 +96,7 @@ pub async fn use_clips(
         ids,
         mode,
         plain,
-        merge,
+        action,
         hide,
     } = request;
     let _operation = state
@@ -108,14 +115,14 @@ pub async fn use_clips(
         let mut remaining = MAX_MERGE_BYTES;
         ids.iter()
             .map(|id| {
-                let item = (if merge {
+                let item = (if action == ClipAction::Merge {
                     storage.get_for_merge(id, remaining)
                 } else {
                     storage.get_by_id(id)
                 })
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "Clip not found".to_string())?;
-                if merge {
+                if action == ClipAction::Merge {
                     remaining -= item.content.len();
                 }
                 Ok::<_, String>(item)
@@ -127,7 +134,7 @@ pub async fn use_clips(
 
     let marker = state.last_copied_by_us.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || {
-        if merge {
+        if action == ClipAction::Merge {
             items.retain(|item| item.content_type != ContentType::Image);
             if items.is_empty() {
                 return Err("Merge paste had no text or file clips to merge".into());
@@ -142,7 +149,16 @@ pub async fn use_clips(
             if items.len() != 1 {
                 return Err("A single copy requires exactly one clip".into());
             }
-            write_clip_to_system_clipboard(&items[0], &marker, plain)?;
+            let item = &items[0];
+            if action == ClipAction::JoinLines {
+                if item.content_type != ContentType::Text {
+                    return Err("Only text clips can be copied with joined lines".into());
+                }
+                let text = std::str::from_utf8(&item.content).map_err(|e| e.to_string())?;
+                write_plain_text_to_system_clipboard(&join_wrapped_lines(text), &marker)?;
+            } else {
+                write_clip_to_system_clipboard(item, &marker, plain)?;
+            }
         }
         Ok::<_, String>(items.into_iter().map(|item| item.id).collect::<Vec<_>>())
     })
@@ -238,6 +254,51 @@ fn use_outcome(simulate: bool, action: Result<(), String>) -> UseOutcome {
         (true, Ok(())) => UseOutcome::PasteRequested,
         (true, Err(_)) => UseOutcome::CopiedOnly,
     }
+}
+
+fn join_wrapped_lines(text: &str) -> String {
+    static BREAKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:[ \t]*(?:\r\n|[\r\n\u2028\u2029]))+[ \t]*").unwrap()
+    });
+    static CJK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"[\p{Han}\p{Hiragana}\p{Katakana}\u3000-\u303F\uFF01-\uFF60]").unwrap()
+    });
+    static LIST_ITEM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"^(?:[-*+•◦▪‣][ \t]|\d{1,3}[.)][ \t]|\d{1,3}、|[一二三四五六七八九十]+、|[(（][\d一二三四五六七八九十]{1,3}[)）])",
+        )
+        .unwrap()
+    });
+
+    let mut joined = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for boundary in BREAKS.find_iter(text) {
+        joined.push_str(&text[cursor..boundary.start()]);
+        cursor = boundary.end();
+        let line_break = boundary.as_str().trim_matches([' ', '\t']);
+        if !matches!(line_break, "\n" | "\r" | "\r\n" | "\u{2028}")
+            || joined.is_empty()
+            || cursor == text.len()
+            || LIST_ITEM.is_match(&text[cursor..])
+        {
+            joined.push_str(boundary.as_str());
+            continue;
+        }
+
+        let left = joined.chars().next_back().unwrap();
+        let right = text[cursor..].chars().next().unwrap();
+        if left == '\u{ad}' {
+            joined.pop();
+        } else if !CJK.is_match(left.encode_utf8(&mut [0; 4]))
+            && !CJK.is_match(right.encode_utf8(&mut [0; 4]))
+            && !"-/([{".contains(left)
+            && !",.;:!?)]}".contains(right)
+        {
+            joined.push(' ');
+        }
+    }
+    joined.push_str(&text[cursor..]);
+    joined
 }
 
 fn merge_clip_texts<'a>(
@@ -634,6 +695,7 @@ fn paste_key() -> Key {
 pub async fn copy_clip_to_clipboard_internal(
     app: &AppHandle,
     clip_id: &str,
+    join_lines: bool,
 ) -> Result<UseOutcome, String> {
     let state = app.state::<AppState>();
     let plain = state.settings.get().takes_plain_text();
@@ -644,7 +706,11 @@ pub async fn copy_clip_to_clipboard_internal(
             ids: vec![clip_id.to_string()],
             mode: "copy".into(),
             plain,
-            merge: false,
+            action: if join_lines {
+                ClipAction::JoinLines
+            } else {
+                ClipAction::Single
+            },
             hide: false,
         },
     )
@@ -693,6 +759,35 @@ mod tests {
         assert!(verify_file_list(&expected, &["file:///a".into()]).is_err());
         assert!(verify_file_list(&expected, &["file:///a".into(), "file:///c".into()]).is_err());
         assert!(verify_file_list(&[], &[]).is_err());
+    }
+
+    #[test]
+    fn joins_pdf_and_terminal_lines_without_losing_paragraphs() {
+        assert_eq!(
+            join_wrapped_lines("  first \r\n  paragraph\r\n \r\n第 一\n行，\n继续。\n"),
+            "  first paragraph\r\n \r\n第 一行，继续。\n"
+        );
+        assert_eq!(
+            join_wrapped_lines("well-\nknown ex\u{ad}\nample, see\n(details\n)."),
+            "well-known example, see (details)."
+        );
+        assert_eq!(join_wrapped_lines("\n\nplain text\n"), "\n\nplain text\n");
+        assert_eq!(
+            join_wrapped_lines("one\u{2028}line\u{2029}next"),
+            "one line\u{2029}next"
+        );
+        assert_eq!(
+            join_wrapped_lines("git log\n  --oneline"),
+            "git log --oneline"
+        );
+        assert_eq!(
+            join_wrapped_lines("Steps:\n- first\nitem\n  * nested\n1. one\n2) two\n3.5 kg"),
+            "Steps:\n- first item\n  * nested\n1. one\n2) two 3.5 kg"
+        );
+        assert_eq!(
+            join_wrapped_lines("要点\n一、背景\n（2）方法\n1、结果\n• 结论"),
+            "要点\n一、背景\n（2）方法\n1、结果\n• 结论"
+        );
     }
 
     #[test]

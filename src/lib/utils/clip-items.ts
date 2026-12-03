@@ -210,7 +210,12 @@ function formatColor(r: number, g: number, b: number, a: number): ParsedColor {
   return { css: rgb, hex, rgb, hsl };
 }
 
-export function matchesClipFilter(item: ClipItem, filter: ClipFilter): boolean {
+export function matchesClipFilter(
+  item: ClipItem,
+  filter: ClipFilter,
+  sourceApp: string | null = null
+): boolean {
+  if (sourceApp !== null && item.sourceApp !== sourceApp) return false;
   if (filter === 'all') return true;
   if (filter === 'image') return item.contentType === 'image';
   if (filter === 'files') return item.contentType === 'files';
@@ -226,6 +231,11 @@ export interface TextSegment {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function firstTextMatch(text: string, query: string) {
+  const needle = query.trim();
+  return needle ? new RegExp(escapeRegExp(needle), 'i').exec(text) : null;
 }
 
 export function highlightSegments(
@@ -326,6 +336,7 @@ interface ApplyClipboardChangedOptions {
   recentItems: readonly ClipItem[];
   pinnedItems: readonly ClipItem[];
   incoming: ClipItem;
+  includeRecent?: boolean;
   maxHistoryItems: number;
 }
 
@@ -333,6 +344,7 @@ export function applyClipboardChanged({
   recentItems,
   pinnedItems,
   incoming,
+  includeRecent = true,
   maxHistoryItems,
 }: ApplyClipboardChangedOptions) {
   const recentWithoutIncoming = recentItems.filter((item) => item.id !== incoming.id);
@@ -344,6 +356,9 @@ export function applyClipboardChanged({
       pinnedItems: [...pinnedWithoutIncoming, incoming].sort(comparePinOrder),
     };
   }
+
+  if (!includeRecent)
+    return { recentItems: recentWithoutIncoming, pinnedItems: pinnedWithoutIncoming };
 
   return {
     recentItems: [incoming, ...recentWithoutIncoming]

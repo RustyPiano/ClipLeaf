@@ -28,6 +28,7 @@
     Search,
     Settings,
     Trash2,
+    X,
   } from 'lucide-svelte';
 
   const t = $derived(i18n.t);
@@ -79,11 +80,22 @@
   );
   const visibleItems = $derived(displayItems.slice(startIndex, endIndex));
   const selectedVisible = $derived(selectedIndex >= startIndex && selectedIndex < endIndex);
-  const skippedImages = $derived(
-    displayItems.filter(
-      (item) => selectionStore.selectedIds.has(item.id) && item.contentType === 'image'
-    ).length
+  const selectedImages = $derived(
+    new Set(
+      displayItems
+        .filter((item) => item.contentType === 'image' && selectionStore.selectedIds.has(item.id))
+        .map((item) => item.id)
+    )
   );
+  const mergeOrder = $derived.by(() => {
+    const positions = new Map<string, number>();
+    if (selectionStore.selectedIds.size > 1) {
+      for (const id of selectionStore.selectedIds) {
+        if (!selectedImages.has(id)) positions.set(id, positions.size + 1);
+      }
+    }
+    return positions;
+  });
   const selectedAllPinned = $derived(
     selectionStore.selectedIds.size > 0 &&
       displayItems
@@ -126,7 +138,7 @@
   function resetPanel(panel: QuickBarPanel) {
     selectionStore.reset(panel);
     clipboardStore.syncQuickbarPanel(panel);
-    if (clipboardStore.filter !== 'all') clipboardStore.setFilter('all');
+    clipboardStore.setFilter('all', null);
     actionsOpen = false;
     if (panel === 'recent') clipboardStore.resetRecentPagination();
     if (resultsScroller) resultsScroller.scrollTop = 0;
@@ -271,8 +283,8 @@
         focusSearch();
       } else if (selectionStore.selectedIds.size) {
         selectionStore.clearSelection();
-      } else if (clipboardStore.searchQuery.trim() || clipboardStore.filter !== 'all') {
-        clipboardStore.setFilter('all');
+      } else if (clipboardStore.searchQuery.trim() || clipboardStore.hasFilter) {
+        clipboardStore.setFilter('all', null);
         void clipboardStore.clearSearch();
         focusSearch();
       } else {
@@ -488,7 +500,7 @@
         {t.cancel}
       </button>
     {:else}
-      <div class="flex items-center gap-2" role="group" aria-label={t.filterByType}>
+      <div class="flex min-w-0 items-center gap-2" role="group" aria-label={t.filterByType}>
         {#each filterOptions as opt (opt.id)}
           <button
             type="button"
@@ -504,6 +516,18 @@
             {opt.label}
           </button>
         {/each}
+        {#if clipboardStore.sourceApp}
+          <button
+            type="button"
+            class="qb-filter-pill inline-flex min-w-0 items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium"
+            aria-label={i18n.format(t.clearSourceFilter, { app: clipboardStore.sourceApp })}
+            title={i18n.format(t.clearSourceFilter, { app: clipboardStore.sourceApp })}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => clipboardStore.setFilter(clipboardStore.filter, null)}
+          >
+            <span class="truncate">{clipboardStore.sourceApp}</span><X class="h-3 w-3 flex-none" />
+          </button>
+        {/if}
       </div>
       {#if selectionStore.panel === 'pinned'}
         <button
@@ -549,7 +573,7 @@
         <div
           class="flex flex-1 flex-col items-center justify-center gap-2.5 p-5 text-center text-sm text-muted-foreground"
         >
-          {#if !displayError && clipboardStore.filter === 'all' && !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
+          {#if !displayError && !clipboardStore.hasFilter && !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
             <ClipboardList class="h-7 w-7 opacity-60" />
           {:else}
             <Search class="h-7 w-7 opacity-60" />
@@ -564,9 +588,9 @@
                   ? clipboardStore.search(clipboardStore.activeSearchQuery)
                   : clipboardStore.loadHistory()}>{t.recheck}</Button
             >
-          {:else if clipboardStore.filter !== 'all'}
+          {:else if clipboardStore.hasFilter}
             <p>{t.noFilterResults}</p>
-            <Button variant="ghost" size="sm" onclick={() => clipboardStore.setFilter('all')}
+            <Button variant="ghost" size="sm" onclick={() => clipboardStore.setFilter('all', null)}
               >{t.showAll}</Button
             >
           {:else if !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
@@ -612,6 +636,7 @@
               selected={position === selectedIndex}
               multiSelected={selectionStore.selectedIds.has(item.id)}
               multiSelecting={selectionStore.selectedIds.size > 0}
+              mergePosition={mergeOrder.get(item.id)}
               showReorder={selectionStore.panel === 'pinned' && !clipboardStore.activeSearchQuery}
               canMoveUp={position > 0}
               canMoveDown={position < displayItems.length - 1}
@@ -644,7 +669,14 @@
 
     {#if showPreview}
       <aside class="qb-preview w-[41%] flex-none overflow-hidden">
-        <ClipPreview item={selectedItem} />
+        <ClipPreview
+          item={selectedItem}
+          onFilterSource={(app) => {
+            clipboardStore.setFilter(clipboardStore.filter, app);
+            if (resultsScroller) resultsScroller.scrollTop = 0;
+            focusSearch();
+          }}
+        />
       </aside>
     {/if}
   </div>
@@ -660,8 +692,8 @@
         {i18n.format(t.selectedCount, { n: 1 })} · ↵ {clipboardStore.autoPaste ? t.paste : t.copy}
       {:else if selectionStore.selectedIds.size >= 2}
         {i18n.format(t.selectedCount, { n: selectionStore.selectedIds.size })} · ↵ {t.mergePasteHint}
-        {#if skippedImages}
-          · {i18n.format(t.mergeImagesSkipped, { n: skippedImages })}
+        {#if selectedImages.size}
+          · {i18n.format(t.mergeImagesSkipped, { n: selectedImages.size })}
         {/if}
       {:else}
         <span class="inline-flex items-center gap-3">
