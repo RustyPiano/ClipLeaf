@@ -48,7 +48,7 @@ ClipLeaf (formerly ClipMan) is a desktop clipboard manager built with Rust and S
 
 ## Installation
 
-Choose an installer on the [website](https://clipleaf.app) or visit [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) to download:
+Choose an installer on the [website](https://clipleaf.app/en/) or visit [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) to download:
 
 - **Windows**: `ClipLeaf_2.6.1_x64_en-US.msi`
 - **macOS (Apple Silicon)**: `ClipLeaf_2.6.1_aarch64.dmg`
