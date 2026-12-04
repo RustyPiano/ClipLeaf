@@ -1,5 +1,5 @@
 name: Windows cold build measurements
-run-name: Windows installer and Rust regression checks
+run-name: Windows WebView2 checks with a reference installer
 on:
   push:
     branches: ['codex/windows-cold-20261204']
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [assets-fat, native-assets-thin]
+        variant: [reference, assets-fat, native-assets-thin]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47371132620
+          run-id: ${{ matrix.variant == 'reference' && '47371711493' || '47371132620' }}
           name: installers-${{ matrix.variant }}-1
           path: ${{ runner.temp }}/installers
       - name: Open the installed QuickBar and run the real updater check
@@ -46,8 +46,26 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "NSIS install exited $($install.ExitCode)" }
           $app = Get-Item (Join-Path $nsisStage 'clipleaf.exe')
           "MSI extracted app: $($msiApp[0].Length) bytes. NSIS installed app: $($app.Length) bytes."
+          $webviewRoot = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
+          $runtime = @(Get-ChildItem "$webviewRoot\*\msedgewebview2.exe" -ErrorAction SilentlyContinue)
+          if (!$runtime.Count) {
+            $bootstrap = Join-Path $env:RUNNER_TEMP 'WebView2Bootstrapper.exe'
+            curl.exe -fLsS --retry 3 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -o $bootstrap
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $signature = Get-AuthenticodeSignature $bootstrap
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Unexpected WebView2 bootstrapper signer' }
+            $setup = Start-Process $bootstrap -ArgumentList '/silent /install' -Wait -PassThru
+            "Runtime installer exit: $($setup.ExitCode)"
+            $runtime = @(Get-ChildItem "$webviewRoot\*\msedgewebview2.exe","$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue)
+          }
+          if (!$runtime.Count) { throw 'WebView2 runtime missing after bootstrap' }
+          "Windows session: $([Diagnostics.Process]::GetCurrentProcess().SessionId), WebView2: $($runtime[-1].VersionInfo.ProductVersion)"
+          Get-Process clipleaf -ErrorAction SilentlyContinue | Stop-Process -Force
+          $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $runtime[-1].Directory.FullName
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'webview-profile'
+          $env:NO_PROXY = 'localhost,127.0.0.1'
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222'
-          $process = Start-Process $app.FullName -WorkingDirectory $nsisStage -PassThru
+          $process = Start-Process $app.FullName -WorkingDirectory $nsisStage -RedirectStandardError "$env:RUNNER_TEMP/app-stderr.log" -RedirectStandardOutput "$env:RUNNER_TEMP/app-stdout.log" -PassThru
           try {
             $code = @'
           import { chromium } from 'playwright';
@@ -89,67 +107,11 @@ jobs:
             bun -e $code
             if ($LASTEXITCODE) { throw "Installed app check exited $LASTEXITCODE" }
           } finally {
+            $process.Refresh()
+            "Process exited: $($process.HasExited), code: $($process.ExitCode)"
+            Get-Process clipleaf,msedgewebview2,explorer -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,SessionId | Format-Table
+            foreach ($file in @("$env:RUNNER_TEMP/app-stderr.log","$env:RUNNER_TEMP/app-stdout.log","$env:LOCALAPPDATA/app.clipleaf.desktop/logs/clipleaf.log","$env:APPDATA/app.clipleaf.desktop/logs/clipleaf.log")) {
+              if (Test-Path $file) { Get-Content $file -Tail 30 }
+            }
             if (!$process.HasExited) { Stop-Process -Id $process.Id }
           }
-
-  rust:
-    runs-on: windows-latest
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [assets-fat, native-assets-thin]
-    env:
-      VARIANT: ${{ matrix.variant }}
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_PROFILE_TEST_DEBUG: 0
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: e091b5a142c8867587b11e66401369f502cb21a8
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - name: Select the Windows benchmark variant
-        if: matrix.variant != 'reference'
-        shell: pwsh
-        run: |
-          $path = (Resolve-Path 'src-tauri/Cargo.toml').Path
-          $toml = [IO.File]::ReadAllText($path)
-          $original = 'tauri = { version = "2.13.0", features = ["macos-private-api", "tray-icon"] }'
-          $new = 'tauri = { version = "2.13.0", default-features = false, features = ["wry", "common-controls-v6", "dynamic-acl", "x11", "dbus", "macos-private-api", "tray-icon"] }'
-          if (!$toml.Contains($original)) { throw 'Unexpected Tauri dependency' }
-          $toml = $toml.Replace($original, $new)
-          $nonWindows = @('tauri = { version = "2.13.0", features = ["compression"] }')
-          if ($env:VARIANT.StartsWith('native-')) {
-            $updater = 'tauri-plugin-updater = "2.14.1"'
-            if (!$toml.Contains($updater)) { throw 'Unexpected updater dependency' }
-            $toml = $toml.Replace($updater, '')
-            $windows = "[target.'cfg(windows)'.dependencies]"
-            $native = 'tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy", "zip"] }'
-            $toml = $toml.Replace($windows, "$windows`n$native")
-            $nonWindows += $updater
-          }
-          $toml += "`n[target.'cfg(not(windows))'.dependencies]`n" + ($nonWindows -join "`n") + "`n"
-          [IO.File]::WriteAllText($path, $toml)
-          if ($env:VARIANT.EndsWith('-thin')) { 'CARGO_PROFILE_RELEASE_LTO=thin' >> $env:GITHUB_ENV }
-          if ($env:VARIANT.EndsWith('-cgu8')) { 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8' >> $env:GITHUB_ENV }
-      - name: Run Windows quality checks and verify generated bindings
-        shell: pwsh
-        run: |
-          bun install --frozen-lockfile
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          bun run build
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Set-Location src-tauri
-          cargo fetch --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo fmt --check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo clippy --locked --all-targets -- -D warnings
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Set-Location ..
-          if (git status --porcelain src/lib/bindings) { throw 'Generated bindings changed' }
