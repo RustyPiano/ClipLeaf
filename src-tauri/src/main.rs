@@ -285,14 +285,14 @@ fn main() {
             let menu = build_tray_menu(app.handle())?;
 
             #[cfg(target_os = "macos")]
-            let tray_icon =
-                tauri::image::Image::new(include_bytes!("../icons/tray-icon.rgba"), 36, 36);
+            let tray_builder = TrayIconBuilder::with_id(TRAY_ID).icon_templated(
+                tauri::image::Image::new(include_bytes!("../icons/tray-icon.rgba"), 36, 36),
+            );
             #[cfg(not(target_os = "macos"))]
-            let tray_icon = app.default_window_icon().unwrap().clone();
+            let tray_builder =
+                TrayIconBuilder::with_id(TRAY_ID).icon(app.default_window_icon().unwrap().clone());
 
-            let _tray = TrayIconBuilder::with_id(TRAY_ID)
-                .icon(tray_icon)
-                .icon_as_template(cfg!(target_os = "macos"))
+            let _tray = tray_builder
                 .menu(&menu)
                 .show_menu_on_left_click(!settings.tray_click_opens_quickbar)
                 .on_menu_event(tray::handle_tray_menu_event)

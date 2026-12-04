@@ -13,10 +13,13 @@
   import { formatShortcut, formatShortcutKey } from '$lib/utils/shortcut';
   import type { Settings } from '$lib/types';
 
-  let { settings = $bindable(), resetSettings } = $props<{
+  let {
+    settings = $bindable(),
+    resetSettings,
+  }: {
     settings: Settings;
     resetSettings: () => void;
-  }>();
+  } = $props();
 
   const traySliders = [
     {

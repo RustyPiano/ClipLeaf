@@ -474,8 +474,10 @@
               variant="outline"
               size="sm"
               disabled={loading}
-              onclick={() => item && load(item.id, generation)}>{t.fullPreview}</Button
+              onclick={() => item && load(item.id, generation)}
             >
+              {t.fullPreview}
+            </Button>
           {/if}
           {#if full?.truncated}
             <span>{t.previewLimited}</span>
