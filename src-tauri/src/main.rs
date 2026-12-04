@@ -286,7 +286,7 @@ fn main() {
 
             #[cfg(target_os = "macos")]
             let tray_icon =
-                tauri::image::Image::new(include_bytes!("../icons/tray-icon.rgba"), 32, 32);
+                tauri::image::Image::new(include_bytes!("../icons/tray-icon.rgba"), 36, 36);
             #[cfg(not(target_os = "macos"))]
             let tray_icon = app.default_window_icon().unwrap().clone();
 
