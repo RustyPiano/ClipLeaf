@@ -23,8 +23,7 @@
 3. 用 `v2.5.3` 正式包实机核对：macOS 从 ClipMan 2.5.x 自动更新后的数据迁移、`ClipLeaf.app` 改名、开机自启与辅助功能重新授权；Windows（MSI 与 NSIS 旧安装）和 Linux deb/rpm 的替换升级与自启迁移。
 4. 实机核对 Windows 旧版卸载失败时安装中止、Linux X11（无剪贴板管理器）取用历史后粘贴。
 5. 后续可在发布脚本或工作流中自动化草稿公开后的 `latest.json` 直链重写步骤，避免手工操作。
-6. 宣传视频：用户确认英文版、竖版和循环片段后，把循环 GIF 放进 README 和网站。
-7. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
+6. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
 
 ## 已知问题 / 注意事项
 
