@@ -23,11 +23,11 @@
 
 ## 核心体验
 
-- **粘进 Word / PPT，不再带一堆乱格式** — 三种粘贴格式随你选：保留原格式、从悬浮窗取用时自动去格式、或复制富文本时全局直接转为纯文本；平时保留格式时，按 `⌥Enter` 即可临时去格式粘贴一次。
+- **粘进 Word / PPT，不再带一堆乱格式** — 三种粘贴格式随你选：保留原格式、从悬浮窗取用时自动去格式、或复制富文本时全局直接转为纯文本；平时保留格式时，按 `⌥Enter` 即可临时去格式粘贴一次；PDF、网页里被折断的段落可以合并换行后再复制。
 - **万条历史秒搜，中文输入法不误触** — 输入关键词即时高亮匹配，支持按文本、图片、文件、链接分类筛选。在 macOS 上用拼音输入法按回车选词，绝不会误触发粘贴。
 - **常用片段收藏、粘贴前改字与合并粘贴** — 一键收藏高频 Prompt、终端命令或常用回复，也支持在收藏夹直接新建模板；粘贴前可在预览栏直接修改文字，支持 `⇧↑/↓`、`⇧`+点击、`⌘`+点击多选后批量收藏、删除或回车合并粘贴。
-- **色值、图片、文件，预览即所得** — 复制色号自动识别并提供 `HEX` / `RGB` / `HSL` 一键复制；透明 PNG 棋盘格清晰预览；链接一键打开，本地文件直达访达/文件夹；macOS 上自动显示来源应用图标。
-- **三套冷暖主题与托盘速取** — 内置「素纸」「墨夜」「落樱」三套主题，支持跟随系统，单栏紧凑与双栏预览随时切换；菜单栏/系统托盘点开即可快速复制最近记录与常用收藏。
+- **色值、图片、文件，预览即所得** — 复制色号自动识别并提供 `HEX` / `RGB` / `HSL` 一键复制；透明 PNG 棋盘格清晰预览；链接一键打开，本地文件直达访达/文件夹；macOS 上自动显示来源应用图标，点一下只看这个应用复制的内容。
+- **三套冷暖主题与托盘速取** — 内置「素纸」「墨夜」「落樱」三套主题，支持跟随系统，单栏紧凑与双栏预览随时切换；菜单栏/系统托盘点开即可快速复制最近记录与常用收藏，也可以设置成点击图标直接打开 QuickBar。
 - **离线使用，历史只留本机** — 免登录、无统计，复制、搜索和粘贴都在本机完成。默认跳过标记为敏感的内容，自动过滤常见私钥和 API 令牌。
 
 <details>
@@ -52,7 +52,7 @@
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.6.1_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.6.1_x64.dmg`（Intel）。
+也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.7.0_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.7.0_x64.dmg`（Intel）。
 
 > **macOS 首次打开与自动粘贴权限说明**
 > - **首次打开：** Mac 版使用自签名证书，尚未通过 Apple 公证。若系统拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」。
@@ -60,12 +60,12 @@ brew install --cask rustypiano/tap/clipleaf
 
 ### Windows（Windows 10 / 11，64 位）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.6.1_x64_en-US.msi`。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.7.0_x64_en-US.msi`。
 - **WinGet：** [软件包正在审核中](https://github.com/microsoft/winget-pkgs/pull/495870)。
 
 ### Linux（x86_64，X11 / XWayland）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.6.1_amd64.AppImage` 运行。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.7.0_amd64.AppImage` 运行。
 
 > *从旧版 ClipMan 升级？* ClipLeaf 会自动迁移你的历史记录、收藏和设置，中断后下次启动也会继续完成。
 
