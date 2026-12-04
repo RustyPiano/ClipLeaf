@@ -294,7 +294,9 @@ fn main() {
                 .icon(tray_icon)
                 .icon_as_template(cfg!(target_os = "macos"))
                 .menu(&menu)
+                .show_menu_on_left_click(!settings.tray_click_opens_quickbar)
                 .on_menu_event(tray::handle_tray_menu_event)
+                .on_tray_icon_event(tray::handle_tray_icon_event)
                 .build(app)?;
 
             log::info!("System tray initialized");
