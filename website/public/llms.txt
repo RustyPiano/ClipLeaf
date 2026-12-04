@@ -2,12 +2,12 @@
 
 > ClipLeaf is a free, open-source (MIT) clipboard manager for macOS, Windows and Linux. It keeps a searchable history of copied text, images, files and links in a local SQLite database, pastes clean plain text into Word and slides, and works without an account or network connection. It was previously named ClipMan.
 
-ClipLeaf 是免费开源（MIT）的剪贴板管理工具，支持 macOS、Windows 和 Linux。它把复制过的文字、图片、文件和链接保存在本机 SQLite 数据库中，可以秒搜历史记录，粘贴进 Word / PPT 时自动去格式，不需要注册账号，也不联网。旧名 ClipMan。
+ClipLeaf 是免费开源（MIT）的剪贴板管理工具，支持 macOS、Windows 和 Linux。它把复制过的文字、图片、文件和链接保存在本机 SQLite 数据库中，可以按关键词搜索历史，粘贴进 Word / PPT 时自动去格式，不需要注册账号，记录和搜索可离线使用，默认联网检查更新。旧名 ClipMan。
 
 ## Features
 
 - QuickBar: press Cmd+Shift+V (macOS) or Ctrl+Shift+V (Windows, Linux) in any app to open the history, then press Enter to paste the selected clip back into the previous window. Auto-paste can be turned off to copy only.
-- Search: full-text search with highlighted matches across tens of thousands of clips, with Text, Images, Files and Links filters. Chinese, Japanese and Korean input methods work in the search box.
+- Search: full-text search with highlighted matches in clipboard history, with Text, Images, Files and Links filters. Chinese, Japanese and Korean input methods work in the search box.
 - Plain-text paste: strip formatting from every copy, only when pasting from QuickBar, or for a single paste with Option+Enter.
 - Previews: copy colors as HEX, RGB or HSL; preview images; open links; reveal files in Finder or Explorer. macOS shows the source app icon of each clip.
 - Favorites: star snippets such as prompts, commands and replies, create snippets directly, add labels, edit text inline, and export or import favorites.
@@ -18,7 +18,7 @@ ClipLeaf 是免费开源（MIT）的剪贴板管理工具，支持 macOS、Windo
 
 ## Privacy
 
-- History is stored only in a local SQLite file. The storage folder can be changed. There is no account, telemetry or cloud sync.
+- History is stored in a local SQLite database. The storage folder can be changed. There is no account, telemetry or built-in cloud sync. Online update checks can be disabled in Settings.
 - Clips that password managers mark as confidential are skipped on macOS, Windows and Linux X11. Private keys and common API tokens are skipped too. On macOS, specific apps can be excluded.
 - Deleted clips are overwritten in the database and search index.
 
@@ -32,7 +32,8 @@ ClipLeaf 是免费开源（MIT）的剪贴板管理工具，支持 macOS、Windo
 
 - [Website](https://clipleaf.app/en/): installers for every platform
 - [Latest release on GitHub](https://github.com/RustyPiano/ClipLeaf/releases/latest)
-- The macOS builds are not notarized by Apple. On first launch, right-click the app in Finder and choose Open. Auto-paste needs Accessibility permission in System Settings → Privacy & Security → Accessibility.
+- macOS Homebrew install: `brew install --cask rustypiano/tap/clipleaf`.
+- The macOS builds are not notarized by Apple. If macOS blocks the first launch, use Open Anyway in System Settings → Privacy & Security. Auto-paste needs Accessibility permission in the same settings section.
 
 ## Project
 

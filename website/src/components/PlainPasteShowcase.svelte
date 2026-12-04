@@ -126,7 +126,7 @@
           </h3>
           <div class="mt-8 grid grid-cols-1 gap-8 sm:grid-cols-12">
             <div class="sm:col-span-4">
-              <div class="text-5xl font-semibold tracking-tight text-[var(--ink)]">-72%</div>
+              <div class="text-5xl font-semibold tracking-tight text-[var(--ink)]">3</div>
               <div class="mt-2 text-sm text-[var(--ink-muted)]">{copy.pptMetric}</div>
             </div>
             <div class="sm:col-span-8">
@@ -155,7 +155,7 @@
           </h3>
           <div class="mt-8 grid grid-cols-1 gap-8 sm:grid-cols-12">
             <div class="sm:col-span-4">
-              <div class="text-5xl font-semibold tracking-tight text-[var(--ink)]">-72%</div>
+              <div class="text-5xl font-semibold tracking-tight text-[var(--ink)]">3</div>
               <div class="mt-2 text-sm text-[var(--ink-muted)]">{copy.pptMetric}</div>
             </div>
             <div class="sm:col-span-8">

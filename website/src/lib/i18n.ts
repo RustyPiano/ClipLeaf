@@ -258,14 +258,14 @@ export const COPY = {
   zh: {
     metaTitle: 'ClipLeaf：免费开源的剪贴板管理工具（macOS / Windows / Linux）',
     metaDescription:
-      'ClipLeaf 是免费开源的剪贴板管理工具，支持 macOS、Windows 和 Linux。几万条剪贴板历史秒搜，粘贴进 Word / PPT 自动去格式，数据只存在本机。',
+      'ClipLeaf 是免费开源的剪贴板管理工具，支持 macOS、Windows 和 Linux。万条剪贴板历史秒搜，粘贴进 Word / PPT 自动去格式，数据只存在本机。',
     ogImageAlt: 'ClipLeaf 应用图标',
     navDownload: '下载',
     themePaper: '素纸',
     themeInk: '墨夜',
     themePetal: '落樱',
     heroTitle: '离线、轻量的本地剪贴板',
-    heroSub: '一键纯文本粘贴 · 几万条历史秒搜 · 数据只留本机 · 免费开源',
+    heroSub: '一键纯文本粘贴 · 万条历史秒搜 · 数据只留本机 · 免费开源',
     downloadFor: '下载',
     chooseInstaller: '选择平台安装包',
     allPlatforms: '全部平台',
@@ -313,18 +313,18 @@ export const COPY = {
       labelMessy: '普通粘贴',
       labelPlain: 'ClipLeaf 纯文本',
       pptHeader: 'Q4 产品复盘',
-      pptTitle: '本地架构让搜索响应降至毫秒级',
-      pptMetric: '重复调格式耗时减少',
+      pptTitle: '在本机搜索剪贴板历史',
+      pptMetric: '支持的桌面平台',
       wordDocName: '项目方案_v3.docx',
       wordHeading: '2.1 本地存储架构',
       wordBeforeText: '为兼顾启动速度与数据隐私，客户端采用嵌入式本地索引方案：',
       wordAfterText: '整份文档的字号、行距与字色保持原样，无需再逐行清除格式。',
       sampleParagraph:
-        '通过 SQLite FTS5 全文索引与 Rust 原生剪贴板监听，ClipLeaf 在离线环境下即可实现毫秒级历史检索，在 macOS、Windows 与 Linux 上保持一致体验。',
+        '通过 SQLite FTS5 全文索引与 Rust 原生剪贴板监听，ClipLeaf 在离线环境下也能搜索剪贴板历史，在 macOS、Windows 与 Linux 上保持一致体验。',
       messyLead: '通过 SQLite FTS5 全文索引',
       messyMid: ' 与 Rust 原生剪贴板监听，',
       messyLink: 'ClipLeaf（查看原文）',
-      messyTail: ' 在离线环境下即可实现毫秒级检索…',
+      messyTail: ' 在离线环境下也能搜索历史…',
       modes: [
         {
           id: 'global' as PlainModeId,
@@ -349,7 +349,7 @@ export const COPY = {
     craftHeading: '随手唤出，用完即走。',
     craftItems: [
       {
-        title: '几万条历史秒搜，中文输入不误触',
+        title: '万条历史秒搜，拼音选词不误触',
         body: '输入关键词即可高亮匹配。切换到图片、文件或链接分类时，会沿用当前关键词重新搜索。在 macOS 上用回车选字也不会触发粘贴。',
       },
       {
@@ -385,20 +385,20 @@ export const COPY = {
       },
       {
         title: 'Rust 原生轻量常驻',
-        body: '基于 Rust 与 Tauri 2 构建，安装包仅数 MB，后台常驻几乎不占内存与 CPU；支持设置历史保留上限与数据库空间自动回收。',
+        body: 'Mac 安装包约 6 MB，Windows MSI 约 4 MB。平时安静待在托盘，需要时按快捷键叫出来。',
       },
     ],
-    privacyHeading: '不联网，免登录，数据只存在你电脑里。',
+    privacyHeading: '免登录，数据只存在你电脑里。',
     privacyLead:
-      '剪贴板里不只有日常文字，还有密码、密钥与私人对话。ClipLeaf 完全离线运行，所有记录仅保存在本机 SQLite 数据库。',
+      '断网也能记下新复制的内容，搜到以前的记录。',
     privacyFacts: [
       {
         title: '存储位置由你掌控',
-        body: '所有数据保存在本地 SQLite 单文件中，支持按习惯自定义存储目录或随时迁移，无任何后台上传与数据统计。',
+        body: '你可以选择保存历史的文件夹，也可以导出收藏，带到另一台电脑上用。',
       },
       {
         title: '敏感内容与指定应用过滤',
-        body: '自动跳过密码管理器里复制的密码，以及私钥和 API 令牌。macOS 上还可以排除指定应用。',
+        body: '默认跳过应用标记为敏感的内容，并过滤常见格式的私钥和 API 令牌。Mac 用户还可以指定要忽略的应用。',
       },
     ],
     themesHeading: '三套主题，冷暖自选。',
@@ -410,13 +410,17 @@ export const COPY = {
     downloadHeading: '免费开源，即装即用。',
     downloadNote: `当前版本 v${RELEASE_VERSION} · MIT 开源协议 · 支持应用内自动更新`,
     downloadGuideBtn: 'macOS 首次打开指引',
+    copyBrewCommand: '复制 macOS Homebrew 安装命令',
+    copyCommand: '复制命令',
+    commandCopied: '已复制',
+    copyCommandManually: '请选中命令，手动复制。',
+    wingetStatus: 'WinGet 提交审核中',
     dialogTitle: 'macOS 首次打开与自动粘贴指引',
-    dialogIntro:
-      '当前开源版本使用自签名证书发布、尚未做 Apple 公证，首次打开按下面两步即可永久放行：',
-    dialogDownloadStarted: '安装包已开始下载。下载完成后，按下面两步打开 ClipLeaf。',
+    dialogIntro: 'macOS 版本使用自签名证书，尚未通过 Apple 公证。',
+    dialogDownloadStarted: '安装包已开始下载。打开 DMG，将 ClipLeaf 拖入「应用程序」。',
     dialogStep1Title: '1. 解除 Gatekeeper 拦截（仅首次）',
     dialogStep1Body:
-      '在访达中右键点击应用 → 选择「打开」；或前往「系统设置 → 隐私与安全性」，在底部点击「仍要打开」。',
+      '先尝试打开 ClipLeaf。如果系统拦截，请前往「系统设置 → 隐私与安全性」，点击「仍要打开」。',
     dialogStep2Title: '2. 开启辅助功能权限（用于自动粘贴）',
     dialogStep2Body:
       '前往「系统设置 → 隐私与安全性 → 辅助功能」，勾选应用即可回车自动粘回原窗口（未授权时仍可正常复制，手动 ⌘V 粘贴）。',
@@ -427,14 +431,14 @@ export const COPY = {
   en: {
     metaTitle: 'ClipLeaf — Free, open-source clipboard manager for Mac, Windows & Linux',
     metaDescription:
-      'ClipLeaf is a free, open-source clipboard manager for macOS, Windows and Linux. Search thousands of clips instantly, paste clean plain text into Word and slides, and keep your history on your own computer.',
+      'ClipLeaf is a free, open-source clipboard manager for macOS, Windows and Linux. Search thousands of clips instantly, paste clean text into Word and slides, and keep your history on your own computer.',
     ogImageAlt: 'ClipLeaf app icon',
     navDownload: 'Download',
     themePaper: 'Paper',
     themeInk: 'Ink',
     themePetal: 'Petal',
     heroTitle: 'A fast, local clipboard manager',
-    heroSub: 'One-key plain-text paste · Instant local search · 100% offline & open source',
+    heroSub: 'One-key plain-text paste · Instant local search · Free & open source',
     downloadFor: 'Download for',
     chooseInstaller: 'Choose your installer',
     allPlatforms: 'All platforms',
@@ -483,8 +487,8 @@ export const COPY = {
       labelMessy: 'Standard Paste',
       labelPlain: 'ClipLeaf Plain',
       pptHeader: 'Q4 Product Review',
-      pptTitle: 'Local indexing brings recall down to milliseconds',
-      pptMetric: 'Less time fixing broken formatting',
+      pptTitle: 'Searching clipboard history locally',
+      pptMetric: 'Supported desktop platforms',
       wordDocName: 'Proposal_v3.docx',
       wordHeading: '2.1 Local Storage',
       wordBeforeText:
@@ -492,11 +496,11 @@ export const COPY = {
       wordAfterText:
         'Your document font, color, and spacing stay untouched — no manual reformatting required.',
       sampleParagraph:
-        'Backed by SQLite FTS5 full-text search and a native Rust clipboard monitor, ClipLeaf searches thousands of clips offline in milliseconds on macOS, Windows, and Linux.',
+        'Backed by SQLite FTS5 full-text search and a native Rust clipboard monitor, ClipLeaf searches clipboard history offline on macOS, Windows, and Linux.',
       messyLead: 'Backed by SQLite FTS5 full-text search',
       messyMid: ' and a native Rust monitor, ',
       messyLink: 'ClipLeaf (Read Docs)',
-      messyTail: ' searches thousands of clips offline in ms…',
+      messyTail: ' searches clipboard history offline…',
       modes: [
         {
           id: 'global' as PlainModeId,
@@ -521,7 +525,7 @@ export const COPY = {
     craftHeading: 'Fast to summon. Effortless to use.',
     craftItems: [
       {
-        title: 'Search thousands of clips instantly — CJK IME friendly',
+        title: 'Instant search, even with thousands of clips — CJK IME friendly',
         body: 'Matching words are highlighted as you type. Switch to Images, Files, or Links to search that category with the same keywords. On macOS, pressing Enter to choose an input method candidate keeps the search open.',
       },
       {
@@ -557,20 +561,20 @@ export const COPY = {
       },
       {
         title: 'Lightweight native Rust core',
-        body: 'Built with Rust and Tauri 2 in a few-megabyte installer with minimal RAM and CPU footprint, configurable history limits, and automatic SQLite space reclamation.',
+        body: 'About 6 MB on Mac and 4 MB for the Windows MSI. ClipLeaf waits in your tray until you need it.',
       },
     ],
     privacyHeading: 'Offline by design. No account required.',
     privacyLead:
-      'Your clipboard holds more than everyday text — it sees passwords, API keys, and private notes. ClipLeaf runs 100% offline and stores everything in a local SQLite database on your machine.',
+      'You can keep copying, searching, and pasting even when you’re offline.',
     privacyFacts: [
       {
         title: 'Your disk, your directory',
-        body: 'All history lives in a single local SQLite file with zero background requests or telemetry. Move or customize your storage folder anytime.',
+        body: 'Choose where to save your history. Export your favorites when you move to a new computer.',
       },
       {
         title: 'Password manager & app filtering',
-        body: 'Passwords from password managers, private keys and API tokens are skipped automatically. On macOS you can also exclude specific apps.',
+        body: 'The default filters skip clips marked confidential and text matching known private-key or token patterns. On macOS you can also exclude specific apps.',
       },
     ],
     themesHeading: 'Three themes. Easy on the eyes.',
@@ -582,14 +586,18 @@ export const COPY = {
     downloadHeading: 'Free, open source, ready to go.',
     downloadNote: `Version v${RELEASE_VERSION} · MIT License · Built-in auto-updates`,
     downloadGuideBtn: 'macOS first-launch guide',
+    copyBrewCommand: 'Copy macOS Homebrew install command',
+    copyCommand: 'Copy command',
+    commandCopied: 'Copied',
+    copyCommandManually: 'Select the command and copy it manually.',
+    wingetStatus: 'WinGet submission under review',
     dialogTitle: 'macOS First Launch & Auto-Paste Setup',
-    dialogIntro:
-      'Open-source builds are self-signed (not yet Apple-notarized). Two quick one-time steps unlock everything:',
+    dialogIntro: 'The Mac build is self-signed and has not been notarized by Apple.',
     dialogDownloadStarted:
-      'Your download has started. Once it finishes, open ClipLeaf in two steps.',
+      'Your download has started. Open the DMG and drag ClipLeaf to Applications.',
     dialogStep1Title: '1. Allow past Gatekeeper (one-time)',
     dialogStep1Body:
-      'Right-click the app in Finder and choose "Open", or go to System Settings → Privacy & Security and click "Open Anyway".',
+      'Try opening ClipLeaf first. If macOS blocks it, go to System Settings → Privacy & Security and click Open Anyway.',
     dialogStep2Title: '2. Grant Accessibility (for instant auto-paste)',
     dialogStep2Body:
       'Go to System Settings → Privacy & Security → Accessibility and toggle the app on so pressing Enter pastes straight into your active window.',

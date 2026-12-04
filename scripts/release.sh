@@ -27,7 +27,7 @@ awk -v v="$VERSION" '
   { print; prev = $0 }
 ' src-tauri/Cargo.lock > src-tauri/Cargo.lock.tmp && mv src-tauri/Cargo.lock.tmp src-tauri/Cargo.lock
 
-for f in README.md README_EN.md; do
+for f in README.md README_ZH.md; do
   [ -f "$f" ] || continue
   sedi -E "s/ClipLeaf_[0-9]+\.[0-9]+\.[0-9]+_/ClipLeaf_${VERSION}_/g" "$f"
 done
@@ -57,7 +57,7 @@ bash "$ROOT/scripts/check-versions.sh" "$VERSION"
 echo ""
 echo "Done. Next:"
 echo "  1. edit $NOTES"
-echo "  2. git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock README.md README_EN.md $NOTES"
+echo "  2. git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock README.md README_ZH.md $NOTES"
 echo "     git commit -m \"release: v${VERSION}\""
 echo "  3. git tag v${VERSION}"
 echo "     git push --atomic origin HEAD:main refs/tags/v${VERSION}"

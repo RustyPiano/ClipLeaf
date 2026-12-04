@@ -46,6 +46,8 @@
   let swatchToast = $state<string | null>(null);
   let swatchTimer: ReturnType<typeof setTimeout> | null = null;
   let mobileLinkStatus = $state<string | null>(null);
+  const brewCommand = 'brew install --cask rustypiano/tap/clipleaf';
+  let brewStatus = $state('');
   let sandbox = $state<ReturnType<typeof QuickBarSandbox> | null>(null);
 
   let copy = $derived(COPY[locale]);
@@ -127,6 +129,15 @@
       mobileLinkStatus = copy.mobileLinkCopied;
     } catch {
       mobileLinkStatus = copy.mobileLinkFailed(SITE_URL);
+    }
+  }
+
+  async function copyBrewCommand(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(brewCommand);
+      brewStatus = copy.commandCopied;
+    } catch {
+      brewStatus = copy.copyCommandManually;
     }
   }
 
@@ -343,7 +354,6 @@
                 <span>{locale === 'zh' ? '接口 密钥' : 'release notes'}</span>
                 <span class="inline-block h-4 w-[2px] bg-[var(--accent)]"></span>
               </div>
-              <span class="text-xs text-[var(--accent)]">1.4 ms</span>
             </div>
             <div class="mt-6 space-y-3 text-sm text-[var(--ink-muted)]">
               <p>
@@ -355,8 +365,8 @@
               </p>
               <p class="font-mono text-xs text-[var(--ink-faint)]">
                 {locale === 'zh'
-                  ? '拼音选词按回车不误触粘贴 · 中英文关键词毫秒级高亮'
-                  : 'Zero conflict with macOS CJK IME candidate windows'}
+                  ? '回车确认拼音候选词，再选择要粘贴的记录'
+                  : 'Press Enter to confirm an IME candidate, then choose a clip to paste'}
               </p>
             </div>
           </div>
@@ -592,34 +602,61 @@
         {#each osOrder as osId (osId)}
           {@const item = DOWNLOADS[osId]}
           {@const isCurrent = detectedOs !== null && osId === detectedOs}
-          <a
-            href={item.url}
-            onclick={() => handleDownload(osId)}
-            class="group flex flex-col justify-between gap-2 py-5 transition sm:flex-row sm:items-center"
-          >
-            <div class="flex items-center gap-3">
-              <span
-                class={[
-                  'text-base font-semibold transition-colors group-hover:text-[var(--accent)]',
-                  isCurrent ? 'text-[var(--accent)]' : 'text-[var(--ink)]',
-                ]}
-              >
-                {locale === 'zh' ? item.labelZh : item.labelEn}
-              </span>
-              <span class="text-xs text-[var(--ink-muted)]">
-                {locale === 'zh' ? item.metaZh : item.metaEn}
-              </span>
-            </div>
+          <div>
+            <a
+              href={item.url}
+              onclick={() => handleDownload(osId)}
+              class="group flex flex-col justify-between gap-2 py-5 transition sm:flex-row sm:items-center"
+            >
+              <div class="flex items-center gap-3">
+                <span
+                  class={[
+                    'text-base font-semibold transition-colors group-hover:text-[var(--accent)]',
+                    isCurrent ? 'text-[var(--accent)]' : 'text-[var(--ink)]',
+                  ]}
+                >
+                  {locale === 'zh' ? item.labelZh : item.labelEn}
+                </span>
+                <span class="text-xs text-[var(--ink-muted)]">
+                  {locale === 'zh' ? item.metaZh : item.metaEn}
+                </span>
+              </div>
 
-            <div class="flex items-center gap-3">
-              <span class="font-mono text-xs text-[var(--ink-faint)]">{item.file}</span>
-              <Download
-                class="h-4 w-4 text-[var(--ink-muted)] transition group-hover:translate-y-0.5 group-hover:text-[var(--ink)]"
-                strokeWidth={1.6}
-                aria-hidden="true"
-              />
-            </div>
-          </a>
+              <div class="flex items-center gap-3">
+                <span class="font-mono text-xs text-[var(--ink-faint)]">{item.file}</span>
+                <Download
+                  class="h-4 w-4 text-[var(--ink-muted)] transition group-hover:translate-y-0.5 group-hover:text-[var(--ink)]"
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                />
+              </div>
+            </a>
+            {#if osId === 'mac-x64'}
+              <div
+                class="flex flex-wrap items-center gap-x-3 gap-y-1 pb-4 text-xs text-[var(--ink-muted)]"
+              >
+                <code class="select-all break-all font-mono">{brewCommand}</code>
+                <button
+                  type="button"
+                  onclick={copyBrewCommand}
+                  aria-label={copy.copyBrewCommand}
+                  title={copy.copyBrewCommand}
+                  class="inline-flex min-h-8 items-center gap-1.5 text-[var(--accent)]"
+                >
+                  <Copy class="h-3.5 w-3.5" aria-hidden="true" />
+                  {copy.copyCommand}
+                </button>
+                <span role="status">{brewStatus}</span>
+              </div>
+            {:else if osId === 'win'}
+              <a
+                href="https://github.com/microsoft/winget-pkgs/pull/495870"
+                class="mb-4 inline-block text-xs text-[var(--ink-muted)] underline underline-offset-4"
+              >
+                {copy.wingetStatus}
+              </a>
+            {/if}
+          </div>
         {/each}
       </div>
     </section>

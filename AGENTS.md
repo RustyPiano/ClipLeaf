@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Project guidance for AI coding agents working on **ClipLeaf**. User-facing docs live in [`README.md`](README.md) / [`README_EN.md`](README_EN.md).
+Project guidance for AI coding agents working on **ClipLeaf**. User-facing docs live in [`README.md`](README.md) / [`README_ZH.md`](README_ZH.md).
 
 ## Overview
 
@@ -17,7 +17,7 @@ ClipLeaf is a local-first desktop clipboard manager (macOS / Windows / Linux) in
 | [`docs/dev/STATUS.md`](docs/dev/STATUS.md) | Current state, TODOs, known issues | **Read first every session.** Update whenever code or release/CI state changes; keep ≤ 100 lines and delete stale items. |
 | `AGENTS.md` | Commands, enforced conventions, non-inferable gotchas | Update when tooling or core conventions change. Do not duplicate ADR rationales here. |
 | `docs/adr/` | Architectural & platform design decisions (0001–0025) | Read the relevant ADR before modifying capture, paste/focus, SQLite schema, macOS windowing, settings, release flows, app identity/naming, or website rendering/SEO; update or replace ADRs when decisions change. |
-| `README.md` / `README_EN.md` | User-facing feature & install docs | Update at release time when user-visible features change. |
+| `README.md` / `README_ZH.md` | User-facing feature & install docs | Update at release time when user-visible features change. |
 
 If a doc contradicts the code, the code is truth — fix or delete the stale doc in the same session.
 
