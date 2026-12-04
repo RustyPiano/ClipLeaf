@@ -1,5 +1,5 @@
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
@@ -9,6 +9,12 @@ pub const SETTINGS_WINDOW_LABEL: &str = "settings";
 const QUICKBAR_MAX_WIDTH: f64 = 820.0;
 const QUICKBAR_MAX_HEIGHT: f64 = 600.0;
 pub const QUICKBAR_HIDDEN_EVENT: &str = "quickbar-hidden";
+const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
+
+static QUICKBAR_BLURRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+#[cfg(windows)]
+static LAST_EXTERNAL_FOREGROUND: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
 
 pub type ForegroundWindowStore = Arc<Mutex<Option<isize>>>;
 pub type QuickBarPanelStore = Arc<Mutex<QuickBarPanel>>;
@@ -76,6 +82,18 @@ pub fn toggle_quickbar_with_panel(
     show_quickbar_with_panel(app, foreground_store, panel_store, panel)
 }
 
+pub fn toggle_quickbar_from_tray(
+    app: &AppHandle,
+    foreground_store: &ForegroundWindowStore,
+    panel_store: &QuickBarPanelStore,
+) -> Result<(), String> {
+    let blurred_at = QUICKBAR_BLURRED_AT.lock().unwrap().take();
+    if blurred_at.is_some_and(|at| at.elapsed() < TRAY_CLICK_AFTER_BLUR) {
+        return Ok(());
+    }
+    toggle_quickbar_with_panel(app, foreground_store, panel_store, QuickBarPanel::Recent)
+}
+
 pub fn show_quickbar_with_panel(
     app: &AppHandle,
     foreground_store: &ForegroundWindowStore,
@@ -84,7 +102,7 @@ pub fn show_quickbar_with_panel(
 ) -> Result<(), String> {
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
-    remember_foreground_window(foreground_store, &quickbar);
+    remember_foreground_window(foreground_store);
     let geometry_changed = position_quickbar(&quickbar)?;
 
     if quickbar.is_minimized().map_err(to_string)? {
@@ -179,6 +197,7 @@ fn register_quickbar_events(window: &WebviewWindow) {
             }
         }
         tauri::WindowEvent::Focused(false) => {
+            *QUICKBAR_BLURRED_AT.lock().unwrap() = Some(Instant::now());
             if let Err(e) = hide_quickbar_window(&window_for_event) {
                 log::error!("Failed to hide QuickBar on blur: {}", e);
             }
@@ -342,7 +361,62 @@ fn setup_quickbar_windows(window: &WebviewWindow) -> Result<(), String> {
     }
 
     log::info!("Configured QuickBar Windows tool window style");
+    watch_external_foreground_window()
+}
+
+#[cfg(windows)]
+fn watch_external_foreground_window() -> Result<(), String> {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::UI::Accessibility::SetWinEventHook;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    };
+
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            HMODULE::default(),
+            Some(record_external_foreground_window),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    if hook.is_invalid() {
+        return Err("Failed to watch Windows foreground window changes".to_string());
+    }
     Ok(())
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn record_external_foreground_window(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    _event: u32,
+    hwnd: windows::Win32::Foundation::HWND,
+    _object_id: i32,
+    _child_id: i32,
+    _thread_id: u32,
+    _time: u32,
+) {
+    if !hwnd.is_invalid() && !is_taskbar_window(hwnd) {
+        LAST_EXTERNAL_FOREGROUND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(windows)]
+fn is_taskbar_window(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+
+    let mut class_name = [0u16; 64];
+    let length = unsafe { GetClassNameW(hwnd, &mut class_name) }.max(0) as usize;
+    matches!(
+        String::from_utf16_lossy(&class_name[..length]).as_str(),
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+    )
 }
 
 #[cfg(not(windows))]
@@ -351,29 +425,32 @@ fn setup_quickbar_windows(_window: &WebviewWindow) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn remember_foreground_window(store: &ForegroundWindowStore, quickbar: &WebviewWindow) {
-    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+fn remember_foreground_window(store: &ForegroundWindowStore) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
     let foreground = unsafe { GetForegroundWindow() };
-    if foreground.is_invalid() {
-        log::warn!("No valid Windows foreground window to record");
+    let mut process_id = 0;
+    unsafe { GetWindowThreadProcessId(foreground, Some(&mut process_id)) };
+    let target = if foreground.is_invalid()
+        || process_id == std::process::id()
+        || is_taskbar_window(foreground)
+    {
+        LAST_EXTERNAL_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed)
+    } else {
+        foreground.0 as isize
+    };
+
+    if target == 0 {
+        log::warn!("No Windows foreground window to record");
         *store.lock().unwrap() = None;
         return;
     }
-
-    if let Ok(quickbar_hwnd) = webview_hwnd(quickbar) {
-        if foreground == quickbar_hwnd {
-            log::debug!("QuickBar is already the foreground window; keeping previous target");
-            return;
-        }
-    }
-
-    *store.lock().unwrap() = Some(foreground.0 as isize);
+    *store.lock().unwrap() = Some(target);
     log::debug!("Recorded Windows foreground window before QuickBar show");
 }
 
 #[cfg(target_os = "macos")]
-fn remember_foreground_window(store: &ForegroundWindowStore, _quickbar: &WebviewWindow) {
+fn remember_foreground_window(store: &ForegroundWindowStore) {
     use objc2_app_kit::NSWorkspace;
 
     let workspace = NSWorkspace::sharedWorkspace();
@@ -393,7 +470,7 @@ fn remember_foreground_window(store: &ForegroundWindowStore, _quickbar: &Webview
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
-fn remember_foreground_window(_store: &ForegroundWindowStore, _quickbar: &WebviewWindow) {}
+fn remember_foreground_window(_store: &ForegroundWindowStore) {}
 
 #[cfg(windows)]
 fn restore_foreground_window(target: isize) -> Result<(), String> {

@@ -2,7 +2,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::settings::Settings;
 use crate::shortcuts::{apply_shortcut_changes, AppShortcutRegistry};
-use crate::tray::update_tray_menu;
+use crate::tray::{update_tray_menu, TRAY_ID};
 use crate::AppState;
 
 #[derive(serde::Serialize, ts_rs::TS)]
@@ -120,6 +120,14 @@ pub fn update_settings_blocking(
     {
         log::info!("Tray settings changed, rebuilding menu...");
         update_tray_menu(app);
+    }
+
+    if old.tray_click_opens_quickbar != settings.tray_click_opens_quickbar {
+        if let Some(tray) = app.tray_by_id(TRAY_ID) {
+            if let Err(e) = tray.set_show_menu_on_left_click(!settings.tray_click_opens_quickbar) {
+                log::error!("Failed to update tray click behavior: {e}");
+            }
+        }
     }
 
     let warning = if old.max_history_items != settings.max_history_items {

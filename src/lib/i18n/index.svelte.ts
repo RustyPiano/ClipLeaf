@@ -96,6 +96,8 @@ const zh = {
   themeSystem: '跟随系统',
   language: '语言',
 
+  trayClickOpensQuickbar: '点击图标打开 QuickBar',
+  trayClickOpensQuickbarDesc: '打开后右键点击图标显示菜单',
   trayTextLength: '托盘文本长度',
   trayTextLengthDesc: '托盘菜单中显示的文本最大长度',
   maxPinnedInTray: '托盘收藏数量',
@@ -378,6 +380,8 @@ const en: Translations = {
   themeSystem: 'System',
   language: 'Language',
 
+  trayClickOpensQuickbar: 'Click icon to open QuickBar',
+  trayClickOpensQuickbarDesc: 'When on, right-click the icon to show the menu',
   trayTextLength: 'Tray text length',
   trayTextLengthDesc: 'Maximum text length in tray menu',
   maxPinnedInTray: 'Favorites in tray',

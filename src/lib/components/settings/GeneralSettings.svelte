@@ -9,7 +9,7 @@
   import { Keyboard, X } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
-  import { isMac } from '$lib/utils/platform';
+  import { isLinux, isMac } from '$lib/utils/platform';
   import { formatShortcut, formatShortcutKey } from '$lib/utils/shortcut';
   import type { Settings } from '$lib/types';
 
@@ -338,6 +338,17 @@
   <section class="space-y-3">
     <h3 class="text-sm font-semibold">{t.settingsTray}</h3>
     <Card class="space-y-6 p-6">
+      {#if !isLinux}
+        <div class="flex items-center justify-between">
+          <div class="space-y-0.5">
+            <label for="tray-click-opens-quickbar" class="text-sm font-medium cursor-pointer">
+              {t.trayClickOpensQuickbar}
+            </label>
+            <p class="text-xs text-muted-foreground">{t.trayClickOpensQuickbarDesc}</p>
+          </div>
+          <Switch id="tray-click-opens-quickbar" bind:checked={settings.trayClickOpensQuickbar} />
+        </div>
+      {/if}
       {#each traySliders as slider (slider.id)}
         <div class="space-y-3">
           <div class="flex justify-between">
