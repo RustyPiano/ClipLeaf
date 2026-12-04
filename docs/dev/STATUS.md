@@ -7,10 +7,10 @@
 ## 当前状态
 
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
-- 开发版 QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12。
-- 最新正式版为 [v2.6.1](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.6.1)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
+- QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12。
+- 最新正式版为 [v2.7.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.7.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 支持从[项目维护的 Homebrew tap](https://github.com/RustyPiano/homebrew-tap) 安装：`brew install --cask rustypiano/tap/clipleaf`。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
-- v2.6.1 的更新清单使用公开直链，7 个更新包已通过验签。
+- v2.7.0 的更新清单使用公开直链。7 个更新包在草稿阶段通过验签，公开后核对了直链和文件大小。
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
 - 产品页使用本地字体。中文和英文标题共用 19.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。
