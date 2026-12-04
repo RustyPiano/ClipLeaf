@@ -1,5 +1,5 @@
 name: Windows cold build measurements
-run-name: Windows installed-app UI and live update checks
+run-name: Open QuickBar after onboarding and check for updates
 on:
   push:
     branches: ['codex/windows-cold-20261204']
@@ -63,9 +63,15 @@ jobs:
               desktop = Desktop(backend="uia")
               deadline = time.monotonic() + 75
               clicked = set()
+              last_open = time.monotonic()
               actions = [("check", ("Check for updates", "检查更新")), ("about", ("About","关于")), ("start", ("Get started","开始使用")), ("settings", ("Settings","设置"))]
               while time.monotonic() < deadline:
                   windows = desktop.windows(title_re="(?i).*clipleaf.*", visible_only=True)
+                  if not windows and "check" not in clicked and time.monotonic()-last_open>5:
+                      subprocess.Popen([app])
+                      last_open=time.monotonic()
+                      time.sleep(1)
+                      continue
                   nodes = [c for w in windows for c in w.descendants()]
                   texts = [n.element_info.name or "" for n in nodes]
                   if "check" in clicked and any(s in texts for s in ("You are on the latest version", "当前已是最新版本", "Update available", "发现新版本")):
@@ -81,6 +87,10 @@ jobs:
                           print("UI click:", action, flush=True)
                           button.invoke()
                           clicked.add(action)
+                          if action == "start":
+                              time.sleep(1)
+                              subprocess.Popen([app])
+                              last_open=time.monotonic()
                           break
                   time.sleep(1)
               else:
