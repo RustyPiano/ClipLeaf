@@ -1,6 +1,9 @@
 import {
   DOC_SLOTS,
   DOC_TEXT_LEFT,
+  MESSAGES,
+  MESSAGES_INPUT,
+  MESSAGES_SIDEBAR,
   POLICY_BLOCK,
   QUICKBAR,
   ROUTE_BLOCK,
@@ -21,13 +24,13 @@ export type Action = { t: number; caps?: string[] } & (
   | { kind: 'press'; key: string }
   | { kind: 'compose'; text: string }
   | { kind: 'commit'; text: string }
-  | { kind: 'click'; text: string }
+  | { kind: 'click'; text: string; selector?: string }
 );
 
 const OPEN_CAPS = ['⇧', '⌘', 'V'];
-const TYPING_START = 33.4;
+const TYPING_START = 21.9;
 const TYPING_GAPS = [0, 0.14, 0.33, 0.45, 0.61, 0.73, 0.88];
-const COMMIT_TIME = 34.7;
+const COMMIT_TIME = 23.2;
 
 function typingActions(): Action[] {
   const typing = story.typing;
@@ -38,7 +41,7 @@ function typingActions(): Action[] {
         kind: 'compose',
         text,
       })),
-      { t: COMMIT_TIME, kind: 'commit', text: typing.commit, caps: ['空格'] },
+      { t: COMMIT_TIME, kind: 'commit', text: typing.commit },
     ];
   }
   const letters = [...typing.letters];
@@ -51,36 +54,43 @@ function typingActions(): Action[] {
 }
 
 export const ACTIONS: Action[] = [
-  { t: 4.3, kind: 'push', clip: 'route', caps: ['⌘', 'C'] },
-  { t: 6.8, kind: 'cue', caps: ['⌘', 'V'] },
-  { t: 9.5, kind: 'cue', caps: ['⌘', 'Z'] },
-  { t: 10.4, kind: 'open', caps: OPEN_CAPS },
-  { t: 12.3, kind: 'press', key: 'Enter', caps: ['↵'] },
-  { t: 12.4, kind: 'hide' },
-  { t: 20.0, kind: 'push', clip: 'policy', caps: ['⌘', 'C'] },
-  { t: 22.3, kind: 'cue', caps: ['⌘', 'V'] },
-  { t: 24.9, kind: 'cue', caps: ['⌘', 'Z'] },
-  { t: 25.8, kind: 'open', caps: OPEN_CAPS },
-  { t: 27.9, kind: 'click', text: story.mergeLabel },
-  { t: 28.6, kind: 'press', key: 'Escape', caps: ['esc'] },
-  { t: 28.65, kind: 'hide' },
-  { t: 29.3, kind: 'cue', caps: ['⌘', 'V'] },
-  { t: 32.3, kind: 'open', caps: OPEN_CAPS },
+  { t: 0.45, kind: 'push', clip: 'route', caps: ['⌘', 'C'] },
+  { t: 1.8, kind: 'cue', caps: ['⌘', 'V'] },
+  { t: 3.45, kind: 'cue', caps: ['⌘', 'Z'] },
+  { t: 4.5, kind: 'open', caps: OPEN_CAPS },
+  { t: 6.3, kind: 'press', key: 'Enter', caps: ['↵'] },
+  { t: 6.4, kind: 'hide' },
+  { t: 11.9, kind: 'push', clip: 'policy', caps: ['⌘', 'C'] },
+  { t: 13.6, kind: 'cue', caps: ['⌘', 'V'] },
+  { t: 15.0, kind: 'cue', caps: ['⌘', 'Z'] },
+  { t: 15.6, kind: 'open', caps: OPEN_CAPS },
+  { t: 17.4, kind: 'click', text: story.mergeLabel },
+  { t: 17.9, kind: 'press', key: 'Escape' },
+  { t: 17.95, kind: 'hide' },
+  { t: 18.3, kind: 'cue', caps: ['⌘', 'V'] },
+  { t: 21.4, kind: 'open', caps: OPEN_CAPS },
   ...typingActions(),
-  { t: 36.0, kind: 'press', key: 'Shift+ArrowDown', caps: ['⇧', '↓'] },
-  { t: 36.55, kind: 'press', key: 'Shift+ArrowDown', caps: ['⇧', '↓'] },
-  { t: 37.7, kind: 'press', key: 'Enter', caps: ['↵'] },
-  { t: 37.8, kind: 'hide' },
+  { t: 24.4, kind: 'press', key: 'Shift+ArrowDown', caps: ['⇧', '↓'] },
+  { t: 24.95, kind: 'press', key: 'Shift+ArrowDown', caps: ['⇧', '↓'] },
+  { t: 25.9, kind: 'press', key: 'Enter', caps: ['↵'] },
+  { t: 26, kind: 'hide' },
+  { t: 31.1, kind: 'open', caps: OPEN_CAPS },
+  { t: 32, kind: 'click', text: story.favoritesLabel, selector: 'button[aria-pressed]' },
+  { t: 33.7, kind: 'press', key: 'Enter', caps: ['↵'] },
+  { t: 33.8, kind: 'hide' },
+  { t: 34.7, kind: 'cue', caps: ['↵'] },
 ];
 
 const CAPTION_TIMES: [number, number][] = [
-  [7.1, 10.3],
-  [10.9, 14.6],
-  [22.6, 25.6],
-  [26.2, 30.9],
-  [32.8, 35.9],
-  [36.0, 40.0],
-  [41.7, 45.1],
+  [2, 4],
+  [4.7, 7.9],
+  [13.8, 17.3],
+  [17.4, 20.5],
+  [22, 24.5],
+  [24.6, 27.4],
+  [31.5, 35.9],
+  [37, 39.3],
+  [40.1, 43.8],
 ];
 
 export const CAPTIONS = CAPTION_TIMES.map(([start, end], index) => ({
@@ -89,8 +99,10 @@ export const CAPTIONS = CAPTION_TIMES.map(([start, end], index) => ({
   text: story.captions[index],
 }));
 
+export const THEME_SHOWCASE = { start: 39.5, end: 43.97 };
+
 export const END_CARD = {
-  start: 45.4,
+  start: 43.57,
   name: 'ClipLeaf',
   ...story.endCard,
   url: 'clipleaf.app',
@@ -98,18 +110,25 @@ export const END_CARD = {
 };
 
 export const QUICKBAR_SHOWN = [
-  [10.4, 12.4],
-  [25.8, 28.65],
-  [32.3, 37.8],
+  [4.5, 6.4],
+  [15.6, 17.95],
+  [21.4, 26],
+  [31.1, 33.8],
+];
+
+export const DOCK_PRESSES: { t: number; app: string }[] = [
+  { t: 9.3, app: 'Preview' },
+  { t: 28.7, app: 'Messages' },
 ];
 
 const FOCUS_EVENTS: [number, WindowId][] = [
-  [6.0, 'textedit'],
-  [16.3, 'preview'],
-  [21.7, 'textedit'],
+  [1.55, 'textedit'],
+  [9.3, 'preview'],
+  [13.1, 'textedit'],
+  [28.7, 'messages'],
 ];
 
-const INITIAL_ORDER: WindowId[] = ['preview', 'textedit', 'safari'];
+const INITIAL_ORDER: WindowId[] = ['messages', 'preview', 'textedit', 'safari'];
 
 export function windowOrder(time: number): WindowId[] {
   const order = [...INITIAL_ORDER];
@@ -122,25 +141,29 @@ export function windowOrder(time: number): WindowId[] {
 }
 
 export const DOC_EVENTS = {
-  messyIn: 6.8,
-  messyOut: 9.5,
-  routeIn: 12.45,
-  brokenIn: 22.3,
-  brokenOut: 24.9,
-  policyIn: 29.3,
-  invoiceIn: 37.85,
+  messyIn: 1.85,
+  messyOut: 3.5,
+  routeIn: 6.45,
+  brokenIn: 13.65,
+  brokenOut: 15.05,
+  policyIn: 18.3,
+  invoiceIn: 26.05,
+};
+
+export const MESSAGE_EVENTS = {
+  caretFrom: 30,
+  draftIn: 33.85,
+  sentAt: 34.7,
 };
 
 export const CARETS: { start: number; end: number; slot: keyof typeof DOC_SLOTS }[] = [
-  { start: 6.0, end: 6.8, slot: 'route' },
-  { start: 9.5, end: 12.45, slot: 'route' },
-  { start: 21.7, end: 22.3, slot: 'policy' },
-  { start: 24.9, end: 29.3, slot: 'policy' },
-  { start: 31.7, end: 37.85, slot: 'invoice' },
+  { start: 1.55, end: 1.85, slot: 'route' },
+  { start: 3.5, end: 6.45, slot: 'route' },
+  { start: 13.1, end: 18.3, slot: 'policy' },
+  { start: 19.9, end: 26.05, slot: 'invoice' },
 ];
 
-export const TRAY_OPEN = { start: 41.55, end: 44.7 };
-export const DOCK_PRESS = 16.3;
+export const TRAY_OPEN = { start: 36.85, end: 39 };
 
 export function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
@@ -275,37 +298,41 @@ interface CursorMove {
   bend?: number;
 }
 
-const CURSOR_START: Point = { x: 1040, y: 560 };
+const CURSOR_START: Point = { x: 720, y: 560 };
 
-const MERGE_BUTTON: Point = {
-  x: QUICKBAR.x + story.mergeButton.x,
-  y: QUICKBAR.y + story.mergeButton.y,
-};
+const inQuickbar = (point: { x: number; y: number }): Point => ({
+  x: QUICKBAR.x + point.x,
+  y: QUICKBAR.y + point.y,
+});
+const ASIDE: Point = { x: QUICKBAR.x + QUICKBAR.width + 60, y: 520 };
 
 const CURSOR_MOVES: CursorMove[] = [
-  { start: 1.1, to: blockStart('route'), bend: 1 },
-  { start: 2.35, to: blockEnd('route'), duration: 1.25, drag: 'route', bend: -0.5 },
-  { start: 4.95, to: caretPoint('route'), bend: -1 },
-  { start: 15.2, to: dockIconCenter('Preview'), bend: 1 },
-  { start: 16.9, to: blockStart('policy'), bend: -1 },
-  { start: 18.05, to: blockEnd('policy'), duration: 1.3, drag: 'policy', bend: 0.6 },
-  { start: 20.7, to: caretPoint('policy'), bend: 1 },
-  { start: 26.8, to: MERGE_BUTTON, bend: -1 },
-  { start: 30.8, to: caretPoint('invoice'), bend: 1 },
-  { start: 33.0, to: { x: QUICKBAR.x + QUICKBAR.width + 60, y: 520 }, bend: -1 },
-  { start: 40.4, to: TRAY_ICON, bend: 1 },
-  { start: 42.0, to: { x: TRAY_MENU.x + 120, y: TRAY_MENU.y + 104 }, duration: 0.45, bend: 0.3 },
-  { start: 42.75, to: { x: TRAY_MENU.x + 132, y: TRAY_MENU.y + 128 }, duration: 0.4, bend: 0.3 },
-  { start: 43.45, to: { x: TRAY_MENU.x + 126, y: TRAY_MENU.y + 152 }, duration: 0.4, bend: 0.3 },
-  { start: 44.6, to: { x: WORLD.width - 420, y: 420 }, bend: -1 },
+  { start: -1.05, to: blockStart('route'), duration: 0.5, bend: 1 },
+  { start: -0.45, to: blockEnd('route'), duration: 0.6, drag: 'route', bend: 0.6 },
+  { start: 0.75, to: caretPoint('route'), bend: -1 },
+  { start: 8.2, to: dockIconCenter('Preview'), bend: 1 },
+  { start: 9.6, to: blockStart('policy'), bend: -1 },
+  { start: 10.55, to: blockEnd('policy'), duration: 1.0, drag: 'policy', bend: 0.6 },
+  { start: 12.15, to: caretPoint('policy'), bend: 1 },
+  { start: 16.6, to: inQuickbar(story.mergeButton), bend: -1 },
+  { start: 19.3, to: caretPoint('invoice'), bend: 1 },
+  { start: 21.5, to: ASIDE, bend: -1 },
+  { start: 27.6, to: dockIconCenter('Messages'), bend: 1 },
+  { start: 29.2, to: MESSAGES_INPUT, bend: -1 },
+  { start: 31.3, to: inQuickbar(story.favoritesTab), bend: 1 },
+  { start: 34, to: { x: MESSAGES.x + MESSAGES.width - 120, y: MESSAGES.y + 260 }, bend: -1 },
+  { start: 35.9, to: TRAY_ICON, bend: 1 },
+  { start: 37.3, to: { x: TRAY_MENU.x + 120, y: TRAY_MENU.y + 104 }, duration: 0.45, bend: 0.3 },
+  { start: 37.9, to: { x: TRAY_MENU.x + 132, y: TRAY_MENU.y + 128 }, duration: 0.4, bend: 0.3 },
+  { start: 38.5, to: { x: TRAY_MENU.x + 126, y: TRAY_MENU.y + 152 }, duration: 0.4, bend: 0.3 },
 ];
 
 export const DRAGS = [
-  { kind: 'route' as const, down: 2.25, up: 3.7 },
-  { kind: 'policy' as const, down: 17.95, up: 19.45 },
+  { kind: 'route' as const, down: -0.5, up: 0.25 },
+  { kind: 'policy' as const, down: 10.5, up: 11.6 },
 ];
 
-export const CLICKS = [6.0, 16.3, 21.7, 27.9, 31.7, 41.5];
+export const CLICKS = [1.55, 9.3, 13.1, 17.4, 19.9, 28.7, MESSAGE_EVENTS.caretFrom, 32, 36.8, 38.9];
 
 function moveDuration(from: Point, to: Point): number {
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
@@ -404,9 +431,27 @@ const ON_QUICKBAR: Shot = {
   width: QUICKBAR.width + 20,
   height: WORLD.height / 1.36,
 };
+const QUICKBAR_PREVIEW: Shot = {
+  x: QUICKBAR.x + 650,
+  y: QUICKBAR.y + 300,
+  width: 520,
+  height: 470,
+};
 const ON_SAFARI: Shot = { x: 530, y: 360, width: 760, height: WORLD.height / 1.5 };
 const ON_PREVIEW: Shot = { x: 520, y: 420, width: 600, height: WORLD.height / 1.5 };
 const ON_TRAY: Shot = { x: 1300, y: 200, width: 420, height: WORLD.height / 1.6 };
+const ON_MESSAGES: Shot = {
+  x: MESSAGES.x + MESSAGES.width / 2,
+  y: MESSAGES.y + MESSAGES.height / 2,
+  width: MESSAGES.width + 40,
+  height: MESSAGES.height + 40,
+};
+const ON_THREAD: Shot = {
+  x: MESSAGES.x + (MESSAGES.width + MESSAGES_SIDEBAR) / 2,
+  y: MESSAGES.y + MESSAGES.height / 2 + 30,
+  width: MESSAGES.width - MESSAGES_SIDEBAR + 20,
+  height: MESSAGES.height - 40,
+};
 const onSlot = (slot: keyof typeof DOC_SLOTS): Shot => ({
   x: DOC_TEXT_LEFT + 301,
   y: DOC_SLOTS[slot] + 40,
@@ -415,19 +460,23 @@ const onSlot = (slot: keyof typeof DOC_SLOTS): Shot => ({
 });
 
 const CAMERA_MOVES: { start: number; duration: number; to: Shot }[] = [
-  { start: 0.8, duration: 1.3, to: ON_SAFARI },
-  { start: 4.9, duration: 1.2, to: onSlot('route') },
-  { start: 10.3, duration: 1.0, to: ON_QUICKBAR },
-  { start: 12.5, duration: 1.0, to: onSlot('route') },
-  { start: 14.9, duration: 1.1, to: FULL },
-  { start: 16.6, duration: 1.1, to: ON_PREVIEW },
-  { start: 20.6, duration: 1.0, to: onSlot('policy') },
-  { start: 25.7, duration: 1.0, to: ON_QUICKBAR },
-  { start: 28.8, duration: 0.9, to: onSlot('policy') },
-  { start: 32.2, duration: 1.0, to: ON_QUICKBAR },
-  { start: 37.9, duration: 1.0, to: onSlot('invoice') },
-  { start: 40.2, duration: 1.2, to: ON_TRAY },
-  { start: 44.8, duration: 0.8, to: FULL },
+  { start: -1.6, duration: 1.2, to: ON_SAFARI },
+  { start: 0.6, duration: 1.1, to: onSlot('route') },
+  { start: 3.55, duration: 0.9, to: ON_QUICKBAR },
+  { start: 6.5, duration: 1.0, to: onSlot('route') },
+  { start: 8, duration: 1.0, to: FULL },
+  { start: 9.5, duration: 1.0, to: ON_PREVIEW },
+  { start: 12.1, duration: 1.0, to: onSlot('policy') },
+  { start: 15.5, duration: 1.1, to: QUICKBAR_PREVIEW },
+  { start: 18, duration: 0.9, to: onSlot('policy') },
+  { start: 19.3, duration: 0.9, to: onSlot('invoice') },
+  { start: 20.5, duration: 0.9, to: ON_QUICKBAR },
+  { start: 26.1, duration: 1.0, to: onSlot('invoice') },
+  { start: 27.5, duration: 1.0, to: FULL },
+  { start: 28.9, duration: 1.0, to: ON_MESSAGES },
+  { start: 30.2, duration: 0.9, to: ON_QUICKBAR },
+  { start: 33.9, duration: 0.9, to: ON_THREAD },
+  { start: 35.7, duration: 1.0, to: ON_TRAY },
 ];
 
 export const WORLD_TO_SCREEN = worldScale(format);

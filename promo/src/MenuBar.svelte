@@ -2,7 +2,7 @@
   import Symbol from './Symbol.svelte';
   import { MENU_EXTRAS, MENU_HEIGHT, menuExtraCenter } from './layout';
   import { story } from './variant';
-  import trayIconUrl from '../../src-tauri/icons/tray-icon@2x.png';
+  import trayIconUrl from '../../src-tauri/icons/tray-icon.svg';
 
   interface Props {
     app: string;
@@ -28,7 +28,7 @@
     </span>
   {/each}
   <span class="extra tray" class:open={trayOpen} style:left="{menuExtraCenter(4)}px">
-    <img src={trayIconUrl} alt="" width="16" height="16" />
+    <img src={trayIconUrl} alt="" width="18" height="18" />
   </span>
   <span class="date" style:right="{MENU_EXTRAS.right}px" style:width="{MENU_EXTRAS.date}px">
     {story.clock}

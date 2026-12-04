@@ -43,7 +43,13 @@ export interface StoryClip {
   hasHtml?: boolean;
 }
 
-export type WindowId = 'safari' | 'textedit' | 'preview';
+export type WindowId = 'safari' | 'textedit' | 'preview' | 'messages';
+
+export interface FavoriteClip {
+  text: string;
+  label: string;
+  app: AppId;
+}
 
 interface PdfBlock {
   heading?: string;
@@ -90,6 +96,16 @@ interface Story {
   typing: { compose: string[]; commit: string; candidates: string[][] } | { letters: string };
   mergeLabel: string;
   mergeButton: { x: number; y: number };
+  favorites: FavoriteClip[];
+  favoritesTab: { x: number; y: number };
+  favoritesLabel: string;
+  themeNames: [string, string, string];
+  messages: {
+    contacts: { name: string; preview: string; color: string }[];
+    incoming: string;
+    placeholder: string;
+    today: string;
+  };
   captions: string[];
   endCard: { title: string; subtitle: string; platforms: string };
   trayTextLength: number;
@@ -109,9 +125,9 @@ interface Story {
 
 function invoiceClips(lines: string[]): StoryClip[] {
   return [
-    { text: lines[0], app: 'notes', minutesAgo: 60 * 26 },
-    { text: lines[1], app: 'mail', minutesAgo: 60 * 49 },
-    { text: lines[2], app: 'mail', minutesAgo: 60 * 50 },
+    { text: lines[0], app: 'notes', minutesAgo: 60 * 24 * 5 },
+    { text: lines[1], app: 'mail', minutesAgo: 60 * 24 * 6 },
+    { text: lines[2], app: 'mail', minutesAgo: 60 * 24 * 6 + 10 },
   ];
 }
 
@@ -148,6 +164,7 @@ const zh: Story = {
     safari: ['文件', '编辑', '显示', '历史记录', '书签', '开发', '窗口', '帮助'],
     preview: ['文件', '编辑', '显示', '前往', '工具', '窗口', '帮助'],
     textedit: ['文件', '编辑', '格式', '显示', '窗口', '帮助'],
+    messages: ['文件', '编辑', '显示', '对话', '窗口', '帮助'],
   },
   clock: '12月4日 周五 14:30',
   fonts: { web: "'PingFang SC'", pdf: "'Songti SC'", doc: "'Songti SC'" },
@@ -209,7 +226,7 @@ const zh: Story = {
     title: '秋季团建方案',
     meta: '行政部 · 2026 年 12 月',
     headings: ['一、行程安排', '二、费用说明', '三、开票信息'],
-    messySize: 19,
+    messySize: 23,
   },
   routeText: ZH_ROUTE.join(''),
   policyText: ZH_POLICY.join(''),
@@ -225,19 +242,41 @@ const zh: Story = {
   },
   mergeLabel: '合并换行并复制',
   mergeButton: { x: 560, y: 485 },
+  favorites: [
+    { text: '收到，我确认一下，稍后回复你。', label: '常用回复', app: 'messages' },
+    { text: '如有问题随时联系我，谢谢！', label: '邮件结尾', app: 'mail' },
+    { text: '请把下面这段话改得更简洁，保留原意：', label: 'Prompt', app: 'notes' },
+    { text: 'git pull --rebase && bun install', label: '更新代码', app: 'terminal' },
+    { text: '杭州市西湖区文三路 90 号 3 楼', label: '公司地址', app: 'notes' },
+  ],
+  favoritesTab: { x: 777, y: 27 },
+  favoritesLabel: '收藏',
+  themeNames: ['素纸', '墨夜', '落樱'],
+  messages: {
+    contacts: [
+      { name: '林晓', preview: '周五的评审会还开吗？', color: '#f2a65a' },
+      { name: '行政部', preview: '团建报名表已更新', color: '#7aa2e3' },
+      { name: '王磊', preview: '好的，明天见', color: '#8fc49a' },
+    ],
+    incoming: '周五的评审会还开吗？',
+    placeholder: '信息',
+    today: '今天 14:30',
+  },
   captions: [
-    '粘进文档，又带进一堆格式',
-    '回车粘贴，自动去格式',
-    '从 PDF 复制，句子全被断开',
-    '一键合并断行，再粘贴',
-    '一万条历史，打字就搜到',
-    '多选几条，一次粘完',
-    '菜单栏里，也能随手取用',
+    '网页文字贴进文档，格式乱了',
+    '用 ClipLeaf 粘贴，只留文字',
+    'PDF 复制出来，每行都断了',
+    '点一下，接成一段',
+    '上周复制的，搜一下就有',
+    '选三条，一次贴完',
+    '常用的话存进收藏，回车就能贴',
+    '菜单栏里也能取',
+    '三套主题',
   ],
   endCard: {
-    title: '离线、轻量的本地剪贴板',
-    subtitle: '免登录，数据只存在你电脑里',
-    platforms: '免费开源 · macOS / Windows / Linux',
+    title: '本地剪贴板历史',
+    subtitle: '免费开源，免登录，数据只存在本机',
+    platforms: 'macOS / Windows / Linux',
   },
   trayTextLength: 20,
   tray: {
@@ -311,6 +350,7 @@ const en: Story = {
     safari: ['File', 'Edit', 'View', 'History', 'Bookmarks', 'Develop', 'Window', 'Help'],
     preview: ['File', 'Edit', 'View', 'Go', 'Tools', 'Window', 'Help'],
     textedit: ['File', 'Edit', 'Format', 'View', 'Window', 'Help'],
+    messages: ['File', 'Edit', 'View', 'Conversations', 'Window', 'Help'],
   },
   clock: 'Fri Dec 4 2:30 PM',
   fonts: { web: "'Helvetica Neue'", pdf: "'Times New Roman'", doc: "'Helvetica'" },
@@ -372,7 +412,7 @@ const en: Story = {
     title: 'Autumn Team Offsite',
     meta: 'Operations · December 2026',
     headings: ['1. Itinerary', '2. Expenses', '3. Invoicing'],
-    messySize: 17,
+    messySize: 18,
   },
   routeText: EN_ROUTE.join(' '),
   policyText: EN_POLICY.join(' '),
@@ -380,19 +420,45 @@ const en: Story = {
   typing: { letters: 'invoice' },
   mergeLabel: 'Copy with joined lines',
   mergeButton: { x: 560, y: 485 },
+  favorites: [
+    {
+      text: 'Got it. Let me check and get back to you shortly.',
+      label: 'Quick reply',
+      app: 'messages',
+    },
+    { text: 'Let me know if you have any questions. Thanks!', label: 'Sign-off', app: 'mail' },
+    { text: 'Make the text below shorter and keep the meaning:', label: 'Prompt', app: 'notes' },
+    { text: 'git pull --rebase && bun install', label: 'Update code', app: 'terminal' },
+    { text: '90 Wensan Road, Hangzhou, 3rd floor', label: 'Office address', app: 'notes' },
+  ],
+  favoritesTab: { x: 762, y: 27 },
+  favoritesLabel: 'Favorites',
+  themeNames: ['Paper', 'Ink', 'Petal'],
+  messages: {
+    contacts: [
+      { name: 'Sam', preview: "Is Friday's review still on?", color: '#f2a65a' },
+      { name: 'Operations', preview: 'Offsite sign-up sheet updated', color: '#7aa2e3' },
+      { name: 'Jordan', preview: 'Sounds good, see you tomorrow', color: '#8fc49a' },
+    ],
+    incoming: "Is Friday's review still on?",
+    placeholder: 'Message',
+    today: 'Today 2:30 PM',
+  },
   captions: [
-    'Paste into a doc, and the formatting comes along',
-    'Press Return to paste plain text',
+    'Paste from the web, and the formatting comes too',
+    'Paste with ClipLeaf to keep just the text',
     'Copy from a PDF, and every line breaks',
-    'Join the lines in one click, then paste',
-    'Search 10,000 clips as you type',
-    'Pick a few and paste them at once',
-    'Grab recent clips from the menu bar',
+    'One click joins them back up',
+    'Search for something you copied last week',
+    'Pick three and paste them at once',
+    'Keep common replies in Favorites, paste with Enter',
+    'Grab clips from the menu bar too',
+    'Three themes',
   ],
   endCard: {
-    title: 'A fast, local clipboard manager',
-    subtitle: 'No sign-in. Your clips stay on your computer.',
-    platforms: 'Free & open source · macOS / Windows / Linux',
+    title: 'Clipboard history on your computer',
+    subtitle: 'Free and open source. No sign-in. Your clips stay on your computer.',
+    platforms: 'macOS / Windows / Linux',
   },
   trayTextLength: 34,
   tray: {

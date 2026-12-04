@@ -121,6 +121,17 @@ while (clips.length < HISTORY_SIZE) {
   clips.push(toMockClip(filler, `filler-${clips.length}`, nowSeconds - minutesAgo * 60));
 }
 clips.splice(400, 0, ...invoiceClips);
+const favorites: MockClip[] = story.favorites.map((favorite, index) => ({
+  ...toMockClip(
+    { text: favorite.text, app: favorite.app, minutesAgo: 0 },
+    `favorite-${index}`,
+    nowSeconds - (index + 3) * 86400
+  ),
+  isPinned: true,
+  pinOrder: index,
+  label: favorite.label,
+}));
+const allClips = () => [...clips, ...invoiceClips, ...favorites];
 
 const callbacks = new Map<number, Listener>();
 const listeners = new Map<string, number[]>();
@@ -215,7 +226,7 @@ function handleCommand(cmd: string, args: Record<string, unknown>): unknown {
       return app ? `/promo/out/system/icons/${bundleName(APP_BUNDLES[app])}.png` : null;
     }
     case 'get_pinned_clips':
-      return [];
+      return structuredClone(favorites);
     case 'get_recent_clips': {
       const pool = clips.filter((clip) =>
         matchesFilter(clip, args.filter as string, args.sourceApp as string)
@@ -234,7 +245,7 @@ function handleCommand(cmd: string, args: Record<string, unknown>): unknown {
       );
     }
     case 'get_clip': {
-      const clip = [...clips, ...invoiceClips].find((entry) => entry.id === args.id);
+      const clip = allClips().find((entry) => entry.id === args.id);
       return clip ? detail(clip) : null;
     }
     case 'paste_clip':
@@ -244,6 +255,21 @@ function handleCommand(cmd: string, args: Record<string, unknown>): unknown {
     default:
       return null;
   }
+}
+
+const forcedTheme = new URLSearchParams(location.search).get('theme');
+if (forcedTheme) {
+  const getItem = Storage.prototype.getItem;
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (key: string) {
+    return key === 'theme' ? forcedTheme : getItem.call(this, key);
+  };
+  Storage.prototype.setItem = function (key: string, value: string) {
+    if (key !== 'theme') setItem.call(this, key, value);
+  };
+  window.addEventListener('storage', (event) => {
+    if (event.key === 'theme') event.stopImmediatePropagation();
+  });
 }
 
 const w = window as unknown as Record<string, unknown>;

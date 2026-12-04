@@ -19,6 +19,7 @@ export interface Format {
   height: number;
   screen: Rect;
   caption: { top: number; size: number };
+  themes: { x: number; y: number; scale: number };
 }
 
 export const FORMATS: Record<FormatId, Format> = {
@@ -27,18 +28,21 @@ export const FORMATS: Record<FormatId, Format> = {
     height: 900,
     screen: { x: 120, y: 34, width: 1360, height: 765 },
     caption: { top: 825, size: 30 },
+    themes: { x: 423, y: 110, scale: 0.92 },
   },
   '9x16': {
     width: 900,
     height: 1600,
     screen: { x: 30, y: 360, width: 840, height: 840 },
     caption: { top: 196, size: 44 },
+    themes: { x: 60, y: 500, scale: 0.95 },
   },
   '3x4': {
     width: 900,
     height: 1200,
     screen: { x: 40, y: 96, width: 820, height: 820 },
     caption: { top: 966, size: 38 },
+    themes: { x: 73, y: 170, scale: 0.92 },
   },
 };
 
@@ -50,6 +54,12 @@ export const SAFARI: Rect = { x: 64, y: 62, width: 880, height: 650 };
 export const TEXTEDIT: Rect = { x: 770, y: 44, width: 690, height: 720 };
 export const PREVIEW: Rect = { x: 104, y: 80, width: 780, height: 680 };
 export const QUICKBAR: Rect = { x: 346, y: 104, width: 820, height: 600 };
+export const MESSAGES: Rect = { x: 300, y: 84, width: 860, height: 640 };
+export const MESSAGES_SIDEBAR = 250;
+export const MESSAGES_INPUT = {
+  x: MESSAGES.x + MESSAGES_SIDEBAR + 40,
+  y: MESSAGES.y + MESSAGES.height - 34,
+};
 
 export const ROUTE_BLOCK = {
   left: SAFARI.x + 96,
@@ -91,7 +101,7 @@ export const DOCK_BUNDLES = [
   '/System/Applications/System Settings.app',
 ];
 export const DOCK_APPS = DOCK_BUNDLES.map(bundleName);
-export const DOCK_RUNNING = new Set(['Finder', 'Safari', 'TextEdit', 'Preview']);
+export const DOCK_RUNNING = new Set(['Finder', 'Safari', 'Messages', 'TextEdit', 'Preview']);
 export const DOCK = { icon: 50, gap: 3, padding: 7, separator: 13, height: 64, bottom: 6 };
 const dockWidth =
   DOCK.padding * 2 +

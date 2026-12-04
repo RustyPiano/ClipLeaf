@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createServer } from 'vite';
 import { DEVICE_SCALE, DOCK_BUNDLES, FORMATS, FORMAT_IDS, type FormatId } from './src/layout';
-import { DURATION, FPS, LOOPS, LOOP_CROSSFADE } from './src/schedule';
+import { DURATION, FPS, LOOPS, LOOP_CROSSFADE, MUSIC } from './src/schedule';
 import { APP_BUNDLES, LANGS, NOW, STORIES, type Lang } from './src/story';
 import { SYMBOLS } from './src/system';
 import type { Action } from './src/timeline';
@@ -145,8 +145,22 @@ async function renderMasters(): Promise<void> {
         '0',
         '-i',
         listPath,
-        '-c',
+        '-i',
+        MUSIC.path,
+        '-filter_complex',
+        musicFilter(),
+        '-map',
+        '0:v',
+        '-map',
+        '[music]',
+        '-c:v',
         'copy',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '256k',
+        '-t',
+        String(DURATION),
         '-movflags',
         '+faststart',
         output,
@@ -289,13 +303,16 @@ async function renderJob(browser: Browser, baseUrl: string, job: Job): Promise<v
         await cdp.send('Input.insertText', { text: action.text });
         return;
       case 'click':
-        await quickbar.evaluate((text) => {
-          const button = [...document.querySelectorAll('button')].find((element) =>
-            element.textContent?.includes(text)
-          );
-          if (!button) throw new Error(`button "${text}" not found`);
-          button.click();
-        }, action.text);
+        await quickbar.evaluate(
+          ([selector, text]) => {
+            const button = [...document.querySelectorAll<HTMLElement>(selector)].find((element) =>
+              element.textContent?.includes(text)
+            );
+            if (!button) throw new Error(`${selector} "${text}" not found`);
+            button.click();
+          },
+          [action.selector ?? 'button', action.text] as const
+        );
         return;
     }
   };
@@ -323,7 +340,7 @@ async function renderJob(browser: Browser, baseUrl: string, job: Job): Promise<v
     if (!wanted.has(index)) continue;
     const frame = await capture();
     if (encoder) {
-      encoder.stdin.write(frame);
+      await encoder.stdin.write(frame);
     } else {
       const path = `${OUT_DIR}/still-${label}-${time.toFixed(2)}.png`;
       await writeFile(path, frame);
@@ -332,7 +349,7 @@ async function renderJob(browser: Browser, baseUrl: string, job: Job): Promise<v
   }
 
   if (encoder) {
-    encoder.stdin.end();
+    await encoder.stdin.end();
     if ((await encoder.exited) !== 0) throw new Error(`ffmpeg failed for ${job.segment}`);
   }
   await context.close();
@@ -341,11 +358,24 @@ async function renderJob(browser: Browser, baseUrl: string, job: Job): Promise<v
 
 async function waitForQuickbar(target: Page): Promise<Frame> {
   for (let attempt = 0; attempt < 200; attempt++) {
-    const frame = target.frame({ url: /quickbar\.html/ });
+    const frame = target
+      .frames()
+      .find((entry) => entry.url().includes('quickbar.html') && !entry.url().includes('theme='));
     if (frame && (await frame.locator('[role="row"]').count()) > 0) return frame;
     await target.clock.runFor(50);
   }
   throw new Error('QuickBar did not render');
+}
+
+function musicFilter(): string {
+  const edge = 0.012;
+  const firstLength = MUSIC.jump.at - MUSIC.start;
+  const secondLength = DURATION - firstLength;
+  return [
+    `[1:a]atrim=start=${MUSIC.start}:end=${MUSIC.jump.at},asetpts=PTS-STARTPTS,afade=t=out:st=${(firstLength - edge).toFixed(3)}:d=${edge}[first]`,
+    `[1:a]atrim=start=${MUSIC.jump.to}:duration=${secondLength.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=${edge}[second]`,
+    `[first][second]concat=n=2:v=0:a=1,afade=t=in:d=${MUSIC.fadeIn},afade=t=out:st=${(DURATION - MUSIC.fadeOut).toFixed(3)}:d=${MUSIC.fadeOut},loudnorm=I=${MUSIC.loudness}:TP=-1.5:LRA=11,aresample=48000[music]`,
+  ].join(';');
 }
 
 async function cutLoops(): Promise<void> {
