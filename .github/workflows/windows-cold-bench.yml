@@ -1,5 +1,5 @@
 name: Windows cold build measurements
-run-name: Windows cold build · baseline
+run-name: Windows cold build · reference + assets-fat + assets-cgu8 + assets-thin + native-assets-fat + native-assets-thin
 on:
   push:
     branches: ['codex/windows-cold-20261204']
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline]
+        variant: [reference, assets-fat, assets-cgu8, assets-thin, native-assets-fat, native-assets-thin]
         sample: [1, 2, 3]
     name: ${{ matrix.variant }} / ${{ matrix.sample }}
     env:
@@ -28,6 +28,30 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      - name: Select the Windows benchmark variant
+        if: matrix.variant != 'reference'
+        shell: pwsh
+        run: |
+          $path = (Resolve-Path 'src-tauri/Cargo.toml').Path
+          $toml = [IO.File]::ReadAllText($path)
+          $original = 'tauri = { version = "2.13.0", features = ["macos-private-api", "tray-icon"] }'
+          $new = 'tauri = { version = "2.13.0", default-features = false, features = ["wry", "common-controls-v6", "dynamic-acl", "x11", "dbus", "macos-private-api", "tray-icon"] }'
+          if (!$toml.Contains($original)) { throw 'Unexpected Tauri dependency' }
+          $toml = $toml.Replace($original, $new)
+          $nonWindows = @('tauri = { version = "2.13.0", features = ["compression"] }')
+          if ($env:VARIANT.StartsWith('native-')) {
+            $updater = 'tauri-plugin-updater = "2.14.1"'
+            if (!$toml.Contains($updater)) { throw 'Unexpected updater dependency' }
+            $toml = $toml.Replace($updater, '')
+            $windows = "[target.'cfg(windows)'.dependencies]"
+            $native = 'tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy", "zip"] }'
+            $toml = $toml.Replace($windows, "$windows`n$native")
+            $nonWindows += $updater
+          }
+          $toml += "`n[target.'cfg(not(windows))'.dependencies]`n" + ($nonWindows -join "`n") + "`n"
+          [IO.File]::WriteAllText($path, $toml)
+          if ($env:VARIANT.EndsWith('-thin')) { 'CARGO_PROFILE_RELEASE_LTO=thin' >> $env:GITHUB_ENV }
+          if ($env:VARIANT.EndsWith('-cgu8')) { 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8' >> $env:GITHUB_ENV }
       - name: Prepare the pinned toolchain and a clean Cargo registry
         shell: pwsh
         run: |
@@ -42,8 +66,10 @@ jobs:
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors
           bun install --frozen-lockfile
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+          $lockArgs = if ($env:VARIANT -eq 'reference') { @('--locked') } else { @() }
+          cargo fetch @lockArgs --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff -- src-tauri/Cargo.toml src-tauri/Cargo.lock | Out-File -Encoding utf8NoBOM "$env:RUNNER_TEMP/variant.patch"
       - name: Time the cold Tauri build and both Windows installers
         shell: pwsh
         run: |
@@ -52,13 +78,11 @@ jobs:
           bun tauri build --ci --no-bundle -- --locked --timings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $buildSeconds = $timer.Elapsed.TotalSeconds
-          $bundleConfig = Join-Path $env:RUNNER_TEMP 'benchmark-bundle.json'
-          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Encoding utf8NoBOM $bundleConfig
           $binary = Get-Item 'src-tauri/target/release/clipleaf.exe'
           $binaryBytes = $binary.Length
           $binarySha = (Get-FileHash $binary).Hash
           $timer.Restart()
-          bun tauri bundle --ci --config $bundleConfig
+          bun tauri bundle --ci --no-sign
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $bundleSeconds = $timer.Elapsed.TotalSeconds
           $msi = @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
@@ -77,6 +101,7 @@ jobs:
           if-no-files-found: error
           path: |
             ${{ runner.temp }}/result.json
+            ${{ runner.temp }}/variant.patch
             src-tauri/target/cargo-timings/
       - name: Save both installers
         uses: actions/upload-artifact@v4
