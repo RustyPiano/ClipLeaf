@@ -91,7 +91,7 @@
               {t.details}
             </summary>
             <p
-              class="mt-1.5 rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all text-destructive"
+              class="mt-1.5 cursor-text rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all text-destructive select-text"
             >
               {t.errorLabel}: {error}
             </p>
