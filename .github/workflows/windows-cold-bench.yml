@@ -1,0 +1,89 @@
+name: Windows cold build measurements
+run-name: Windows cold build · baseline
+on:
+  push:
+    branches: ['codex/windows-cold-20261204']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline]
+        sample: [1, 2, 3]
+    name: ${{ matrix.variant }} / ${{ matrix.sample }}
+    env:
+      VARIANT: ${{ matrix.variant }}
+      SAMPLE: ${{ matrix.sample }}
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e091b5a142c8867587b11e66401369f502cb21a8
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Prepare the pinned toolchain and a clean Cargo registry
+        shell: pwsh
+        run: |
+          $cargoHome = Join-Path $env:RUNNER_TEMP 'cold-cargo-home'
+          if (Test-Path $cargoHome) { throw 'Cargo home already exists' }
+          if (Test-Path 'src-tauri/target') { throw 'target already exists' }
+          "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
+          "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> $env:GITHUB_ENV
+          $env:CARGO_HOME = $cargoHome
+          rustc -Vv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Time the cold Tauri build and both Windows installers
+        shell: pwsh
+        run: |
+          if (Test-Path 'src-tauri/target/release') { throw 'target/release already exists' }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          bun tauri build --ci --no-bundle -- --locked --timings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $buildSeconds = $timer.Elapsed.TotalSeconds
+          $bundleConfig = Join-Path $env:RUNNER_TEMP 'benchmark-bundle.json'
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Encoding utf8NoBOM $bundleConfig
+          $binary = Get-Item 'src-tauri/target/release/clipleaf.exe'
+          $binaryBytes = $binary.Length
+          $binarySha = (Get-FileHash $binary).Hash
+          $timer.Restart()
+          bun tauri bundle --ci --config $bundleConfig
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bundleSeconds = $timer.Elapsed.TotalSeconds
+          $msi = @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
+          $nsis = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe')
+          if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected one installer per format' }
+          $data = [ordered]@{ variant=$env:VARIANT; sample=$env:SAMPLE; sha=(git rev-parse HEAD); image=$env:ImageVersion; cpu=(Get-CimInstance Win32_Processor).Name; cores=[Environment]::ProcessorCount; build_s=[math]::Round($buildSeconds,3); bundle_s=[math]::Round($bundleSeconds,3); binary_bytes=$binaryBytes; binary_sha=$binarySha; msi_bytes=$msi[0].Length; nsis_bytes=$nsis[0].Length; msi_sha=(Get-FileHash $msi[0]).Hash; nsis_sha=(Get-FileHash $nsis[0]).Hash }
+          $json = $data | ConvertTo-Json -Compress
+          $json | Set-Content -Encoding utf8NoBOM "$env:RUNNER_TEMP/result.json"
+          "BENCH_RESULT $json"
+          $json >> $env:GITHUB_STEP_SUMMARY
+      - name: Save timings and byte counts
+        uses: actions/upload-artifact@v4
+        with:
+          name: timing-${{ matrix.variant }}-${{ matrix.sample }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/result.json
+            src-tauri/target/cargo-timings/
+      - name: Save both installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.variant }}-${{ matrix.sample }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe
