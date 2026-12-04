@@ -1,16 +1,11 @@
 use tauri::AppHandle;
 use tauri_plugin_autostart::ManagerExt;
 
+const LEGACY_NAME: &str = "ClipMan";
+
 pub fn migrate_legacy_autostart(app: &AppHandle, reregister: bool) -> Result<(), String> {
     let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let legacy = auto_launch::AutoLaunchBuilder::new()
-        .set_app_name("ClipMan")
-        .set_app_path(&current_exe.display().to_string())
-        .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
-        .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let legacy_enabled = legacy.is_enabled().map_err(|e| e.to_string())?;
+    let legacy_enabled = legacy_autostart_enabled()?;
     if legacy_enabled || reregister {
         let autolaunch = app.autolaunch();
         autolaunch.enable().map_err(|e| e.to_string())?;
@@ -23,9 +18,74 @@ pub fn migrate_legacy_autostart(app: &AppHandle, reregister: bool) -> Result<(),
         );
     }
     if legacy_enabled {
-        legacy.disable().map_err(|e| e.to_string())?;
+        disable_legacy_autostart()?;
     }
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn legacy_autostart() -> Result<auto_launch::AutoLaunch, String> {
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    auto_launch::AutoLaunchBuilder::new()
+        .set_app_name(LEGACY_NAME)
+        .set_app_path(&current_exe.display().to_string())
+        .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn legacy_autostart_enabled() -> Result<bool, String> {
+    legacy_autostart()?.is_enabled().map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn disable_legacy_autostart() -> Result<(), String> {
+    legacy_autostart()?.disable().map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+#[cfg(windows)]
+const STARTUP_APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+#[cfg(windows)]
+fn legacy_autostart_enabled() -> Result<bool, String> {
+    use std::io::ErrorKind::NotFound;
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let registered = hkcu
+        .open_subkey(RUN_KEY)
+        .and_then(|key| key.get_raw_value(LEGACY_NAME));
+    match registered {
+        Ok(_) => {}
+        Err(e) if e.kind() == NotFound => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    }
+    let approved = hkcu
+        .open_subkey(STARTUP_APPROVED_KEY)
+        .and_then(|key| key.get_raw_value(LEGACY_NAME));
+    match approved {
+        Ok(value) => Ok(value.bytes.len() < 8 || value.bytes.iter().rev().take(8).all(|b| *b == 0)),
+        Err(e) if e.kind() == NotFound => Ok(true),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(windows)]
+fn disable_legacy_autostart() -> Result<(), String> {
+    use winreg::{
+        enums::{HKEY_CURRENT_USER, KEY_SET_VALUE},
+        RegKey,
+    };
+
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)
+        .and_then(|key| key.delete_value(LEGACY_NAME))
+        .map_err(|e| e.to_string())
 }
 
 pub fn apply_autostart_setting(app: &AppHandle, enable_autostart: bool) -> Result<(), String> {

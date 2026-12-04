@@ -604,6 +604,7 @@ dependencies = [
  "ts-rs",
  "uuid",
  "windows 0.58.0",
+ "winreg",
  "x11rb",
 ]
 
