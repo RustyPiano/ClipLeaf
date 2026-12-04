@@ -71,7 +71,7 @@ impl CopyMarker {
         hasher.update((height as u64).to_le_bytes());
         hasher.update(rgba_bytes);
         Self {
-            hash: format!("{:x}", hasher.finalize()),
+            hash: data_encoding::HEXLOWER.encode(&hasher.finalize()),
             content_type: ContentType::Image,
         }
     }
@@ -245,9 +245,7 @@ impl ClipFilter {
 }
 
 pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
 pub fn encode_file_paths(paths: &[String]) -> String {
@@ -290,12 +288,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn content_hash_matches_stored_sha256() {
+        assert_eq!(
+            hash_bytes(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
     fn image_marker_includes_dimensions_and_bytes() {
         let bytes = [255, 0, 0, 255];
         let marker_a = CopyMarker::from_normalized_image_parts(1, 1, &bytes);
         let marker_b = CopyMarker::from_normalized_image_parts(2, 1, &bytes);
         let marker_c = CopyMarker::from_normalized_image_parts(1, 1, &[0, 0, 0, 255]);
 
+        assert_eq!(
+            marker_a.hash,
+            "e1ddd6c1a17a9bbae049108c75fb7a98f28c9de857182875a55511ece9fc2870"
+        );
         assert_ne!(marker_a, marker_b);
         assert_ne!(marker_a, marker_c);
     }

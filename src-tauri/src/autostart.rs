@@ -6,7 +6,8 @@ pub fn migrate_legacy_autostart(app: &AppHandle, reregister: bool) -> Result<(),
     let legacy = auto_launch::AutoLaunchBuilder::new()
         .set_app_name("ClipMan")
         .set_app_path(&current_exe.display().to_string())
-        .set_use_launch_agent(true)
+        .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
+        .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
         .build()
         .map_err(|e| e.to_string())?;
     let legacy_enabled = legacy.is_enabled().map_err(|e| e.to_string())?;
