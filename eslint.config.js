@@ -124,6 +124,12 @@ export default [
     },
   },
   {
+    files: ['promo/render.ts'],
+    languageOptions: {
+      globals: { ...globals.node, Bun: 'readonly' },
+    },
+  },
+  {
     files: ['**/*.ts', '**/*.svelte', '**/*.svelte.js'],
     plugins: {
       '@typescript-eslint': tseslint,

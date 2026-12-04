@@ -45,6 +45,7 @@ ClipLeaf-signing/
 *_CERTIFICATE.base64.txt
 
 /test-results/
+/promo/out/
 /playwright-report/
 .vercel
 .env*
