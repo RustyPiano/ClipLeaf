@@ -14,7 +14,8 @@
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
 - 产品页使用本地字体。中文和英文标题共用 19.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。
-- 中英文 README 展示新版纯文本粘贴动图。官网[中文演示](https://clipleaf.app/#demo)和[英文演示](https://clipleaf.app/en/#demo)提供 51.5 秒横版视频，包含配乐和可选字幕。投稿沿用原有页面和 MP4 地址。 竖版、3:4 版和循环片段可用 `bun run promo:render` 生成。
+- 中英文 README 展示纯文本粘贴动图。官网[中文演示](https://clipleaf.app/#demo)和[英文演示](https://clipleaf.app/en/#demo)提供 51.5 秒横版视频，包含配乐和可选字幕。`bun run promo:render` 生成中英文 16:9、9:16 和 3:4 成片。六版都在第 21.5 秒贴入合并后的段落，第 31.9 秒从发票结果切到「信息」。
+- [科技爱好者周刊](https://github.com/ruanyf/weekly/issues/14258)和 [HelloGitHub](https://hellogithub.com/user/Q7uYKLHZe3DhGSo/repo) 引用中文演示页，[小众软件](https://meta.appinn.net/t/topic/97712)直接嵌入中文 MP4，[Reddit](https://www.reddit.com/r/macapps/comments/1y9u1dz/comment/19tlu38l2g5hg/) 引用英文演示页。
 
 ## 待办
 
