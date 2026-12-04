@@ -602,8 +602,9 @@
         preload="none"
         controls
         playsinline
-        muted
-      ></video>
+      >
+        <track kind="captions" srclang={locale} src={`/demo/clipleaf-${locale}.vtt`} />
+      </video>
     </section>
 
     <section id="download" class="mx-auto max-w-5xl px-4 pt-20 pb-28 sm:px-6 sm:pt-28 sm:pb-32">

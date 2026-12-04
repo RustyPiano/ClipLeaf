@@ -14,7 +14,7 @@
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
 - 产品页使用本地字体。中文和英文标题共用 19.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。
-- 中英文 README 首屏展示纯文本粘贴动图。官网[中文演示](https://clipleaf.app/#demo)和[英文演示](https://clipleaf.app/en/#demo)提供 50 秒横版完整视频。竖版、3:4 版和其余循环片段可用 `bun run promo:render` 生成。
+- 中英文 README 展示新版纯文本粘贴动图。官网[中文演示](https://clipleaf.app/#demo)和[英文演示](https://clipleaf.app/en/#demo)提供 51.5 秒横版视频，包含配乐和可选字幕。投稿沿用原有页面和 MP4 地址。 竖版、3:4 版和循环片段可用 `bun run promo:render` 生成。
 
 ## 待办
 
