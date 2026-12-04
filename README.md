@@ -23,11 +23,11 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 
 ## Why ClipLeaf?
 
-- **Clean plain-text paste for Word & slides** — Stop pasting messy web fonts, backgrounds, and links. Choose between keeping original formatting, stripping formatting when pasting from ClipLeaf, or converting copied rich text to plain text globally. Press `⌥Enter` anytime to flip the mode for a single paste.
+- **Clean plain-text paste for Word & slides** — Stop pasting messy web fonts, backgrounds, and links. Choose between keeping original formatting, stripping formatting when pasting from ClipLeaf, or converting copied rich text to plain text globally. Press `⌥Enter` anytime to flip the mode for a single paste, or rejoin lines broken by PDFs and web pages before copying.
 - **Instant search, zero IME misfires** — Search thousands of text, image, file, and link entries with keyword highlighting and category filters. Pressing `Enter` to confirm Pinyin/CJK input candidates on macOS never triggers an accidental paste.
 - **Favorites, inline edit & merge paste** — Pin frequent prompts, commands, or replies—or create new snippets directly in Favorites. Edit text inline in the preview pane before pasting, or multi-select (`⇧↑/↓`, `⇧`-click, `⌘`-click) to merge-paste, batch-favorite, or batch-delete.
-- **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links directly, reveals files in Finder/Explorer, and displays source-app icons on macOS.
-- **Three crafted themes & tray access** — Paper (light), Ink (dark), and Petal themes that follow your system, compact single-column or split preview layouts, plus a menu bar / tray menu for quick copy-only access.
+- **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links directly, reveals files in Finder/Explorer, and displays source-app icons on macOS—click one to see only what that app copied.
+- **Three crafted themes & tray access** — Paper (light), Ink (dark), and Petal themes that follow your system, compact single-column or split preview layouts, plus a menu bar / tray menu for quick copy-only access. You can also set a click on the icon to open QuickBar.
 - **Offline by design, private by default** — No account, no tracking. Your clipboard history stays on your computer. ClipLeaf skips clips marked as sensitive and filters common private keys and API tokens.
 
 <details>
@@ -52,7 +52,7 @@ Install via Homebrew:
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-Or download `ClipLeaf_2.6.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.6.1_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+Or download `ClipLeaf_2.7.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.7.0_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > **macOS first launch & Accessibility permission**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
@@ -60,12 +60,12 @@ Or download `ClipLeaf_2.6.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.6.1_x64.
 
 ### Windows (Windows 10 / 11, 64-bit)
 
-- Download `ClipLeaf_2.6.1_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download `ClipLeaf_2.7.0_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 - **WinGet:** [Submission under review](https://github.com/microsoft/winget-pkgs/pull/495870).
 
 ### Linux (x86_64, X11 / XWayland)
 
-- Download the `ClipLeaf_2.6.1_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the `ClipLeaf_2.7.0_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > *Upgrading from ClipMan?* ClipLeaf automatically migrates your history, favorites, and settings (and resumes if interrupted).
 
