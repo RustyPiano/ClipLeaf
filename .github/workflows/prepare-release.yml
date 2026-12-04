@@ -58,7 +58,7 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock \
-            README.md README_EN.md "release_notes_${VERSION}.md"
+            README.md README_ZH.md "release_notes_${VERSION}.md"
           if git diff --cached --quiet; then
             echo "::notice::manifests already at v${VERSION}; tagging existing commit"
           else

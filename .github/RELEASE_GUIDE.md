@@ -25,7 +25,7 @@ git fetch origin --tags
 scripts/release.sh "$VERSION"  # 同步四个清单 + README 下载文件名 + 生成 release notes
 $EDITOR "release_notes_${VERSION}.md"
 git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock \
-  README.md README_EN.md "release_notes_${VERSION}.md"
+  README.md README_ZH.md "release_notes_${VERSION}.md"
 git commit -m "release: v${VERSION}"
 git tag "v${VERSION}"
 git push --atomic origin HEAD:main "refs/tags/v${VERSION}"
@@ -90,31 +90,16 @@ codesign --verify --strict /Applications/ClipLeaf.app
 # 应显示 Authority=ClipLeaf Code Signing，且严格验证成功
 ```
 
-## Release 说明
+历史更新说明保存在 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。正式版公开后，可从 `main` 移除该版说明文件；重新运行发布时，工作流从对应标签读取文件。
 
-创建或更新仓库根目录的 `release_notes_<版本号>.md`，例如 `release_notes_1.10.0.md`。Release workflow 会按 tag 自动读取该文件。
-
-## 注意事项
-
-### 发布检查清单
-
-自动化已覆盖的（由 `scripts/release.sh` + CI 保证，无需手动核对）：
-
-- 四个清单文件版本号一致（CI `versions` + release `preflight` 作业强制）
-- README 版本徽章（动态）与下载文件名（脚本重写）
-- 缺失 `release_notes_<版本>.md` 会让 release 失败，而非发出空说明
-- 标签提交使用与 CI 相同的前端、测试类型及 macOS/Linux/Windows Rust 检查
-- 新版本沿用上一公开正式版本的更新公钥
-- 四个平台的安装包、更新清单、下载附件及更新签名通过统一校验
-
-仍需人工确认：
+## 发布前人工检查
 
 - [ ] `release_notes_<版本>.md` 内容写实、准确
 - [ ] README 的**功能列表**已随新特性更新（版本号是自动的，特性描述不是）
 - [ ] 安装包在目标平台实测通过
 - [ ] 已知 bug 已在团队当前的跟踪渠道登记
 
-### 本地发布构建
+## 本地发布构建
 
 `bun tauri build` 会生成 updater artifact。因为 `src-tauri/tauri.conf.json` 配置了 updater 公钥，本地完整发布构建需要设置：
 

@@ -60,7 +60,7 @@ function fixture(version = '1.2.3') {
     join(repository, 'src-tauri/Cargo.lock'),
     `[[package]]\nname = "clipleaf"\nversion = "${version}"\n`
   );
-  for (const file of ['README.md', 'README_EN.md']) {
+  for (const file of ['README.md', 'README_ZH.md']) {
     writeFileSync(join(repository, file), `ClipLeaf_${version}_aarch64.dmg\n`);
   }
   writeFileSync(join(repository, 'release_notes_1.2.4.md'), '## 修复\n\n- 保存富文本。\n');
@@ -120,6 +120,9 @@ test('valid same-version reruns preserve notes and manifest consistency', () => 
   succeeds(repository, ['bash', 'scripts/check-versions.sh', 'v1.2.4']);
   succeeds(repository, ['bash', 'scripts/release.sh', '1.10.0']);
   succeeds(repository, ['bash', 'scripts/check-versions.sh', '1.10.0']);
+  for (const file of ['README.md', 'README_ZH.md']) {
+    expect(readFileSync(join(repository, file), 'utf8')).toBe('ClipLeaf_1.10.0_aarch64.dmg\n');
+  }
 });
 
 test('equal malformed manifest versions still fail validation', () => {
