@@ -13,3 +13,4 @@
 - 点击图标的行为与主快捷键相同（`toggle_quickbar_with_panel`，最近面板）。Windows 上按下鼠标时任务栏先成为前台，QuickBar 因失焦隐藏，抬起时的点击事件看到的是已隐藏的窗口。所以失焦隐藏时记录时间，500 ms 内到达的托盘点击视为关闭操作，直接忽略。
 - Windows 上记录粘贴目标时，前台窗口如果是任务栏（`Shell_TrayWnd`、`Shell_SecondaryTrayWnd`）、托盘溢出区（Windows 10 的 `NotifyIconOverflowWindow`、Windows 11 的 `TopLevelWindowForOverflowXamlIsland`）或 ClipLeaf 自己的窗口，就改用最近一个外部前台窗口。点击托盘图标会让任务栏成为前台；tray-icon 弹出菜单前会把 ClipLeaf 的隐藏窗口设为前台，从菜单打开 QuickBar 时前台是 ClipLeaf 自己。最近的外部前台窗口由启动时注册的 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` 跟踪，回调跳过本进程和上述任务栏窗口。
 - macOS 上点击菜单栏图标不会改变前台应用，粘贴目标沿用原有的记录方式。
+- macOS 上需要 tray-icon 0.25.1 及以上（Tauri 2.12 起）。更早的版本把菜单常驻挂在 `NSStatusItem` 上，AppKit 遇到这种状态栏项时任何点击都弹出菜单，`show_menu_on_left_click(false)` 不起作用。v2.7.0 用的 Tauri 2.11.2 带 tray-icon 0.23.1，所以这个开关在 macOS 上无效。

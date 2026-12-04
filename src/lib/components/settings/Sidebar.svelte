@@ -3,10 +3,13 @@
   import { i18n } from '$lib/i18n';
   import type { SettingsTab } from '$lib/types';
 
-  let { activeTab = $bindable(), saving } = $props<{
+  let {
+    activeTab = $bindable(),
+    saving,
+  }: {
     activeTab: SettingsTab;
     saving: boolean;
-  }>();
+  } = $props();
 
   const t = $derived(i18n.t);
 

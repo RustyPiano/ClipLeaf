@@ -11,9 +11,11 @@
   import { toastStore } from '$lib/stores/toast.svelte';
   import type { Settings, StorageUsage } from '$lib/types';
 
-  let { settings = $bindable() } = $props<{
+  let {
+    settings = $bindable(),
+  }: {
     settings: Settings;
-  }>();
+  } = $props();
 
   const t = $derived(i18n.t);
 
@@ -106,9 +108,9 @@
             {t.maxHistoryItemsDesc}
           </p>
         </div>
-        <span class="text-sm font-bold text-primary"
-          >{maxItemsDraft ?? settings.maxHistoryItems}</span
-        >
+        <span class="text-sm font-bold text-primary">
+          {maxItemsDraft ?? settings.maxHistoryItems}
+        </span>
       </div>
       <input
         id="max-items"

@@ -12,7 +12,7 @@
   import appIcon from '../../../../src-tauri/icons/128x128.png';
   import type { Settings, UpdateInfo, UpdateProgress } from '$lib/types';
 
-  let { settings = $bindable() } = $props<{ settings: Settings }>();
+  let { settings = $bindable() }: { settings: Settings } = $props();
 
   const t = $derived(i18n.t);
 
@@ -121,8 +121,10 @@
           <a
             href="https://github.com/RustyPiano/ClipLeaf"
             target="_blank"
-            class="text-primary hover:underline">GitHub</a
+            class="text-primary hover:underline"
           >
+            GitHub
+          </a>
         </p>
       </div>
     </div>

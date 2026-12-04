@@ -7,7 +7,7 @@
 ## 当前状态
 
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
-- QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12。
+- QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12。v2.7.0 在 macOS 上打开这个开关后左键仍弹菜单；开发版已升到 Tauri 2.13.0（tray-icon 0.27.0）修复，尚未发版。
 - 最新正式版为 [v2.7.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.7.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 支持从[项目维护的 Homebrew tap](https://github.com/RustyPiano/homebrew-tap) 安装：`brew install --cask rustypiano/tap/clipleaf`。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
 - v2.7.0 的更新清单使用公开直链。7 个更新包在草稿阶段通过验签，公开后核对了直链和文件大小。

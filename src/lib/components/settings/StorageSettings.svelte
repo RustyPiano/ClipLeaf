@@ -19,14 +19,14 @@
     loadDataPath,
     changingDataPath,
     changeDataLocation,
-  } = $props<{
+  }: {
     currentDataPath: string;
     loadingDataPath: boolean;
     dataPathError: string;
     loadDataPath: () => void;
     changingDataPath: boolean;
     changeDataLocation: () => void;
-  }>();
+  } = $props();
 
   const t = $derived(i18n.t);
   const FAVORITES_FILTERS = [{ name: 'JSON', extensions: ['json'] }];
