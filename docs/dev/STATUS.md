@@ -7,10 +7,10 @@
 ## 当前状态
 
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
-- QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12。v2.7.0 在 macOS 上打开这个开关后左键仍弹菜单；开发版已升到 Tauri 2.13.0（tray-icon 0.27.0）修复，尚未发版。
-- 最新正式版为 [v2.7.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.7.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
+- QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
+- 最新正式版为 [v2.7.1](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.7.1)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 支持从[项目维护的 Homebrew tap](https://github.com/RustyPiano/homebrew-tap) 安装：`brew install --cask rustypiano/tap/clipleaf`。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
-- v2.7.0 的更新清单使用公开直链。7 个更新包在草稿阶段通过验签，公开后核对了直链和文件大小。
+- v2.7.1 的更新清单使用公开直链，11 个平台条目在草稿阶段通过验签。
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
 - 产品页使用本地字体。中文和英文标题共用 19.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。
@@ -23,7 +23,7 @@
 2. Windows 代码签名：申请 SignPath Foundation 开源项目免费证书，通过后在 `release.yml` 接入签名步骤。
 3. 用 `v2.5.3` 正式包实机核对：macOS 从 ClipMan 2.5.x 自动更新后的数据迁移、`ClipLeaf.app` 改名、开机自启与辅助功能重新授权；Windows（MSI 与 NSIS 旧安装）和 Linux deb/rpm 的替换升级与自启迁移。
 4. 实机核对 Windows 旧版卸载失败时安装中止、Linux X11（无剪贴板管理器）取用历史后粘贴。
-5. 后续可在发布脚本或工作流中自动化草稿公开后的 `latest.json` 直链重写步骤，避免手工操作。
+5. 后续可在发布脚本或工作流中自动化草稿公开后的 `latest.json` 直链重写步骤，避免手工操作。四个 `publish-tauri` 作业会各自合并上传 `latest.json`，几乎同时结束时后写的会覆盖先写的：v2.7.1 草稿只剩 Windows 条目，`verify-release` 因此失败，手工按附件和 `.sig` 重建后重跑通过。可改为在所有发布作业结束后由单个作业生成清单。
 6. 实机核对“点击图标打开 QuickBar”：Windows 10/11 上从托盘图标和溢出区打开后自动粘贴回原窗口、再点图标能关闭；macOS 上再点图标能关闭、右键仍弹出菜单。
 7. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
 
