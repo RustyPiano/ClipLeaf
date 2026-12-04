@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use tauri::menu::{
     CheckMenuItemBuilder, IconMenuItemBuilder, MenuBuilder, MenuEvent, MenuItemBuilder,
 };
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::storage::{join_file_paths, split_file_paths, ClipPreviewItem, ContentType};
@@ -315,6 +316,29 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
         _ => {
             log::debug!("Unhandled menu event: {}", event_id);
         }
+    }
+}
+
+pub fn handle_tray_icon_event(tray: &TrayIcon, event: TrayIconEvent) {
+    let TrayIconEvent::Click {
+        button: MouseButton::Left,
+        button_state: MouseButtonState::Up,
+        ..
+    } = event
+    else {
+        return;
+    };
+    let app = tray.app_handle();
+    let state = app.state::<AppState>();
+    if !state.settings.get().tray_click_opens_quickbar {
+        return;
+    }
+    if let Err(e) = crate::window::toggle_quickbar_from_tray(
+        app,
+        &state.quickbar_foreground_window,
+        &state.quickbar_panel,
+    ) {
+        log::error!("Failed to toggle QuickBar from tray: {e}");
     }
 }
 

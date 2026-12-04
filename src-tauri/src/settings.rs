@@ -85,6 +85,7 @@ pub struct Settings {
     pub capture_paused: bool,
     pub onboarding_completed: bool,
     pub auto_check_updates: bool,
+    pub tray_click_opens_quickbar: bool,
 }
 
 impl Default for Settings {
@@ -109,6 +110,7 @@ impl Default for Settings {
             capture_paused: false,
             onboarding_completed: true,
             auto_check_updates: true,
+            tray_click_opens_quickbar: false,
         }
     }
 }

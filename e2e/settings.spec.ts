@@ -25,6 +25,7 @@ useTauriMock('settings', () => {
     capturePaused: true,
     onboardingCompleted: true,
     autoCheckUpdates: true,
+    trayClickOpensQuickbar: false,
   };
   w.update = {
     available: false,
