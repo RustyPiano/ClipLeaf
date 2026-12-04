@@ -52,6 +52,7 @@ ClipLeaf-signing/
 .agents/
 /.comment-audit/
 /test-results/
+/promo/out/
 /playwright-report/
 .vercel
 .env*
