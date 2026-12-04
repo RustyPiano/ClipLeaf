@@ -17,7 +17,7 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 
 <a href="https://clipleaf.app/en/#demo"><img src="docs/images/clipleaf-en-plain-paste.gif" alt="ClipLeaf demo: paste web text into a document without bringing its formatting" width="820" /></a>
 
-[Watch the full 50-second demo](https://clipleaf.app/en/#demo) · [QuickBar screenshot](docs/images/quickbar-en.png)
+[Watch the full demo](https://clipleaf.app/en/#demo) · [QuickBar screenshot](docs/images/quickbar-en.png)
 
 </div>
 
