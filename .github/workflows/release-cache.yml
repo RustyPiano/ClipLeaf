@@ -44,6 +44,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Use ThinLTO for the Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV 'CARGO_PROFILE_RELEASE_LTO=thin'
+
       - name: Rust cache
         id: rust-cache
         uses: swatinem/rust-cache@v2
