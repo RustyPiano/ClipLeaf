@@ -232,9 +232,9 @@
           : 'hidden group-hover:flex'}"
         aria-hidden="true"
       >
-        {#if mergePosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums"
-            >{mergePosition}</span
-          >{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
+        {#if mergePosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums">
+            {mergePosition}
+          </span>{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
       </span>
       <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover:hidden'}>
         {#if color}
@@ -287,8 +287,10 @@
           class="h-7 w-7"
           title={t.save}
           aria-label={t.save}
-          disabled={busy}><Check class="h-3.5 w-3.5" /></Button
+          disabled={busy}
         >
+          <Check class="h-3.5 w-3.5" />
+        </Button>
         <Button
           size="icon"
           variant="ghost"
@@ -296,8 +298,10 @@
           title={t.cancel}
           aria-label={t.cancel}
           disabled={saving}
-          onclick={closeLabelEditor}><X class="h-3.5 w-3.5" /></Button
+          onclick={closeLabelEditor}
         >
+          <X class="h-3.5 w-3.5" />
+        </Button>
       </form>
     </div>
   {:else}
@@ -336,26 +340,27 @@
             <span class="flex min-w-0 items-center gap-1">
               {#each visiblePaths as path, index (`${path}-${index}`)}
                 {#if index > 0}
-                  <span class="flex-none text-xs text-muted-foreground/50" aria-hidden="true"
-                    >·</span
-                  >
+                  <span class="flex-none text-xs text-muted-foreground/50" aria-hidden="true">
+                    ·
+                  </span>
                 {/if}
-                <span class="truncate text-[13px] leading-[1.35] text-foreground"
-                  >{fileBasename(path) || path}</span
-                >
+                <span class="truncate text-[13px] leading-[1.35] text-foreground">
+                  {fileBasename(path) || path}
+                </span>
               {/each}
               {#if item.fileCount > visiblePaths.length}
                 <span
                   class="flex-none text-[11px] font-medium text-muted-foreground"
                   title={i18n.format(t.fileCount, { n: item.fileCount })}
-                  >+{item.fileCount - visiblePaths.length}</span
                 >
+                  +{item.fileCount - visiblePaths.length}
+                </span>
               {/if}
             </span>
             {#if item.fileCount === 1 && !item.label && fileDirname(paths[0])}
-              <span class="truncate text-[11px] leading-[1.25] text-muted-foreground"
-                >{fileDirname(paths[0])}</span
-              >
+              <span class="truncate text-[11px] leading-[1.25] text-muted-foreground">
+                {fileDirname(paths[0])}
+              </span>
             {/if}
           {:else if item.content}
             <img
@@ -394,8 +399,10 @@
       {#if slotLabel}
         <span
           class="slot-hint text-[10px] font-medium tabular-nums text-muted-foreground/45"
-          aria-hidden="true">{slotLabel}</span
+          aria-hidden="true"
         >
+          {slotLabel}
+        </span>
       {/if}
     </div>
 

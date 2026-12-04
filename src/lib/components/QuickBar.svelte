@@ -586,13 +586,15 @@
               onclick={() =>
                 clipboardStore.activeSearchQuery
                   ? clipboardStore.search(clipboardStore.activeSearchQuery)
-                  : clipboardStore.loadHistory()}>{t.recheck}</Button
+                  : clipboardStore.loadHistory()}
             >
+              {t.recheck}
+            </Button>
           {:else if clipboardStore.hasFilter}
             <p>{t.noFilterResults}</p>
-            <Button variant="ghost" size="sm" onclick={() => clipboardStore.setFilter('all', null)}
-              >{t.showAll}</Button
-            >
+            <Button variant="ghost" size="sm" onclick={() => clipboardStore.setFilter('all', null)}>
+              {t.showAll}
+            </Button>
           {:else if !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
             <p class="font-medium text-foreground">{t.noClipboardHistory}</p>
             <p class="-mt-1 text-xs">{t.emptyHistoryHint}</p>
@@ -606,9 +608,9 @@
                   <Plus class="mr-1 h-3.5 w-3.5" />{t.newPinned}
                 </Button>
                 {#if clipboardStore.recentDisplayItems.length}
-                  <Button variant="ghost" size="sm" onclick={() => resetPanel('recent')}
-                    >{t.history}</Button
-                  >
+                  <Button variant="ghost" size="sm" onclick={() => resetPanel('recent')}>
+                    {t.history}
+                  </Button>
                 {/if}
               </div>
             {/if}
@@ -698,10 +700,10 @@
       {:else}
         <span class="inline-flex items-center gap-3">
           <span><kbd class="kbd-keycap">↵</kbd> {clipboardStore.autoPaste ? t.paste : t.copy}</span>
-          <span
-            ><kbd class="kbd-keycap">{modifier}↵</kbd>
-            {clipboardStore.autoPaste ? t.copy : t.paste}</span
-          >
+          <span>
+            <kbd class="kbd-keycap">{modifier}↵</kbd>
+            {clipboardStore.autoPaste ? t.copy : t.paste}
+          </span>
           <span><kbd class="kbd-keycap">{modifier}P</kbd> {t.pin}</span>
           <span><kbd class="kbd-keycap">Esc</kbd> {t.close}</span>
         </span>
@@ -719,9 +721,9 @@
           {i18n.format(t.newVersionBadge, { version: clipboardStore.updateVersion })}
         </button>
       {/if}
-      <span class="px-1.5 tabular-nums"
-        >{displayItems.length}{clipboardStore.searchHasMore ? '+' : ''}</span
-      >
+      <span class="px-1.5 tabular-nums">
+        {displayItems.length}{clipboardStore.searchHasMore ? '+' : ''}
+      </span>
       <button
         type="button"
         class="qb-footer-icon flex h-7 w-7 items-center justify-center rounded-md"
@@ -784,17 +786,18 @@
               </div>
               <div class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
                 <span class="font-mono text-foreground/80">{modifier}1–9</span><span>{t.slot}</span>
-                <span class="font-mono text-foreground/80">⌥↵</span><span
-                  >{clipboardStore.takesPlainText ? t.pasteRich : t.pastePlain}</span
-                >
-                <span class="font-mono text-foreground/80">{modifier}[ / ]</span><span
-                  >{t.switchPanel}</span
-                >
-                <span class="font-mono text-foreground/80">⇧↑↓</span><span>{t.multiSelectHint}</span
-                >
-                <span class="font-mono text-foreground/80">{modifier}⇧↑↓</span><span
-                  >{t.reorder}</span
-                >
+                <span class="font-mono text-foreground/80">⌥↵</span><span>
+                  {clipboardStore.takesPlainText ? t.pasteRich : t.pastePlain}
+                </span>
+                <span class="font-mono text-foreground/80">{modifier}[ / ]</span><span>
+                  {t.switchPanel}
+                </span>
+                <span class="font-mono text-foreground/80">⇧↑↓</span><span>
+                  {t.multiSelectHint}
+                </span>
+                <span class="font-mono text-foreground/80">{modifier}⇧↑↓</span><span>
+                  {t.reorder}
+                </span>
                 <span class="font-mono text-foreground/80">{modifier}⌫</span><span>{t.delete}</span>
               </div>
             </div>

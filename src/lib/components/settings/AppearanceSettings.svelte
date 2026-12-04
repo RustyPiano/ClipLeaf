@@ -5,9 +5,11 @@
   import { Monitor, Moon, Sun, Heart, Globe } from 'lucide-svelte';
   import type { Settings } from '$lib/types';
 
-  let { settings = $bindable() } = $props<{
+  let {
+    settings = $bindable(),
+  }: {
     settings: Settings;
-  }>();
+  } = $props();
 
   const t = $derived(i18n.t);
 
