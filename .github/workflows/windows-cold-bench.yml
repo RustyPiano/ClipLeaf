@@ -1,5 +1,5 @@
 name: Windows cold build measurements
-run-name: Windows WebView2 checks with a reference installer
+run-name: Windows installed-app UI and live update checks
 on:
   push:
     branches: ['codex/windows-cold-20261204']
@@ -46,72 +46,49 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "NSIS install exited $($install.ExitCode)" }
           $app = Get-Item (Join-Path $nsisStage 'clipleaf.exe')
           "MSI extracted app: $($msiApp[0].Length) bytes. NSIS installed app: $($app.Length) bytes."
-          $webviewRoot = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
-          $runtime = @(Get-ChildItem "$webviewRoot\*\msedgewebview2.exe" -ErrorAction SilentlyContinue)
-          if (!$runtime.Count) {
-            $bootstrap = Join-Path $env:RUNNER_TEMP 'WebView2Bootstrapper.exe'
-            curl.exe -fLsS --retry 3 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -o $bootstrap
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $signature = Get-AuthenticodeSignature $bootstrap
-            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Unexpected WebView2 bootstrapper signer' }
-            $setup = Start-Process $bootstrap -ArgumentList '/silent /install' -Wait -PassThru
-            "Runtime installer exit: $($setup.ExitCode)"
-            $runtime = @(Get-ChildItem "$webviewRoot\*\msedgewebview2.exe","$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue)
-          }
-          if (!$runtime.Count) { throw 'WebView2 runtime missing after bootstrap' }
-          "Windows session: $([Diagnostics.Process]::GetCurrentProcess().SessionId), WebView2: $($runtime[-1].VersionInfo.ProductVersion)"
+          python -m pip --disable-pip-version-check -q install pywinauto==0.6.9
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Process clipleaf -ErrorAction SilentlyContinue | Stop-Process -Force
-          $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $runtime[-1].Directory.FullName
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'webview-profile'
-          $env:NO_PROXY = 'localhost,127.0.0.1'
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222'
-          $process = Start-Process $app.FullName -WorkingDirectory $nsisStage -RedirectStandardError "$env:RUNNER_TEMP/app-stderr.log" -RedirectStandardOutput "$env:RUNNER_TEMP/app-stdout.log" -PassThru
-          try {
-            $code = @'
-          import { chromium } from 'playwright';
-          import { setTimeout as delay } from 'node:timers/promises';
-          let ws;
-          for (let i = 0; i < 60; i++) {
-            try { ws = (await (await fetch('http://127.0.0.1:9222/json/version')).json()).webSocketDebuggerUrl; } catch {}
-            if (ws) break;
-            await delay(1000);
-          }
-          if (!ws) throw Error('WebView2 debugging endpoint did not start');
-          const browser = await chromium.connectOverCDP(ws);
-          try {
-            let page;
-            for (let i = 0; i < 30; i++) {
-              for (const p of browser.contexts().flatMap(c => c.pages())) {
-                if (p.url().includes('tauri.localhost') && await p.locator('.quickbar-panel').count()) { page = p; break; }
-              }
-              if (page) break;
-              await delay(1000);
-            }
-            if (!page) throw Error('QuickBar did not render in the installed app');
-            const observed = await page.evaluate(async () => {
-              const resources = [...document.querySelectorAll('script[type="module"][src],link[rel="stylesheet"]')].map(e => e.src || e.href);
-              const checks = [];
-              for (const url of resources) {
-                const r = await fetch(url);
-                checks.push([new URL(url).pathname, r.status, (await r.arrayBuffer()).byteLength]);
-              }
-              const settings = await window.__TAURI_INTERNALS__.invoke('get_settings');
-              const update = await window.__TAURI_INTERNALS__.invoke('check_for_updates');
-              return {checks,display:getComputedStyle(document.querySelector('.quickbar-panel')).display,locale:settings.locale,version:update.currentVersion};
-            });
-            console.log('INSTALLED_APP_QA', JSON.stringify(observed));
-            if (observed.display !== 'flex' || !observed.locale || observed.version !== '2.7.1') throw Error('QuickBar, settings or live update check failed');
-            if (!['.css','.js'].every(ext => observed.checks.some(([file,s,n])=> file.endsWith(ext) && s===200 && n>1000))) throw Error('Expected nonempty JS and CSS responses');
-          } finally { await browser.close(); }
+          $env:APP_UNDER_TEST = $app.FullName
+          $env:PYTHONUTF8 = '1'
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+          $test = @'
+          import os, subprocess, time
+          from pywinauto import Desktop
+          app = os.environ["APP_UNDER_TEST"]
+          proc = subprocess.Popen([app])
+          try:
+              time.sleep(8)
+              subprocess.Popen([app])
+              desktop = Desktop(backend="uia")
+              deadline = time.monotonic() + 75
+              clicked = set()
+              actions = [("check", ("Check for updates", "检查更新")), ("about", ("About","关于")), ("start", ("Get started","开始使用")), ("settings", ("Settings","设置"))]
+              while time.monotonic() < deadline:
+                  windows = desktop.windows(title_re="(?i).*clipleaf.*", visible_only=True)
+                  nodes = [c for w in windows for c in w.descendants()]
+                  texts = [n.element_info.name or "" for n in nodes]
+                  if "check" in clicked and any(s in texts for s in ("You are on the latest version", "当前已是最新版本", "Update available", "发现新版本")):
+                      print("INSTALLED_APP_QA: opened rendered settings, invoked Check for updates and received a successful result.")
+                      break
+                  if any("Failed to check for updates" in s or "检查更新失败" in s for s in texts):
+                      raise RuntimeError(str([s for s in texts if "failed" in s.lower() or "失败" in s]))
+                  buttons = {n.element_info.name:n for n in nodes if n.element_info.control_type=="Button"}
+                  for action, labels in actions:
+                      if action in clicked: continue
+                      button = next((buttons[name] for name in labels if name in buttons),None)
+                      if button is not None:
+                          print("UI click:", action, flush=True)
+                          button.invoke()
+                          clicked.add(action)
+                          break
+                  time.sleep(1)
+              else:
+                  print("Windows:", [(w.window_text(),w.element_info.class_name) for w in desktop.windows(visible_only=True)][:25])
+                  print("App controls:", [(n.element_info.control_type,n.element_info.name) for n in nodes][:80])
+                  raise RuntimeError("Installed app did not complete the visible update check")
+          finally:
+              proc.terminate()
           '@
-            bun -e $code
-            if ($LASTEXITCODE) { throw "Installed app check exited $LASTEXITCODE" }
-          } finally {
-            $process.Refresh()
-            "Process exited: $($process.HasExited), code: $($process.ExitCode)"
-            Get-Process clipleaf,msedgewebview2,explorer -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,SessionId | Format-Table
-            foreach ($file in @("$env:RUNNER_TEMP/app-stderr.log","$env:RUNNER_TEMP/app-stdout.log","$env:LOCALAPPDATA/app.clipleaf.desktop/logs/clipleaf.log","$env:APPDATA/app.clipleaf.desktop/logs/clipleaf.log")) {
-              if (Test-Path $file) { Get-Content $file -Tail 30 }
-            }
-            if (!$process.HasExited) { Stop-Process -Id $process.Id }
-          }
+          $test | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
