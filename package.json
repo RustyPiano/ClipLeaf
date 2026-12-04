@@ -16,6 +16,7 @@
     "website:build": "bun --bun vite build --config website/vite.config.ts && bun --bun vite build --config website/vite.config.ts --ssr src/entry-server.ts --outDir dist-ssr && bun website/scripts/prerender.ts",
     "website:preview": "bun --bun vite preview --config website/vite.config.ts",
     "website:check": "bun --bun svelte-check --tsconfig ./website/tsconfig.json",
+    "promo:render": "bun promo/render.ts",
     "tauri": "tauri",
     "test:ui": "playwright test"
   },

@@ -14,6 +14,7 @@
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
 - 产品页使用本地字体。中文和英文标题共用 19.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。
+- 宣传视频：`promo/` 用真实 QuickBar 和本机 macOS 素材渲染 50 秒主片，依次演示网页去格式粘贴、PDF 合并断行、搜索、多选合并粘贴和菜单栏取用。中文 16:9 已定稿；中英文 × 16:9 / 9:16 / 3:4 共 6 个版本和 8 个循环片段已渲染（`bun run promo:render`，全量约 5 分钟），等用户确认。
 
 ## 待办
 
@@ -22,7 +23,8 @@
 3. 用 `v2.5.3` 正式包实机核对：macOS 从 ClipMan 2.5.x 自动更新后的数据迁移、`ClipLeaf.app` 改名、开机自启与辅助功能重新授权；Windows（MSI 与 NSIS 旧安装）和 Linux deb/rpm 的替换升级与自启迁移。
 4. 实机核对 Windows 旧版卸载失败时安装中止、Linux X11（无剪贴板管理器）取用历史后粘贴。
 5. 后续可在发布脚本或工作流中自动化草稿公开后的 `latest.json` 直链重写步骤，避免手工操作。
-6. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
+6. 宣传视频：用户确认英文版、竖版和循环片段后，把循环 GIF 放进 README 和网站。
+7. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
 
 ## 已知问题 / 注意事项
 

@@ -1,0 +1,36 @@
+@font-face {
+  font-family: 'Geist';
+  src: url('../../website/src/assets/geist-latin.woff2') format('woff2');
+  font-weight: 100 900;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('../../website/src/assets/geist-mono-latin.woff2') format('woff2');
+  font-weight: 100 900;
+}
+
+@font-face {
+  font-family: 'Noto Serif SC Promo';
+  src: url('../assets/noto-serif-sc-captions.woff2') format('woff2');
+  font-weight: 600;
+  unicode-range: U+2E80-9FFF, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: 'Noto Serif SC Promo';
+  src: url('../assets/noto-serif-sc-latin-captions.woff2') format('woff2');
+  font-weight: 600;
+  unicode-range: U+0000-024F, U+2000-206F;
+}
+
+:root {
+  color-scheme: light;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.42 0 0 0 0 0.36 0 0 0 0 0.28 0 0 0 0.4 -0.16'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+html,
+body {
+  margin: 0;
+  background: #f5f5f7;
+}

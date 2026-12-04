@@ -41,6 +41,8 @@ The website ships the Latin variable fonts from `@fontsource-variable/geist` and
 pyftsubset noto-serif-sc-chinese-simplified-600-normal.woff2 --text-file=headings.txt --flavor=woff2 --layout-features='*' --name-IDs='*' --output-file=website/src/assets/noto-serif-sc-headings.woff2
 ```
 
+`bun run promo:render` renders the promo video in `promo/` for every language and format to `promo/out/clipleaf-{zh,en}-{16x9,9x16,3x4}.mp4` in about 5 minutes; narrow it with `--lang en --format 9x16`, add `--stills 3.5,12.2` to save single frames, `--draft` for a half-resolution 30 fps preview, or `--loops` to cut the loop clips (MP4 + GIF) in `promo/out/loops/` from existing 16:9 masters. Each master is split into 5-second segments rendered by 12 parallel Chromium instances (`--jobs`), then concatenated. It only runs on macOS with `ffmpeg` installed, because `promo/system-assets.swift` extracts app icons, SF Symbols, cursors and system colors into `promo/out/system/`, and `sips` converts the system wallpaper there; none of these assets are committed. The stage embeds the real QuickBar through `promo/quickbar.html` and an IPC mock, and Playwright advances a fake clock frame by frame, so edit shots, captions and camera moves in `promo/src/timeline.ts`. Story text for both languages lives in `promo/src/story.ts`. After changing caption or end-card text, regenerate `promo/assets/noto-serif-sc-captions.woff2` (CJK) and `promo/assets/noto-serif-sc-latin-captions.woff2` (Latin) with the `pyftsubset` command above, using the captions and end-card text of both languages as the text file.
+
 ### CI Quality Gates (keep all green before finishing a change)
 
 ```bash
