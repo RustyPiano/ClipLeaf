@@ -116,16 +116,18 @@ export const QUICKBAR_SHOWN = [
   [31.1, 33.8],
 ];
 
+const MESSAGES_OPEN_AT = 28.7;
+
 export const DOCK_PRESSES: { t: number; app: string }[] = [
   { t: 9.3, app: 'Preview' },
-  { t: 28.7, app: 'Messages' },
+  { t: MESSAGES_OPEN_AT, app: 'Messages' },
 ];
 
 const FOCUS_EVENTS: [number, WindowId][] = [
   [1.55, 'textedit'],
   [9.3, 'preview'],
   [13.1, 'textedit'],
-  [28.7, 'messages'],
+  [MESSAGES_OPEN_AT, 'messages'],
 ];
 
 const INITIAL_ORDER: WindowId[] = ['messages', 'preview', 'textedit', 'safari'];
@@ -332,7 +334,18 @@ export const DRAGS = [
   { kind: 'policy' as const, down: 10.5, up: 11.6 },
 ];
 
-export const CLICKS = [1.55, 9.3, 13.1, 17.4, 19.9, 28.7, MESSAGE_EVENTS.caretFrom, 32, 36.8, 38.9];
+export const CLICKS = [
+  1.55,
+  9.3,
+  13.1,
+  17.4,
+  19.9,
+  MESSAGES_OPEN_AT,
+  MESSAGE_EVENTS.caretFrom,
+  32,
+  36.8,
+  38.9,
+];
 
 function moveDuration(from: Point, to: Point): number {
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
@@ -468,12 +481,11 @@ const CAMERA_MOVES: { start: number; duration: number; to: Shot }[] = [
   { start: 9.5, duration: 1.0, to: ON_PREVIEW },
   { start: 12.1, duration: 1.0, to: onSlot('policy') },
   { start: 15.5, duration: 1.1, to: QUICKBAR_PREVIEW },
-  { start: 18, duration: 0.9, to: onSlot('policy') },
+  { start: 17.55, duration: 0.65, to: onSlot('policy') },
   { start: 19.3, duration: 0.9, to: onSlot('invoice') },
   { start: 20.5, duration: 0.9, to: ON_QUICKBAR },
   { start: 26.1, duration: 1.0, to: onSlot('invoice') },
-  { start: 27.5, duration: 1.0, to: FULL },
-  { start: 28.9, duration: 1.0, to: ON_MESSAGES },
+  { start: MESSAGES_OPEN_AT, duration: 0, to: ON_MESSAGES },
   { start: 30.2, duration: 0.9, to: ON_QUICKBAR },
   { start: 33.9, duration: 0.9, to: ON_THREAD },
   { start: 35.7, duration: 1.0, to: ON_TRAY },
@@ -500,7 +512,7 @@ export function cameraAt(time: number): Camera {
   let camera = cameraFor(FULL);
   for (const move of CAMERA_MOVES) {
     if (time < move.start) break;
-    const value = minJerk((time - move.start) / move.duration);
+    const value = move.duration === 0 ? 1 : minJerk((time - move.start) / move.duration);
     const target = cameraFor(move.to);
     camera = {
       x: camera.x + (target.x - camera.x) * value,
