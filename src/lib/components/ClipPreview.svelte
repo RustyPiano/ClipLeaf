@@ -420,7 +420,7 @@
               {:else}
                 <FileIcon class="h-4 w-4 flex-none text-muted-foreground" />
               {/if}
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 cursor-text select-text">
                 <div class="truncate text-[13px] font-medium text-foreground">
                   {fileBasename(path) || path}
                 </div>
@@ -455,7 +455,7 @@
         </ul>
       {:else}
         <pre
-          class="m-0 whitespace-pre-wrap [overflow-wrap:anywhere] selection:bg-foreground/15 {isCode
+          class="m-0 cursor-text whitespace-pre-wrap [overflow-wrap:anywhere] select-text selection:bg-foreground/15 {isCode
             ? 'font-mono text-[12px] leading-[1.6]'
             : isUrl
               ? 'qb-link-text font-sans text-[13px] leading-[1.6]'

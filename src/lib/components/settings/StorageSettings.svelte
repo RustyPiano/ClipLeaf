@@ -140,7 +140,7 @@
       {:else}
         <div
           id="data-path"
-          class="break-all rounded-md border border-border bg-muted p-3 font-mono text-sm"
+          class="cursor-text break-all rounded-md border border-border bg-muted p-3 font-mono text-sm select-text"
         >
           {loadingDataPath ? t.loading : currentDataPath}
         </div>

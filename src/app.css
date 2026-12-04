@@ -199,10 +199,15 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply bg-background text-foreground antialiased select-none cursor-default;
     font-feature-settings:
       'rlig' 1,
       'calt' 1;
+  }
+
+  input,
+  textarea {
+    @apply select-text;
   }
 }
 
