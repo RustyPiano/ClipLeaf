@@ -15,7 +15,9 @@
 
 <br />
 
-<img src="docs/images/quickbar-zh.png" alt="QuickBar 中的剪贴板历史、来源应用图标和色值预览" width="820" />
+<a href="https://clipleaf.app/#demo"><img src="docs/images/clipleaf-zh-plain-paste.gif" alt="ClipLeaf 纯文本粘贴演示：把网页文字贴进文档，去掉原来的字体和底色" width="820" /></a>
+
+[看完整演示（50 秒）](https://clipleaf.app/#demo) · [查看 QuickBar 截图](docs/images/quickbar-zh.png)
 
 </div>
 
