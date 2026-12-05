@@ -33,6 +33,8 @@ bun tauri build        # platform installers under src-tauri/target/release/bund
 bun run format         # prettier --write "src/**/*.{ts,svelte}"
 ```
 
+`python3 -B scripts/windows-package.py <branch-or-tag>` prints the GitHub Actions link for that exact remote commit’s Windows MSI and NSIS installers. It waits for an active build or requests one on a miss. Add `--verify` to download and verify both files in memory. Packaging runs independently on Windows build-input pushes to `main`. Artifact retention is 14 days.
+
 `bun run website:build` prerenders `/` (Chinese) and `/en/` (English) and hydrates them in the browser (`docs/adr/0025`), so website components must not touch `window` or `document` at the top level of `<script>`.
 
 The website ships the Latin variable fonts from `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` 5.3.0. Its Noto Serif SC 600 subset comes from `@fontsource/noto-serif-sc` 5.3.1. When adding title characters, collect the text of all `.font-serif` elements in both languages into `headings.txt`, then run the following with the source WOFF2 from that package.
