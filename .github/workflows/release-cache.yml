@@ -1,4 +1,5 @@
 name: 'Release cache'
+run-name: ${{ inputs.windows_sha && format('Windows installers {0}', inputs.windows_sha) || 'Release cache' }}
 
 on:
   push:
@@ -13,16 +14,23 @@ on:
   schedule:
     - cron: '0 3 */5 * *'
   workflow_dispatch:
+    inputs:
+      windows_sha:
+        description: Full commit SHA for a Windows test package (empty to warm dependencies)
+        type: string
+        required: false
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: release-cache-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-cache-${{ github.ref }}-${{ inputs.windows_sha || 'warm' }}
+  cancel-in-progress: ${{ !inputs.windows_sha }}
 
 jobs:
   warm:
+    if: ${{ !inputs.windows_sha }}
     strategy:
       fail-fast: false
       matrix:
@@ -36,20 +44,10 @@ jobs:
           - platform: 'ubuntu-22.04'
             args: ''
             cache-key: 'release-linux'
-          - platform: 'windows-latest'
-            args: ''
-            cache-key: 'release-windows'
 
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Configure Windows release compilation
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          'CARGO_PROFILE_RELEASE_LTO=off' >> $env:GITHUB_ENV
-          'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> $env:GITHUB_ENV
 
       - name: Rust cache
         id: rust-cache
@@ -78,3 +76,10 @@ jobs:
       - name: release build without bundles
         if: steps.rust-cache.outputs.cache-hit != 'true'
         run: bun tauri build --no-bundle ${{ matrix.args }}
+
+  windows-package:
+    if: github.event_name != 'push'
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      expected_sha: ${{ inputs.windows_sha || '' }}
+      refresh_dependencies: ${{ !inputs.windows_sha }}

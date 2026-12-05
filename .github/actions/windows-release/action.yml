@@ -1,0 +1,15 @@
+name: Configure the Windows release compiler
+description: Install the pinned x64 release toolchain and select the tested compiler settings
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $toolchain = python -c "import tomllib; print(tomllib.load(open('rust-toolchain.toml','rb'))['toolchain']['channel']+'-x86_64-pc-windows-msvc')"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        rustup toolchain install $toolchain --profile minimal
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+        'CARGO_PROFILE_RELEASE_LTO=off' >> $env:GITHUB_ENV
+        'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> $env:GITHUB_ENV
+        "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$((Get-Command lld-link.exe -ErrorAction Stop).Source)" >> $env:GITHUB_ENV
