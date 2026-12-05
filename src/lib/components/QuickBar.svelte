@@ -579,7 +579,7 @@
             <Search class="h-7 w-7 opacity-60" />
           {/if}
           {#if displayError}
-            <p role="alert">{displayError}</p>
+            <p role="alert" class="cursor-text select-text">{displayError}</p>
             <Button
               variant="outline"
               size="sm"
