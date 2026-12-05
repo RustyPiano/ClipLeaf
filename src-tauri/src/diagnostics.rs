@@ -76,7 +76,7 @@ pub fn report(
             std::env::consts::ARCH,
             os_version()
         ),
-        format!("Locale: {}", settings.locale),
+        format!("Application language: {}", settings.locale),
         format!(
             "Accessibility trusted: {}",
             crate::accessibility::is_trusted()
