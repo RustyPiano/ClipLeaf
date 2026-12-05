@@ -1,206 +1,242 @@
 name: Windows cold compile follow-up
-run-name: Measure ready installers and real Rust edits on fresh VMs
+run-name: Verify the final prebuild and exact-commit package candidate
 on:
   push:
-    branches: [codex/windows-cold-r2]
+    branches: ['codex/windows-cold-r2']
+
 permissions:
   contents: read
   actions: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
-  seed:
-    runs-on: windows-latest
-    timeout-minutes: 35
-    env:
-      SOURCE: aec4174c5cb05458796a9b8377bdc85da69562fc
-      MODE: seed
+  versions:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: aec4174c5cb05458796a9b8377bdc85da69562fc
+          ref: 617e5f770295b150bef4585afd2074c1558e0859
+          fetch-depth: 2
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - name: Install only the pinned Windows release toolchain
-        shell: pwsh
+      - name: manifest versions agree
+        run: bash scripts/check-versions.sh
+
+      - name: install signature verifier
         run: |
-          $toolchain = python -c "import tomllib;print(tomllib.load(open('rust-toolchain.toml','rb'))['toolchain']['channel']+'-x86_64-pc-windows-msvc')"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup toolchain install $toolchain --profile minimal
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
-          $cacheRoot = Join-Path $env:RUNNER_TEMP 'clipleaf-r2-deps'
-          "CACHE_ROOT=$cacheRoot" >> $env:GITHUB_ENV
-          "CARGO_HOME=$cacheRoot\cargo" >> $env:GITHUB_ENV
-          "CARGO_TARGET_DIR=$cacheRoot\target" >> $env:GITHUB_ENV
-          "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> $env:GITHUB_ENV
-          bun install --frozen-lockfile
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Compile and package the checked-out source
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $clock = [Diagnostics.Stopwatch]::StartNew()
-          $env:CARGO_INCREMENTAL = '0'
-          $env:CARGO_PROFILE_RELEASE_LTO = 'off'
-          $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
-          $env:CARGO_TERM_COLOR = 'never'
-          if (Test-Path "$env:CARGO_TARGET_DIR/release/clipleaf.exe") { throw 'An old application binary was restored' }
-          bun tauri build --ci --no-bundle -- --locked --timings
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $buildSeconds = $clock.Elapsed.TotalSeconds
-          $binarySha = (Get-FileHash "$env:CARGO_TARGET_DIR/release/clipleaf.exe").Hash
-          $token = 'Application language: '.TrimEnd()
-          $binContainsEdit = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$env:CARGO_TARGET_DIR/release/clipleaf.exe")).Contains($token)
-          if (($env:MODE -eq 'seed') -eq $binContainsEdit) { throw 'Application binary does not match the diagnostics edit' }
-          $config = Join-Path $env:RUNNER_TEMP 'bundle-tools.json'
-          '{"bundle":{"useLocalToolsDir":true}}' | Set-Content -Encoding utf8NoBOM $config
-          $clock.Restart()
-          bun tauri bundle --ci --no-sign --config $config
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $bundleSeconds = $clock.Elapsed.TotalSeconds
-          $out = Join-Path $env:RUNNER_TEMP 'packages'
-          New-Item -ItemType Directory -Path $out | Out-Null
-          $msi = @(Get-ChildItem "$env:CARGO_TARGET_DIR/release/bundle/msi/*.msi")
-          $nsis = @(Get-ChildItem "$env:CARGO_TARGET_DIR/release/bundle/nsis/*.exe")
-          if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected both Windows installers' }
-          Copy-Item $msi[0].FullName,$nsis[0].FullName $out
-          $r = [ordered]@{source=(git rev-parse HEAD); tree=(git rev-parse 'HEAD^{tree}'); workflow=$env:GITHUB_RUN_ID; mode=$env:MODE; image=$env:ImageVersion; cpu=(Get-CimInstance Win32_Processor).Name.Trim(); build_s=[math]::Round($buildSeconds,3); bundle_s=[math]::Round($bundleSeconds,3); exe_hash=$binarySha; changed_label=$binContainsEdit; files=@(@{name=$msi[0].Name;size=$msi[0].Length;sha256=(Get-FileHash $msi[0].FullName).Hash},@{name=$nsis[0].Name;size=$nsis[0].Length;sha256=(Get-FileHash $nsis[0].FullName).Hash})}
-          if ($msi[0].Length -gt 3821568 -or $nsis[0].Length -gt 2755857) { throw 'An installer exceeds the previous package limit' }
-          $json=$r | ConvertTo-Json -Compress -Depth 5
-          "PRACTICAL_RESULT $json"
-          $json | Set-Content -Encoding utf8NoBOM "$out/manifest.json"
-          $json >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+
+      - name: release verification tests
+        run: python3 -B -m unittest discover -s scripts -p 'test_verify_release.py' -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: windows-x64-${{ env.MODE }}-${{ env.SOURCE }}
-          retention-days: 7
-          if-no-files-found: error
-          compression-level: 0
-          path: ${{ runner.temp }}/packages/
-      - uses: actions/upload-artifact@v4
+          ref: 617e5f770295b150bef4585afd2074c1558e0859
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: setup bun
+        uses: oven-sh/setup-bun@v2
         with:
-          name: practical-timings-${{ env.MODE }}
-          retention-days: 7
-          if-no-files-found: error
-          path: ${{ env.CARGO_TARGET_DIR }}/cargo-timings/cargo-timing.html
-      - name: Archive dependencies and packaging tools only
-        shell: pwsh
-        run: |
-          $target = "$env:CARGO_TARGET_DIR/release"
-          foreach ($pattern in @('clipleaf.*','deps/clipleaf-*','.fingerprint/clipleaf-*','build/clipleaf-*','bundle','wix','nsis','examples','incremental')) {
-            Get-Item -Path "$target/$pattern" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-          }
-          if (Test-Path "$target/clipleaf.exe") { throw 'Application binary must not be cached' }
-          $tar = Join-Path $env:RUNNER_TEMP 'deps.tar'
-          tar.exe -cf $tar -C $env:CACHE_ROOT cargo target
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          zstd.exe -q -1 -T0 --rm $tar -o "$tar.zst"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "Dependency snapshot bytes: $((Get-Item "$tar.zst").Length)"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: temporary-dependencies
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
-          path: ${{ runner.temp }}/deps.tar.zst
-  rebuild:
-    needs: seed
-    runs-on: windows-latest
-    timeout-minutes: 35
+          bun-version: latest
+
+      - name: install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: lint
+        run: bun run lint
+
+      - name: check
+        run: bun run check
+
+      - name: test
+        run: bun test tests/
+
+      - name: type-check tests
+        run: bun run test:types
+
+      - name: build
+        run: bun run build
+
+  ui:
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        mode: [cold, warm1, warm2, warm3]
-    env:
-      SOURCE: 812203ddf12b09c712b71b04515e5b8eecd8fd5a
-      MODE: ${{ matrix.mode }}
+        browser: [chromium, webkit]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 812203ddf12b09c712b71b04515e5b8eecd8fd5a
+          ref: 617e5f770295b150bef4585afd2074c1558e0859
+          fetch-depth: 2
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+
+      - name: setup bun
+        uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
-      - name: Install only the pinned Windows release toolchain
-        shell: pwsh
-        run: |
-          $toolchain = python -c "import tomllib;print(tomllib.load(open('rust-toolchain.toml','rb'))['toolchain']['channel']+'-x86_64-pc-windows-msvc')"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup toolchain install $toolchain --profile minimal
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
-          $cacheRoot = Join-Path $env:RUNNER_TEMP 'clipleaf-r2-deps'
-          "CACHE_ROOT=$cacheRoot" >> $env:GITHUB_ENV
-          "CARGO_HOME=$cacheRoot\cargo" >> $env:GITHUB_ENV
-          "CARGO_TARGET_DIR=$cacheRoot\target" >> $env:GITHUB_ENV
-          "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> $env:GITHUB_ENV
-          bun install --frozen-lockfile
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/download-artifact@v4
-        if: matrix.mode != 'cold'
+          bun-version: latest
+
+      - name: install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: install browser for UI regression tests
+        run: bunx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: browser interaction tests
+        run: bun run test:ui --project=${{ matrix.browser }}
+
+  rust:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: temporary-dependencies
-          path: ${{ runner.temp }}/restore
-      - name: Restore the prior commit's dependency snapshot
-        if: matrix.mode != 'cold'
-        shell: pwsh
+          ref: 617e5f770295b150bef4585afd2074c1558e0859
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: build frontend (for frontendDist)
+        run: bun run build
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          save-if: false
+
+      - name: cargo fmt --check
+        working-directory: src-tauri
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: generated TypeScript bindings are committed
         run: |
-          if (Test-Path $env:CACHE_ROOT) { throw 'Unexpected preexisting cache' }
-          New-Item -ItemType Directory -Path $env:CACHE_ROOT | Out-Null
-          $tar = Join-Path $env:RUNNER_TEMP 'restore/deps.tar'
-          zstd.exe -q -d --rm "$tar.zst" -o $tar
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          tar.exe -xf $tar -C $env:CACHE_ROOT
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Remove-Item $tar
-      - name: Compile and package the checked-out source
+          git status --porcelain src/lib/bindings
+          test -z "$(git status --porcelain src/lib/bindings)"
+
+  rust-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 617e5f770295b150bef4585afd2074c1558e0859
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: build frontend (for frontendDist)
+        run: bun run build
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          save-if: false
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test
+
+  rust-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 617e5f770295b150bef4585afd2074c1558e0859
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: build frontend (for frontendDist)
+        run: bun run build
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          save-if: false
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Compare regenerated Windows bindings on both application revisions
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $clock = [Diagnostics.Stopwatch]::StartNew()
-          $env:CARGO_INCREMENTAL = '0'
-          $env:CARGO_PROFILE_RELEASE_LTO = 'off'
-          $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
-          $env:CARGO_TERM_COLOR = 'never'
-          if (Test-Path "$env:CARGO_TARGET_DIR/release/clipleaf.exe") { throw 'An old application binary was restored' }
-          bun tauri build --ci --no-bundle -- --locked --timings
+          function Export-BindingSnapshot([string]$label) {
+            if (Test-Path 'src/lib/bindings') {
+              Move-Item 'src/lib/bindings' (Join-Path $env:RUNNER_TEMP "$label-previous-bindings")
+            }
+            Push-Location src-tauri
+            cargo test --locked export_bindings
+            if ($LASTEXITCODE) { throw "Binding export failed for $label" }
+            Pop-Location
+            $files = @(Get-ChildItem 'src/lib/bindings' -Recurse -File | Sort-Object FullName)
+            if (!$files.Count) { throw 'Binding export created no files' }
+            $hashes = $files | ForEach-Object { (Resolve-Path -Relative $_.FullName) + ' ' + (Get-FileHash $_.FullName).Hash }
+            $hashes | Set-Content -Encoding utf8NoBOM (Join-Path $env:RUNNER_TEMP "$label-bindings.txt")
+            "Exported $($files.Count) Windows bindings for $label"
+          }
+          git status --porcelain src/lib/bindings
+          git diff --numstat -- src/lib/bindings
+          Export-BindingSnapshot 'candidate'
+          git restore --source=aec4174c5cb05458796a9b8377bdc85da69562fc --worktree -- src-tauri/Cargo.toml src-tauri/Cargo.lock
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $buildSeconds = $clock.Elapsed.TotalSeconds
-          $binarySha = (Get-FileHash "$env:CARGO_TARGET_DIR/release/clipleaf.exe").Hash
-          $token = 'Application language: '.TrimEnd()
-          $binContainsEdit = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$env:CARGO_TARGET_DIR/release/clipleaf.exe")).Contains($token)
-          if (($env:MODE -eq 'seed') -eq $binContainsEdit) { throw 'Application binary does not match the diagnostics edit' }
-          $config = Join-Path $env:RUNNER_TEMP 'bundle-tools.json'
-          '{"bundle":{"useLocalToolsDir":true}}' | Set-Content -Encoding utf8NoBOM $config
-          $clock.Restart()
-          bun tauri bundle --ci --no-sign --config $config
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $bundleSeconds = $clock.Elapsed.TotalSeconds
-          $out = Join-Path $env:RUNNER_TEMP 'packages'
-          New-Item -ItemType Directory -Path $out | Out-Null
-          $msi = @(Get-ChildItem "$env:CARGO_TARGET_DIR/release/bundle/msi/*.msi")
-          $nsis = @(Get-ChildItem "$env:CARGO_TARGET_DIR/release/bundle/nsis/*.exe")
-          if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected both Windows installers' }
-          Copy-Item $msi[0].FullName,$nsis[0].FullName $out
-          $r = [ordered]@{source=(git rev-parse HEAD); tree=(git rev-parse 'HEAD^{tree}'); workflow=$env:GITHUB_RUN_ID; mode=$env:MODE; image=$env:ImageVersion; cpu=(Get-CimInstance Win32_Processor).Name.Trim(); build_s=[math]::Round($buildSeconds,3); bundle_s=[math]::Round($bundleSeconds,3); exe_hash=$binarySha; changed_label=$binContainsEdit; files=@(@{name=$msi[0].Name;size=$msi[0].Length;sha256=(Get-FileHash $msi[0].FullName).Hash},@{name=$nsis[0].Name;size=$nsis[0].Length;sha256=(Get-FileHash $nsis[0].FullName).Hash})}
-          if ($msi[0].Length -gt 3821568 -or $nsis[0].Length -gt 2755857) { throw 'An installer exceeds the previous package limit' }
-          $json=$r | ConvertTo-Json -Compress -Depth 5
-          "PRACTICAL_RESULT $json"
-          $json | Set-Content -Encoding utf8NoBOM "$out/manifest.json"
-          $json >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64-${{ env.MODE }}-${{ env.SOURCE }}
-          retention-days: 7
-          if-no-files-found: error
-          compression-level: 0
-          path: ${{ runner.temp }}/packages/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: practical-timings-${{ env.MODE }}
-          retention-days: 7
-          if-no-files-found: error
-          path: ${{ env.CARGO_TARGET_DIR }}/cargo-timings/cargo-timing.html
+          Export-BindingSnapshot 'baseline'
+          $before = Get-Content (Join-Path $env:RUNNER_TEMP 'baseline-bindings.txt')
+          $after = Get-Content (Join-Path $env:RUNNER_TEMP 'candidate-bindings.txt')
+          $difference = Compare-Object $before $after
+          if ($difference) { $difference | Out-Host; throw 'Windows IPC bindings changed between revisions' }
+
