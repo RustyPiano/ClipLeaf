@@ -52,7 +52,7 @@ Install via Homebrew:
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-Or download `ClipLeaf_2.7.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.7.1_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+Or download `ClipLeaf_2.7.2_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.7.2_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > **macOS first launch & Accessibility permission**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
@@ -60,12 +60,12 @@ Or download `ClipLeaf_2.7.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.7.1_x64.
 
 ### Windows (Windows 10 / 11, 64-bit)
 
-- Download `ClipLeaf_2.7.1_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download `ClipLeaf_2.7.2_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 - **WinGet:** [Submission under review](https://github.com/microsoft/winget-pkgs/pull/495870).
 
 ### Linux (x86_64, X11 / XWayland)
 
-- Download the `ClipLeaf_2.7.1_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the `ClipLeaf_2.7.2_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > *Upgrading from ClipMan?* ClipLeaf automatically migrates your history, favorites, and settings (and resumes if interrupted).
 

@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "clipleaf"
-version = "2.7.1"
+version = "2.7.2"
 dependencies = [
  "arboard",
  "auto-launch",
