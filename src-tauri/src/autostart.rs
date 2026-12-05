@@ -59,7 +59,7 @@ fn legacy_autostart_enabled() -> Result<bool, String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let registered = hkcu
         .open_subkey(RUN_KEY)
-        .and_then(|key| key.get_raw_value(LEGACY_NAME));
+        .and_then(|key| key.get_value::<String, _>(LEGACY_NAME));
     match registered {
         Ok(_) => {}
         Err(e) if e.kind() == NotFound => return Ok(false),
