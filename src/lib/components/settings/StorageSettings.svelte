@@ -135,7 +135,7 @@
         </Button>
       </div>
       {#if dataPathError}
-        <p role="alert" class="text-sm text-destructive">{dataPathError}</p>
+        <p role="alert" class="cursor-text text-sm text-destructive select-text">{dataPathError}</p>
         <Button variant="outline" onclick={loadDataPath}>{t.recheck}</Button>
       {:else}
         <div
