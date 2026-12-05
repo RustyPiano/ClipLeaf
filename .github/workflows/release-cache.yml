@@ -44,10 +44,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Use ThinLTO for the Windows release
+      - name: Configure Windows release compilation
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Add-Content $env:GITHUB_ENV 'CARGO_PROFILE_RELEASE_LTO=thin'
+        run: |
+          'CARGO_PROFILE_RELEASE_LTO=off' >> $env:GITHUB_ENV
+          'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> $env:GITHUB_ENV
 
       - name: Rust cache
         id: rust-cache
