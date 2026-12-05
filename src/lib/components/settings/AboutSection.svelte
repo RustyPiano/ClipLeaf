@@ -193,7 +193,9 @@
       {/if}
 
       {#if message}
-        <p class="text-center text-sm text-muted-foreground" role="status">{message}</p>
+        <p class="cursor-text text-center text-sm text-muted-foreground select-text" role="status">
+          {message}
+        </p>
       {/if}
     </div>
 
