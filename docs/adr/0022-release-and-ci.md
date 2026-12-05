@@ -12,9 +12,10 @@
 - 草稿 Release 由 `draft-release` 作业在打包前创建一次（重跑时复用已有草稿，同一标签存在多个草稿则失败），四个打包作业通过 `releaseId` 上传到同一草稿。各作业各自用 `tagName` 查找或创建草稿时，几乎同时完成的作业会各建一个草稿（v2.5.1 出现过），附件和 `latest.json` 被拆散。
 - Prepare Release 用 `RELEASE_PAT` 推送：内置 `GITHUB_TOKEN` 推送的标签不会触发 Release 工作流。没有 PAT 时在修改仓库前停止。发布说明必须事先提交，工作流不生成模板，避免发出空说明。
 - Release 工作流里 `quality`（调用 CI）与打包并行，不再串行等待。打包只上传到草稿，`verify-release` 同时依赖 `quality` 和打包，检查没通过时草稿不会被标记为可发布。
-- Windows 的两个窗口使用 `src-tauri/capabilities/default.json` 声明权限。Tauri 打包时按静态权限清单裁剪插件命令。如需从前端新增插件调用，应在对应窗口的权限清单中声明。应用自己的 IPC 命令由 `invoke_handler` 注册。Windows 发布与缓存预热使用 16 个代码生成单元，关闭 LTO，保留 `opt-level = "z"`。MSI 和 NSIS 压缩前端资源，更新器使用系统 Schannel。[同机冷构建实验](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)记录了两种安装包的大小和 Cargo 计时。
+- Windows 的两个窗口使用 `src-tauri/capabilities/default.json` 声明权限。Tauri 打包时按静态权限清单裁剪插件命令。如需从前端新增插件调用，应在对应窗口的权限清单中声明。应用自己的 IPC 命令由 `invoke_handler` 注册。Windows 发布与缓存预热使用 16 个代码生成单元，关闭 LTO，用 LLVM 的 `lld-link` 链接，保留 `opt-level = "z"`。MSI 和 NSIS 压缩前端资源，更新器使用系统 Schannel。[同机冷构建实验](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)记录了两种安装包的大小和 Cargo 计时。
+- Windows 构建输入推送到 `main` 后，独立的 Windows package 工作流生成 MSI 和 NSIS，按完整提交 SHA 保存 14 天。`scripts/windows-package.py` 查找成功工作流的工件，未命中时等待已有作业或通过 Release cache 请求打包。`--verify` 在内存中核对 GitHub 归档摘要、清单中的提交和两个文件的 SHA-256。正式版继续从发布工作流签名和验签。
 - macOS 和 Linux 发布保留 fat LTO 和单个代码生成单元。此前本机的 ThinLTO 实验使构建时间减半，可执行文件从 6.3 MB 增至 8.7 MB，gzip 后从 3.5 MB 增至 4.4 MB。
-- 标签运行只能读取默认分支和本标签创建的缓存，读不到上一个标签的缓存，以前每次发布都从零编译依赖。`release-cache.yml` 在 main 上按打包矩阵运行 `tauri build --no-bundle`（与 tauri-action 相同的特性和环境，直接 `cargo build` 会让部分 crate 重新编译），用 `shared-key` 保存缓存；Release 用同一个 key 恢复且不保存。Cargo 清单或工具链变化时触发，另每 5 天运行一次，避免缓存因 7 天未访问被清除。
+- 标签运行只能读取默认分支和本标签创建的缓存，读不到上一个标签的缓存，以前每次发布都从零编译依赖。macOS/Linux 由 `release-cache.yml` 预热，Windows 由 `windows-package.yml` 共用发布的依赖缓存。预热构建运行 `tauri build --no-bundle`（与 tauri-action 相同的特性和环境，直接 `cargo build` 会让部分 crate 重新编译），用 `shared-key` 保存缓存；Release 用同一个 key 恢复且不保存。Cargo 清单或工具链变化时触发，另每 5 天运行一次，避免缓存因 7 天未访问被清除。
 - CI 不生成调试信息（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0`），缩小 target 目录，减少缓存恢复和链接时间。浏览器回归测试按 Chromium 和 WebKit 拆成两个并行作业，各自只安装一个浏览器。
 - `cargo test` 和 `cargo clippy` 会构建 Tauri 应用，需要 `dist/` 存在，CI 的 Rust 作业先构建前端。
 - macOS 的 Rust 作业不编译 `#[cfg(windows)]` 的剪贴板和窗口 FFI，所以单独在 Windows runner 上运行 clippy 和测试。MSVC 目标无法从 macOS 交叉编译，因为 rusqlite 内置的 SQLite（C 代码）需要 MSVC 工具链。

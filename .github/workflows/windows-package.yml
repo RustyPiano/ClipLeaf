@@ -1,0 +1,102 @@
+name: Windows package
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'bun.lock'
+      - 'vite.config.*'
+      - 'svelte.config.*'
+      - 'tsconfig*.json'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - '.github/actions/windows-release/**'
+      - '.github/workflows/windows-package.yml'
+      - '.github/workflows/release-cache.yml'
+      - 'scripts/windows-package.py'
+  workflow_call:
+    inputs:
+      expected_sha:
+        type: string
+        default: ''
+      refresh_dependencies:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: windows-test-package-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find an existing package for this commit
+        id: ready
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Checkout does not match the workflow commit' }
+          if ($env:EXPECTED_SHA -and $env:EXPECTED_SHA -ne $env:GITHUB_SHA) { throw 'The requested branch or tag moved' }
+          $url = python -B scripts/windows-package.py --lookup-sha $env:GITHUB_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "url=$url" >> $env:GITHUB_OUTPUT
+          if ($url) { "[Windows installers]($url)" >> $env:GITHUB_STEP_SUMMARY }
+      - uses: ./.github/actions/windows-release
+        if: '!steps.ready.outputs.url || inputs.refresh_dependencies'
+      - uses: Swatinem/rust-cache@v2
+        id: rust-cache
+        if: '!steps.ready.outputs.url || inputs.refresh_dependencies'
+        with:
+          workspaces: './src-tauri -> target'
+          shared-key: release-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: oven-sh/setup-bun@v2
+        if: "!steps.ready.outputs.url || (inputs.refresh_dependencies && steps.rust-cache.outputs.cache-hit != 'true')"
+        with:
+          bun-version: 1.4.5
+      - name: Build or warm the release dependencies
+        if: "!steps.ready.outputs.url || (inputs.refresh_dependencies && steps.rust-cache.outputs.cache-hit != 'true')"
+        shell: pwsh
+        env:
+          READY_URL: ${{ steps.ready.outputs.url }}
+        run: |
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:READY_URL) {
+            bun tauri build --ci --no-bundle -- --locked
+          } else {
+            bun tauri build --ci --no-sign -- --locked
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Assemble the installer archive
+        if: '!steps.ready.outputs.url'
+        shell: pwsh
+        run: |
+          $out = New-Item -ItemType Directory "$env:RUNNER_TEMP/windows-package"
+          $msi = @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
+          $nsis = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe')
+          if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected one MSI and one NSIS installer' }
+          $files = foreach ($file in @($msi[0], $nsis[0])) {
+            Copy-Item $file.FullName $out.FullName
+            @{name=$file.Name; size=$file.Length; sha256=(Get-FileHash $file.FullName).Hash}
+          }
+          @{source=$env:GITHUB_SHA; image=$env:ImageVersion; rust=(rustc -V); bun=(bun --version); files=@($files)} | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM "$out/manifest.json"
+      - uses: actions/upload-artifact@v4
+        if: '!steps.ready.outputs.url'
+        with:
+          name: clipleaf-windows-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/windows-package/
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error

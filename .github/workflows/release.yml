@@ -108,10 +108,7 @@ jobs:
 
       - name: Configure Windows release compilation
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          'CARGO_PROFILE_RELEASE_LTO=off' >> $env:GITHUB_ENV
-          'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> $env:GITHUB_ENV
+        uses: ./.github/actions/windows-release
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
