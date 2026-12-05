@@ -13,7 +13,7 @@ tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 tauri = { version = "2.13.0", default-features = false, features = [
-    "wry", "common-controls-v6", "dynamic-acl", "x11", "dbus", "macos-private-api", "tray-icon"
+    "wry", "common-controls-v6", "x11", "dbus", "macos-private-api", "tray-icon"
 ] }
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-global-shortcut = "2.4.1"
