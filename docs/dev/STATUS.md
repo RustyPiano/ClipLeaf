@@ -2,10 +2,11 @@
 
 > 记录当前状态、待办和已知问题，保持全文 ≤ 100 行。代码或发布状态变化时更新，过时条目直接删除。
 
-**最后更新：2026-12-05**
+**最后更新：2026-12-07**
 
 ## 当前状态
 
+- macOS 文件粘贴的待发布修改见 [ADR 0013](../adr/0013-macos-file-write-nspasteboard.md)。2.7.2 曾在文件粘贴后清理后台线程时崩溃，具体出错对象尚未确定。
 - Windows 正式构建会裁剪静态权限清单之外的插件命令，使用 16 个代码生成单元。冷编译耗时和 MSI、NSIS 大小见[同机对照](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)。开发测试包可用 `python3 -B scripts/windows-package.py <远端分支或标签>` 获取。
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
 - QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
