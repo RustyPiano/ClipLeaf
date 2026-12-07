@@ -474,10 +474,21 @@ fn effective_file_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
 
 #[cfg(target_os = "macos")]
 fn write_file_list(_clipboard: &mut Clipboard, paths: &[String]) -> Result<(), String> {
+    objc2::rc::autoreleasepool(|_| {
+        write_file_urls(&objc2_app_kit::NSPasteboard::generalPasteboard(), paths)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn write_file_urls(
+    pasteboard: &objc2_app_kit::NSPasteboard,
+    paths: &[String],
+) -> Result<(), String> {
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
-    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardWriting};
-    use objc2_foundation::{NSArray, NSString, NSURL};
+    use objc2::ClassType;
+    use objc2_app_kit::{NSPasteboardURLReadingFileURLsOnlyKey, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 
     for path in paths {
         let _ = std::fs::File::open(path);
@@ -501,24 +512,23 @@ fn write_file_list(_clipboard: &mut Clipboard, paths: &[String]) -> Result<(), S
     }
 
     let objects = NSArray::from_retained_slice(&urls);
-    let pasteboard = NSPasteboard::generalPasteboard();
     pasteboard.clearContents();
     if !pasteboard.writeObjects(&objects) {
         return Err("NSPasteboard writeObjects returned false".to_string());
     }
 
-    let actual = pasteboard
-        .pasteboardItems()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    item.stringForType(unsafe { NSPasteboardTypeFileURL })
-                        .map(|url| url.to_string())
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let classes = NSArray::from_slice(&[NSURL::class()]);
+    let options = NSDictionary::from_slices(
+        &[unsafe { NSPasteboardURLReadingFileURLsOnlyKey }],
+        &[NSNumber::numberWithBool(true).as_ref()],
+    );
+    let urls = unsafe { pasteboard.readObjectsForClasses_options(&classes, Some(&options)) }
+        .ok_or("The clipboard did not retain the selected file URLs")?;
+    let actual = urls
+        .iter()
+        .filter_map(|object| object.downcast::<NSURL>().ok()?.absoluteString())
+        .map(|url| url.to_string())
+        .collect::<Vec<_>>();
     verify_file_list(&expected, &actual)
 }
 
@@ -759,6 +769,25 @@ mod tests {
         assert!(verify_file_list(&expected, &["file:///a".into()]).is_err());
         assert!(verify_file_list(&expected, &["file:///a".into(), "file:///c".into()]).is_err());
         assert!(verify_file_list(&[], &[]).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn file_urls_round_trip_on_a_background_thread() {
+        use objc2::rc::autoreleasepool;
+        use objc2_app_kit::NSPasteboard;
+
+        std::thread::spawn(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let paths = [root.join("Cargo.toml"), root.join("src")]
+                .map(|path| path.to_str().unwrap().to_owned());
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let result = autoreleasepool(|_| write_file_urls(&board, &paths));
+            let _: () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
+            result.unwrap();
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
