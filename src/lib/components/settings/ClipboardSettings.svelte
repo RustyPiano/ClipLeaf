@@ -33,8 +33,8 @@
   let newIgnoredApp = $state('');
   let newExcludedDomain = $state('');
   let maxItemsDraft = $state<number | null>(null);
-  let textSizeError = $state('');
-  let imageSizeError = $state('');
+  let textSizeInvalid = $state(false);
+  let imageSizeInvalid = $state(false);
 
   async function confirmHistoryShrink(limit: number) {
     const usage = await invoke<StorageUsage>('get_storage_usage');
@@ -110,9 +110,8 @@
   }
 
   const BYTES_PER_MB = 1_000_000;
-  const MIN_TEXT_BYTES = 4096;
-  const MAX_TEXT_BYTES = 50_000_000;
-  const MAX_IMAGE_DIMENSION = 16384;
+  const TEXT_SIZE_MB = { min: 4096 / BYTES_PER_MB, max: 50 };
+  const IMAGE_DIMENSION = { min: 512, max: 16384 };
 
   const maxTextMb = $derived(settings.maxTextBytes / BYTES_PER_MB);
 </script>
@@ -273,24 +272,26 @@
           <p class="text-xs text-muted-foreground">
             {t.maxTextBytesDesc}
           </p>
-          {#if textSizeError}
-            <p id="text-size-error" class="text-xs text-destructive">{textSizeError}</p>
+          {#if textSizeInvalid}
+            <p id="text-size-error" class="text-xs text-destructive">
+              {i18n.format(t.textSizeRange, TEXT_SIZE_MB)}
+            </p>
           {/if}
         </div>
         <input
           id="max-text-bytes"
           type="number"
-          min={MIN_TEXT_BYTES / BYTES_PER_MB}
-          max={MAX_TEXT_BYTES / BYTES_PER_MB}
+          min={TEXT_SIZE_MB.min}
+          max={TEXT_SIZE_MB.max}
           step="any"
           required
           value={maxTextMb}
-          aria-invalid={!!textSizeError}
-          aria-describedby={textSizeError ? 'text-size-error' : undefined}
-          oninput={() => (textSizeError = '')}
+          aria-invalid={textSizeInvalid}
+          aria-describedby={textSizeInvalid ? 'text-size-error' : undefined}
+          oninput={() => (textSizeInvalid = false)}
           onchange={(event) => {
-            textSizeError = event.currentTarget.validationMessage;
-            if (textSizeError) return;
+            textSizeInvalid = !event.currentTarget.validity.valid;
+            if (textSizeInvalid) return;
             settings.maxTextBytes = Math.round(event.currentTarget.valueAsNumber * BYTES_PER_MB);
           }}
           class="w-24 h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm text-right focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -303,25 +304,29 @@
           <p class="text-xs text-muted-foreground">
             {t.maxImageDimensionDesc}
           </p>
-          {#if imageSizeError}
-            <p id="image-size-error" class="text-xs text-destructive">{imageSizeError}</p>
+          {#if imageSizeInvalid}
+            <p id="image-size-error" class="text-xs text-destructive">
+              {i18n.format(t.imageSizeRange, IMAGE_DIMENSION)}
+            </p>
           {/if}
         </div>
         <input
           id="max-image-dimension"
           type="number"
           min="0"
-          max={MAX_IMAGE_DIMENSION}
+          max={IMAGE_DIMENSION.max}
           step="1"
           required
           value={settings.maxImageDimension}
-          aria-invalid={!!imageSizeError}
-          aria-describedby={imageSizeError ? 'image-size-error' : undefined}
-          oninput={() => (imageSizeError = '')}
+          aria-invalid={imageSizeInvalid}
+          aria-describedby={imageSizeInvalid ? 'image-size-error' : undefined}
+          oninput={() => (imageSizeInvalid = false)}
           onchange={(event) => {
-            imageSizeError = event.currentTarget.validationMessage;
-            if (imageSizeError) return;
-            settings.maxImageDimension = event.currentTarget.valueAsNumber;
+            const value = event.currentTarget.valueAsNumber;
+            imageSizeInvalid =
+              !Number.isInteger(value) ||
+              (value !== 0 && (value < IMAGE_DIMENSION.min || value > IMAGE_DIMENSION.max));
+            if (!imageSizeInvalid) settings.maxImageDimension = value;
           }}
           class="w-24 h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm text-right focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         />
