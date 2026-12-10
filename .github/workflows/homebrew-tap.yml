@@ -1,0 +1,80 @@
+name: Homebrew tap
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag, for example v2.8.0
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: homebrew-tap
+  cancel-in-progress: false
+jobs:
+  update:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: macos-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Read DMG digests
+        id: release
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid tag: $TAG" >&2
+            exit 1
+          fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$latest" != "$TAG" ]; then
+            echo "$TAG is not the latest release ($latest)" >&2
+            exit 1
+          fi
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          digest() {
+            jq -er --arg name "$1" \
+              '.assets[] | select(.name == $name) | .digest | select(startswith("sha256:")) | ltrimstr("sha256:")' \
+              <<<"$release"
+          }
+          arm=$(digest "ClipLeaf_${version}_aarch64.dmg")
+          intel=$(digest "ClipLeaf_${version}_x64.dmg")
+          {
+            echo "version=$version"
+            echo "arm=$arm"
+            echo "intel=$intel"
+          } >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: RustyPiano/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: Update cask
+        working-directory: tap
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          ARM: ${{ steps.release.outputs.arm }}
+          INTEL: ${{ steps.release.outputs.intel }}
+        run: |
+          set -euo pipefail
+          sed -i '' -E \
+            -e "s/^  version \"[^\"]+\"/  version \"$VERSION\"/" \
+            -e "s/(arm: +)\"[0-9a-f]{64}\"/\1\"$ARM\"/" \
+            -e "s/(intel: +)\"[0-9a-f]{64}\"/\1\"$INTEL\"/" \
+            Casks/clipleaf.rb
+          grep -q "^  version \"$VERSION\"$" Casks/clipleaf.rb
+          grep -q "arm: *\"$ARM\"" Casks/clipleaf.rb
+          grep -q "intel: *\"$INTEL\"" Casks/clipleaf.rb
+          brew style Casks/clipleaf.rb
+          if git diff --quiet; then
+            echo "Cask already at $VERSION"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "chore: update ClipLeaf to $VERSION"
+          git push origin HEAD:main

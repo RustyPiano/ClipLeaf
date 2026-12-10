@@ -68,6 +68,7 @@ git push --atomic origin HEAD:main "refs/tags/v${VERSION}"
 7. 点击 "Publish release"（或执行 `gh release edit vX.Y.Z --draft=false --prerelease=false`）。公开草稿会让已安装的客户端自动更新：由 AI 代理操作时，每个版本都要先取得维护者的明确同意，上一个版本的同意不延续。
 8. **重写 `latest.json` 为公开直链并复验**：`tauri-action` 在草稿阶段生成的 `latest.json` 使用 `api.github.com/repos/.../releases/assets/<id>`，匿名客户端会受 60 次/小时限流导致 403。公开后把 `latest.json` 中的平台 `url` 替换为对应附件的 `browser_download_url`（`https://github.com/RustyPiano/ClipLeaf/releases/download/vX.Y.Z/...`），用 `gh release upload vX.Y.Z latest.json --clobber` 覆盖，再运行 `python3 scripts/verify-release.py --repo RustyPiano/ClipLeaf --tag vX.Y.Z` 复验签名。
 9. **重新部署产品页**：产品页（`website/`，Vercel 项目 `clipleaf-page`）在构建时读取最新公开的 `latest.json` 生成下载链接。用 `vercel ls clipleaf-page` 取最新生产部署的 URL，执行 `vercel redeploy <URL> --target production`。
+10. **Homebrew tap 自动同步**：Release 公开后，`homebrew-tap.yml` 从 GitHub API 读取两个 DMG 的 sha256，更新 `RustyPiano/homebrew-tap` 的 `Casks/clipleaf.rb` 并推送。推送使用 secret `HOMEBREW_TAP_TOKEN`（只授权 `homebrew-tap` 仓库 Contents 读写的 fine-grained token）。预发布版本跳过；标签不是最新正式版时作业失败，避免降级。失败后在 Actions → **Homebrew tap** → Run workflow 填入标签重跑。
 
 `verify-release` 的通过记录是公开草稿前的必要检查。GitHub 的手动发布按钮不会自动受到工作流结果限制。
 
@@ -185,4 +186,5 @@ A:
 | `.github/workflows/prepare-release.yml` | 检查输入、同步版本、原子推送提交与标签（需 `RELEASE_PAT`）                         |
 | `.github/workflows/ci.yml`              | push/PR 与 Release 共用的前端、发布脚本及 macOS/Linux/Windows Rust 检查           |
 | `.github/workflows/release.yml`         | 校验发布输入和公钥、调用 CI、构建签名与草稿、统一验证产物                         |
+| `.github/workflows/homebrew-tap.yml`    | Release 公开后更新 Homebrew tap 的版本号和 sha256                                  |
 | `.github/workflows/release-cache.yml`   | 在 main 上预编译四个打包平台的 release 依赖，供标签构建恢复缓存                     |
