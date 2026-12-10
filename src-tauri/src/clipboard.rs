@@ -69,14 +69,19 @@ fn snapshot_marker(snapshot: &ClipboardSnapshot) -> CopyMarker {
 fn record_marker_and_decide_dispatch(
     marker: &CopyMarker,
     last_marker: &mut Option<CopyMarker>,
-    capture_rich_text: bool,
-    is_self_copied: impl FnOnce() -> bool,
+    needs_rewrite: bool,
+    self_copied: bool,
+    sequence: Option<u64>,
 ) -> bool {
-    if last_marker.as_ref() == Some(marker) && !capture_rich_text {
+    if self_copied {
+        *last_marker = sequence.is_none().then(|| marker.clone());
+        return false;
+    }
+    if last_marker.as_ref() == Some(marker) && !needs_rewrite {
         return false;
     }
     *last_marker = Some(marker.clone());
-    !is_self_copied()
+    true
 }
 
 impl ClipboardHandler for Handler {
@@ -133,11 +138,18 @@ impl ClipboardHandler for Handler {
 
         let capture_rich_text = matches!(&snapshot, ClipboardSnapshot::Text { html: Some(_), .. })
             && settings.strips_rich_text_at_capture();
+        let cleaned_text = match &snapshot {
+            ClipboardSnapshot::Text { text, html } => {
+                clean_captured_text(app_handle, text, html.is_some(), &settings)
+            }
+            _ => None,
+        };
         if !record_marker_and_decide_dispatch(
             &marker,
             &mut self.last_marker,
-            capture_rich_text,
-            || is_self_copied(&self.last_copied_by_us, &marker),
+            capture_rich_text || cleaned_text.is_some(),
+            is_self_copied(&self.last_copied_by_us, &marker, sequence),
+            sequence,
         ) {
             return CallbackResult::Next;
         }
@@ -161,10 +173,12 @@ impl ClipboardHandler for Handler {
                 process_files_change(app_handle, paths, source_app, &settings)
             }
             ClipboardSnapshot::Text { text, html } => {
-                if let Some(html) = capture_text(&text, html, source_app, &settings, |item| {
-                    save_to_storage(app_handle, item)
-                }) {
-                    strip_live_rich_text(app_handle, &text, &html, sequence);
+                if let Some(rewrite) =
+                    capture_text(&text, html, cleaned_text, source_app, &settings, |item| {
+                        save_to_storage(app_handle, item)
+                    })
+                {
+                    rewrite_live_text(app_handle, &text, rewrite, sequence);
                 }
             }
             ClipboardSnapshot::Image(image) => {
@@ -215,18 +229,42 @@ pub fn start_monitor(
         .map_err(|e| format!("Clipboard monitor failed to start: {e}"))?
 }
 
-fn strip_live_rich_text(app_handle: &AppHandle, text: &str, html: &str, sequence: Option<u64>) {
+fn clean_captured_text(
+    app_handle: &AppHandle,
+    text: &str,
+    has_html: bool,
+    settings: &Settings,
+) -> Option<String> {
+    if !settings.clean_tracking_links || (has_html && !settings.strips_rich_text_at_capture()) {
+        return None;
+    }
+    let cleaned =
+        crate::links::current(app_handle).clean_links(text, &settings.tracking_excluded_domains);
+    (!cleaned.removed.is_empty()).then_some(cleaned.text)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LiveRewrite {
+    html: Option<String>,
+    text: String,
+}
+
+fn rewrite_live_text(
+    app_handle: &AppHandle,
+    text: &str,
+    rewrite: LiveRewrite,
+    sequence: Option<u64>,
+) {
     let state = app_handle.state::<AppState>();
     let Ok(_operation) = state.clipboard_use_lock.try_lock() else {
-        log::debug!("Skipping globalPlain strip: a clipboard use is in flight");
+        log::debug!("Skipping the clipboard rewrite: a clipboard use is in flight");
         return;
     };
-    let settings = state.settings.get();
-    if settings.capture_paused || !settings.strips_rich_text_at_capture() {
+    if state.settings.get().capture_paused {
         return;
     }
     let marker = CopyMarker::from_payload(ContentType::Text, text.as_bytes());
-    if is_self_copied(&state.last_copied_by_us, &marker) {
+    if is_self_copied(&state.last_copied_by_us, &marker, sequence) {
         return;
     }
     let unchanged = match sequence {
@@ -240,16 +278,16 @@ fn strip_live_rich_text(app_handle: &AppHandle, text: &str, html: &str, sequence
                 .file_list()
                 .is_ok_and(|paths| !paths.is_empty())
                 && clipboard.get_text().ok().as_deref() == Some(text)
-                && clipboard.get().html().ok().as_deref() == Some(html)
+                && clipboard.get().html().ok() == rewrite.html
         }
     };
     if !unchanged {
         return;
     }
     if let Err(e) =
-        crate::paste::write_plain_text_to_system_clipboard(text, &state.last_copied_by_us)
+        crate::paste::write_plain_text_to_system_clipboard(&rewrite.text, &state.last_copied_by_us)
     {
-        log::warn!("Failed to strip rich text from clipboard: {}", e);
+        log::warn!("Failed to rewrite the clipboard as plain text: {}", e);
     }
 }
 
@@ -282,6 +320,7 @@ fn process_files_change(
         label: None,
         source_app,
         html: None,
+        original_text: None,
     };
     save_to_storage(app_handle, item);
 }
@@ -318,6 +357,7 @@ fn process_image_change(
                     label: None,
                     source_app,
                     html: None,
+                    original_text: None,
                 };
                 save_to_storage(&app_handle, item);
             }
@@ -329,12 +369,13 @@ fn process_image_change(
 fn is_self_copied(
     last_copied_by_us: &Arc<Mutex<Option<CopyWrite>>>,
     expected_marker: &CopyMarker,
+    sequence: Option<u64>,
 ) -> bool {
     last_copied_by_us
         .lock()
         .unwrap()
         .as_ref()
-        .is_some_and(|write| write.matches(expected_marker))
+        .is_some_and(|write| write.matches(expected_marker, sequence))
 }
 
 fn save_to_storage(app_handle: &AppHandle, item: ClipItem) -> bool {
@@ -448,10 +489,11 @@ fn downscale_if_oversized(image: DynamicImage, max_dimension: u32) -> DynamicIma
 fn capture_text(
     text: &str,
     html: Option<String>,
+    cleaned_text: Option<String>,
     source_app: Option<String>,
     settings: &Settings,
     save: impl FnOnce(ClipItem) -> bool,
-) -> Option<String> {
+) -> Option<LiveRewrite> {
     if text.len() > settings.max_text_bytes {
         log::info!(
             "Skipping text clip: {} bytes exceeds max_text_bytes ({})",
@@ -461,19 +503,26 @@ fn capture_text(
         return None;
     }
     if settings.skip_secrets {
-        if let Some(kind) = crate::secrets::detect_secret(text) {
+        if let Some(kind) = [Some(text), cleaned_text.as_deref()]
+            .into_iter()
+            .flatten()
+            .find_map(crate::secrets::detect_secret)
+        {
             log::info!("Skipping captured secret ({kind})");
             return None;
         }
     }
 
-    let strip_html = settings
-        .strips_rich_text_at_capture()
-        .then(|| html.clone())
-        .flatten();
+    let rewrite = ((settings.strips_rich_text_at_capture() && html.is_some())
+        || cleaned_text.is_some())
+    .then(|| LiveRewrite {
+        html: html.clone(),
+        text: cleaned_text.clone().unwrap_or_else(|| text.to_string()),
+    });
+    let html = if cleaned_text.is_some() { None } else { html };
     let item = ClipItem {
         id: Uuid::new_v4().to_string(),
-        content: text.as_bytes().to_vec(),
+        content: cleaned_text.as_deref().unwrap_or(text).as_bytes().to_vec(),
         thumbnail: None,
         content_type: ContentType::Text,
         timestamp: crate::storage::current_timestamp(),
@@ -482,10 +531,11 @@ fn capture_text(
         label: None,
         source_app,
         html: html.filter(|html| html.len() <= settings.max_text_bytes),
+        original_text: cleaned_text.is_some().then(|| text.to_string()),
     };
     log::info!("Text clipboard changed: {} chars", text.len());
     if save(item) {
-        strip_html
+        rewrite
     } else {
         None
     }
@@ -1070,47 +1120,19 @@ mod tests {
     }
 
     #[test]
-    fn last_marker_advances_on_self_copy_and_global_plain_recaptures_rich_text() {
+    fn external_recopies_after_a_self_write_reach_storage() {
         let marker = CopyMarker::from_payload(ContentType::Text, b"hello");
-        let mut last_marker = None;
-
-        assert!(!record_marker_and_decide_dispatch(
-            &marker,
-            &mut last_marker,
-            false,
-            || true
-        ));
-        assert_eq!(Some(&marker), last_marker.as_ref());
-
-        assert!(!record_marker_and_decide_dispatch(
-            &marker,
-            &mut last_marker,
-            false,
-            || panic!("unchanged marker must not re-check self-copy")
-        ));
-        assert_eq!(Some(&marker), last_marker.as_ref());
-
-        let next = CopyMarker::from_payload(ContentType::Text, b"world");
-        assert!(record_marker_and_decide_dispatch(
-            &next,
-            &mut last_marker,
-            false,
-            || false
-        ));
-        assert_eq!(Some(&next), last_marker.as_ref());
-
-        assert!(record_marker_and_decide_dispatch(
-            &next,
-            &mut last_marker,
-            true,
-            || false
-        ));
-        assert!(!record_marker_and_decide_dispatch(
-            &next,
-            &mut last_marker,
-            true,
-            || true
-        ));
+        let mut last = None;
+        let mut dispatch = |rewrite, own, seq| {
+            record_marker_and_decide_dispatch(&marker, &mut last, rewrite, own, seq)
+        };
+        assert!(!dispatch(false, true, Some(10)));
+        assert!(!dispatch(false, true, Some(10)));
+        assert!(dispatch(false, false, Some(11)));
+        assert!(!dispatch(false, false, Some(11)));
+        assert!(dispatch(true, false, Some(12)));
+        assert!(!dispatch(true, true, None));
+        assert!(!dispatch(false, false, None));
     }
 
     #[test]
@@ -1123,8 +1145,8 @@ mod tests {
                 ..Settings::default()
             };
             for persisted in [false, true] {
-                let strip_html =
-                    capture_text("hello", Some(html.into()), None, &settings, |item| {
+                let rewrite =
+                    capture_text("hello", Some(html.into()), None, None, &settings, |item| {
                         assert_eq!(item.content, b"hello");
                         assert_eq!(
                             item.html.as_deref(),
@@ -1132,9 +1154,48 @@ mod tests {
                         );
                         persisted
                     });
-                assert_eq!(strip_html.as_deref(), persisted.then_some(html));
+                assert_eq!(
+                    rewrite,
+                    persisted.then(|| LiveRewrite {
+                        html: Some(html.into()),
+                        text: "hello".into(),
+                    })
+                );
             }
         }
+    }
+
+    #[test]
+    fn cleaned_links_are_saved_with_their_original_and_rewritten_after_saving() {
+        let settings = Settings::default();
+        let original = "https://a.com/?utm_source=x";
+        for persisted in [false, true] {
+            let rewrite = capture_text(
+                original,
+                Some("<a>link</a>".into()),
+                Some("https://a.com/".into()),
+                None,
+                &settings,
+                |item| {
+                    assert_eq!(item.content, b"https://a.com/");
+                    assert_eq!(item.original_text.as_deref(), Some(original));
+                    assert_eq!(item.html, None);
+                    persisted
+                },
+            );
+            assert_eq!(
+                rewrite,
+                persisted.then(|| LiveRewrite {
+                    html: Some("<a>link</a>".into()),
+                    text: "https://a.com/".into(),
+                })
+            );
+        }
+        let untouched = capture_text(original, None, None, None, &settings, |item| {
+            assert_eq!(item.original_text, None);
+            true
+        });
+        assert_eq!(untouched, None);
     }
 
     #[test]
@@ -1148,9 +1209,14 @@ mod tests {
         let secret = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
         for text in [secret.as_str(), "ordinary text exceeding the size limit"] {
             assert_eq!(
-                capture_text(text, Some("<b>private</b>".into()), None, &settings, |_| {
-                    panic!("被过滤的内容不能进入存储")
-                }),
+                capture_text(
+                    text,
+                    Some("<b>private</b>".into()),
+                    None,
+                    None,
+                    &settings,
+                    |_| { panic!("被过滤的内容不能进入存储") }
+                ),
                 None
             );
         }

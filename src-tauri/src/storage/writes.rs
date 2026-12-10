@@ -40,10 +40,17 @@ impl ClipStorage {
             conn.execute(
                 "UPDATE clips
                  SET timestamp = ?1,
-                     html = COALESCE(?2, html),
-                     source_app = COALESCE(?3, source_app)
-                 WHERE id = ?4",
-                params![item.timestamp, item.html, item.source_app, id],
+                     html = CASE WHEN ?4 IS NULL THEN COALESCE(?2, html) END,
+                     source_app = COALESCE(?3, source_app),
+                     original_text = ?4
+                 WHERE id = ?5",
+                params![
+                    item.timestamp,
+                    item.html,
+                    item.source_app,
+                    item.original_text,
+                    id
+                ],
             )?;
             Self::prune_history_with_conn(conn, max_history_items)?;
             return Ok(Some(id));
@@ -52,9 +59,9 @@ impl ClipStorage {
         conn.execute(
             "INSERT INTO clips (
                 id, content, thumbnail, content_hash, content_type, timestamp,
-                is_pinned, pin_order, label, source_app, html
+                is_pinned, pin_order, label, source_app, html, original_text
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 item.id,
                 item.content,
@@ -67,6 +74,7 @@ impl ClipStorage {
                 item.label,
                 item.source_app,
                 item.html,
+                item.original_text,
             ],
         )?;
 
@@ -134,7 +142,7 @@ impl ClipStorage {
         }
         let updated = tx
             .execute(
-                "UPDATE clips SET content = ?1, content_hash = ?2, html = NULL WHERE id = ?3 AND content_type = 'text'",
+                "UPDATE clips SET content = ?1, content_hash = ?2, html = NULL, original_text = NULL WHERE id = ?3 AND content_type = 'text'",
                 params![bytes, content_hash, id],
             )
             .map_err(|e| e.to_string())?;
@@ -388,6 +396,61 @@ mod tests {
         assert!(storage.search_clip_previews("").unwrap().is_empty());
         drop(storage);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn original_text_follows_the_latest_copy_and_is_cleared_by_edits() {
+        let db_path = temp_db_path("original_text");
+        let storage = ClipStorage::new(&db_path).unwrap();
+        let cleaned = |id: &str, timestamp| ClipItem {
+            original_text: Some("https://a.com/?utm_source=x".to_string()),
+            ..test_item(id, b"https://a.com/", timestamp, false, None)
+        };
+
+        storage
+            .insert(
+                &ClipItem {
+                    html: Some("<a href=\"https://a.com/?utm_source=x\">https://a.com/</a>".into()),
+                    ..test_item("link", b"https://a.com/", 0, false, None)
+                },
+                100,
+            )
+            .unwrap();
+        storage.insert(&cleaned("link-again", 1), 100).unwrap();
+        assert_eq!(storage.get_by_id("link").unwrap().unwrap().html, None);
+        assert_eq!(
+            storage
+                .get_by_id("link")
+                .unwrap()
+                .unwrap()
+                .original_text
+                .as_deref(),
+            Some("https://a.com/?utm_source=x")
+        );
+        storage
+            .insert(&test_item("plain", b"https://a.com/", 2, false, None), 100)
+            .unwrap();
+        assert_eq!(
+            storage.get_by_id("link").unwrap().unwrap().original_text,
+            None
+        );
+        storage.insert(&cleaned("again", 3), 100).unwrap();
+        assert!(storage
+            .get_by_id("link")
+            .unwrap()
+            .unwrap()
+            .original_text
+            .is_some());
+        assert!(storage
+            .update_text_content("link", "https://b.com/")
+            .unwrap());
+        assert_eq!(
+            storage.get_by_id("link").unwrap().unwrap().original_text,
+            None
+        );
+
+        drop(storage);
+        cleanup_db(&db_path);
     }
 
     #[test]

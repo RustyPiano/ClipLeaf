@@ -6,8 +6,11 @@ mod clipboard;
 mod commands;
 mod diagnostics;
 mod identity;
+mod links;
 mod migration;
 mod paste;
+mod photos;
+mod qr;
 mod secrets;
 mod settings;
 mod settings_update;
@@ -20,14 +23,15 @@ mod window;
 use commands::{
     batch_delete_clips, batch_toggle_pin, check_accessibility_permission,
     check_clipboard_permission, check_for_updates, clear_non_pinned_history, complete_onboarding,
-    copy_plain_text, copy_to_system_clipboard, create_pinned_clip, delete_clip, delete_old_backups,
-    disable_global_shortcut, enable_global_shortcut, export_favorites, get_app_icon, get_clip,
-    get_current_data_path, get_diagnostics, get_pinned_clips, get_recent_clips, get_settings,
-    get_storage_usage, get_update_status, hide_quickbar, import_favorites, install_update,
-    list_old_backups, migrate_data_location, open_accessibility_settings, open_folder,
-    open_log_folder, open_settings_window, open_url, paste_clip, paste_clips, reorder_pinned,
-    restart_app, reveal_in_folder, search_clips, set_clip_label, set_quickbar_panel, show_quickbar,
-    toggle_pin, update_clip_content, update_settings,
+    copy_plain_text, copy_to_system_clipboard, create_pinned_clip, decode_qr_code, delete_clip,
+    delete_old_backups, disable_global_shortcut, enable_global_shortcut, export_favorites,
+    get_app_icon, get_clip, get_current_data_path, get_diagnostics, get_pinned_clips,
+    get_recent_clips, get_settings, get_storage_usage, get_update_status, hide_quickbar,
+    import_favorites, install_update, list_old_backups, migrate_data_location,
+    open_accessibility_settings, open_folder, open_log_folder, open_settings_window, open_url,
+    paste_clip, paste_clips, reorder_pinned, restart_app, reveal_in_folder, search_clips,
+    set_clip_label, set_quickbar_panel, show_quickbar, toggle_pin, update_clip_content,
+    update_settings,
 };
 use paste::CopyWrite;
 use settings::SettingsManager;
@@ -49,6 +53,7 @@ pub struct AppState {
     pub icon_cache: Arc<TrayIconCache>,
     pub quickbar_foreground_window: window::ForegroundWindowStore,
     pub quickbar_panel: window::QuickBarPanelStore,
+    pub link_rules: Mutex<Arc<links::LinkRules>>,
 }
 
 fn initialize_storage_core(
@@ -270,6 +275,7 @@ fn main() {
                 icon_cache: Arc::new(TrayIconCache::new()),
                 quickbar_foreground_window: quickbar_foreground_window.clone(),
                 quickbar_panel: quickbar_panel.clone(),
+                link_rules: Mutex::new(Arc::new(links::load(app.handle()))),
             });
 
             if let Err(e) = window::setup_windows(app.handle()) {
@@ -364,6 +370,7 @@ fn main() {
             clear_non_pinned_history,
             copy_plain_text,
             copy_to_system_clipboard,
+            decode_qr_code,
             paste_clip,
             paste_clips,
             set_clip_label,

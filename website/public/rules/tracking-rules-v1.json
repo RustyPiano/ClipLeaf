@@ -1,0 +1,830 @@
+{
+  "version": 2,
+  "globalParams": [
+    "utm_*",
+    "mtm_*",
+    "pk_campaign",
+    "pk_source",
+    "pk_medium",
+    "gclid",
+    "gclsrc",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "gad_source",
+    "gad_campaignid",
+    "msclkid",
+    "fbclid",
+    "twclid",
+    "ttclid",
+    "yclid",
+    "ysclid",
+    "srsltid",
+    "_gl",
+    "mc_cid",
+    "mc_eid",
+    "_hsenc",
+    "_hsmi",
+    "__hssc",
+    "__hstc",
+    "__hsfp",
+    "hsctatracking",
+    "_openstat",
+    "wickedid",
+    "oly_anon_id",
+    "oly_enc_id",
+    "__s",
+    "vero_id",
+    "vero_conv",
+    "_branch_match_id",
+    "_branch_referrer",
+    "fb_action_ids",
+    "fb_action_types",
+    "fb_source",
+    "fb_ref",
+    "action_object_map",
+    "action_type_map",
+    "action_ref_map"
+  ],
+  "sites": [
+    {
+      "domains": [
+        "bilibili.com"
+      ],
+      "paths": [
+        "/video/"
+      ],
+      "keep": [
+        "p",
+        "t"
+      ],
+      "examples": [
+        [
+          "https://www.bilibili.com/video/BV1GJ411x7h7/?spm_id_from=333.1007.tianma.1-1-1.click&vd_source=0f1e2d3c4b5a&p=2&t=95",
+          "https://www.bilibili.com/video/BV1GJ411x7h7/?p=2&t=95"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "bilibili.com"
+      ],
+      "remove": [
+        "spm_id_from",
+        "vd_source",
+        "share_source",
+        "share_medium",
+        "share_plat",
+        "share_session_id",
+        "share_tag",
+        "share_from",
+        "unique_k",
+        "timestamp",
+        "buvid",
+        "plat_id",
+        "up_id",
+        "seid",
+        "from_spmid",
+        "spmid",
+        "msource",
+        "csource",
+        "trackid",
+        "track_id",
+        "is_story_h5",
+        "from_source"
+      ],
+      "examples": [
+        [
+          "https://search.bilibili.com/all?keyword=clipboard&from_source=webtop_search&spm_id_from=333.1007",
+          "https://search.bilibili.com/all?keyword=clipboard"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "youtube.com"
+      ],
+      "paths": [
+        "/watch"
+      ],
+      "keep": [
+        "v",
+        "t",
+        "list",
+        "index",
+        "lc"
+      ],
+      "examples": [
+        [
+          "https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=Xk3s9fLq&t=42s&pp=ygUE",
+          "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"
+        ],
+        [
+          "https://www.youtube.com/watch?v=dQw4w9WgXcQ&lc=UgzABC123&si=Xk3s9fLq",
+          "https://www.youtube.com/watch?v=dQw4w9WgXcQ&lc=UgzABC123"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "youtube.com"
+      ],
+      "paths": [
+        "/shorts/"
+      ],
+      "keep": [
+        "t",
+        "lc",
+        "list",
+        "index"
+      ],
+      "examples": [
+        [
+          "https://youtube.com/shorts/aqz-KE-bpKQ?si=Zr8mB3q1&feature=share",
+          "https://youtube.com/shorts/aqz-KE-bpKQ"
+        ],
+        [
+          "https://youtube.com/shorts/aqz-KE-bpKQ?lc=comment&t=42&si=share",
+          "https://youtube.com/shorts/aqz-KE-bpKQ?lc=comment&t=42"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "youtube.com"
+      ],
+      "remove": [
+        "si",
+        "feature",
+        "pp"
+      ],
+      "examples": [
+        [
+          "https://www.youtube.com/@Google/videos?si=Q9vR2x",
+          "https://www.youtube.com/@Google/videos"
+        ],
+        [
+          "https://www.youtube.com/watch_videos?video_ids=a,b&si=share",
+          "https://www.youtube.com/watch_videos?video_ids=a,b"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "youtu.be"
+      ],
+      "keep": [
+        "t",
+        "lc",
+        "list",
+        "index"
+      ],
+      "examples": [
+        [
+          "https://youtu.be/dQw4w9WgXcQ?si=Xk3s9fLq&t=42",
+          "https://youtu.be/dQw4w9WgXcQ?t=42"
+        ],
+        [
+          "https://youtu.be/dQw4w9WgXcQ?lc=comment&t=42&si=share",
+          "https://youtu.be/dQw4w9WgXcQ?lc=comment&t=42"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "remove": [
+        "s",
+        "t",
+        "ref_src",
+        "ref_url",
+        "refsrc",
+        "cxt"
+      ],
+      "examples": [
+        [
+          "https://x.com/rustlang/status/1790000000000000000?s=46&t=AbCdEfGh",
+          "https://x.com/rustlang/status/1790000000000000000"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "zhihu.com"
+      ],
+      "remove": [
+        "share_code"
+      ],
+      "examples": [
+        [
+          "https://www.zhihu.com/question/19550225/answer/95067981?share_code=1a2b3c&utm_psn=1790000000000000000",
+          "https://www.zhihu.com/question/19550225/answer/95067981"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "xiaohongshu.com"
+      ],
+      "paths": [
+        "/explore/",
+        "/discovery/item/"
+      ],
+      "keep": [
+        "xsec_token",
+        "xsec_source"
+      ],
+      "examples": [
+        [
+          "https://www.xiaohongshu.com/discovery/item/66f0a1b2000000001b02c3d4?app_platform=ios&app_version=8.53&share_from_user_hidden=true&xsec_source=app_share&type=normal&xsec_token=CBabc123&author_share=1&xhsshare=CopyLink&shareRedId=OD1Fn&apptime=1730000000&share_id=a1b2c3",
+          "https://www.xiaohongshu.com/discovery/item/66f0a1b2000000001b02c3d4?xsec_source=app_share&xsec_token=CBabc123"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "xiaohongshu.com"
+      ],
+      "remove": [
+        "xhsshare",
+        "author_share",
+        "share_from_user_hidden",
+        "app_version",
+        "app_platform",
+        "ignoreengage",
+        "apptime",
+        "appuid",
+        "shareredid",
+        "share_id",
+        "share_channel",
+        "exsource",
+        "verifyuuid",
+        "verifytype",
+        "verifybiz"
+      ],
+      "examples": [
+        [
+          "https://www.xiaohongshu.com/user/profile/5a1b2c3d4e5f?xhsshare=CopyLink&appuid=5a1b&apptime=1730000000",
+          "https://www.xiaohongshu.com/user/profile/5a1b2c3d4e5f"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "douyin.com"
+      ],
+      "paths": [
+        "/video/",
+        "/note/"
+      ],
+      "keep": [],
+      "examples": [
+        [
+          "https://www.douyin.com/video/7300000000000000000?previous_page=app_code_link&extra_params=%7B%7D",
+          "https://www.douyin.com/video/7300000000000000000"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "douyin.com"
+      ],
+      "remove": [
+        "extra_params",
+        "previous_page",
+        "enter_from",
+        "enter_method",
+        "modefrom"
+      ],
+      "examples": [
+        [
+          "https://www.douyin.com/user/MS4wLjABAAAA?enter_from=video_detail&previous_page=app_code_link",
+          "https://www.douyin.com/user/MS4wLjABAAAA"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "weibo.com",
+        "weibo.cn"
+      ],
+      "remove": [
+        "dt_dapp"
+      ],
+      "examples": [
+        [
+          "https://m.weibo.cn/status/5000000000000000?dt_dapp=1",
+          "https://m.weibo.cn/status/5000000000000000"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "item.taobao.com",
+        "detail.tmall.com",
+        "detail.m.tmall.com"
+      ],
+      "paths": [
+        "/item.htm"
+      ],
+      "keep": [
+        "id",
+        "skuid"
+      ],
+      "examples": [
+        [
+          "https://item.taobao.com/item.htm?id=700000000000&spm=a21n57.1.0.0&ali_refid=a3_430582&skuId=5000000000000&utparam=%7B%7D",
+          "https://item.taobao.com/item.htm?id=700000000000&skuId=5000000000000"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "taobao.com",
+        "tmall.com"
+      ],
+      "remove": [
+        "spm",
+        "scm",
+        "pvid",
+        "acm",
+        "utparam",
+        "ali_trackid",
+        "ali_refid",
+        "abbucket",
+        "algo_expid",
+        "algo_pvid",
+        "sourcetype",
+        "suid",
+        "ut_sk",
+        "share_crt_v",
+        "sp_tk",
+        "cpp",
+        "shareurl",
+        "short_name",
+        "abtest",
+        "trackinfo",
+        "utkn",
+        "mytmenu",
+        "turing_bucket",
+        "lygclk",
+        "impid",
+        "bfttag",
+        "bftrwd",
+        "union_lens",
+        "bxsign",
+        "traceid",
+        "xid",
+        "ptl",
+        "app_pvid"
+      ],
+      "examples": [
+        [
+          "https://s.taobao.com/search?q=keyboard&spm=a21bo.jianhua.201856.d13&ali_trackid=2:mm_1",
+          "https://s.taobao.com/search?q=keyboard"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "m.tb.cn"
+      ],
+      "remove": [
+        "sm"
+      ],
+      "examples": [
+        [
+          "https://m.tb.cn/h.U0ptZX4?tk=eCtH2FfjT0a&sm=7a1b2c",
+          "https://m.tb.cn/h.U0ptZX4?tk=eCtH2FfjT0a"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "item.jd.com"
+      ],
+      "keep": [],
+      "examples": [
+        [
+          "https://item.jd.com/100012043978.html?extension_id=eyJhZCI6IiJ9&jd_pop=abc",
+          "https://item.jd.com/100012043978.html"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "www.amazon.com",
+        "www.amazon.co.jp",
+        "www.amazon.co.uk",
+        "www.amazon.de",
+        "www.amazon.fr",
+        "www.amazon.it",
+        "www.amazon.es",
+        "www.amazon.ca",
+        "www.amazon.com.au",
+        "www.amazon.in",
+        "www.amazon.cn",
+        "www.amazon.com.mx",
+        "www.amazon.com.br",
+        "www.amazon.nl",
+        "www.amazon.sg",
+        "www.amazon.ae"
+      ],
+      "pathCut": [
+        "ref="
+      ],
+      "remove": [
+        "pd_rd_*",
+        "pf_rd_*",
+        "qid",
+        "sr",
+        "sprefix",
+        "crid",
+        "keywords",
+        "dib",
+        "dib_tag",
+        "content-id",
+        "social_share",
+        "linkcode",
+        "linkid",
+        "creativeasin",
+        "ascsubtag",
+        "camp",
+        "creative"
+      ],
+      "examples": [
+        [
+          "https://www.amazon.com/Echo-Dot-5th-Gen/dp/B09B8V1LZ3/ref=sr_1_1?crid=2ABCDEF&keywords=echo+dot&qid=1700000000&sprefix=echo%2Caps%2C300&sr=8-1",
+          "https://www.amazon.com/Echo-Dot-5th-Gen/dp/B09B8V1LZ3"
+        ],
+        [
+          "https://www.amazon.co.jp/s?k=keyboard&crid=3XYZ&ref=nb_sb_noss",
+          "https://www.amazon.co.jp/s?k=keyboard&ref=nb_sb_noss"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "instagram.com"
+      ],
+      "remove": [
+        "igsh",
+        "igshid",
+        "igsi",
+        "ig_rid"
+      ],
+      "examples": [
+        [
+          "https://www.instagram.com/p/C1aBcDeFgHi/?igsh=MWQ1ZGUxMzBkMA==",
+          "https://www.instagram.com/p/C1aBcDeFgHi/"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "facebook.com"
+      ],
+      "remove": [
+        "mibextid",
+        "__cft__*",
+        "__tn__",
+        "rdid",
+        "acontext"
+      ],
+      "examples": [
+        [
+          "https://www.facebook.com/share/p/1AbCdEf/?mibextid=WC7FNe&rdid=Xy12",
+          "https://www.facebook.com/share/p/1AbCdEf/"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "tiktok.com"
+      ],
+      "remove": [
+        "_t",
+        "_r",
+        "_d",
+        "u_code",
+        "share_app_id",
+        "share_link_id",
+        "share_author_id",
+        "sec_user_id",
+        "user_id",
+        "sender_device",
+        "is_from_webapp",
+        "refer",
+        "referer_url",
+        "embed_source",
+        "ug_btm",
+        "is_copy_url"
+      ],
+      "examples": [
+        [
+          "https://www.tiktok.com/@scout2015/video/6718335390845095173?is_from_webapp=1&sender_device=pc&_t=8abc&_r=1",
+          "https://www.tiktok.com/@scout2015/video/6718335390845095173"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "open.spotify.com"
+      ],
+      "remove": [
+        "si",
+        "sp_cid",
+        "dlsi",
+        "pi",
+        "referral"
+      ],
+      "examples": [
+        [
+          "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=1a2b3c4d5e6f4a7b",
+          "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "reddit.com"
+      ],
+      "remove": [
+        "share_id",
+        "ref",
+        "ref_source",
+        "ref_campaign",
+        "correlation_id",
+        "$deep_link",
+        "$3p",
+        "$original_url",
+        "rdt",
+        "post_index",
+        "post_fullname",
+        "target_user",
+        "entry_point"
+      ],
+      "examples": [
+        [
+          "https://www.reddit.com/r/rust/comments/1abcde/hello/?share_id=Xy12Ab&utm_medium=android_app&utm_source=share",
+          "https://www.reddit.com/r/rust/comments/1abcde/hello/"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "linkedin.com"
+      ],
+      "remove": [
+        "trk*",
+        "trackingid",
+        "refid",
+        "lipi",
+        "original_referer"
+      ],
+      "examples": [
+        [
+          "https://www.linkedin.com/in/someone/?trk=public_post&originalSubdomain=cn",
+          "https://www.linkedin.com/in/someone/?originalSubdomain=cn"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "music.163.com"
+      ],
+      "paths": [
+        "/song",
+        "/m/song",
+        "/playlist",
+        "/album",
+        "/song/",
+        "/m/song/",
+        "/playlist/",
+        "/album/"
+      ],
+      "keep": [
+        "id"
+      ],
+      "examples": [
+        [
+          "https://y.music.163.com/m/song?id=1835695995&userid=299866209&dlt=0846",
+          "https://y.music.163.com/m/song?id=1835695995"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "mp.weixin.qq.com"
+      ],
+      "paths": [
+        "/s",
+        "/s/"
+      ],
+      "keep": [
+        "__biz",
+        "mid",
+        "idx",
+        "sn",
+        "tempkey",
+        "poc_token"
+      ],
+      "examples": [
+        [
+          "https://mp.weixin.qq.com/s?__biz=MzA3MDM3NjE5NQ==&mid=2650000000&idx=1&sn=0123456789abcdef&chksm=84f00000&scene=21&sharer_shareid=abc#wechat_redirect",
+          "https://mp.weixin.qq.com/s?__biz=MzA3MDM3NjE5NQ==&mid=2650000000&idx=1&sn=0123456789abcdef#wechat_redirect"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "github.com"
+      ],
+      "remove": [
+        "email_token",
+        "email_source",
+        "notification_referrer_id",
+        "reference_location"
+      ],
+      "examples": [
+        [
+          "https://github.com/RustyPiano/ClipLeaf/issues/12?email_source=notifications&email_token=ABCDEF&notification_referrer_id=NT_kw",
+          "https://github.com/RustyPiano/ClipLeaf/issues/12"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "medium.com"
+      ],
+      "remove": [
+        "source"
+      ],
+      "examples": [
+        [
+          "https://medium.com/@someone/a-story-1a2b3c4d5e6f?source=social.tw",
+          "https://medium.com/@someone/a-story-1a2b3c4d5e6f"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "bing.com"
+      ],
+      "paths": [
+        "/search"
+      ],
+      "remove": [
+        "cvid",
+        "sk",
+        "sp",
+        "sc",
+        "qs",
+        "qp",
+        "form"
+      ],
+      "examples": [
+        [
+          "https://www.bing.com/search?q=clipboard+manager&form=QBLH&sp=-1&qs=n&sc=10-17&cvid=0A1B2C",
+          "https://www.bing.com/search?q=clipboard+manager"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "google.com",
+        "google.com.hk",
+        "google.com.tw",
+        "google.co.jp",
+        "google.co.kr",
+        "google.co.uk",
+        "google.de",
+        "google.fr",
+        "google.ca",
+        "google.com.au",
+        "google.com.sg"
+      ],
+      "paths": [
+        "/search"
+      ],
+      "remove": [
+        "bih",
+        "biw",
+        "client",
+        "dpr",
+        "ei",
+        "fbs",
+        "gs_lcrp",
+        "gs_lp",
+        "ictx",
+        "iflsig",
+        "oq",
+        "sa",
+        "sca_esv",
+        "sclient",
+        "sei",
+        "source",
+        "sourceid",
+        "spell",
+        "sstk",
+        "uact",
+        "ved"
+      ],
+      "examples": [
+        [
+          "https://www.google.com/search?q=clipleaf&oq=clipleaf&gs_lcrp=EgZjaHJvbWU&sourceid=chrome&ie=UTF-8",
+          "https://www.google.com/search?q=clipleaf&ie=UTF-8"
+        ]
+      ]
+    }
+  ],
+  "shareTexts": [
+    {
+      "domains": [
+        "xhslink.com",
+        "xhslink.cn",
+        "xiaohongshu.com"
+      ],
+      "patterns": [
+        "^[ \\t]*(?:\\d+[ \\t]+)?(?P<keep>\\S[^\\r\\n]*?)发布了一篇小红书笔记，快来看吧！",
+        "😆[ \\t]*\\w+[ \\t]*😆[ \\t]*",
+        "[，,]?[ \\t]*复制[^。！\\r\\n]{0,20}?打开【小红书】[^！\\r\\n]*！?"
+      ],
+      "examples": [
+        [
+          "66 四维的旅行日记发布了一篇小红书笔记，快来看吧！ 😆 peAMH4Qvxm7IWc2 😆 http://xhslink.com/EuSrvu，复制本条信息，打开【小红书】App查看精彩内容！",
+          "四维的旅行日记 http://xhslink.com/EuSrvu"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "douyin.com",
+        "iesdouyin.com"
+      ],
+      "patterns": [
+        "^[ \\t]*\\d+\\.\\d+[ \\t]+(?:\\d{2}/\\d{2}[ \\t]+)?[A-Za-z0-9.]+@[A-Za-z0-9.]+[ \\t]+[A-Za-z0-9]+:/[ \\t]+",
+        "[ \\t]*复制此链接，打开(?:Dou音|抖音)搜索，直接观看视频！",
+        "长按复制此条消息，打开抖音搜索，查看TA的更多作品。[ \\t]*",
+        "[ \\t]+[A-Za-z0-9]+@[A-Za-z0-9.]+[ \\t]+:\\S+[ \\t]*$"
+      ],
+      "examples": [
+        [
+          "4.38 12/09 q@e.BG zTL:/ 你别太帅了郑润泽# 现场版live # 音乐节 # 郑润泽  https://v.douyin.com/iR2nEj44/ 复制此链接，打开Dou音搜索，直接观看视频！",
+          "你别太帅了郑润泽# 现场版live # 音乐节 # 郑润泽  https://v.douyin.com/iR2nEj44/"
+        ],
+        [
+          "长按复制此条消息，打开抖音搜索，查看TA的更多作品。 https://v.douyin.com/Xkml0a5mEw8/ 1@7.com :1pm",
+          "https://v.douyin.com/Xkml0a5mEw8/"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "b23.tv",
+        "bilibili.com"
+      ],
+      "patterns": [
+        "^[ \\t]*【(?P<keep>[^】\\r\\n]*?)-哔哩哔哩】"
+      ],
+      "examples": [
+        [
+          "【ChatPaper网页版使用小白教程-哔哩哔哩】 https://b23.tv/HpDkcBU",
+          "ChatPaper网页版使用小白教程 https://b23.tv/HpDkcBU"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "kuaishou.com"
+      ],
+      "patterns": [
+        "该作品在快手被播放过[\\d.]+万?次，",
+        "(?:点击|复制此)链接，打开【快手】直接观看！"
+      ],
+      "examples": [
+        [
+          "https://v.kuaishou.com/Ku1rFvu1 你的新版奶爸来了唷…该作品在快手被播放过49.6万次，点击链接，打开【快手】直接观看！",
+          "https://v.kuaishou.com/Ku1rFvu1 你的新版奶爸来了唷…"
+        ]
+      ]
+    },
+    {
+      "domains": [
+        "music.163.com"
+      ],
+      "patterns": [
+        "^[ \\t]*分享(?P<keep>[^\\r\\n]*?的(?:单曲|专辑|歌单))",
+        "[ \\t]*\\(来自@网易云音乐\\)"
+      ],
+      "examples": [
+        [
+          "分享46_P/诗岸的单曲《Narcissus》: https://y.music.163.com/m/song?id=1835695995&userid=299866209&dlt=0846 (来自@网易云音乐)",
+          "46_P/诗岸的单曲《Narcissus》: https://y.music.163.com/m/song?id=1835695995"
+        ]
+      ]
+    }
+  ]
+}

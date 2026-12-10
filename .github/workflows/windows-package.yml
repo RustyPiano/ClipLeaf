@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/**'
       - 'src-tauri/**'
+      - 'website/public/rules/**'
       - 'public/**'
       - 'index.html'
       - 'package.json'

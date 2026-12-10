@@ -86,6 +86,8 @@ pub struct Settings {
     pub onboarding_completed: bool,
     pub auto_check_updates: bool,
     pub tray_click_opens_quickbar: bool,
+    pub clean_tracking_links: bool,
+    pub tracking_excluded_domains: Vec<String>,
 }
 
 impl Default for Settings {
@@ -111,12 +113,23 @@ impl Default for Settings {
             onboarding_completed: true,
             auto_check_updates: true,
             tray_click_opens_quickbar: false,
+            clean_tracking_links: false,
+            tracking_excluded_domains: Vec::new(),
         }
     }
 }
 
 impl Settings {
     pub fn validate_and_normalize(mut self) -> Result<Self, String> {
+        if let Some(invalid) = self
+            .tracking_excluded_domains
+            .iter()
+            .find(|entry| !entry.trim().is_empty() && excluded_host(entry).is_none())
+        {
+            return Err(format!(
+                "trackingExcludedDomains contains an invalid domain: {invalid}"
+            ));
+        }
         self.normalize_common();
         if self.global_shortcut.is_empty() {
             return Err("Global shortcut cannot be empty".to_string());
@@ -151,6 +164,11 @@ impl Settings {
                 "ignoredApps cannot exceed {MAX_IGNORED_APPS} entries"
             ));
         }
+        if self.tracking_excluded_domains.len() > MAX_EXCLUDED_DOMAINS {
+            return Err(format!(
+                "trackingExcludedDomains cannot exceed {MAX_EXCLUDED_DOMAINS} entries"
+            ));
+        }
 
         Ok(self)
     }
@@ -170,6 +188,8 @@ impl Settings {
             self.max_image_dimension = self.max_image_dimension.clamp(512, 16384);
         }
         self.ignored_apps.truncate(MAX_IGNORED_APPS);
+        self.tracking_excluded_domains
+            .truncate(MAX_EXCLUDED_DOMAINS);
         if !matches!(self.locale.as_str(), "zh-CN" | "en") {
             self.locale = DEFAULT_LOCALE.to_string();
         }
@@ -194,6 +214,8 @@ impl Settings {
             .filter(|value| !value.is_empty());
 
         self.ignored_apps = normalize_ignored_apps(std::mem::take(&mut self.ignored_apps));
+        self.tracking_excluded_domains =
+            normalize_domains(std::mem::take(&mut self.tracking_excluded_domains));
         self.locale = self.locale.trim().to_string();
         self.paste_format = self.paste_format.trim().to_string();
     }
@@ -210,6 +232,28 @@ impl Settings {
 pub const PASTE_FORMATS: [&str; 3] = ["original", "takePlain", "globalPlain"];
 
 const MAX_IGNORED_APPS: usize = 100;
+const MAX_EXCLUDED_DOMAINS: usize = 100;
+
+fn excluded_host(entry: &str) -> Option<String> {
+    let entry = entry.trim().trim_start_matches("*.");
+    let address = if entry.contains("://") {
+        entry.to_string()
+    } else {
+        format!("http://{entry}")
+    };
+    let url = url::Url::parse(&address).ok()?;
+    let host = url.host_str()?.trim_end_matches('.');
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+fn normalize_domains(domains: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    domains
+        .iter()
+        .filter_map(|domain| excluded_host(domain))
+        .filter(|domain| seen.insert(domain.clone()))
+        .collect()
+}
 
 fn normalize_ignored_apps(apps: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
@@ -546,6 +590,57 @@ mod tests {
         assert_eq!(
             vec!["1Password".to_string(), "Bitwarden".to_string()],
             normalized
+        );
+    }
+
+    #[test]
+    fn excluded_domains_are_reduced_to_unique_lowercase_hosts() {
+        let settings = Settings {
+            tracking_excluded_domains: vec![
+                " https://Shop.Example.com:8443/cart?id=1 ".to_string(),
+                "*.example.org.".to_string(),
+                "shop.example.com".to_string(),
+                "例子.测试".to_string(),
+                "".to_string(),
+            ],
+            ..Settings::default()
+        };
+
+        assert_eq!(
+            vec![
+                "shop.example.com".to_string(),
+                "example.org".to_string(),
+                "xn--fsqu00a.xn--0zwm56d".to_string(),
+            ],
+            settings
+                .validate_and_normalize()
+                .unwrap()
+                .tracking_excluded_domains
+        );
+        let invalid = Settings {
+            tracking_excluded_domains: vec!["https://".to_string(), "ok.com".to_string()],
+            ..Settings::default()
+        };
+        assert!(invalid
+            .clone()
+            .validate_and_normalize()
+            .unwrap_err()
+            .contains("https://"));
+        assert_eq!(
+            vec!["ok.com".to_string()],
+            invalid.normalize_for_load().tracking_excluded_domains
+        );
+        let too_many = Settings {
+            tracking_excluded_domains: (0..101).map(|i| format!("site{i}.com")).collect(),
+            ..Settings::default()
+        };
+        assert!(too_many.clone().validate_and_normalize().is_err());
+        assert_eq!(
+            100,
+            too_many
+                .normalize_for_load()
+                .tracking_excluded_domains
+                .len()
         );
     }
 

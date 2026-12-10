@@ -160,6 +160,9 @@ pub fn spawn_periodic_checks(app: AppHandle) {
                 if let Err(e) = check(&app).await {
                     log::warn!("Background update check failed: {e}");
                 }
+                if let Err(e) = crate::links::refresh(&app).await {
+                    log::warn!("Tracking rules refresh failed: {e}");
+                }
             }
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
