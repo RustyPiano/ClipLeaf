@@ -306,6 +306,7 @@
           style:width="{QUICKBAR.width}px"
           style:height="{QUICKBAR.height}px"
           style:transform="scale({showcase.scale})"
+          style:border-radius="{12 / showcase.scale}px"
           style:opacity={themeLayer(index)}
         ></iframe>
       {/each}

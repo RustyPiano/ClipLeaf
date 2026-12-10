@@ -13,6 +13,7 @@ import {
   dockIconCenter,
   worldScale,
 } from './layout';
+import { QR_SHOT } from './schedule';
 import type { WindowId } from './story';
 import { format, story } from './variant';
 
@@ -79,6 +80,11 @@ export const ACTIONS: Action[] = [
   { t: 33.7, kind: 'press', key: 'Enter', caps: ['↵'] },
   { t: 33.8, kind: 'hide' },
   { t: 34.7, kind: 'cue', caps: ['↵'] },
+  { t: 36, kind: 'open', caps: OPEN_CAPS },
+  { t: 36.9, kind: 'click', text: story.linksFilter, selector: '.qb-filter-pill' },
+  { t: 38, kind: 'click', text: '', selector: `button[aria-label="${story.showQrLabel}"]` },
+  { t: 40, kind: 'press', key: 'Escape' },
+  { t: 40.05, kind: 'hide' },
 ];
 
 const CAPTION_TIMES: [number, number][] = [
@@ -89,8 +95,9 @@ const CAPTION_TIMES: [number, number][] = [
   [22, 24.5],
   [24.6, 27.4],
   [31.5, 35.9],
-  [37, 39.3],
-  [40.1, 43.8],
+  [36.4, 39.9],
+  [37 + QR_SHOT, 39.3 + QR_SHOT],
+  [40.1 + QR_SHOT, 43.8 + QR_SHOT],
 ];
 
 export const CAPTIONS = CAPTION_TIMES.map(([start, end], index) => ({
@@ -99,10 +106,10 @@ export const CAPTIONS = CAPTION_TIMES.map(([start, end], index) => ({
   text: story.captions[index],
 }));
 
-export const THEME_SHOWCASE = { start: 39.5, end: 43.97 };
+export const THEME_SHOWCASE = { start: 39.5 + QR_SHOT, end: 43.97 + QR_SHOT };
 
 export const END_CARD = {
-  start: 43.57,
+  start: 43.57 + QR_SHOT,
   name: 'ClipLeaf',
   ...story.endCard,
   url: 'clipleaf.app',
@@ -114,6 +121,7 @@ export const QUICKBAR_SHOWN = [
   [15.6, 17.95],
   [21.4, 26],
   [31.1, 33.8],
+  [36, 40.05],
 ];
 
 const MESSAGES_OPEN_AT = 28.7;
@@ -165,7 +173,7 @@ export const CARETS: { start: number; end: number; slot: keyof typeof DOC_SLOTS 
   { start: 19.9, end: 26.05, slot: 'invoice' },
 ];
 
-export const TRAY_OPEN = { start: 36.85, end: 39 };
+export const TRAY_OPEN = { start: 36.85 + QR_SHOT, end: 39 + QR_SHOT };
 
 export function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
@@ -307,6 +315,7 @@ const inQuickbar = (point: { x: number; y: number }): Point => ({
   y: QUICKBAR.y + point.y,
 });
 const ASIDE: Point = { x: QUICKBAR.x + QUICKBAR.width + 60, y: 520 };
+const QR_BUTTON: Point = { x: 678, y: 110 };
 
 const CURSOR_MOVES: CursorMove[] = [
   { start: -1.05, to: blockStart('route'), duration: 0.5, bend: 1 },
@@ -323,10 +332,27 @@ const CURSOR_MOVES: CursorMove[] = [
   { start: 29.2, to: MESSAGES_INPUT, bend: -1 },
   { start: 31.3, to: inQuickbar(story.favoritesTab), bend: 1 },
   { start: 34, to: { x: MESSAGES.x + MESSAGES.width - 120, y: MESSAGES.y + 260 }, bend: -1 },
-  { start: 35.9, to: TRAY_ICON, bend: 1 },
-  { start: 37.3, to: { x: TRAY_MENU.x + 120, y: TRAY_MENU.y + 104 }, duration: 0.45, bend: 0.3 },
-  { start: 37.9, to: { x: TRAY_MENU.x + 132, y: TRAY_MENU.y + 128 }, duration: 0.4, bend: 0.3 },
-  { start: 38.5, to: { x: TRAY_MENU.x + 126, y: TRAY_MENU.y + 152 }, duration: 0.4, bend: 0.3 },
+  { start: 36.3, to: inQuickbar(story.linksFilterButton), bend: 1 },
+  { start: 37.4, to: inQuickbar(QR_BUTTON), bend: -1 },
+  { start: 35.9 + QR_SHOT, to: TRAY_ICON, bend: 1 },
+  {
+    start: 37.3 + QR_SHOT,
+    to: { x: TRAY_MENU.x + 120, y: TRAY_MENU.y + 104 },
+    duration: 0.45,
+    bend: 0.3,
+  },
+  {
+    start: 37.9 + QR_SHOT,
+    to: { x: TRAY_MENU.x + 132, y: TRAY_MENU.y + 128 },
+    duration: 0.4,
+    bend: 0.3,
+  },
+  {
+    start: 38.5 + QR_SHOT,
+    to: { x: TRAY_MENU.x + 126, y: TRAY_MENU.y + 152 },
+    duration: 0.4,
+    bend: 0.3,
+  },
 ];
 
 export const DRAGS = [
@@ -343,8 +369,10 @@ export const CLICKS = [
   MESSAGES_OPEN_AT,
   MESSAGE_EVENTS.caretFrom,
   32,
-  36.8,
-  38.9,
+  36.9,
+  38,
+  36.8 + QR_SHOT,
+  38.9 + QR_SHOT,
 ];
 
 function moveDuration(from: Point, to: Point): number {
@@ -488,7 +516,9 @@ const CAMERA_MOVES: { start: number; duration: number; to: Shot }[] = [
   { start: MESSAGES_OPEN_AT, duration: 0, to: ON_MESSAGES },
   { start: 30.2, duration: 0.9, to: ON_QUICKBAR },
   { start: 33.9, duration: 0.9, to: ON_THREAD },
-  { start: 35.7, duration: 1.0, to: ON_TRAY },
+  { start: 35.7, duration: 0.9, to: ON_QUICKBAR },
+  { start: 37.1, duration: 1.0, to: QUICKBAR_PREVIEW },
+  { start: 35.7 + QR_SHOT, duration: 1.0, to: ON_TRAY },
 ];
 
 export const WORLD_TO_SCREEN = worldScale(format);

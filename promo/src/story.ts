@@ -99,6 +99,9 @@ interface Story {
   favorites: FavoriteClip[];
   favoritesTab: { x: number; y: number };
   favoritesLabel: string;
+  linksFilter: string;
+  linksFilterButton: { x: number; y: number };
+  showQrLabel: string;
   themeNames: [string, string, string];
   messages: {
     contacts: { name: string; preview: string; color: string }[];
@@ -251,6 +254,9 @@ const zh: Story = {
   ],
   favoritesTab: { x: 777, y: 27 },
   favoritesLabel: '收藏',
+  linksFilter: '链接',
+  linksFilterButton: { x: 198, y: 70 },
+  showQrLabel: '显示二维码',
   themeNames: ['素纸', '墨夜', '落樱'],
   messages: {
     contacts: [
@@ -270,6 +276,7 @@ const zh: Story = {
     '上周复制的，搜一下就有',
     '选三条，一次贴完',
     '常用的话存进收藏，回车就能贴',
+    '链接转成二维码，手机一扫就开',
     '菜单栏里也能取',
     '三套主题',
   ],
@@ -433,6 +440,9 @@ const en: Story = {
   ],
   favoritesTab: { x: 762, y: 27 },
   favoritesLabel: 'Favorites',
+  linksFilter: 'Links',
+  linksFilterButton: { x: 213, y: 70 },
+  showQrLabel: 'Show QR code',
   themeNames: ['Paper', 'Ink', 'Petal'],
   messages: {
     contacts: [
@@ -452,6 +462,7 @@ const en: Story = {
     'Search for something you copied last week',
     'Pick three and paste them at once',
     'Keep common replies in Favorites, paste with Enter',
+    'Turn a link into a QR code for your phone',
     'Grab clips from the menu bar too',
     'Three themes',
   ],

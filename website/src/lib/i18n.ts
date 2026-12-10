@@ -352,7 +352,7 @@ export const COPY = {
       },
       {
         title: '预览图片、颜色和文件',
-        body: '复制色号自动识别，点击色块即可复制 HEX / RGB / HSL；透明 PNG 棋盘格高清预览，链接一键打开，本地文件直达所在目录。',
+        body: '复制色号自动识别，点击色块即可复制 HEX / RGB / HSL；透明 PNG 棋盘格高清预览，本地文件直达所在目录。链接可以直接打开，也能显示成二维码用手机扫；图片里的二维码会识别成文字。',
       },
       {
         title: '收藏、编辑与合并粘贴',
@@ -396,6 +396,14 @@ export const COPY = {
       {
         title: '敏感内容与指定应用过滤',
         body: '默认跳过应用标记为敏感的内容，并过滤常见格式的私钥和 API 令牌。Mac 用户还可以指定要忽略的应用。',
+      },
+      {
+        title: '去掉照片位置信息',
+        body: '复制手机拍的照片时，可以先去掉拍摄地点和相机信息再发出去，原图保持不变。',
+      },
+      {
+        title: '清理链接跟踪参数',
+        body: '开启后，复制的链接会去掉来源、分享者等跟踪参数，只留下打开页面需要的部分。',
       },
     ],
     themesHeading: '三种外观主题',
@@ -529,7 +537,7 @@ export const COPY = {
       },
       {
         title: 'Preview images, colors, and files',
-        body: 'Auto-detects copied color codes (click any swatch to copy HEX / RGB / HSL), previews transparent PNGs on a crisp checkerboard, opens links, and reveals local files in Finder.',
+        body: 'Auto-detects copied color codes (click any swatch to copy HEX / RGB / HSL), previews transparent PNGs on a crisp checkerboard, and reveals local files in Finder. Open links or show them as a QR code for your phone, and read QR codes found in images.',
       },
       {
         title: 'Save favorites, edit text, and paste multiple clips',
@@ -573,6 +581,14 @@ export const COPY = {
       {
         title: 'Password manager & app filtering',
         body: 'The default filters skip clips marked confidential and text matching known private-key or token patterns. On macOS you can also exclude specific apps.',
+      },
+      {
+        title: 'Remove photo location',
+        body: 'Copy photos without their location and camera details before you share them. The originals stay unchanged.',
+      },
+      {
+        title: 'Clean tracking links',
+        body: 'Turn it on to strip tracking parameters such as source and sharer IDs from copied links, keeping only what the page needs.',
       },
     ],
     themesHeading: 'Three themes',
