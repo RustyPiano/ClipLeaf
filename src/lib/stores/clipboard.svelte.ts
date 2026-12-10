@@ -8,6 +8,7 @@ import type {
   ClipFilter,
   ClipItem,
   ClipDetail,
+  CopyAction,
   PasteFormat,
   PasteMode,
   ReorderDirection,
@@ -113,6 +114,7 @@ class ClipboardStore {
       void this.refreshSettings();
     });
     await listen<ClipItem>('clipboard-changed', async (event) => {
+      this.fullClipCache.delete(event.payload.id);
       if (this.searchQuery.trim()) {
         await this.reloadFromBackend();
         return;
@@ -641,16 +643,25 @@ class ClipboardStore {
     }
   }
 
-  async copyToClipboard(item: ClipItem, joinLines = false): Promise<boolean> {
+  async copyToClipboard(item: ClipItem, action: CopyAction = 'copy'): Promise<boolean> {
     const succeeded = await this.performUse(
       'copy_to_system_clipboard',
-      { clipId: item.id, joinLines },
+      { clipId: item.id, action },
       this.autoPaste ? 'opposite' : 'default'
     );
     if (succeeded) {
       toastStore.add(i18n.t.copied, 'success');
     }
     return succeeded;
+  }
+
+  async decodeQrCode(id: string): Promise<string | null> {
+    try {
+      return await invoke<string | null>('decode_qr_code', { id });
+    } catch (error) {
+      toastStore.add(String(error), 'error');
+      return null;
+    }
   }
 
   async copyPlainText(text: string): Promise<boolean> {

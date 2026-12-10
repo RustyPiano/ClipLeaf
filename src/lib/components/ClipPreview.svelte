@@ -20,22 +20,30 @@
     parseColorValue,
   } from '$lib/utils/clip-items';
   import Button from './ui/Button.svelte';
+  import { encode as encodeQrCode } from 'uqr';
   import {
     Check,
     Copy,
+    Eraser,
     ExternalLink,
     File as FileIcon,
+    Flag,
     Folder,
     FolderOpen,
+    MapPinOff,
     Pencil,
+    QrCode,
     Star,
     Trash2,
+    Undo2,
     WrapText,
     X,
   } from 'lucide-svelte';
 
   const AUTO_LOAD_IMAGE_BYTES = 4 * 1024 * 1024;
   const MAX_EDITABLE_TEXT_BYTES = 1024 * 1024;
+  const MAX_QR_CODE_BYTES = 2000;
+  const ISSUES_URL = 'https://github.com/RustyPiano/ClipLeaf/issues/new';
 
   let {
     item,
@@ -51,6 +59,8 @@
   let savingContent = $state(false);
   let copiedFormat = $state<string | null>(null);
   let copiedItem = $state(false);
+  let showQrCode = $state(false);
+  let decodedQrCode = $state.raw<{ id: string; text: string } | null>(null);
   let copyTimer: ReturnType<typeof setTimeout>;
   let formatTimer: ReturnType<typeof setTimeout>;
   let generation = 0;
@@ -72,11 +82,13 @@
   const itemId = $derived(item?.id ?? null);
   const itemType = $derived(item?.contentType ?? null);
   const itemBytes = $derived(item?.contentBytes ?? 0);
+  const itemTimestamp = $derived(item?.timestamp ?? 0);
 
   $effect(() => {
     const id = itemId;
     const type = itemType;
     const bytes = itemBytes;
+    void itemTimestamp;
     const revision = ++generation;
     const savedDraft = id ? clipboardStore.contentDrafts[id] : undefined;
     if (id && clipboardStore.editingClipId === id && savedDraft !== undefined) {
@@ -87,6 +99,7 @@
     }
     imageDimensions = null;
     copiedItem = false;
+    showQrCode = false;
     const cached = id ? (clipboardStore.getCachedFullClip(id) ?? null) : null;
     detail = cached;
     loading = false;
@@ -144,6 +157,45 @@
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
   const isCode = $derived(item?.contentType === 'text' && !color && looksLikeCode(text));
   const appIcon = $derived(item?.sourceApp ? appIconStore.get(item.sourceApp) : null);
+  const canShowQrCode = $derived(
+    isUrl &&
+      !textIsPartial &&
+      !editingContent &&
+      new TextEncoder().encode(text.trim()).length <= MAX_QR_CODE_BYTES
+  );
+  const qrCode = $derived.by(() => {
+    if (!showQrCode || !canShowQrCode) return null;
+    const { data, size } = encodeQrCode(text.trim(), { ecc: 'M', border: 3 });
+    let path = '';
+    data.forEach((row, y) =>
+      row.forEach((dark, x) => {
+        if (dark) path += `M${x} ${y}h1v1h-1z`;
+      })
+    );
+    return { size, path };
+  });
+  const imageQrText = $derived(
+    decodedQrCode && decodedQrCode.id === item?.id ? decodedQrCode.text : null
+  );
+  const imageQrIsUrl = $derived(imageQrText !== null && isSingleUrl(imageQrText));
+  const hasExtraActions = $derived(
+    !editingContent &&
+      (canJoinLines || !!full?.cleanedText || !!full?.originalText || !!full?.hasPhotos)
+  );
+
+  $effect(() => {
+    const id = full?.contentType === 'image' ? full.id : null;
+    if (!id) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const decoded = await clipboardStore.decodeQrCode(id);
+      if (active && decoded) decodedQrCode = { id, text: decoded };
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  });
 
   const typeTitle = $derived(
     item?.label ||
@@ -229,8 +281,15 @@
           filePaths: [],
           imageUrl: null,
           truncated: false,
+          originalText: null,
+          removedTracking: [],
+          reportSites: [],
+          reportParams: [],
+          cleanedText: null,
+          hasPhotos: false,
         };
         editingContent = false;
+        void load(targetId, generation);
       }
       document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
     } catch (error) {
@@ -258,6 +317,24 @@
       toastStore.add(t.copied, 'success');
   }
 
+  async function copyText(value: string) {
+    if (await clipboardStore.copyPlainText(value)) toastStore.add(t.copied, 'success');
+  }
+
+  function reportCleaningIssue(cleaned: ClipDetail) {
+    const host = cleaned.reportSites.join(', ');
+    const body = [
+      t.reportCleaningHint,
+      '',
+      `**${t.reportSite}**: ${host || '-'}`,
+      `**${t.reportRemoved}**: ${cleaned.reportParams.join(', ') || '-'}`,
+    ].join('\n');
+    const title = host ? i18n.format(t.reportCleaningTitle, { host }) : t.reportCleaningIssue;
+    void clipboardStore.openUrl(
+      `${ISSUES_URL}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
+    );
+  }
+
   async function copyColorFormat(key: string, value: string) {
     if (await clipboardStore.copyPlainText(value)) {
       copiedFormat = key;
@@ -282,6 +359,19 @@
         <span class="truncate text-[12px] font-medium text-muted-foreground">{typeTitle}</span>
       </div>
       <div class="flex flex-none items-center gap-0.5">
+        {#if canShowQrCode}
+          <button
+            type="button"
+            class="preview-icon-btn {showQrCode ? 'is-active' : ''}"
+            title={showQrCode ? t.hideQrCode : t.showQrCode}
+            aria-label={showQrCode ? t.hideQrCode : t.showQrCode}
+            aria-pressed={showQrCode}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => (showQrCode = !showQrCode)}
+          >
+            <QrCode class="h-3.5 w-3.5" />
+          </button>
+        {/if}
         {#if isUrl}
           <button
             type="button"
@@ -366,6 +456,19 @@
             </Button>
           </div>
         </div>
+      {:else if qrCode}
+        <div class="flex h-full items-center justify-center">
+          <svg
+            viewBox="0 0 {qrCode.size} {qrCode.size}"
+            class="h-44 w-44 flex-none rounded-lg border border-border"
+            shape-rendering="crispEdges"
+            role="img"
+            aria-label={t.qrCode}
+          >
+            <rect width={qrCode.size} height={qrCode.size} fill="#fff" />
+            <path d={qrCode.path} fill="#000" />
+          </svg>
+        </div>
       {:else if item.contentType === 'image'}
         <div
           class="img-checkerboard flex min-h-[160px] items-center justify-center overflow-hidden rounded-lg border border-border p-3"
@@ -382,6 +485,45 @@
             }}
           />
         </div>
+        {#if imageQrText}
+          <div
+            role="group"
+            aria-label={t.qrCodeContent}
+            class="mt-2 flex items-center gap-2 rounded-lg border border-border py-1 pr-1 pl-2.5"
+          >
+            <QrCode class="h-3.5 w-3.5 flex-none text-muted-foreground" aria-hidden="true" />
+            <span
+              class="min-w-0 flex-1 cursor-text truncate text-[12px] select-text {imageQrIsUrl
+                ? 'qb-link-text'
+                : 'text-foreground'}"
+              title={imageQrText}
+            >
+              {imageQrText}
+            </span>
+            <button
+              type="button"
+              class="preview-icon-btn flex-none"
+              title={t.copyQrContent}
+              aria-label={t.copyQrContent}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => imageQrText && void copyText(imageQrText)}
+            >
+              <Copy class="h-3.5 w-3.5" />
+            </button>
+            {#if imageQrIsUrl}
+              <button
+                type="button"
+                class="preview-icon-btn flex-none"
+                title={t.openLink}
+                aria-label={t.openLink}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => imageQrText && void clipboardStore.openUrl(imageQrText)}
+              >
+                <ExternalLink class="h-3.5 w-3.5" />
+              </button>
+            {/if}
+          </div>
+        {/if}
       {:else if color}
         <div class="flex flex-col gap-4">
           <div class="img-checkerboard h-24 w-full overflow-hidden rounded-lg border border-border">
@@ -526,6 +668,15 @@
           <dd class="text-right text-foreground/90">
             {item.hasHtml ? t.richTextFormat : t.plainTextFormat}
           </dd>
+          {#if full?.originalText}
+            <dt class="text-muted-foreground">{t.infoTracking}</dt>
+            <dd
+              class="min-w-0 truncate text-right text-foreground/90"
+              title={full.removedTracking.join(', ')}
+            >
+              {full.removedTracking.length ? full.removedTracking.join(', ') : t.trackingParams}
+            </dd>
+          {/if}
         {:else if item.contentType === 'image'}
           <dt class="text-muted-foreground">{t.infoSize}</dt>
           <dd class="text-right tabular-nums text-foreground/90">
@@ -541,16 +692,68 @@
           </dd>
         {/if}
       </dl>
-      {#if canJoinLines && !editingContent}
-        <button
-          type="button"
-          class="preview-ghost-btn mt-2 gap-1"
-          disabled={clipboardStore.isUsing}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => void clipboardStore.copyToClipboard(item, true)}
-        >
-          <WrapText class="h-3.5 w-3.5" />{t.copyJoinedLines}
-        </button>
+      {#if hasExtraActions}
+        <div class="mt-2 flex flex-wrap items-center gap-1">
+          {#if full?.cleanedText}
+            <button
+              type="button"
+              class="preview-ghost-btn gap-1"
+              title={full.cleanedText}
+              disabled={clipboardStore.isUsing}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => void clipboardStore.copyToClipboard(item, 'cleanLinks')}
+            >
+              <Eraser class="h-3.5 w-3.5" />{t.copyCleanedLinks}
+            </button>
+          {/if}
+          {#if full?.originalText}
+            {@const cleaned = full}
+            <button
+              type="button"
+              class="preview-ghost-btn gap-1"
+              title={full.originalText}
+              disabled={clipboardStore.isUsing}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => void clipboardStore.copyToClipboard(item, 'original')}
+            >
+              <Undo2 class="h-3.5 w-3.5" />{isSingleUrl(full.originalText)
+                ? t.copyOriginalLink
+                : t.copyOriginalText}
+            </button>
+            <button
+              type="button"
+              class="preview-icon-btn"
+              title={t.reportCleaningIssue}
+              aria-label={t.reportCleaningIssue}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => reportCleaningIssue(cleaned)}
+            >
+              <Flag class="h-3.5 w-3.5" />
+            </button>
+          {/if}
+          {#if canJoinLines}
+            <button
+              type="button"
+              class="preview-ghost-btn gap-1"
+              disabled={clipboardStore.isUsing}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => void clipboardStore.copyToClipboard(item, 'joinLines')}
+            >
+              <WrapText class="h-3.5 w-3.5" />{t.copyJoinedLines}
+            </button>
+          {/if}
+          {#if full?.hasPhotos}
+            <button
+              type="button"
+              class="preview-ghost-btn gap-1"
+              disabled={clipboardStore.isUsing}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => void clipboardStore.copyToClipboard(item, 'withoutLocation')}
+            >
+              <MapPinOff class="h-3.5 w-3.5" />{t.copyWithoutLocation}
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
 
@@ -615,6 +818,10 @@
   .preview-icon-btn:disabled {
     opacity: 0.35;
     pointer-events: none;
+  }
+  .preview-icon-btn.is-active {
+    background: var(--qb-hover);
+    color: var(--foreground);
   }
   .preview-icon-btn.is-pinned {
     color: var(--pin-accent);

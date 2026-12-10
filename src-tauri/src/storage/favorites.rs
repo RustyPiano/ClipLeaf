@@ -40,7 +40,7 @@ impl ClipStorage {
         use data_encoding::BASE64;
 
         let mut stmt = self.conn.prepare(
-            "SELECT content_type, content, thumbnail, label, html
+            "SELECT content_type, content, thumbnail, label, html, original_text
              FROM clips WHERE is_pinned = 1
              ORDER BY pin_order IS NULL, pin_order, timestamp DESC",
         )?;
@@ -67,6 +67,7 @@ impl ClipStorage {
                     thumbnail: thumbnail.map(|bytes| BASE64.encode(&bytes)),
                     label: row.get(3)?,
                     html: row.get(4)?,
+                    original_text: row.get(5)?,
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
@@ -121,12 +122,20 @@ impl ClipStorage {
                     image::load_from_memory(thumbnail)
                         .map_err(|e| invalid(format!("thumbnail cannot be decoded: {e}")))?;
                 }
+                if item.original_text.is_some()
+                    && (content_type != ContentType::Text || item.html.is_some())
+                {
+                    return Err(invalid(
+                        "only cleaned plain text can have an original".into(),
+                    ));
+                }
                 Ok((
                     content_type,
                     content,
                     thumbnail,
                     normalize_label(item.label),
                     item.html,
+                    item.original_text,
                 ))
             })
             .collect::<std::result::Result<Vec<_>, String>>()?;
@@ -137,7 +146,7 @@ impl ClipStorage {
             .map_err(|e| e.to_string())?;
         let mut imported = 0;
         let mut skipped = 0;
-        for (content_type, content, thumbnail, label, html) in decoded {
+        for (content_type, content, thumbnail, label, html, original_text) in decoded {
             let content_hash = hash_bytes(&content);
             let existing: Option<(String, bool)> = tx
                 .query_row(
@@ -164,9 +173,11 @@ impl ClipStorage {
                 Some((id, _)) => {
                     tx.execute(
                         "UPDATE clips SET is_pinned = 1, pin_order = ?1, label = COALESCE(label, ?2),
-                                html = COALESCE(html, ?3), thumbnail = COALESCE(thumbnail, ?4)
-                         WHERE id = ?5",
-                        params![pin_order, label, html, thumbnail, id],
+                                original_text = COALESCE(original_text, ?5),
+                                html = CASE WHEN COALESCE(original_text, ?5) IS NULL THEN COALESCE(html, ?3) END,
+                                thumbnail = COALESCE(thumbnail, ?4)
+                         WHERE id = ?6",
+                        params![pin_order, label, html, thumbnail, original_text, id],
                     )
                     .map_err(|e| e.to_string())?;
                     id
@@ -176,9 +187,9 @@ impl ClipStorage {
                     tx.execute(
                         "INSERT INTO clips (
                             id, content, thumbnail, content_hash, content_type, timestamp,
-                            is_pinned, pin_order, label, source_app, html
+                            is_pinned, pin_order, label, source_app, html, original_text
                          )
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, 'ClipLeaf', ?9)",
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, 'ClipLeaf', ?9, ?10)",
                         params![
                             id,
                             content,
@@ -188,7 +199,8 @@ impl ClipStorage {
                             current_timestamp(),
                             pin_order,
                             label,
-                            html
+                            html,
+                            original_text
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -225,9 +237,10 @@ mod tests {
         fs::create_dir(&source_root).unwrap();
         fs::create_dir(&target_root).unwrap();
         let source = ClipStorage::new(&source_root.join("clipleaf.db")).unwrap();
-        source
-            .create_pinned_text("first favorite", Some("label".into()))
-            .unwrap();
+        let mut first = test_item("saved", b"https://example.org/article", 1, true, Some(1));
+        first.original_text = Some("https://example.org/article?utm_source=mail".into());
+        first.label = Some("label".into());
+        source.insert(&first, 10).unwrap();
         let mut files = test_item("files", br#"["/a.txt","/b c.txt"]"#, 2, true, Some(5));
         files.content_type = ContentType::Files;
         source.insert(&files, 10).unwrap();
@@ -247,7 +260,7 @@ mod tests {
         assert_eq!(4, source.export_pinned_to(&export_path).unwrap());
         let json = fs::read(&export_path).unwrap();
         let exported: FavoritesFile = serde_json::from_slice(&json).unwrap();
-        assert_eq!("first favorite", exported.items[0].content);
+        assert_eq!("https://example.org/article", exported.items[0].content);
         assert_eq!(Some("label".to_string()), exported.items[0].label);
         assert!(!fs::read_dir(&source_root).unwrap().any(|entry| entry
             .unwrap()
@@ -258,7 +271,7 @@ mod tests {
         let target = ClipStorage::new(&target_root.join("clipleaf.db")).unwrap();
         target
             .insert(
-                &test_item("existing", b"first favorite", 1, false, None),
+                &test_item("existing", b"https://example.org/article", 1, false, None),
                 10,
             )
             .unwrap();
@@ -269,6 +282,10 @@ mod tests {
             .import_pinned(serde_json::from_slice(&json).unwrap())
             .unwrap();
         assert_eq!((4, 0), (imported, skipped));
+        assert_eq!(
+            target.get_by_id("existing").unwrap().unwrap().original_text,
+            first.original_text
+        );
         let pinned = target.get_pinned_clip_previews(10).unwrap();
         assert_eq!(4, pinned.len());
         assert!(pinned.iter().any(|item| item.id == "existing"));
@@ -311,6 +328,7 @@ mod tests {
                     thumbnail: None,
                     label: None,
                     html: None,
+                    original_text: None,
                 },
                 ExportedClip {
                     content_type: content_type.into(),
@@ -318,6 +336,7 @@ mod tests {
                     thumbnail: None,
                     label: None,
                     html: None,
+                    original_text: None,
                 },
             ],
         };

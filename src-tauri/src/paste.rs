@@ -30,14 +30,18 @@ const COPY_MARKER_TTL: Duration = Duration::from_secs(2);
 pub(crate) struct CopyWrite {
     marker: CopyMarker,
     written_at: Option<Instant>,
+    sequence: Option<u64>,
 }
 
 impl CopyWrite {
-    pub(crate) fn matches(&self, marker: &CopyMarker) -> bool {
+    pub(crate) fn matches(&self, marker: &CopyMarker, sequence: Option<u64>) -> bool {
         self.marker == *marker
-            && self
-                .written_at
-                .is_none_or(|written_at| written_at.elapsed() < COPY_MARKER_TTL)
+            && match (self.sequence, sequence) {
+                (Some(written), Some(current)) => written == current,
+                _ => self
+                    .written_at
+                    .is_none_or(|at| at.elapsed() < COPY_MARKER_TTL),
+            }
     }
 }
 
@@ -77,6 +81,24 @@ pub enum ClipAction {
     Single,
     Merge,
     JoinLines,
+    CleanLinks,
+    Original,
+    WithoutLocation,
+}
+
+impl TryFrom<&str> for ClipAction {
+    type Error = String;
+
+    fn try_from(action: &str) -> Result<Self, Self::Error> {
+        match action {
+            "copy" => Ok(Self::Single),
+            "joinLines" => Ok(Self::JoinLines),
+            "cleanLinks" => Ok(Self::CleanLinks),
+            "original" => Ok(Self::Original),
+            "withoutLocation" => Ok(Self::WithoutLocation),
+            _ => Err(format!("Invalid copy action '{action}'")),
+        }
+    }
 }
 
 pub struct UseRequest {
@@ -133,6 +155,16 @@ pub async fn use_clips(
     .map_err(|e| e.to_string())??;
 
     let marker = state.last_copied_by_us.clone();
+    let rules = state.link_rules.lock().unwrap().clone();
+    let cache_dir = if action == ClipAction::WithoutLocation {
+        Some(
+            app.path()
+                .app_cache_dir()
+                .map_err(|e| format!("Failed to resolve the cache directory: {e}"))?,
+        )
+    } else {
+        None
+    };
     let ids = tauri::async_runtime::spawn_blocking(move || {
         if action == ClipAction::Merge {
             items.retain(|item| item.content_type != ContentType::Image);
@@ -150,14 +182,40 @@ pub async fn use_clips(
                 return Err("A single copy requires exactly one clip".into());
             }
             let item = &items[0];
-            if action == ClipAction::JoinLines {
-                if item.content_type != ContentType::Text {
-                    return Err("Only text clips can be copied with joined lines".into());
+            match action {
+                ClipAction::JoinLines => {
+                    let text = clip_text(item)?;
+                    write_plain_text_to_system_clipboard(&join_wrapped_lines(text), &marker)?;
                 }
-                let text = std::str::from_utf8(&item.content).map_err(|e| e.to_string())?;
-                write_plain_text_to_system_clipboard(&join_wrapped_lines(text), &marker)?;
-            } else {
-                write_clip_to_system_clipboard(item, &marker, plain)?;
+                ClipAction::CleanLinks => {
+                    let text = clip_text(item)?;
+                    let cleaned = rules.clean_shared_text(text);
+                    if cleaned == text {
+                        return Err("This clip has no tracking parameters to remove".into());
+                    }
+                    write_plain_text_to_system_clipboard(&cleaned, &marker)?;
+                }
+                ClipAction::Original => {
+                    clip_text(item)?;
+                    let original = item
+                        .original_text
+                        .as_deref()
+                        .ok_or("This clip has no original text before link cleaning")?;
+                    write_plain_text_to_system_clipboard(original, &marker)?;
+                }
+                ClipAction::WithoutLocation => {
+                    if item.content_type != ContentType::Files {
+                        return Err("Only file clips can be copied without location data".into());
+                    }
+                    let paths = split_file_paths(&String::from_utf8_lossy(&item.content));
+                    let cache_dir =
+                        cache_dir.expect("the cache directory is resolved for photo copies");
+                    let copies = crate::photos::copies_without_location(&paths, &cache_dir)?;
+                    with_write_clipboard(|clipboard| write_file_paths(clipboard, copies, &marker))?;
+                }
+                ClipAction::Single | ClipAction::Merge => {
+                    write_clip_to_system_clipboard(item, &marker, plain)?;
+                }
             }
         }
         Ok::<_, String>(items.into_iter().map(|item| item.id).collect::<Vec<_>>())
@@ -429,29 +487,40 @@ fn write_text(
     Ok(())
 }
 
+fn clip_text(item: &ClipItem) -> Result<&str, String> {
+    if item.content_type != ContentType::Text {
+        return Err("This action only works on text clips".into());
+    }
+    std::str::from_utf8(&item.content).map_err(|e| e.to_string())
+}
+
 fn write_files(
     clipboard: &mut Clipboard,
     item: &ClipItem,
     marker_state: &Mutex<Option<CopyWrite>>,
 ) -> Result<(), String> {
     let paths = split_file_paths(&String::from_utf8_lossy(&item.content));
+    write_file_paths(clipboard, paths, marker_state)
+        .map_err(|e| format!("Failed to copy clip {}: {e}", item.id))
+}
+
+fn write_file_paths(
+    clipboard: &mut Clipboard,
+    paths: Vec<String>,
+    marker_state: &Mutex<Option<CopyWrite>>,
+) -> Result<(), String> {
     let paths = effective_file_paths(paths)?;
     let marker = CopyMarker::from_payload(ContentType::Files, encode_file_paths(&paths).as_bytes());
 
     write_with_marker(marker_state, marker, || write_file_list(clipboard, &paths)).map_err(
         |e| {
             format!(
-                "Failed to write the file list for clip {} ({e}). Check that the files exist and ClipLeaf can access them.",
-                item.id
+                "Failed to write the file list ({e}). Check that the files exist and ClipLeaf can access them."
             )
         },
     )?;
 
-    log::info!(
-        "Copied {} file(s) to clipboard for clip {}",
-        paths.len(),
-        item.id
-    );
+    log::info!("Copied {} file(s) to clipboard", paths.len());
     Ok(())
 }
 
@@ -600,11 +669,13 @@ fn write_with_marker(
     *marker_state.lock().unwrap() = Some(CopyWrite {
         marker: marker.clone(),
         written_at: None,
+        sequence: None,
     });
     let result = write();
     *marker_state.lock().unwrap() = result.is_ok().then(|| CopyWrite {
         marker,
         written_at: Some(Instant::now()),
+        sequence: clipboard_sequence(),
     });
     result
 }
@@ -705,7 +776,7 @@ fn paste_key() -> Key {
 pub async fn copy_clip_to_clipboard_internal(
     app: &AppHandle,
     clip_id: &str,
-    join_lines: bool,
+    action: ClipAction,
 ) -> Result<UseOutcome, String> {
     let state = app.state::<AppState>();
     let plain = state.settings.get().takes_plain_text();
@@ -716,11 +787,7 @@ pub async fn copy_clip_to_clipboard_internal(
             ids: vec![clip_id.to_string()],
             mode: "copy".into(),
             plain,
-            action: if join_lines {
-                ClipAction::JoinLines
-            } else {
-                ClipAction::Single
-            },
+            action,
             hide: false,
         },
     )
@@ -739,7 +806,7 @@ mod tests {
             let current = state.lock().unwrap();
             let current = current.as_ref().unwrap();
             assert!(current.written_at.is_none());
-            assert!(current.matches(&marker));
+            assert!(current.matches(&marker, None));
             Ok(())
         })
         .unwrap();
@@ -747,10 +814,13 @@ mod tests {
         let mut current = state.lock().unwrap();
         let current = current.as_mut().unwrap();
         assert!(current.written_at.is_some());
-        assert!(current.matches(&marker));
-        assert!(!current.matches(&CopyMarker::from_payload(ContentType::Text, b"other")));
+        assert!(current.matches(&marker, None));
+        assert!(!current.matches(&CopyMarker::from_payload(ContentType::Text, b"other"), None));
+        current.sequence = Some(12);
+        assert!(!current.matches(&marker, Some(13)));
         current.written_at = Some(Instant::now() - COPY_MARKER_TTL);
-        assert!(!current.matches(&marker));
+        assert!(current.matches(&marker, Some(12)));
+        assert!(!current.matches(&marker, None));
     }
 
     #[test]

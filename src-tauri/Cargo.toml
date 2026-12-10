@@ -44,6 +44,10 @@ lru = "0.19"
 regex = "1"
 
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+img-parts = "0.4.2"
+rqrr = { version = "0.11", default-features = false }
+url = "2.5"
+reqwest = { version = "0.13", default-features = false }
 clipboard-master = "4.1.0"
 tauri-plugin-log = "2.10.2"
 ts-rs = "12.0.1"
@@ -77,9 +81,12 @@ objc2-app-kit = { version = "0.3.2", features = [
     "NSWorkspace",
 ] }
 objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSDictionary", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSValue"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFNumber", "CFString", "CFURL"] }
+objc2-image-io = { version = "0.3.2", default-features = false, features = ["std", "CGImageDestination", "CGImageMetadata", "CGImageSource"] }
 
 [dev-dependencies]
 ra-ap-rustc_lexer = "0.186.0"
+qrcode = { version = "0.14", default-features = false }
 
 [features]
 default = ["custom-protocol"]
@@ -98,3 +105,4 @@ strip = true
 [target.'cfg(not(windows))'.dependencies]
 tauri = { version = "2.13.0", features = ["macos-private-api", "compression"] }
 tauri-plugin-updater = "2.14.1"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }

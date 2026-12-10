@@ -2,8 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::links::LinkRules;
 use crate::settings::Settings;
-use crate::storage::{ClipFilter, ClipStorage, FrontendClipItem};
+use crate::storage::{ClipFilter, ClipStorage, ContentType, FrontendClipDetail, FrontendClipItem};
 use crate::tray::update_tray_menu;
 use crate::{migration, AppState};
 
@@ -60,11 +61,64 @@ pub async fn get_pinned_clips(state: State<'_, AppState>) -> Result<Vec<Frontend
 pub async fn get_clip(
     state: State<'_, AppState>,
     id: String,
-) -> Result<Option<crate::storage::FrontendClipDetail>, String> {
+) -> Result<Option<FrontendClipDetail>, String> {
+    let rules = state.link_rules.lock().unwrap().clone();
+    let excluded_domains = state.settings.get().tracking_excluded_domains;
     with_storage(state.storage.clone(), move |storage| {
-        storage.get_detail(&id)
+        let mut detail = storage.get_detail(&id)?;
+        if let Some(detail) = detail.as_mut() {
+            describe_detail_actions(detail, &rules, &excluded_domains);
+        }
+        Ok(detail)
     })
     .await
+}
+
+fn describe_detail_actions(
+    detail: &mut FrontendClipDetail,
+    rules: &LinkRules,
+    excluded_domains: &[String],
+) {
+    if detail.content_type != ContentType::Text || detail.truncated {
+        return;
+    }
+    if let Some(original) = &detail.original_text {
+        let cleaned = rules.clean_links(original, excluded_domains);
+        if cleaned.text == detail.text {
+            detail.report_sites = cleaned.sites;
+            detail.report_params = rules.report_params(&cleaned.removed);
+            detail.removed_tracking = cleaned.removed;
+        }
+    }
+    let cleaned = rules.clean_shared_text(&detail.text);
+    detail.cleaned_text = (cleaned != detail.text).then_some(cleaned);
+}
+
+#[tauri::command]
+pub async fn decode_qr_code(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let image = with_storage(state.storage.clone(), move |storage| {
+        let item = storage
+            .get_by_id(&id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Clip not found".to_string())?;
+        if item.content_type != ContentType::Image {
+            return Err("Only image clips can contain QR codes".to_string());
+        }
+        Ok(item.content)
+    })
+    .await?;
+    let content = tauri::async_runtime::spawn_blocking(move || crate::qr::decode(&image))
+        .await
+        .map_err(|e| e.to_string())??;
+    let settings = state.settings.get();
+    if !settings.clean_tracking_links {
+        return Ok(content);
+    }
+    let rules = state.link_rules.lock().unwrap().clone();
+    Ok(content.map(|text| rules.clean_qr_content(text, &settings.tracking_excluded_domains)))
 }
 
 #[tauri::command]
@@ -199,9 +253,10 @@ pub async fn clear_non_pinned_history(
 pub async fn copy_to_system_clipboard(
     app: AppHandle,
     clip_id: String,
-    join_lines: bool,
+    action: String,
 ) -> Result<crate::paste::UseOutcome, String> {
-    crate::paste::copy_clip_to_clipboard_internal(&app, &clip_id, join_lines).await
+    let action = crate::paste::ClipAction::try_from(action.as_str())?;
+    crate::paste::copy_clip_to_clipboard_internal(&app, &clip_id, action).await
 }
 
 #[tauri::command]

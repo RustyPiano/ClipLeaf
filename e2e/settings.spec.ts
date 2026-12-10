@@ -26,6 +26,8 @@ useTauriMock('settings', () => {
     onboardingCompleted: true,
     autoCheckUpdates: true,
     trayClickOpensQuickbar: false,
+    cleanTrackingLinks: false,
+    trackingExcludedDomains: [],
   };
   w.update = {
     available: false,
