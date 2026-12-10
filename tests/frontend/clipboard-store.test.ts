@@ -266,6 +266,21 @@ describe('clipboard store races', () => {
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
   });
 
+  test('merge size errors show a localized limit and log the original error', async () => {
+    const detail = 'Merge exceeds the 50 MB content limit';
+    const logged: unknown[] = [];
+    installTauriInvoke((cmd, args) => {
+      if (cmd === 'paste_clips') throw new Error(detail);
+      if (cmd === 'plugin:log|log') logged.push(args?.message);
+      return null;
+    });
+    selectionStore.toggleSelected('first');
+    selectionStore.toggleSelected('second');
+    await clipboardStore.useSelectedClips();
+    expect(toastStore.toasts.at(-1)?.message).toBe(i18n.t.mergeTooLarge);
+    expect(logged).toEqual([detail]);
+  });
+
   test('loadHistory clears isLoading even when a search becomes active mid-load', async () => {
     let resolveRecent: (items: ClipItem[]) => void = () => {};
     installTauriInvoke((cmd) => {
@@ -301,7 +316,7 @@ describe('clipboard store races', () => {
     await clipboardStore.loadHistory({ showLoading: false });
 
     expect(clipboardStore.recentItems).toEqual([existing]);
-    expect(clipboardStore.historyError).toBe('database busy');
+    expect(clipboardStore.historyError).toBe(i18n.t.loadHistoryFailed);
     expect(toastStore.toasts.at(-1)?.type).toBe('error');
   });
 
@@ -348,7 +363,7 @@ describe('clipboard store races', () => {
 
     expect(clipboardStore.searchResults).toEqual([]);
     expect(clipboardStore.activeSearchQuery).toBe('new');
-    expect(clipboardStore.searchError).toBe('search unavailable');
+    expect(clipboardStore.searchError).toBe(i18n.t.searchFailed);
     expect(clipboardStore.isSearchPending).toBe(false);
     expect(toastStore.toasts.at(-1)?.type).toBe('error');
   });
@@ -367,7 +382,7 @@ describe('clipboard store races', () => {
 
     expect(clipboardStore.searchResults).toEqual([existing]);
     expect(clipboardStore.activeSearchQuery).toBe('same');
-    expect(clipboardStore.searchError).toBe('search unavailable');
+    expect(clipboardStore.searchError).toBe(i18n.t.searchFailed);
   });
 
   test('loadMoreRecent pages by the last item cursor and appends older rows', async () => {

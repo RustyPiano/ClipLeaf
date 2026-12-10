@@ -40,7 +40,7 @@ test('first launch shows the welcome page until the user starts', async ({ page 
   await expect(welcome).toBeVisible();
   const start = welcome.getByRole('button', { name: 'Get started', exact: true });
   await expect(start).toBeFocused();
-  await expect(page.getByText('Accessibility permission needed')).toHaveCount(0);
+  await expect(page.getByText('Allow auto-paste')).toHaveCount(0);
 
   await page.keyboard.press('Enter');
   await expect(welcome).toHaveCount(0);

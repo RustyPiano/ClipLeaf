@@ -8,6 +8,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
   import { confirmStore } from '$lib/stores/confirm.svelte';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import type { Settings, StorageUsage } from '$lib/types';
 
@@ -52,7 +53,7 @@
       try {
         confirmed = await confirmHistoryShrink(limit);
       } catch (error) {
-        toastStore.add(String(error), 'error');
+        toastStore.add(userError(error), 'error');
         confirmed = false;
       }
     }
@@ -120,12 +121,7 @@
   <Card class="p-6 space-y-6">
     <div class="space-y-4">
       <div class="flex justify-between">
-        <div class="space-y-0.5">
-          <label for="max-items" class="text-sm font-medium">{t.maxHistoryItems}</label>
-          <p class="text-xs text-muted-foreground">
-            {t.maxHistoryItemsDesc}
-          </p>
-        </div>
+        <label for="max-items" class="text-sm font-medium">{t.maxHistoryItems}</label>
         <span class="text-sm font-bold text-primary">
           {maxItemsDraft ?? settings.maxHistoryItems}
         </span>
@@ -316,49 +312,50 @@
       </div>
     </div>
 
-    <div class="pt-4 border-t border-border space-y-3">
-      <div class="space-y-0.5">
-        <span class="text-sm font-medium">{t.ignoredApps}</span>
-        <p class="text-xs text-muted-foreground">
-          {t.ignoredAppsDesc}
-        </p>
-        {#if !isMac}<p class="text-xs text-muted-foreground">{t.ignoredAppsPlatform}</p>{/if}
-      </div>
+    {#if isMac}
+      <div class="pt-4 border-t border-border space-y-3">
+        <div class="space-y-0.5">
+          <span class="text-sm font-medium">{t.ignoredApps}</span>
+          <p class="text-xs text-muted-foreground">
+            {t.ignoredAppsDesc}
+          </p>
+        </div>
 
-      <div class="flex gap-2">
-        <Input
-          bind:value={newIgnoredApp}
-          placeholder={t.ignoredAppsPlaceholder}
-          onkeydown={handleIgnoredAppKeydown}
-          class="flex-1"
-        />
-        <Button variant="secondary" onclick={addIgnoredApp} class="gap-1.5 shrink-0">
-          <Plus class="h-4 w-4" />
-          {t.addIgnoredApp}
-        </Button>
-      </div>
+        <div class="flex gap-2">
+          <Input
+            bind:value={newIgnoredApp}
+            placeholder={t.ignoredAppsPlaceholder}
+            onkeydown={handleIgnoredAppKeydown}
+            class="flex-1"
+          />
+          <Button variant="secondary" onclick={addIgnoredApp} class="gap-1.5 shrink-0">
+            <Plus class="h-4 w-4" />
+            {t.addIgnoredApp}
+          </Button>
+        </div>
 
-      {#if settings.ignoredApps.length > 0}
-        <ul class="space-y-1.5">
-          {#each settings.ignoredApps as app (app)}
-            <li
-              class="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-sm"
-            >
-              <span class="truncate">{app}</span>
-              <button
-                type="button"
-                aria-label={t.removeIgnoredApp}
-                onclick={() => removeIgnoredApp(app)}
-                class="text-muted-foreground hover:text-destructive transition-colors shrink-0"
+        {#if settings.ignoredApps.length > 0}
+          <ul class="space-y-1.5">
+            {#each settings.ignoredApps as app (app)}
+              <li
+                class="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-sm"
               >
-                <X class="h-3.5 w-3.5" />
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="text-xs text-muted-foreground">{t.noIgnoredApps}</p>
-      {/if}
-    </div>
+                <span class="truncate">{app}</span>
+                <button
+                  type="button"
+                  aria-label={t.removeIgnoredApp}
+                  onclick={() => removeIgnoredApp(app)}
+                  class="text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                >
+                  <X class="h-3.5 w-3.5" />
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="text-xs text-muted-foreground">{t.noIgnoredApps}</p>
+        {/if}
+      </div>
+    {/if}
   </Card>
 </div>

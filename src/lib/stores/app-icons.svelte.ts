@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { SvelteMap } from 'svelte/reactivity';
+import { userError } from '$lib/utils/user-error';
 import { toastStore } from './toast.svelte';
 
 class AppIconStore {
@@ -23,7 +24,7 @@ class AppIconStore {
     try {
       icon = await invoke<string | null>('get_app_icon', { name });
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
     if (this.requests.get(name) !== request) return;
     this.requests.delete(name);

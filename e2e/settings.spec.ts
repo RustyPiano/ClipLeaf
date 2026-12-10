@@ -53,7 +53,8 @@ useTauriMock('settings', () => {
     if (cmd === 'open_folder' && w.failOpenFolder) throw new Error('folder unavailable');
     if (cmd === 'plugin:dialog|open') return '/qa/new-data';
     if (cmd === 'get_storage_usage') return { total: 3, pinned: 1, images: 0, databaseBytes: 4096 };
-    if (cmd === 'list_old_backups') return [];
+    if (cmd === 'list_old_backups') return w.backups ?? [];
+    if (cmd === 'delete_old_backups') w.backups = [];
     if (cmd === 'get_update_status') return w.update;
     if (cmd === 'install_update') {
       w.update = { ...w.update, readyToRestart: true };
@@ -87,12 +88,12 @@ test('failed settings load cannot expose or save invented defaults; retry reads 
     (window as any).failLoad = true;
   });
   await page.goto('/');
-  await expect(page.locator('#pinned-shortcut-input')).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Open favorites' })).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).failLoad = false;
   });
   await page.getByRole('button', { name: '重新检查', exact: true }).click();
-  await expect(page.locator('#pinned-shortcut-input')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Open favorites' })).toBeVisible();
   await page.waitForTimeout(500);
   expect(await calls(page, 'update_settings')).toEqual([]);
 });
@@ -114,7 +115,7 @@ test('changes save automatically and a rejected save reverts the control', async
     (window as any).failSave = true;
   });
   await autostart.uncheck();
-  await expect(page.getByText('save unavailable')).toBeVisible();
+  await expect(page.getByText('Failed to save', { exact: true })).toBeVisible();
   await expect(autostart).toBeChecked();
 });
 
@@ -122,26 +123,26 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
   page,
 }) => {
   await page.goto('/');
-  const shortcut = page.locator('#pinned-shortcut-input');
-  await shortcut.fill('CommandOrControl+Shift+P');
-  await shortcut.press('Tab');
+  const shortcut = page.getByRole('group', { name: 'Open favorites' });
+  await shortcut.getByRole('button', { name: 'Set', exact: true }).click();
+  await page.keyboard.press('Control+Shift+p');
   await expect.poll(async () => (await calls(page, 'update_settings')).length).toBe(1);
   await page.evaluate(() => {
     (window as any).failSave = true;
   });
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
-  await expect(page.getByText('save unavailable')).toBeVisible();
-  await expect(shortcut).toHaveValue('CommandOrControl+Shift+P');
+  await expect(page.getByText('Failed to save', { exact: true })).toBeVisible();
+  await expect(shortcut.getByText('P', { exact: true })).toBeVisible();
   await page.evaluate(() => {
     (window as any).failSave = false;
   });
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
-  await expect(shortcut).toHaveValue('');
-  expect(
-    (await calls(page, 'update_settings')).map((c) => c.args.settings?.pinnedShortcut ?? null)
-  ).toEqual(['CommandOrControl+Shift+P', null, null]);
+  await expect(shortcut.getByText('Not set')).toBeVisible();
+  expect((await calls(page, 'update_settings'))[0].args.settings.pinnedShortcut).toMatch(
+    /^(CommandOrControl|Control)\+Shift\+P$/
+  );
   expect((await calls(page, 'update_settings')).slice(1).map((c) => c.args)).toEqual([
     { settings: null },
     { settings: null },
@@ -154,7 +155,7 @@ test('data path errors allow retry and folder errors are shown', async ({ page }
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('data path unavailable');
+  await expect(page.getByRole('alert')).toContainText('Could not read the storage location');
   const openFolder = page.getByRole('button', { name: 'Open folder', exact: true });
   await expect(openFolder).toBeDisabled();
   await page.evaluate(() => {
@@ -165,8 +166,42 @@ test('data path errors allow retry and folder errors are shown', async ({ page }
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByText('/qa/data', { exact: true })).toBeVisible();
   await openFolder.click();
-  await expect(page.getByText('folder unavailable')).toBeVisible();
+  await expect(page.getByText('Could not open the folder')).toBeVisible();
 });
+
+test('old backup controls appear only when backups exist', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).backups = [{ name: 'history.db.old', bytes: 128 }];
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  await expect(page.getByText('history.db.old')).toBeVisible();
+  await expect(page.getByText(/They may contain deleted content/)).toBeVisible();
+  await page.getByRole('button', { name: 'Delete old backups' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Delete old backups' })).toHaveCount(0);
+  await expect(page.getByText('Old backup files', { exact: true })).toHaveCount(0);
+});
+
+for (const platform of ['Mac', 'Windows', 'Linux']) {
+  test(`app exclusions on ${platform}`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => value });
+    }, platform);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+    const app = page.getByPlaceholder('App name, e.g. 1Password');
+    if (platform === 'Mac') {
+      await app.fill('Mail');
+      await app.press('Enter');
+      await expect
+        .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
+        .toEqual(['Mail']);
+    } else {
+      await expect(app).toHaveCount(0);
+    }
+  });
+}
 
 test('size inputs keep typed values and invalid fields are not saved', async ({ page }) => {
   await page.goto('/');
@@ -198,13 +233,15 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
 
 test('shortcut recording ignores a modifier alone and records the main key', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Record', exact: true }).click();
+  await page.getByRole('button', { name: 'Change', exact: true }).click();
   await page.keyboard.down('Control');
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
   await page.keyboard.press('k');
   await page.keyboard.up('Control');
-  await expect(page.getByRole('button', { name: 'Record', exact: true })).toBeVisible();
-  await expect(page.locator('#shortcut-input')).toHaveValue('CommandOrControl+K');
+  await expect(page.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('group', { name: 'Open ClipLeaf' }).getByText('K', { exact: true })
+  ).toBeVisible();
 });
 
 test('leaving settings restores shortcuts even while disable is pending', async ({ page }) => {
@@ -212,7 +249,7 @@ test('leaving settings restores shortcuts even while disable is pending', async 
   await page.evaluate(() => {
     (window as any).holdDisable = true;
   });
-  await page.getByRole('button', { name: 'Record', exact: true }).click();
+  await page.getByRole('button', { name: 'Change', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
   await page.evaluate(async () => {
     await (window as any).__TAURI_INTERNALS__.invoke('plugin:event|emit', {
@@ -226,12 +263,12 @@ test('leaving settings restores shortcuts even while disable is pending', async 
   ).toBe(false);
   await page.evaluate(() => (window as any).finishDisable());
   await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
-  await expect(page.getByRole('button', { name: 'Record', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
 });
 
 test('native hidden event and blur restore a recording only once', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Record', exact: true }).click();
+  await page.getByRole('button', { name: 'Change', exact: true }).click();
   await page.evaluate(async () => {
     await (window as any).__TAURI_INTERNALS__.invoke('plugin:event|emit', {
       event: 'settings-hidden',
@@ -253,12 +290,11 @@ test('native radios support arrow navigation and saved locale updates document l
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
 });
 
-test('confirmation dialog focuses its action and Escape cancels', async ({ page }) => {
+test('destructive confirmation focuses Cancel and Escape cancels', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog.getByRole('button', { name: 'Reset', exact: true })).toBeFocused();
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).focus();
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   expect(await calls(page, 'update_settings')).toEqual([]);

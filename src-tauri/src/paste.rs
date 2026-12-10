@@ -384,7 +384,7 @@ fn merge_clip_texts<'a>(
 fn with_write_clipboard<T>(
     write: impl FnOnce(&mut Clipboard) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
+    let mut clipboard = Clipboard::new().map_err(|e| format!("Failed to create clipboard: {e}"))?;
     write(&mut clipboard)
 }
 
@@ -395,7 +395,7 @@ fn with_write_clipboard<T>(
     static OWNER: Mutex<Option<Clipboard>> = Mutex::new(None);
     let mut owner = OWNER.lock().unwrap();
     if owner.is_none() {
-        *owner = Some(Clipboard::new().map_err(|e| e.to_string())?);
+        *owner = Some(Clipboard::new().map_err(|e| format!("Failed to create clipboard: {e}"))?);
     }
     write(
         owner

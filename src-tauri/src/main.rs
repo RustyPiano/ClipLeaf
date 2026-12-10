@@ -235,8 +235,12 @@ fn main() {
             let settings_manager = Arc::new(SettingsManager::default());
             if let Err(e) = settings_manager.load(app.handle()) {
                 log::error!("Failed to load settings; capture paused: {e}");
-                notify_storage_issue(app.handle(), "设置读取失败 / Settings could not be loaded",
-                    &format!("已暂停采集，原设置文件未被覆盖。请检查设置文件后重启，或确认偏好后保存再恢复采集。\nCapture is paused. The original settings file was not overwritten. Review your preferences before resuming.\n\n{e}"));
+                notify_storage_issue(
+                    app.handle(),
+                    "设置读取失败 / Settings could not be loaded",
+                    "已暂停剪贴板记录，原设置文件仍然保留。请检查设置文件后重启，或在设置中确认隐私选项，保存后从托盘恢复记录。可在“关于”中打开错误日志。\n\n\
+                     Clipboard recording is paused. Your original settings file is intact. Check the file and restart, or review and save your privacy settings before resuming recording from the tray. Open About to view the error log.",
+                );
             }
 
             let settings = settings_manager.get();
