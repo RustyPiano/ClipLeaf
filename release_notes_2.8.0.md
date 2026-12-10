@@ -19,7 +19,7 @@
 
 ### 修复
 
-- 调整 macOS 上粘贴文件时的剪贴板写入，避免 2.7.2 粘贴文件后偶尔崩溃。
+- 调整 macOS 上粘贴文件时的剪贴板写入方式，排查 2.7.2 粘贴文件后偶尔崩溃的问题。
 
 ### New
 
@@ -40,4 +40,4 @@
 
 ### Fixes
 
-- Changed how files are written to the clipboard on macOS to avoid the occasional crash after pasting files in 2.7.2.
+- Changed how files are written to the clipboard on macOS while investigating an occasional crash after pasting files in 2.7.2.
