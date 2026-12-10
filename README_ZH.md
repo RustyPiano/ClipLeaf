@@ -52,7 +52,7 @@
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.7.2_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.7.2_x64.dmg`（Intel）。
+也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.8.0_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.8.0_x64.dmg`（Intel）。
 
 > **macOS 首次打开与自动粘贴权限说明**
 > - **首次打开：** Mac 版使用自签名证书，尚未通过 Apple 公证。若系统拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」。
@@ -60,12 +60,12 @@ brew install --cask rustypiano/tap/clipleaf
 
 ### Windows（Windows 10 / 11，64 位）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.7.2_x64_en-US.msi`。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.8.0_x64_en-US.msi`。
 - **WinGet：** [软件包正在审核中](https://github.com/microsoft/winget-pkgs/pull/495870)。
 
 ### Linux（x86_64，X11 / XWayland）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.7.2_amd64.AppImage` 运行。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.8.0_amd64.AppImage` 运行。
 
 > *从旧版 ClipMan 升级？* ClipLeaf 会自动迁移你的历史记录、收藏和设置，中断后下次启动也会继续完成。
 
