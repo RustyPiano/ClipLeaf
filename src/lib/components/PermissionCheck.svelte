@@ -22,7 +22,7 @@
       await invoke('check_clipboard_permission');
       errorMessage = '';
     } catch (e) {
-      errorMessage = userError(e, t.clipboardAccessDesc);
+      errorMessage = userError(e, 'clipboardAccessDesc');
     } finally {
       isChecking = false;
     }

@@ -61,7 +61,7 @@
       status = await invoke<UpdateInfo>('check_for_updates');
       if (!status.available) message = t.noUpdateAvailable;
     } catch (err) {
-      message = userError(err, t.checkUpdateFailed);
+      message = userError(err, 'checkUpdateFailed');
     } finally {
       checking = false;
     }
@@ -75,7 +75,7 @@
       await invoke('install_update');
       status = await invoke<UpdateInfo>('get_update_status');
     } catch (err) {
-      message = userError(err, t.installUpdateFailed);
+      message = userError(err, 'installUpdateFailed');
     } finally {
       installing = false;
     }
@@ -95,7 +95,7 @@
       await invoke('copy_plain_text', { text });
       toastStore.add(t.diagnosticsCopied, 'success');
     } catch (err) {
-      toastStore.add(userError(err, t.operationFailed), 'error');
+      toastStore.add(userError(err, 'operationFailed'), 'error');
     }
   }
 
@@ -103,7 +103,7 @@
     try {
       await invoke('open_log_folder');
     } catch (err) {
-      toastStore.add(userError(err, t.operationFailed), 'error');
+      toastStore.add(userError(err, 'operationFailed'), 'error');
     }
   }
 </script>

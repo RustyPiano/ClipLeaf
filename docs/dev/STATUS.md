@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-- 待发布：托盘清除未收藏记录会打开确认框，删除操作默认选中取消。QuickBar 会按自动粘贴设置显示复制或粘贴，全选图片时禁用合并。两个全局快捷键均可直接录入，应用排除仅在 macOS 显示。常见操作错误提供中英文提示，详情写入应用日志。
+- 待发布：托盘清除未收藏记录会打开确认框，删除操作默认选中取消。QuickBar 会按自动粘贴设置显示复制或粘贴，全选图片时禁用合并。两个全局快捷键均可直接录入，应用排除仅在 macOS 显示。操作错误提供中英文提示，日志只记错误类别。快捷键录入拒绝未加修饰键的普通按键。富文本预览可临时切换复制或粘贴格式。
 
 - macOS 文件粘贴的待发布修改见 [ADR 0013](../adr/0013-macos-file-write-nspasteboard.md)。2.7.2 曾在文件粘贴后清理后台线程时崩溃，具体出错对象尚未确定。
 - Windows 正式构建会裁剪静态权限清单之外的插件命令，使用 16 个代码生成单元。冷编译耗时和 MSI、NSIS 大小见[同机对照](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)。开发测试包可用 `python3 -B scripts/windows-package.py <远端分支或标签>` 获取。
@@ -18,7 +18,7 @@
 - v2.7.2 的更新清单使用公开直链，11 个平台条目在草稿阶段通过验签。Windows 安装包比 v2.7.1 小：NSIS 小 14.7%，MSI 小 10.6%。
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
-- 产品页使用本地字体。中英文标题共用 16.2 KB 的字体文件，正文和等宽字体各用一个可变字重文件。网页演示中的粘贴和定位文件标为模拟操作。
+- 产品页使用本地字体。中英文标题共用 15.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。网页演示中的粘贴和定位文件标为模拟操作。
 - 中英文 README 展示纯文本粘贴动图。官网[中文演示](https://clipleaf.app/#demo)和[英文演示](https://clipleaf.app/en/#demo)提供 51.5 秒横版视频，包含配乐和可选字幕。`bun run promo:render` 生成中英文 16:9、9:16 和 3:4 成片。六版都在第 21.5 秒贴入合并后的段落，第 31.9 秒从发票结果切到「信息」。
 - [科技爱好者周刊](https://github.com/ruanyf/weekly/issues/14258)和 [HelloGitHub](https://hellogithub.com/user/Q7uYKLHZe3DhGSo/repo) 引用中文演示页，[小众软件](https://meta.appinn.net/t/topic/97712)直接嵌入中文 MP4，[Reddit](https://www.reddit.com/r/macapps/comments/1y9u1dz/comment/19tlu38l2g5hg/) 引用英文演示页。
 

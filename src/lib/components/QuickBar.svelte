@@ -800,13 +800,7 @@
                   {shortcutLabel('CommandOrControl+1–9')}
                 </span><span>{t.slot}</span>
                 <span class="font-mono text-foreground/80">{shortcutLabel('Alt+Enter')}</span><span>
-                  {clipboardStore.autoPaste
-                    ? clipboardStore.takesPlainText
-                      ? t.pasteRich
-                      : t.pastePlain
-                    : clipboardStore.takesPlainText
-                      ? t.copyRich
-                      : t.copyPlain}
+                  {clipboardStore.alternateFormatLabel}
                 </span>
                 <span class="font-mono text-foreground/80">
                   {shortcutLabel('CommandOrControl+[ / ]')}

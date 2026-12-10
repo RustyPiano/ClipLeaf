@@ -255,12 +255,7 @@
       <p
         class="mx-auto mt-6 max-w-2xl text-balance text-base leading-relaxed text-[var(--ink-muted)] sm:text-lg"
       >
-        {#each copy.heroSub.split(' · ') as part, index (index)}
-          {#if index > 0}<span aria-hidden="true" class="mx-1.5">·</span>{/if}<span
-            data-demo-copy={index === 1 ? '' : undefined}
-            class="whitespace-nowrap">{part}</span
-          >
-        {/each}
+        <span data-demo-copy>{copy.heroSub}</span>
       </p>
 
       <div class="mt-9 flex flex-wrap items-center justify-center gap-x-6 gap-y-4">

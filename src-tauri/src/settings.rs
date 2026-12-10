@@ -1,3 +1,4 @@
+use crate::shortcuts::parse_quickbar_shortcut;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -131,13 +132,7 @@ impl Settings {
             ));
         }
         self.normalize_common();
-        if self.global_shortcut.is_empty() {
-            return Err("Global shortcut cannot be empty".to_string());
-        }
-
-        if self.pinned_shortcut.as_deref() == Some(self.global_shortcut.as_str()) {
-            return Err("Pinned shortcut cannot match the main global shortcut".to_string());
-        }
+        self.validate_shortcuts()?;
 
         for (name, value, min, max) in [
             ("maxHistoryItems", self.max_history_items, 1, 10_000),
@@ -175,8 +170,13 @@ impl Settings {
 
     pub fn normalize_for_load(mut self) -> Self {
         self.normalize_common();
-        if self.global_shortcut.is_empty() {
+        if parse_quickbar_shortcut(&self.global_shortcut).is_err() {
+            log::warn!("Restoring default global shortcut");
             self.global_shortcut = Settings::default().global_shortcut;
+        }
+        if self.validate_shortcuts().is_err() {
+            log::warn!("Clearing invalid or duplicate favorites shortcut");
+            self.pinned_shortcut = None;
         }
 
         self.max_history_items = self.max_history_items.clamp(1, 10_000);
@@ -197,12 +197,17 @@ impl Settings {
             self.paste_format = PASTE_FORMATS[0].to_string();
         }
 
-        if self.pinned_shortcut.as_deref() == Some(self.global_shortcut.as_str()) {
-            log::warn!("Pinned shortcut matches main shortcut on load; clearing pinned shortcut");
-            self.pinned_shortcut = None;
-        }
-
         self
+    }
+
+    fn validate_shortcuts(&self) -> Result<(), String> {
+        let main = parse_quickbar_shortcut(&self.global_shortcut)?;
+        if let Some(pinned) = &self.pinned_shortcut {
+            if parse_quickbar_shortcut(pinned)? == main {
+                return Err("Pinned shortcut cannot match the main global shortcut".into());
+            }
+        }
+        Ok(())
     }
 
     fn normalize_common(&mut self) {
@@ -396,7 +401,7 @@ impl SettingsManager {
             .save()
             .map_err(|e| format!("Failed to save store: {}", e))?;
 
-        log::info!("Settings saved: {:?}", settings);
+        log::info!("Settings saved");
         Ok(())
     }
 
@@ -510,7 +515,7 @@ mod tests {
     fn matching_pinned_shortcut_is_rejected_on_save_and_cleared_on_load() {
         let default_settings = Settings::default();
         let settings = Settings {
-            pinned_shortcut: Some(default_settings.global_shortcut.clone()),
+            pinned_shortcut: Some("shift+cmdorctrl+KeyV".into()),
             ..default_settings
         };
 
@@ -520,6 +525,58 @@ mod tests {
             .unwrap_err()
             .contains("cannot match"));
         assert_eq!(None, settings.normalize_for_load().pinned_shortcut);
+    }
+
+    #[test]
+    fn shortcuts_must_leave_ordinary_keys_available_for_typing() {
+        for value in [
+            "A",
+            "KeyQ",
+            "Shift+Digit3",
+            "Space",
+            "Enter",
+            "F25",
+            "Ctrl+Unknown",
+        ] {
+            let settings = Settings {
+                global_shortcut: value.into(),
+                ..Settings::default()
+            };
+            assert!(
+                settings.clone().validate_and_normalize().is_err(),
+                "{value}"
+            );
+            assert_eq!(
+                settings.normalize_for_load().global_shortcut,
+                Settings::default().global_shortcut
+            );
+
+            let settings = Settings {
+                pinned_shortcut: Some(value.into()),
+                ..Settings::default()
+            };
+            assert!(
+                settings.clone().validate_and_normalize().is_err(),
+                "{value}"
+            );
+            assert_eq!(settings.normalize_for_load().pinned_shortcut, None);
+        }
+        for value in [
+            "Ctrl+J",
+            "Alt+Enter",
+            "Super+P",
+            "F1",
+            "F12",
+            "F24",
+            "Shift+F5",
+        ] {
+            let settings = Settings {
+                global_shortcut: value.into(),
+                ..Settings::default()
+            };
+            assert!(settings.clone().validate_and_normalize().is_ok(), "{value}");
+            assert_eq!(settings.normalize_for_load().global_shortcut, value);
+        }
     }
 
     #[test]

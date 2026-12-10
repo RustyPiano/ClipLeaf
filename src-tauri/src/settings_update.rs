@@ -105,7 +105,6 @@ pub fn update_settings_blocking(
 ) -> Result<SettingsUpdateResult, String> {
     let settings = settings.unwrap_or_default().validate_and_normalize()?;
     let _settings_write_guard = state.settings_write_lock.lock().unwrap();
-    log::info!("Updating settings: {:?}", settings);
 
     let old = state.settings.get();
     let settings = apply_settings_update(&old, settings, &AppSettingsEffects { app, state })?;

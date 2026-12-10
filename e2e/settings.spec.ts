@@ -204,6 +204,9 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
 }
 
 test('size inputs keep typed values and invalid fields are not saved', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Linux' });
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   const textSize = page.locator('#max-text-bytes');
@@ -211,7 +214,7 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
   await textSize.fill('51');
   await textSize.press('Tab');
   await expect(textSize).toHaveValue('51');
-  await page.waitForTimeout(500);
+  await expect(textSize).toHaveAttribute('aria-invalid', 'true');
   expect(await calls(page, 'update_settings')).toEqual([]);
   await textSize.fill('1.5');
   await textSize.press('Tab');
@@ -222,7 +225,9 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
       (await calls(page, 'update_settings')).map((c) => c.args.settings.maxTextBytes)
     )
     .toEqual([1500000]);
+  await expect(imageSize).toHaveAttribute('aria-invalid', 'true');
   await imageSize.fill('0');
+  await expect(imageSize).toHaveValue('0');
   await imageSize.press('Tab');
   await expect
     .poll(
@@ -242,6 +247,24 @@ test('shortcut recording ignores a modifier alone and records the main key', asy
   await expect(
     page.getByRole('group', { name: 'Open ClipLeaf' }).getByText('K', { exact: true })
   ).toBeVisible();
+});
+
+test('ordinary keys keep the recorder open and a function key works on its own', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const favorites = page.getByRole('group', { name: 'Open favorites' });
+  await favorites.getByRole('button', { name: 'Set', exact: true }).click();
+  for (const key of ['a', 'Shift+Q', 'Space', 'Enter']) {
+    await page.keyboard.press(key);
+    await expect(favorites.getByText(/Hold Ctrl, Alt/)).toBeVisible();
+  }
+  expect(await calls(page, 'update_settings', 'enable_global_shortcut')).toEqual([]);
+  await page.keyboard.press('F12');
+  await expect(favorites.getByText('F12', { exact: true })).toBeVisible();
+  await expect
+    .poll(async () => (await calls(page, 'update_settings'))[0]?.args.settings.pinnedShortcut)
+    .toBe('F12');
 });
 
 test('leaving settings restores shortcuts even while disable is pending', async ({ page }) => {

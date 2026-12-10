@@ -78,6 +78,12 @@ class ClipboardStore {
     return this.filter !== 'all' || this.sourceApp !== null;
   }
 
+  get alternateFormatLabel(): string {
+    const t = i18n.t;
+    if (this.autoPaste) return this.takesPlainText ? t.pasteRich : t.pastePlain;
+    return this.takesPlainText ? t.copyRich : t.copyPlain;
+  }
+
   private get filterArgs() {
     return {
       ...(this.filter !== 'all' ? { filter: this.filter } : {}),
@@ -217,7 +223,7 @@ class ClipboardStore {
       }
     } catch (error) {
       if (this.historyRequests.isCurrent(requestId)) {
-        this.historyError = userError(error, i18n.t.loadHistoryFailed);
+        this.historyError = userError(error, 'loadHistoryFailed');
         toastStore.add(this.historyError, 'error');
       }
     } finally {
@@ -262,7 +268,7 @@ class ClipboardStore {
       this.historyError = null;
     } catch (error) {
       if (this.pageRequests.isCurrent(requestId)) {
-        this.historyError = userError(error, i18n.t.loadHistoryFailed);
+        this.historyError = userError(error, 'loadHistoryFailed');
         toastStore.add(this.historyError, 'error');
       }
     } finally {
@@ -292,7 +298,7 @@ class ClipboardStore {
       this.pasteFormat = settings.pasteFormat;
       i18n.setLocale(settings.locale);
     } catch (error) {
-      toastStore.add(userError(error, i18n.t.loadSettingsFailed), 'error');
+      toastStore.add(userError(error, 'loadSettingsFailed'), 'error');
     }
   }
 
@@ -392,7 +398,7 @@ class ClipboardStore {
           this.searchResults = [];
           this.activeSearchQuery = query;
         }
-        this.searchError = userError(error, i18n.t.searchFailed);
+        this.searchError = userError(error, 'searchFailed');
         toastStore.add(this.searchError, 'error');
       }
     } finally {
@@ -432,7 +438,7 @@ class ClipboardStore {
       const warning = await invoke<string | null>('clear_non_pinned_history');
       if (warning) toastStore.add(t.historyCleanupIncomplete, 'info');
     } catch (error) {
-      toastStore.add(userError(error, t.clearFailed), 'error');
+      toastStore.add(userError(error, 'clearFailed'), 'error');
     }
   }
 
@@ -616,9 +622,9 @@ class ClipboardStore {
       return true;
     } catch (error) {
       const isPaste = (mode === 'default') === this.autoPaste;
-      const failure = isPaste ? i18n.t.pasteFailed : i18n.t.copyFailed;
+      const failure = isPaste ? 'pasteFailed' : 'copyFailed';
       toastStore.add(
-        userError(error, args.action === 'withoutLocation' ? i18n.t.photoCopyFailed : failure),
+        userError(error, args.action === 'withoutLocation' ? 'photoCopyFailed' : failure),
         'error'
       );
       return false;

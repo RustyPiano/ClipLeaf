@@ -33,6 +33,8 @@
   let newIgnoredApp = $state('');
   let newExcludedDomain = $state('');
   let maxItemsDraft = $state<number | null>(null);
+  let textSizeError = $state('');
+  let imageSizeError = $state('');
 
   async function confirmHistoryShrink(limit: number) {
     const usage = await invoke<StorageUsage>('get_storage_usage');
@@ -271,6 +273,9 @@
           <p class="text-xs text-muted-foreground">
             {t.maxTextBytesDesc}
           </p>
+          {#if textSizeError}
+            <p id="text-size-error" class="text-xs text-destructive">{textSizeError}</p>
+          {/if}
         </div>
         <input
           id="max-text-bytes"
@@ -280,8 +285,12 @@
           step="any"
           required
           value={maxTextMb}
+          aria-invalid={!!textSizeError}
+          aria-describedby={textSizeError ? 'text-size-error' : undefined}
+          oninput={() => (textSizeError = '')}
           onchange={(event) => {
-            if (!event.currentTarget.reportValidity()) return;
+            textSizeError = event.currentTarget.validationMessage;
+            if (textSizeError) return;
             settings.maxTextBytes = Math.round(event.currentTarget.valueAsNumber * BYTES_PER_MB);
           }}
           class="w-24 h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm text-right focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -294,6 +303,9 @@
           <p class="text-xs text-muted-foreground">
             {t.maxImageDimensionDesc}
           </p>
+          {#if imageSizeError}
+            <p id="image-size-error" class="text-xs text-destructive">{imageSizeError}</p>
+          {/if}
         </div>
         <input
           id="max-image-dimension"
@@ -303,8 +315,12 @@
           step="1"
           required
           value={settings.maxImageDimension}
+          aria-invalid={!!imageSizeError}
+          aria-describedby={imageSizeError ? 'image-size-error' : undefined}
+          oninput={() => (imageSizeError = '')}
           onchange={(event) => {
-            if (!event.currentTarget.reportValidity()) return;
+            imageSizeError = event.currentTarget.validationMessage;
+            if (imageSizeError) return;
             settings.maxImageDimension = event.currentTarget.valueAsNumber;
           }}
           class="w-24 h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm text-right focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
