@@ -215,6 +215,7 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
   await textSize.press('Tab');
   await expect(textSize).toHaveValue('51');
   await expect(textSize).toHaveAttribute('aria-invalid', 'true');
+  await expect(textSize).toHaveAccessibleDescription('Enter a value from 0.004096 to 50 MB.');
   expect(await calls(page, 'update_settings')).toEqual([]);
   await textSize.fill('1.5');
   await textSize.press('Tab');
@@ -226,6 +227,9 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
     )
     .toEqual([1500000]);
   await expect(imageSize).toHaveAttribute('aria-invalid', 'true');
+  await expect(imageSize).toHaveAccessibleDescription(
+    'Enter 512–16384, or 0 to keep the original size.'
+  );
   await imageSize.fill('0');
   await expect(imageSize).toHaveValue('0');
   await imageSize.press('Tab');
@@ -234,6 +238,34 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
       async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.maxImageDimension
     )
     .toBe(0);
+});
+
+test('image size enforces the backend bounds and uses the app language', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByText('简体中文', { exact: true }).click();
+  await page.getByRole('button', { name: '剪贴板', exact: true }).click();
+  await page.clock.install();
+  const imageSize = page.locator('#max-image-dimension');
+  const saves = () => calls(page, 'update_settings');
+  const before = (await saves()).length;
+  for (const value of ['256', '1', '511', '-1', '512.5', '16385']) {
+    await imageSize.fill(value);
+    await imageSize.press('Tab');
+    await expect(imageSize).toHaveValue(value);
+    await expect(imageSize).toHaveAccessibleDescription('请输入 512～16384，或输入 0 保留原尺寸。');
+    await page.clock.runFor(500);
+    expect(await saves()).toHaveLength(before);
+  }
+  for (const value of [512, 16384, 0]) {
+    await imageSize.fill(String(value));
+    await imageSize.press('Tab');
+    await expect(imageSize).toHaveAttribute('aria-invalid', 'false');
+    await page.clock.runFor(500);
+    await expect
+      .poll(async () => (await saves()).at(-1)?.args.settings.maxImageDimension)
+      .toBe(value);
+  }
 });
 
 test('shortcut recording ignores a modifier alone and records the main key', async ({ page }) => {

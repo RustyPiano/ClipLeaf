@@ -170,8 +170,10 @@ const zh = {
   skipSecretsDesc: '不记录疑似私钥、API 密钥等敏感内容。',
 
   maxTextBytes: '文本大小上限 (MB)',
+  textSizeRange: '请输入 {min}～{max} MB。',
   maxTextBytesDesc: '超过上限的文本和文件路径不予记录。',
   maxImageDimension: '图片尺寸上限 (px)',
+  imageSizeRange: '请输入 {min}～{max}，或输入 0 保留原尺寸。',
   maxImageDimensionDesc: '超过上限的图片会等比例缩小。设为 0 时保留原尺寸。',
 
   selectedCount: '已选 {n} 项',
@@ -493,8 +495,10 @@ const en: Translations = {
   skipSecretsDesc: 'Skip items that look like private keys, API keys, or other secrets.',
 
   maxTextBytes: 'Max text size (MB)',
+  textSizeRange: 'Enter a value from {min} to {max} MB.',
   maxTextBytesDesc: 'Skip text and file path lists larger than this limit.',
   maxImageDimension: 'Max image dimension (px)',
+  imageSizeRange: 'Enter {min}–{max}, or 0 to keep the original size.',
   maxImageDimensionDesc:
     'Scale down larger images while keeping their proportions. Set to 0 to keep the original size.',
 
