@@ -8,6 +8,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import { i18n } from '$lib/i18n';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import appIcon from '../../../../src-tauri/icons/128x128.png';
   import type { Settings, UpdateInfo, UpdateProgress } from '$lib/types';
@@ -49,7 +50,7 @@
         invoke<UpdateInfo>('get_update_status'),
       ]);
     } catch (err) {
-      toastStore.add(String(err), 'error');
+      toastStore.add(userError(err), 'error');
     }
   }
 
@@ -60,7 +61,7 @@
       status = await invoke<UpdateInfo>('check_for_updates');
       if (!status.available) message = t.noUpdateAvailable;
     } catch (err) {
-      message = `${t.checkUpdateFailed}: ${String(err)}`;
+      message = userError(err, t.checkUpdateFailed);
     } finally {
       checking = false;
     }
@@ -74,7 +75,7 @@
       await invoke('install_update');
       status = await invoke<UpdateInfo>('get_update_status');
     } catch (err) {
-      message = `${t.installUpdateFailed}: ${String(err)}`;
+      message = userError(err, t.installUpdateFailed);
     } finally {
       installing = false;
     }
@@ -84,7 +85,7 @@
     try {
       await invoke('restart_app');
     } catch (err) {
-      toastStore.add(String(err), 'error');
+      toastStore.add(userError(err), 'error');
     }
   }
 
@@ -94,7 +95,7 @@
       await invoke('copy_plain_text', { text });
       toastStore.add(t.diagnosticsCopied, 'success');
     } catch (err) {
-      toastStore.add(`${t.operationFailed}: ${String(err)}`, 'error');
+      toastStore.add(userError(err, t.operationFailed), 'error');
     }
   }
 
@@ -102,7 +103,7 @@
     try {
       await invoke('open_log_folder');
     } catch (err) {
-      toastStore.add(`${t.operationFailed}: ${String(err)}`, 'error');
+      toastStore.add(userError(err, t.operationFailed), 'error');
     }
   }
 </script>

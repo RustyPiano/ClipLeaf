@@ -143,9 +143,11 @@ pub fn update_settings_blocking(
                 }
                 None
             }
-            Err(error) => Some(format!(
-                "Settings saved, but history cleanup failed: {error}"
-            )),
+            Err(error) => {
+                let warning = format!("Settings saved, but history cleanup failed: {error}");
+                log::warn!("{warning}");
+                Some(warning)
+            }
         }
     } else {
         None

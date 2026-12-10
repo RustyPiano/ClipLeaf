@@ -3,6 +3,7 @@
   import type { ClipItem, ClipDetail } from '$lib/types';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
   import { isMac } from '$lib/utils/platform';
@@ -293,7 +294,7 @@
       }
       document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     } finally {
       savingContent = false;
     }
@@ -703,7 +704,9 @@
               onmousedown={(event) => event.preventDefault()}
               onclick={() => void clipboardStore.copyToClipboard(item, 'cleanLinks')}
             >
-              <Eraser class="h-3.5 w-3.5" />{t.copyCleanedLinks}
+              <Eraser class="h-3.5 w-3.5" />{isSingleUrl(full.cleanedText)
+                ? t.copyCleanedLinks
+                : t.copyCleanedText}
             </button>
           {/if}
           {#if full?.originalText}
@@ -763,16 +766,21 @@
       <div class="flex items-center gap-1">
         <button
           type="button"
-          class="preview-ghost-btn gap-1 {copiedItem ? 'qb-success-text' : ''}"
+          class="preview-ghost-btn gap-1 {clipboardStore.autoPaste && copiedItem
+            ? 'qb-success-text'
+            : ''}"
           disabled={clipboardStore.isUsing}
           onmousedown={(event) => event.preventDefault()}
-          onclick={() => void handleCopy()}
+          onclick={() =>
+            clipboardStore.autoPaste
+              ? void handleCopy()
+              : void clipboardStore.useClip(item, 'opposite')}
         >
-          {#if copiedItem}
+          {#if clipboardStore.autoPaste && copiedItem}
             <Check class="h-3.5 w-3.5" />
             {t.copied}
           {:else}
-            {t.copy}
+            {clipboardStore.autoPaste ? t.copy : t.paste}
           {/if}
         </button>
         {#if item.hasHtml}
@@ -783,7 +791,7 @@
             onmousedown={(event) => event.preventDefault()}
             onclick={() => void clipboardStore.useClip(item, 'default', { plain: true })}
           >
-            {t.pastePlain}
+            {clipboardStore.autoPaste ? t.pastePlain : t.copyPlain}
           </button>
         {/if}
       </div>

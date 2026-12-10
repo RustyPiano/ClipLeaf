@@ -61,6 +61,8 @@ useTauriMock('main', () => {
     content: btoa(JSON.stringify(['/tmp/report.pdf', '/tmp/budget.xlsx'])),
     fileCount: 2,
   };
+  clips[3].hasHtml = true;
+  clips[9] = { ...clips[2], id: 'clip-9', timestamp: clips[9].timestamp };
   clips[6] = { ...clips[6], label: 'Build gate' };
   clips[7] = {
     ...clips[7],
@@ -82,7 +84,7 @@ useTauriMock('main', () => {
   return async (cmd: string, args: any) => {
     if (cmd === 'get_settings')
       return {
-        autoPaste: true,
+        autoPaste: w.autoPaste ?? true,
         maxHistoryItems: 10000,
         capturePaused: false,
         pasteFormat,
@@ -405,7 +407,7 @@ test('preview restores cleaned links, reports cleaning, and shows QR codes', asy
     .toEqual([
       { cmd: 'copy_to_system_clipboard', args: { clipId: 'tracked', action: 'original' } },
     ]);
-  await preview.getByRole('button', { name: 'Link cleaned incorrectly? Report it' }).click();
+  await preview.getByRole('button', { name: 'Report a link cleaning issue' }).click();
   const [report] = await calls(page, 'open_url');
   const reportUrl = new URL(report.args.url);
   expect(reportUrl.pathname).toBe('/RustyPiano/ClipLeaf/issues/new');
@@ -439,6 +441,89 @@ test('preview restores cleaned links, reports cleaning, and shows QR codes', asy
   await expect
     .poll(async () => (await calls(page, 'open_url')).at(-1)?.args.url)
     .toBe('https://clipleaf.app/');
+});
+
+test('tray clear opens the same cancellable confirmation as QuickBar', async ({ page }) => {
+  const requestClear = () =>
+    page.evaluate(() => (window as any).emitTestEvent('confirm-clear-history'));
+  const dialog = page.getByRole('alertdialog');
+  await requestClear();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  expect(await calls(page, 'clear_non_pinned_history')).toEqual([]);
+  await requestClear();
+  await dialog.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'clear_non_pinned_history')).length).toBe(1);
+});
+
+test('Windows shortcut hints use the same key names in the footer and menu', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'userAgent', { value: 'Windows NT 10.0' })
+  );
+  await page.reload();
+  const footer = page.locator('.quickbar-panel > footer');
+  await expect(footer).toContainText('Ctrl+Enter');
+  await footer.getByRole('button', { name: 'Item actions' }).click();
+  const menu = footer.getByRole('menu');
+  for (const shortcut of ['Alt+Enter', 'Ctrl+Shift+↑↓', 'Ctrl+Backspace']) {
+    await expect(menu.getByText(shortcut, { exact: true })).toBeVisible();
+  }
+});
+
+test('copy mode offers paste and plain-text copy in the preview', async ({ page }) => {
+  await page.evaluate(() => {
+    (window as any).autoPaste = false;
+    (window as any).emitTestEvent('settings-changed');
+  });
+  const preview = page.locator('aside footer');
+  const input = page.getByRole('combobox');
+  for (let i = 0; i < 3; i++) await input.press('ArrowDown');
+  await expect(preview.getByRole('button', { name: /^Copy [↵]/ })).toBeVisible();
+  await preview.getByRole('button', { name: 'Copy as plain text', exact: true }).click();
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
+    .toEqual({
+      id: 'clip-3',
+      mode: 'default',
+      plain: true,
+    });
+  for (let i = 0; i < 3; i++) await input.press('ArrowDown');
+  await preview.getByRole('button', { name: 'Paste', exact: true }).click();
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
+    .toEqual({
+      id: 'clip-3',
+      mode: 'opposite',
+      plain: false,
+    });
+});
+
+test('image-only selections disable merging by button and keyboard', async ({ page }) => {
+  await page.evaluate(() => {
+    (window as any).autoPaste = false;
+    (window as any).emitTestEvent('settings-changed');
+  });
+  for (const id of [2, 9]) {
+    const row = page.locator('#clip-item-clip-' + id);
+    await row.hover();
+    await row.getByRole('button', { name: 'Select / deselect' }).click();
+  }
+  const merge = page.getByRole('button', { name: 'Merge and copy' });
+  await expect(merge).toBeDisabled();
+  await page.getByRole('combobox').press('Enter');
+  expect(await calls(page, 'paste_clips')).toEqual([]);
+  const textRow = page.locator('#clip-item-clip-3');
+  await textRow.hover();
+  await textRow.getByRole('button', { name: 'Select / deselect' }).click();
+  await expect(page.locator('.quickbar-panel > footer')).toContainText('Merge skips 2 image(s)');
+  await merge.click();
+  await expect
+    .poll(async () => (await calls(page, 'paste_clips')).at(-1)?.args)
+    .toEqual({
+      ids: ['clip-2', 'clip-9', 'clip-3'],
+      mode: 'default',
+    });
 });
 
 test('normal images auto-load original preview while huge images require manual expand', async ({

@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import { i18n } from '$lib/i18n';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -79,7 +80,7 @@
       settings = loaded;
       i18n.setLocale(loaded.locale);
     } catch (err) {
-      toastStore.add(`${t.loadSettingsFailed}: ${String(err)}`, 'error');
+      toastStore.add(userError(err, t.loadSettingsFailed), 'error');
     } finally {
       loading = false;
     }
@@ -91,7 +92,7 @@
     try {
       currentDataPath = await invoke<string>('get_current_data_path');
     } catch (err) {
-      dataPathError = String(err);
+      dataPathError = userError(err, t.dataPathFailed);
     } finally {
       loadingDataPath = false;
     }
@@ -114,10 +115,10 @@
       savedSnapshot = JSON.stringify(result.settings);
       if (reset || JSON.stringify(settings) === requestSnapshot) settings = result.settings;
       i18n.setLocale(result.settings.locale);
-      if (result.warning) toastStore.add(result.warning, 'info');
+      if (result.warning) toastStore.add(t.historyCleanupFailed, 'info');
       if (reset) toastStore.add(t.saved, 'success');
     } catch (err) {
-      toastStore.add(`${t.saveSettingsFailed}: ${String(err)}`, 'error');
+      toastStore.add(userError(err, t.saveSettingsFailed), 'error');
       settings = JSON.parse(savedSnapshot);
     } finally {
       saving = false;
@@ -157,8 +158,7 @@
         document.getElementById(MIGRATION_CANCEL_ID)!.focus();
       }
     } catch (err) {
-      console.error('Failed to select directory:', err);
-      toastStore.add(t.selectDirectoryFailed, 'error');
+      toastStore.add(userError(err, t.selectDirectoryFailed), 'error');
     }
   }
 
@@ -174,10 +174,10 @@
 
       toastStore.add(t.migrationSuccess, 'success');
       if (warning) {
-        toastStore.add(warning, 'info');
+        toastStore.add(i18n.format(t.migrationCleanupFailed, { path: currentDataPath }), 'info');
       }
     } catch (err) {
-      toastStore.add(`${t.migrationFailed}: ${String(err)}`, 'error');
+      toastStore.add(userError(err, t.migrationFailed), 'error');
     } finally {
       await loadDataPath();
       changingDataPath = false;

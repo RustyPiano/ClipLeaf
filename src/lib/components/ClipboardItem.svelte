@@ -33,6 +33,7 @@
     X,
   } from 'lucide-svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import Button from './ui/Button.svelte';
@@ -177,7 +178,7 @@
       await clipboardStore.setClipLabel(item.id, draft);
       closeLabelEditor();
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     } finally {
       saving = false;
     }

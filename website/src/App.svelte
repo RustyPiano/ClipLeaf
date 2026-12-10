@@ -464,24 +464,14 @@
         </div>
       </div>
 
-      <div class="mt-20 sm:mt-28">
-        <h3
-          class="font-serif text-2xl font-semibold tracking-[-0.01em] text-[var(--ink)] sm:text-3xl"
-        >
-          {#each splitPhrases(copy.detailGridHeading) as phrase, index (index)}
-            <span class="inline-block">{phrase}</span>
-          {/each}
-        </h3>
-
-        <dl class="mt-10 grid grid-cols-1 gap-x-12 sm:grid-cols-2">
-          {#each copy.detailGridItems as item (item.title)}
-            <div class="border-t border-[var(--hairline)] py-5">
-              <dt class="text-base font-semibold tracking-tight text-[var(--ink)]">{item.title}</dt>
-              <dd class="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">{item.body}</dd>
-            </div>
-          {/each}
-        </dl>
-      </div>
+      <dl class="mt-16 grid grid-cols-1 gap-x-12 sm:grid-cols-2">
+        {#each copy.detailGridItems as item (item.title)}
+          <div class="border-t border-[var(--hairline)] py-5">
+            <dt class="text-base font-semibold tracking-tight text-[var(--ink)]">{item.title}</dt>
+            <dd class="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">{item.body}</dd>
+          </div>
+        {/each}
+      </dl>
     </section>
 
     <section id="privacy" class="mx-auto max-w-5xl px-4 py-20 sm:px-6 sm:py-28">

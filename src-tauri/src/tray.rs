@@ -1,9 +1,7 @@
 use lru::LruCache;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
-use tauri::menu::{
-    CheckMenuItemBuilder, IconMenuItemBuilder, MenuBuilder, MenuEvent, MenuItemBuilder,
-};
+use tauri::menu::{IconMenuItemBuilder, MenuBuilder, MenuEvent, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -25,6 +23,7 @@ pub struct TrayI18n {
     pub image: &'static str,
     pub clear: &'static str,
     pub pause_capture: &'static str,
+    pub resume_capture: &'static str,
     pub settings: &'static str,
     pub quit: &'static str,
 }
@@ -39,10 +38,11 @@ impl TrayI18n {
                 pinned_header: "收藏",
                 recent_header: "最近复制",
                 image: "图片",
-                clear: "清除",
-                pause_capture: "暂停采集",
-                settings: "设置",
-                quit: "退出",
+                clear: "清除未收藏记录…",
+                pause_capture: "暂停记录",
+                resume_capture: "恢复记录",
+                settings: "设置…",
+                quit: "退出 ClipLeaf",
             }
         } else {
             Self {
@@ -52,10 +52,11 @@ impl TrayI18n {
                 pinned_header: "Favorites",
                 recent_header: "Recent",
                 image: "Image",
-                clear: "Clear",
-                pause_capture: "Pause Capture",
-                settings: "Settings",
-                quit: "Quit",
+                clear: "Clear Non-Favorite History…",
+                pause_capture: "Pause Recording",
+                resume_capture: "Resume Recording",
+                settings: "Settings…",
+                quit: "Quit ClipLeaf",
             }
         }
     }
@@ -220,9 +221,12 @@ pub fn build_tray_menu(
         menu_builder = menu_builder.separator();
     }
 
-    let pause_capture_item = CheckMenuItemBuilder::with_id("pause_capture", i18n.pause_capture)
-        .checked(settings.capture_paused)
-        .build(app)?;
+    let pause_label = if settings.capture_paused {
+        i18n.resume_capture
+    } else {
+        i18n.pause_capture
+    };
+    let pause_capture_item = MenuItemBuilder::with_id("pause_capture", pause_label).build(app)?;
 
     menu_builder = menu_builder
         .item(&MenuItemBuilder::with_id("clear_non_pinned", i18n.clear).build(app)?)
@@ -238,8 +242,7 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
     log::debug!("Menu event: {}", event_id);
 
     match event_id {
-        "open_quickbar" => {
-            log::info!("Open QuickBar menu clicked");
+        "open_quickbar" | "clear_non_pinned" => {
             let state = app.state::<AppState>();
             if let Err(e) = crate::window::show_quickbar(
                 app,
@@ -247,28 +250,21 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                 &state.quickbar_panel,
             ) {
                 log::error!("Failed to show QuickBar from tray: {}", e);
+            } else if event_id == "clear_non_pinned" {
+                if let Err(e) = app.emit_to(
+                    crate::window::QUICKBAR_WINDOW_LABEL,
+                    "confirm-clear-history",
+                    (),
+                ) {
+                    log::error!("Failed to open the clear history dialog: {e}");
+                }
             }
         }
         "quit" => {
             log::info!("Quit menu clicked");
             app.exit(0);
         }
-        "clear_non_pinned" => {
-            log::info!("Clear non-pinned menu clicked");
-            let app_clone = app.clone();
-            tauri::async_runtime::spawn(async move {
-                match crate::commands::clear_non_pinned_history(
-                    app_clone.clone(),
-                    app_clone.state(),
-                )
-                .await
-                {
-                    Ok(None) => {}
-                    Ok(Some(warning)) => log::warn!("{warning}"),
-                    Err(e) => log::error!("Failed to clear non-pinned history: {}", e),
-                }
-            });
-        }
+
         "restart_to_update" => app.restart(),
         "settings" | "install_update" => {
             let tab = (event_id == "install_update").then_some("about");
@@ -287,6 +283,7 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                 let now_paused = settings.capture_paused;
                 if let Err(e) = state.settings.save(&app, &settings) {
                     log::error!("Failed to persist capture_paused toggle: {}", e);
+                    return;
                 }
                 state.settings.set(settings);
                 log::info!(

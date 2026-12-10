@@ -115,12 +115,10 @@ export function createInitialClips(locale: Locale): SandboxClip[] {
       {
         id: 'c2',
         kind: 'text',
-        title: 'SQLite FTS5 trigram query',
-        preview:
-          'SELECT id, content FROM clips_fts WHERE clips_fts MATCH ? ORDER BY created_at DESC;',
-        content:
-          'SELECT id, content, created_at\nFROM clips_fts\nWHERE clips_fts MATCH ?\nORDER BY created_at DESC\nLIMIT 100;',
-        sourceApp: 'Zed',
+        title: 'Team meeting agenda',
+        preview: 'Friday, 10:00 · Review the draft and assign follow-ups.',
+        content: 'Friday, 10:00\nReview the draft\nAssign follow-ups',
+        sourceApp: 'Notes',
         timestamp: '2m',
         favorite: true,
         richHtml: true,
@@ -193,12 +191,10 @@ export function createInitialClips(locale: Locale): SandboxClip[] {
     {
       id: 'c2',
       kind: 'text',
-      title: 'SQLite FTS5 全文检索',
-      preview:
-        'SELECT id, content FROM clips_fts WHERE clips_fts MATCH ? ORDER BY created_at DESC;',
-      content:
-        'SELECT id, content, created_at\nFROM clips_fts\nWHERE clips_fts MATCH ?\nORDER BY created_at DESC\nLIMIT 100;',
-      sourceApp: 'Zed',
+      title: '周会安排',
+      preview: '周五上午十点，讨论初稿，确定下周分工。',
+      content: '周五上午十点\n讨论初稿\n确定下周分工',
+      sourceApp: '备忘录',
       timestamp: '2 分钟',
       favorite: true,
       richHtml: true,
@@ -258,7 +254,7 @@ export const COPY = {
   zh: {
     metaTitle: 'ClipLeaf：免费开源的剪贴板管理工具（macOS / Windows / Linux）',
     metaDescription:
-      'ClipLeaf 是免费开源的剪贴板管理工具，支持 macOS、Windows 和 Linux。万条剪贴板历史秒搜，粘贴进 Word / PPT 自动去格式，数据只存在本机。',
+      'ClipLeaf 是免费开源的剪贴板管理工具，支持 macOS、Windows 和 Linux。按关键词查找复制过的内容，可将纯文本粘贴到 Word 或 PPT，数据只存在本机。',
     ogImageAlt: 'ClipLeaf 应用图标',
     navDownload: '下载',
     watchDemo: '看完整演示',
@@ -267,7 +263,7 @@ export const COPY = {
     themeInk: '墨夜',
     themePetal: '落樱',
     heroTitle: '离线、轻量的本地剪贴板',
-    heroSub: '一键纯文本粘贴 · 万条历史秒搜 · 数据只留本机 · 免费开源',
+    heroSub: '搜索复制记录，将文字以纯文本粘贴到原应用。',
     downloadFor: '下载',
     chooseInstaller: '选择平台安装包',
     allPlatforms: '全部平台',
@@ -303,9 +299,9 @@ export const COPY = {
     sandboxCopyLink: '复制',
     sandboxCopiedToast: (label: string) => `已复制 ${label}`,
     sandboxCopyFailedToast: (value: string) => `浏览器未允许写入剪贴板，请手动复制：${value}`,
-    sandboxRevealToast: (name: string) => `已在访达中定位：${name}`,
+    sandboxRevealToast: (name: string) => `模拟定位文件：${name}`,
     sandboxPastedToast: (title: string, plain: boolean) =>
-      plain ? `已纯文本粘贴：${title}` : `已粘贴：${title}`,
+      plain ? `模拟纯文本粘贴：${title}` : `模拟粘贴：${title}`,
     sandboxSavedToast: '已保存修改',
     plainPaste: {
       heading: '粘进 Word 和 PPT，不再带进一堆乱格式。',
@@ -318,15 +314,15 @@ export const COPY = {
       pptTitle: '在本机搜索剪贴板历史',
       pptMetric: '支持的桌面平台',
       wordDocName: '项目方案_v3.docx',
-      wordHeading: '2.1 本地存储架构',
-      wordBeforeText: '为兼顾启动速度与数据隐私，客户端采用嵌入式本地索引方案：',
+      wordHeading: '2.1 离线使用',
+      wordBeforeText: '出差前可以先复制好行程、地址和订单号。',
       wordAfterText: '整份文档的字号、行距与字色保持原样，无需再逐行清除格式。',
       sampleParagraph:
-        '通过 SQLite FTS5 全文索引与 Rust 原生剪贴板监听，ClipLeaf 在离线环境下也能搜索剪贴板历史，在 macOS、Windows 与 Linux 上保持一致体验。',
-      messyLead: '通过 SQLite FTS5 全文索引',
-      messyMid: ' 与 Rust 原生剪贴板监听，',
-      messyLink: 'ClipLeaf（查看原文）',
-      messyTail: ' 在离线环境下也能搜索历史…',
+        '即使没有网络，你也可以在 ClipLeaf 中按关键词找回之前复制的地址。',
+      messyLead: '即使没有网络，',
+      messyMid: '你也可以在 ',
+      messyLink: 'ClipLeaf',
+      messyTail: ' 中按关键词找回之前复制的地址。',
       modes: [
         {
           id: 'global' as PlainModeId,
@@ -351,19 +347,18 @@ export const COPY = {
     craftHeading: '随手唤出，用完即走。',
     craftItems: [
       {
-        title: '万条历史秒搜，拼音选词不误触',
+        title: '按关键词搜索历史记录',
         body: '输入关键词即可高亮匹配。切换到图片、文件或链接分类时，会沿用当前关键词重新搜索。在 macOS 上用回车选字也不会触发粘贴。',
       },
       {
-        title: '色值、图片、文件，预览即所得',
+        title: '预览图片、颜色和文件',
         body: '复制色号自动识别，点击色块即可复制 HEX / RGB / HSL；透明 PNG 棋盘格高清预览，链接一键打开，本地文件直达所在目录。',
       },
       {
-        title: '常用内容收藏，支持在线改字与合并粘贴',
+        title: '收藏、编辑与合并粘贴',
         body: '把高频 Prompt、终端命令或常用回复加入收藏；粘贴前可在预览栏直接修改文字，或按 ⇧↑↓ 多选后一次合并粘贴。',
       },
     ],
-    detailGridHeading: '顺手好用的细节，藏在每一次操作里。',
     detailGridItems: [
       {
         title: '回车直粘原窗口',
@@ -374,19 +369,19 @@ export const COPY = {
         body: '不必先复制再收藏，支持直接在收藏夹新建常用 Prompt 与文本模板、自定义备注标题，并按最近使用或收藏时间排序。',
       },
       {
-        title: '来源应用与智能去重',
-        body: '自动记录内容来自哪个应用并展示原生应用图标；重复复制同一段内容自动合并置顶，不会把历史列表刷满重复项。',
+        title: '来源识别与自动去重',
+        body: '在 Mac 上可以查看内容来自哪个应用。再次复制相同内容时，原记录会移到列表顶部。',
       },
       {
         title: '批量多选与面板伸缩',
         body: '支持 ⇧+点击 连续多选、⌘+点击 跳选，一键批量收藏、批量删除或合并粘贴；悬浮窗可在单栏紧凑与双栏预览间随时切换。',
       },
       {
-        title: '菜单栏 / 托盘即点即取',
+        title: '从菜单栏快速复制',
         body: '常驻顶部菜单栏与系统托盘，不想按快捷键时，点开托盘菜单即可直接复制最近的剪贴板记录与常用收藏。',
       },
       {
-        title: 'Rust 原生轻量常驻',
+        title: '轻量运行',
         body: 'Mac 安装包约 6 MB，Windows MSI 约 4 MB。平时安静待在托盘，需要时按快捷键叫出来。',
       },
     ],
@@ -395,7 +390,7 @@ export const COPY = {
       '断网也能记下新复制的内容，搜到以前的记录。',
     privacyFacts: [
       {
-        title: '存储位置由你掌控',
+        title: '自定义存储位置',
         body: '你可以选择保存历史的文件夹，也可以导出收藏，带到另一台电脑上用。',
       },
       {
@@ -403,13 +398,13 @@ export const COPY = {
         body: '默认跳过应用标记为敏感的内容，并过滤常见格式的私钥和 API 令牌。Mac 用户还可以指定要忽略的应用。',
       },
     ],
-    themesHeading: '三套主题，冷暖自选。',
+    themesHeading: '三种外观主题',
     themeCards: [
       { id: 'paper' as const, name: '素纸' },
       { id: 'ink' as const, name: '墨夜' },
       { id: 'petal' as const, name: '落樱' },
     ],
-    downloadHeading: '免费开源，即装即用。',
+    downloadHeading: '免费下载',
     downloadNote: `当前版本 v${RELEASE_VERSION} · MIT 开源协议 · 支持应用内自动更新`,
     downloadGuideBtn: 'macOS 首次打开指引',
     copyBrewCommand: '复制 macOS Homebrew 安装命令',
@@ -433,7 +428,7 @@ export const COPY = {
   en: {
     metaTitle: 'ClipLeaf — Free, open-source clipboard manager for Mac, Windows & Linux',
     metaDescription:
-      'ClipLeaf is a free, open-source clipboard manager for macOS, Windows and Linux. Search thousands of clips instantly, paste clean text into Word and slides, and keep your history on your own computer.',
+      'ClipLeaf is a free, open-source clipboard manager for macOS, Windows and Linux. Search your clipboard history, paste clean text into Word and slides, and keep your history on your own computer.',
     ogImageAlt: 'ClipLeaf app icon',
     navDownload: 'Download',
     watchDemo: 'Watch the full demo',
@@ -442,7 +437,7 @@ export const COPY = {
     themeInk: 'Ink',
     themePetal: 'Petal',
     heroTitle: 'A fast, local clipboard manager',
-    heroSub: 'One-key plain-text paste · Instant local search · Free & open source',
+    heroSub: 'Search your clipboard history and paste plain text into the app you were using.',
     downloadFor: 'Download for',
     chooseInstaller: 'Choose your installer',
     allPlatforms: 'All platforms',
@@ -479,9 +474,9 @@ export const COPY = {
     sandboxCopiedToast: (label: string) => `Copied ${label}`,
     sandboxCopyFailedToast: (value: string) =>
       `Clipboard access blocked — please copy manually: ${value}`,
-    sandboxRevealToast: (name: string) => `Revealed in Finder: ${name}`,
+    sandboxRevealToast: (name: string) => `Demo: reveal ${name} in its folder`,
     sandboxPastedToast: (title: string, plain: boolean) =>
-      plain ? `Pasted plain: ${title}` : `Pasted: ${title}`,
+      plain ? `Demo: paste ${title} as plain text` : `Demo: paste ${title}`,
     sandboxSavedToast: 'Saved changes',
     plainPaste: {
       heading: 'Paste into docs and slides without ruining your layout.',
@@ -494,17 +489,17 @@ export const COPY = {
       pptTitle: 'Searching clipboard history locally',
       pptMetric: 'Supported desktop platforms',
       wordDocName: 'Proposal_v3.docx',
-      wordHeading: '2.1 Local Storage',
+      wordHeading: '2.1 Working Offline',
       wordBeforeText:
-        'To guarantee instant launch and strict privacy across every OS, the app embeds a local index:',
+        'Before you travel, copy your itinerary, addresses, and booking references.',
       wordAfterText:
         'Your document font, color, and spacing stay untouched — no manual reformatting required.',
       sampleParagraph:
-        'Backed by SQLite FTS5 full-text search and a native Rust clipboard monitor, ClipLeaf searches clipboard history offline on macOS, Windows, and Linux.',
-      messyLead: 'Backed by SQLite FTS5 full-text search',
-      messyMid: ' and a native Rust monitor, ',
-      messyLink: 'ClipLeaf (Read Docs)',
-      messyTail: ' searches clipboard history offline…',
+        'Even offline, you can use ClipLeaf to find an address you copied earlier.',
+      messyLead: 'Even offline,',
+      messyMid: ' you can use ',
+      messyLink: 'ClipLeaf',
+      messyTail: ' to find an address you copied earlier.',
       modes: [
         {
           id: 'global' as PlainModeId,
@@ -529,19 +524,18 @@ export const COPY = {
     craftHeading: 'Fast to summon. Effortless to use.',
     craftItems: [
       {
-        title: 'Instant search, even with thousands of clips — CJK IME friendly',
+        title: 'Search history by keyword',
         body: 'Matching words are highlighted as you type. Switch to Images, Files, or Links to search that category with the same keywords. On macOS, pressing Enter to choose an input method candidate keeps the search open.',
       },
       {
-        title: 'Colors, images, and files — clear at a glance',
+        title: 'Preview images, colors, and files',
         body: 'Auto-detects copied color codes (click any swatch to copy HEX / RGB / HSL), previews transparent PNGs on a crisp checkerboard, opens links, and reveals local files in Finder.',
       },
       {
-        title: 'Save favorite snippets, edit inline, or merge-paste',
+        title: 'Save favorites, edit text, and paste multiple clips',
         body: 'Star frequent prompts, commands, and replies into Favorites. Edit text inline right inside the preview pane, or select multiple items with ⇧↑↓ to merge-paste in one stroke.',
       },
     ],
-    detailGridHeading: 'Thoughtful details in every interaction.',
     detailGridItems: [
       {
         title: 'Auto-paste back to your active window',
@@ -552,7 +546,7 @@ export const COPY = {
         body: 'No need to copy first. Create reusable prompts and templates directly in Favorites, add custom labels, and sort by recently used.',
       },
       {
-        title: 'Source app icons & smart deduplication',
+        title: 'See the source app and keep one copy',
         body: 'Shows which app each clip came from with native app icons on macOS. Re-copying identical content bumps the existing item instead of cluttering history.',
       },
       {
@@ -560,11 +554,11 @@ export const COPY = {
         body: 'Use ⇧+Click or ⌘+Click to batch-star, batch-delete, or merge-paste multiple clips. Switch QuickBar between compact single-column and wide split-preview modes.',
       },
       {
-        title: 'Menu bar & system tray access',
+        title: 'Copy from the menu bar or system tray',
         body: 'Lives quietly in your menu bar or system tray so you can grab recent clips and favorite snippets with a single click.',
       },
       {
-        title: 'Lightweight native Rust core',
+        title: 'Small install size',
         body: 'About 6 MB on Mac and 4 MB for the Windows MSI. ClipLeaf waits in your tray until you need it.',
       },
     ],
@@ -573,7 +567,7 @@ export const COPY = {
       'You can keep copying, searching, and pasting even when you’re offline.',
     privacyFacts: [
       {
-        title: 'Your disk, your directory',
+        title: 'Choose your storage folder',
         body: 'Choose where to save your history. Export your favorites when you move to a new computer.',
       },
       {
@@ -581,13 +575,13 @@ export const COPY = {
         body: 'The default filters skip clips marked confidential and text matching known private-key or token patterns. On macOS you can also exclude specific apps.',
       },
     ],
-    themesHeading: 'Three themes. Easy on the eyes.',
+    themesHeading: 'Three themes',
     themeCards: [
       { id: 'paper' as const, name: 'Paper' },
       { id: 'ink' as const, name: 'Ink' },
       { id: 'petal' as const, name: 'Petal' },
     ],
-    downloadHeading: 'Free, open source, ready to go.',
+    downloadHeading: 'Free download',
     downloadNote: `Version v${RELEASE_VERSION} · MIT License · Built-in auto-updates`,
     downloadGuideBtn: 'macOS first-launch guide',
     copyBrewCommand: 'Copy macOS Homebrew install command',

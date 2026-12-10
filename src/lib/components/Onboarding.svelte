@@ -4,16 +4,17 @@
   import Button from './ui/Button.svelte';
   import { i18n } from '$lib/i18n';
   import { isMac } from '$lib/utils/platform';
-  import { formatShortcut } from '$lib/utils/shortcut';
+  import { formatShortcut, shortcutLabel } from '$lib/utils/shortcut';
   import { ONBOARDING_START_ID } from '$lib/constants';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
 
   let { onDone }: { onDone: () => void } = $props();
 
   const t = $derived(i18n.t);
   const shortcutKeys = $derived(formatShortcut(clipboardStore.globalShortcut));
-  const modifier = isMac ? '⌘' : 'Ctrl';
+  const favoriteShortcut = shortcutLabel('CommandOrControl+P');
 
   let hasAccessibility = $state(true);
 
@@ -22,7 +23,7 @@
     try {
       hasAccessibility = await invoke<boolean>('check_accessibility_permission');
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -30,7 +31,7 @@
     try {
       await invoke('open_accessibility_settings');
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -42,7 +43,7 @@
   function focusOnMount(node: HTMLElement) {
     node.focus();
     void checkAccessibility();
-    invoke('show_quickbar').catch((error) => toastStore.add(String(error), 'error'));
+    invoke('show_quickbar').catch((error) => toastStore.add(userError(error), 'error'));
   }
 </script>
 
@@ -60,10 +61,7 @@
       <li class="flex gap-3">
         <Keyboard class="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
         <div class="min-w-0 flex-1">
-          <h2 class="text-sm font-medium">{t.welcomeShortcutTitle}</h2>
-          <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            {isMac ? t.welcomeShortcutDescMac : t.welcomeShortcutDescOther}
-          </p>
+          <h2 class="text-sm font-medium">{t.openClipLeaf}</h2>
           <div class="mt-2 flex items-center gap-1">
             {#each shortcutKeys as key, index (index)}
               <kbd class="kbd-keycap">{key}</kbd>
@@ -76,7 +74,7 @@
         <li class="flex gap-3">
           <MousePointerClick class="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
           <div class="min-w-0 flex-1">
-            <h2 class="text-sm font-medium">{t.welcomeAccessibilityTitle}</h2>
+            <h2 class="text-sm font-medium">{t.autoPaste}</h2>
             <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
               {t.welcomeAccessibilityDesc}
             </p>
@@ -101,7 +99,7 @@
         <div class="min-w-0 flex-1">
           <h2 class="text-sm font-medium">{t.welcomeTryTitle}</h2>
           <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            {i18n.format(t.welcomeTryDesc, { mod: modifier })}
+            {i18n.format(t.welcomeTryDesc, { shortcut: favoriteShortcut })}
           </p>
         </div>
       </li>
