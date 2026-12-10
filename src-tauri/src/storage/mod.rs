@@ -89,6 +89,7 @@ pub struct ClipItem {
     pub label: Option<String>,
     pub source_app: Option<String>,
     pub html: Option<String>,
+    pub original_text: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +171,12 @@ pub struct FrontendClipDetail {
     pub file_paths: Vec<String>,
     pub image_url: Option<String>,
     pub truncated: bool,
+    pub original_text: Option<String>,
+    pub removed_tracking: Vec<String>,
+    pub report_sites: Vec<String>,
+    pub report_params: Vec<String>,
+    pub cleaned_text: Option<String>,
+    pub has_photos: bool,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -207,6 +214,8 @@ pub struct ExportedClip {
     pub thumbnail: Option<String>,
     pub label: Option<String>,
     pub html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_text: Option<String>,
 }
 
 pub struct ClipStorage {

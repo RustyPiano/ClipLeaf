@@ -16,7 +16,7 @@ ClipLeaf is a local-first desktop clipboard manager (macOS / Windows / Linux) in
 | --- | --- | --- |
 | [`docs/dev/STATUS.md`](docs/dev/STATUS.md) | Current state, TODOs, known issues | **Read first every session.** Update whenever code or release/CI state changes; keep ≤ 100 lines and delete stale items. |
 | `AGENTS.md` | Commands, enforced conventions, non-inferable gotchas | Update when tooling or core conventions change. Do not duplicate ADR rationales here. |
-| `docs/adr/` | Architectural & platform design decisions (0001–0026) | Read the relevant ADR before modifying capture, paste/focus, tray clicks, SQLite schema, macOS windowing, settings, release flows, app identity/naming, or website rendering/SEO; update or replace ADRs when decisions change. |
+| `docs/adr/` | Architectural & platform design decisions (0001–0028) | Read the relevant ADR before modifying capture, paste/focus, tray clicks, SQLite schema, macOS windowing, settings, release flows, app identity/naming, or website rendering/SEO; update or replace ADRs when decisions change. |
 | `README.md` / `README_ZH.md` | User-facing feature & install docs | Update at release time when user-visible features change. |
 
 If a doc contradicts the code, the code is truth — fix or delete the stale doc in the same session.
@@ -77,5 +77,6 @@ python3 -B -m unittest discover -s scripts -p 'test_verify_release.py' -v
 - **Single-capture & privacy:** Clipboard monitor starts once and reads one snapshot per change (`Files > Text(+html) > Image`). All clipboard writes hold `clipboard_use_lock` and update `last_copied_by_us` (`docs/adr/0002`–`0004`, `0012`).
 - **Database schema v3:** File lists store JSON string arrays; never lower `CURRENT_DB_USER_VERSION` or write newline-joined file rows (`docs/adr/0008`). Timestamps are fractional Unix seconds (`f64`); never truncate to whole seconds (`docs/adr/0006`).
 - **QuickBar UI:** Keep fixed `ROW_HEIGHT_REM` virtualization, non-nested `grid`/`row`/`gridcell` buttons, IME `isComposing || keyCode === 229` guards, and native macOS window shadow without CSS shadows/translucent halos on `.quickbar-panel` (`docs/adr/0014`, `0015`).
+- **Tracking rules:** `website/public/rules/tracking-rules-v1.json` is compiled into the app and served from clipleaf.app for daily updates. Every site and share-text rule needs `examples`, which load-time validation and `cargo test` run; bump `version` after editing or installed apps ignore the file (`docs/adr/0027`).
 - **External links & folders:** Always use `tauri-plugin-opener` (never shell out to `cmd /C start` or raw `spawn()`).
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`), directly on `main`, only when asked; stage only relevant files.

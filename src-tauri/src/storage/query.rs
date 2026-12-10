@@ -7,7 +7,7 @@ use super::{
 };
 
 const CLIP_COLUMNS: &str =
-    "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html";
+    "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text";
 pub(super) const TEXT_HEAD_PREVIEW: &str = "substr(content, 1, 4096)";
 const TEXT_MATCH_EXCERPT: &str = "CAST(substr(CAST(content AS TEXT), max(1, instr(lower(CAST(content AS TEXT)), lower(?2)) - 64), 512) AS BLOB)";
 
@@ -164,7 +164,7 @@ impl ClipStorage {
                 "SELECT content_type, length(content), CASE
                    WHEN content_type='image' THEN CASE WHEN length(content)<=?3 THEN content ELSE x'' END
                    WHEN content_type='files' THEN content
-                   ELSE substr(content,1,?2) END
+                   ELSE substr(content,1,?2) END, substr(original_text,1,?2)
                  FROM clips WHERE id=?1",
                 params![id, MAX_TEXT_DETAIL_BYTES, IMAGE_LIMIT],
                 |row| {
@@ -172,12 +172,13 @@ impl ClipStorage {
                         row.get::<_, ContentType>(0)?,
                         row.get::<_, usize>(1)?,
                         row.get::<_, Vec<u8>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        let Some((content_type, size, bytes)) = result else {
+        let Some((content_type, size, bytes, original_text)) = result else {
             return Ok(None);
         };
         let detail = match content_type {
@@ -192,11 +193,19 @@ impl ClipStorage {
                     file_paths: Vec::new(),
                     image_url: Some(png_data_url(&bytes)),
                     truncated: false,
+                    original_text: None,
+                    removed_tracking: Vec::new(),
+                    report_sites: Vec::new(),
+                    report_params: Vec::new(),
+                    cleaned_text: None,
+                    has_photos: false,
                 }
             }
             ContentType::Files => {
                 let paths = split_file_paths(&String::from_utf8_lossy(&bytes));
                 let total = paths.len();
+                let has_photos =
+                    !paths.is_empty() && paths.iter().all(|path| crate::photos::is_photo(path));
                 let mut file_paths = Vec::new();
                 let mut text_bytes = 0;
                 for path in paths {
@@ -214,6 +223,12 @@ impl ClipStorage {
                     truncated: file_paths.len() < total,
                     file_paths,
                     image_url: None,
+                    original_text: None,
+                    removed_tracking: Vec::new(),
+                    report_sites: Vec::new(),
+                    report_params: Vec::new(),
+                    cleaned_text: None,
+                    has_photos,
                 }
             }
             ContentType::Text => {
@@ -230,6 +245,12 @@ impl ClipStorage {
                     file_paths: Vec::new(),
                     image_url: None,
                     truncated,
+                    original_text,
+                    removed_tracking: Vec::new(),
+                    report_sites: Vec::new(),
+                    report_params: Vec::new(),
+                    cleaned_text: None,
+                    has_photos: false,
                 }
             }
         };
@@ -248,7 +269,7 @@ impl ClipStorage {
         self.conn
             .prepare(
                 "SELECT id, CASE WHEN content_type = 'image' THEN x'' ELSE content END, NULL,
-                        content_type, timestamp, is_pinned, pin_order, NULL, NULL, NULL
+                        content_type, timestamp, is_pinned, pin_order, NULL, NULL, NULL, NULL
                  FROM clips WHERE id = ?1",
             )?
             .query_row([id], Self::clip_from_row)
@@ -289,6 +310,7 @@ impl ClipStorage {
             label: row.get(7)?,
             source_app: row.get(8)?,
             html: row.get(9)?,
+            original_text: row.get(10)?,
         })
     }
 
@@ -424,6 +446,31 @@ mod tests {
         );
         drop(storage);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn photo_action_requires_a_nonempty_list_of_supported_photos() {
+        let path = temp_db_path("photo_action");
+        let storage = ClipStorage::new(&path).unwrap();
+        for (id, paths, expected) in [
+            ("empty", vec![], false),
+            ("photos", vec!["a.JPEG", "b.webp"], true),
+            ("mixed", vec!["a.jpg", "a.mov"], false),
+            ("heic", vec!["a.png", "b.heic"], cfg!(target_os = "macos")),
+        ] {
+            let paths = paths.into_iter().map(String::from).collect::<Vec<_>>();
+            let item = ClipItem {
+                content_type: ContentType::Files,
+                ..test_item(id, encode_file_paths(&paths).as_bytes(), 1, false, None)
+            };
+            storage.insert(&item, 100).unwrap();
+            assert_eq!(
+                storage.get_detail(id).unwrap().unwrap().has_photos,
+                expected
+            );
+        }
+        drop(storage);
+        cleanup_db(&path);
     }
 
     #[test]
@@ -592,6 +639,7 @@ mod tests {
                     label: None,
                     source_app: None,
                     html: None,
+                    original_text: None,
                 },
                 100,
             )

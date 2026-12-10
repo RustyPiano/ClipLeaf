@@ -181,6 +181,27 @@ useTauriMock('main', () => {
       clips.unshift(created);
       return structuredClone(created);
     }
+    if (cmd === 'decode_qr_code') return args.id === 'clip-2' ? 'https://clipleaf.app/' : null;
+    if (cmd === 'get_clip' && (args.id === 'tracked' || args.id === 'shared-post')) {
+      const text =
+        args.id === 'shared-post'
+          ? 'Read this: https://reader@example.com:8443/post?id=1'
+          : 'https://reader@example.com:8443/post?id=1';
+      return {
+        id: args.id,
+        contentType: 'text',
+        text,
+        filePaths: [],
+        truncated: false,
+        imageUrl: null,
+        originalText: text + '&utm_source=feed&spm_id_from=333',
+        removedTracking: ['utm_source', 'spm_id_from'],
+        reportSites: ['example.com'],
+        reportParams: ['utm_*', 'spm_id_from'],
+        cleanedText: null,
+        hasPhotos: false,
+      };
+    }
     if (cmd === 'get_clip' && args.id === 'clip-2')
       return {
         id: args.id,
@@ -374,6 +395,52 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
   expect(await page.getByRole('row').count()).toBeLessThan(20);
 });
 
+test('preview restores cleaned links, reports cleaning, and shows QR codes', async ({ page }) => {
+  await page.getByRole('combobox').fill('tracked');
+  const preview = page.locator('aside');
+  await expect(preview.locator('dl')).toContainText('utm_source, spm_id_from');
+  await preview.getByRole('button', { name: 'Copy original link' }).click();
+  await expect
+    .poll(() => calls(page, 'copy_to_system_clipboard'))
+    .toEqual([
+      { cmd: 'copy_to_system_clipboard', args: { clipId: 'tracked', action: 'original' } },
+    ]);
+  await preview.getByRole('button', { name: 'Link cleaned incorrectly? Report it' }).click();
+  const [report] = await calls(page, 'open_url');
+  const reportUrl = new URL(report.args.url);
+  expect(reportUrl.pathname).toBe('/RustyPiano/ClipLeaf/issues/new');
+  expect(reportUrl.searchParams.get('title')).toBe('Link cleaning problem: example.com');
+  const reportBody = reportUrl.searchParams.get('body');
+  expect(reportBody).toContain('utm_*, spm_id_from');
+  expect(reportBody).not.toContain('https://');
+  expect(reportBody).not.toContain('reader');
+  expect(reportBody).not.toContain('8443');
+  await preview.getByRole('button', { name: 'Show QR code' }).click();
+  await expect(preview.getByRole('img', { name: 'QR code for this link' })).toBeVisible();
+  await expect(preview.getByRole('button', { name: 'Hide QR code' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+
+  await page.getByRole('combobox').fill('shared-post');
+  await preview.getByRole('button', { name: 'Copy original text' }).click();
+  expect((await calls(page, 'copy_to_system_clipboard')).at(-1)?.args).toEqual({
+    clipId: 'shared-post',
+    action: 'original',
+  });
+
+  await page.getByRole('combobox').fill('');
+  await page.getByRole('combobox').focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const decoded = preview.getByRole('group', { name: 'QR code in this image' });
+  await expect(decoded).toContainText('https://clipleaf.app/');
+  await decoded.getByRole('button', { name: 'Open link' }).click();
+  await expect
+    .poll(async () => (await calls(page, 'open_url')).at(-1)?.args.url)
+    .toBe('https://clipleaf.app/');
+});
+
 test('normal images auto-load original preview while huge images require manual expand', async ({
   page,
 }) => {
@@ -500,7 +567,7 @@ test('row mouse actions show immediate pin badge, pinned count, and keep row hei
   const recorded = await page.evaluate(() => (window as any).calls);
   expect(recorded.find((call: any) => call.cmd === 'copy_to_system_clipboard').args).toEqual({
     clipId: 'clip-1',
-    joinLines: false,
+    action: 'copy',
   });
   expect(recorded.find((call: any) => call.cmd === 'set_clip_label').args).toEqual({
     id: 'clip-1',
@@ -621,7 +688,9 @@ test('preview scrolls to a late match and copies joined lines from the original 
   await preview.getByRole('button', { name: 'Copy with joined lines' }).click();
   await expect
     .poll(() => calls(page, 'copy_to_system_clipboard'))
-    .toEqual([{ cmd: 'copy_to_system_clipboard', args: { clipId: 'needle', joinLines: true } }]);
+    .toEqual([
+      { cmd: 'copy_to_system_clipboard', args: { clipId: 'needle', action: 'joinLines' } },
+    ]);
   await expect(preview.locator('pre')).toContainText('A wrapped line\nA wrapped line', {
     useInnerText: false,
   });

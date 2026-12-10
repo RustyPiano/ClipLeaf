@@ -30,6 +30,7 @@
   ] as const;
 
   let newIgnoredApp = $state('');
+  let newExcludedDomain = $state('');
   let maxItemsDraft = $state<number | null>(null);
 
   async function confirmHistoryShrink(limit: number) {
@@ -86,6 +87,23 @@
       event.preventDefault();
       addIgnoredApp();
     }
+  }
+
+  function addExcludedDomain() {
+    const trimmed = newExcludedDomain.trim().toLowerCase();
+    if (!trimmed) {
+      return;
+    }
+    if (!settings.trackingExcludedDomains.includes(trimmed)) {
+      settings.trackingExcludedDomains = [...settings.trackingExcludedDomains, trimmed];
+    }
+    newExcludedDomain = '';
+  }
+
+  function removeExcludedDomain(domain: string) {
+    settings.trackingExcludedDomains = settings.trackingExcludedDomains.filter(
+      (existing: string) => existing !== domain
+    );
   }
 
   const BYTES_PER_MB = 1_000_000;
@@ -186,6 +204,68 @@
         </p>
       </div>
       <Switch id="skip-secrets" bind:checked={settings.skipSecrets} />
+    </div>
+
+    <div class="pt-4 border-t border-border space-y-3">
+      <div class="flex items-center justify-between">
+        <div class="space-y-0.5">
+          <label for="clean-tracking-links" class="text-sm font-medium cursor-pointer">
+            {t.cleanTrackingLinks}
+          </label>
+          <p class="text-xs text-muted-foreground">
+            {t.cleanTrackingLinksDesc}
+          </p>
+        </div>
+        <Switch id="clean-tracking-links" bind:checked={settings.cleanTrackingLinks} />
+      </div>
+
+      {#if settings.cleanTrackingLinks}
+        <div class="space-y-2">
+          <div class="space-y-0.5">
+            <label for="excluded-domain" class="text-sm font-medium">
+              {t.trackingExcludedDomains}
+            </label>
+            <p class="text-xs text-muted-foreground">{t.trackingExcludedDomainsDesc}</p>
+          </div>
+          <div class="flex gap-2">
+            <Input
+              id="excluded-domain"
+              bind:value={newExcludedDomain}
+              placeholder={t.trackingExcludedDomainsPlaceholder}
+              onkeydown={(event: KeyboardEvent) => {
+                if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+                  event.preventDefault();
+                  addExcludedDomain();
+                }
+              }}
+              class="flex-1"
+            />
+            <Button variant="secondary" onclick={addExcludedDomain} class="gap-1.5 shrink-0">
+              <Plus class="h-4 w-4" />
+              {t.addIgnoredApp}
+            </Button>
+          </div>
+          {#if settings.trackingExcludedDomains.length > 0}
+            <ul class="space-y-1.5">
+              {#each settings.trackingExcludedDomains as domain (domain)}
+                <li
+                  class="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-sm"
+                >
+                  <span class="truncate">{domain}</span>
+                  <button
+                    type="button"
+                    aria-label={i18n.format(t.removeExcludedDomain, { domain })}
+                    onclick={() => removeExcludedDomain(domain)}
+                    class="text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                  >
+                    <X class="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <div class="pt-4 border-t border-border space-y-4">

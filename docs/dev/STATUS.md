@@ -2,7 +2,7 @@
 
 > 记录当前状态、待办和已知问题，保持全文 ≤ 100 行。代码或发布状态变化时更新，过时条目直接删除。
 
-**最后更新：2026-12-07**
+**最后更新：2026-12-10**
 
 ## 当前状态
 
@@ -10,6 +10,7 @@
 - Windows 正式构建会裁剪静态权限清单之外的插件命令，使用 16 个代码生成单元。冷编译耗时和 MSI、NSIS 大小见[同机对照](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)。开发测试包可用 `python3 -B scripts/windows-package.py <远端分支或标签>` 获取。
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
 - QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
+- 待发布：清理链接跟踪参数（设置项默认关闭，规则库每天随更新检查刷新，ADR 0027）、链接转二维码、识别图片里的二维码、仅含支持格式的照片时可去掉位置信息后复制（ADR 0028）。规则库 v2 保留 YouTube 评论与时间参数，分享文案保留正文排版。规则文件随官网部署后才能远程更新，Windows 和 Linux 的编译需等 CI 确认。
 - 最新正式版为 [v2.7.2](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.7.2)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 支持从[项目维护的 Homebrew tap](https://github.com/RustyPiano/homebrew-tap) 安装：`brew install --cask rustypiano/tap/clipleaf`。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
 - v2.7.2 的更新清单使用公开直链，11 个平台条目在草稿阶段通过验签。Windows 安装包比 v2.7.1 小：NSIS 小 14.7%，MSI 小 10.6%。
@@ -27,7 +28,8 @@
 4. 实机核对 Windows 旧版卸载失败时安装中止、Linux X11（无剪贴板管理器）取用历史后粘贴。
 5. 后续可在发布脚本或工作流中自动化草稿公开后的 `latest.json` 直链重写步骤，避免手工操作。四个 `publish-tauri` 作业会各自合并上传 `latest.json`，几乎同时结束时后写的会覆盖先写的：v2.7.1 草稿只剩 Windows 条目，`verify-release` 因此失败，手工按附件和 `.sig` 重建后重跑通过。可改为在所有发布作业结束后由单个作业生成清单。
 6. 实机核对“点击图标打开 QuickBar”：Windows 10/11 上从托盘图标和溢出区打开后自动粘贴回原窗口、再点图标能关闭；macOS 上再点图标能关闭、右键仍弹出菜单。
-7. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
+7. 实机核对链接清理：浏览器、微信、小红书、B 站等 App 复制的链接在采集后被改写；“始终纯文本”以外的模式下富文本复制保持原样；Finder 粘贴“去掉位置信息”的 HEIC 副本。
+8. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
 
 ## 已知问题 / 注意事项
 

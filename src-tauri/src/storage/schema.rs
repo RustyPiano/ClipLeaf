@@ -73,7 +73,8 @@ impl ClipStorage {
                 pin_order INTEGER,
                 label TEXT,
                 source_app TEXT,
-                html TEXT
+                html TEXT,
+                original_text TEXT
             )",
             [],
         )?;
@@ -83,6 +84,7 @@ impl ClipStorage {
         Self::add_column_if_missing(conn, "label", "TEXT")?;
         Self::add_column_if_missing(conn, "source_app", "TEXT")?;
         Self::add_column_if_missing(conn, "html", "TEXT")?;
+        Self::add_column_if_missing(conn, "original_text", "TEXT")?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS app_icons (name TEXT PRIMARY KEY, png BLOB NOT NULL)",
             [],

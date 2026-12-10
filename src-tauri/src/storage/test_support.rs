@@ -30,5 +30,6 @@ pub(super) fn test_item(
         label: None,
         source_app: None,
         html: None,
+        original_text: None,
     }
 }
