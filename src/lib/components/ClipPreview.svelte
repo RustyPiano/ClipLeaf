@@ -7,6 +7,7 @@
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
   import { isMac } from '$lib/utils/platform';
+  import { shortcutLabel } from '$lib/utils/shortcut';
   import { SEARCH_INPUT_ID } from '$lib/constants';
   import {
     decodeClipText,
@@ -789,9 +790,12 @@
             class="preview-ghost-btn"
             disabled={clipboardStore.isUsing}
             onmousedown={(event) => event.preventDefault()}
-            onclick={() => void clipboardStore.useClip(item, 'default', { plain: true })}
+            onclick={() =>
+              void clipboardStore.useClip(item, 'default', {
+                plain: !clipboardStore.takesPlainText,
+              })}
           >
-            {clipboardStore.autoPaste ? t.pastePlain : t.copyPlain}
+            {clipboardStore.alternateFormatLabel}
           </button>
         {/if}
       </div>
@@ -803,7 +807,7 @@
         onclick={() => void clipboardStore.useClip(item)}
       >
         {clipboardStore.autoPaste ? t.paste : t.copy}
-        <span class="text-[10px] opacity-65">↵</span>
+        <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
       </button>
     </footer>
   </div>

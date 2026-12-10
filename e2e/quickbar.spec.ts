@@ -464,6 +464,9 @@ test('Windows shortcut hints use the same key names in the footer and menu', asy
   await page.reload();
   const footer = page.locator('.quickbar-panel > footer');
   await expect(footer).toContainText('Ctrl+Enter');
+  await expect(
+    page.locator('aside footer').getByRole('button', { name: 'Paste Enter', exact: true })
+  ).toBeVisible();
   await footer.getByRole('button', { name: 'Item actions' }).click();
   const menu = footer.getByRole('menu');
   for (const shortcut of ['Alt+Enter', 'Ctrl+Shift+↑↓', 'Ctrl+Backspace']) {
@@ -479,7 +482,7 @@ test('copy mode offers paste and plain-text copy in the preview', async ({ page 
   const preview = page.locator('aside footer');
   const input = page.getByRole('combobox');
   for (let i = 0; i < 3; i++) await input.press('ArrowDown');
-  await expect(preview.getByRole('button', { name: /^Copy [↵]/ })).toBeVisible();
+  await expect(preview.getByRole('button', { name: /^Copy (Enter|↵)$/ })).toBeVisible();
   await preview.getByRole('button', { name: 'Copy as plain text', exact: true }).click();
   await expect
     .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
@@ -498,6 +501,35 @@ test('copy mode offers paste and plain-text copy in the preview', async ({ page 
       plain: false,
     });
 });
+
+for (const [autoPaste, alternate] of [
+  [true, 'Paste rich text'],
+  [false, 'Copy with formatting'],
+] as const) {
+  test(`plain-text default offers ${alternate} only for a clip with formatting`, async ({
+    page,
+  }) => {
+    await page.evaluate((autoPaste) => {
+      const w = window as any;
+      w.autoPaste = autoPaste;
+      w.__setPasteFormat('takePlain');
+      w.emitTestEvent('settings-changed');
+    }, autoPaste);
+    const preview = page.locator('aside footer');
+    const button = preview.getByRole('button', { name: alternate, exact: true });
+    await expect(preview.getByRole('button')).toHaveCount(2);
+    const input = page.getByRole('combobox');
+    for (let i = 0; i < 3; i++) await input.press('ArrowDown');
+    await button.click();
+    await expect
+      .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
+      .toEqual({
+        id: 'clip-3',
+        mode: 'default',
+        plain: false,
+      });
+  });
+}
 
 test('image-only selections disable merging by button and keyboard', async ({ page }) => {
   await page.evaluate(() => {

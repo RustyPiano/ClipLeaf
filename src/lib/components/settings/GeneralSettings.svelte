@@ -54,6 +54,7 @@
 
   let recording = $state<ShortcutField | null>(null);
   let recordedKeys = $state<string[]>([]);
+  let needsModifier = $state(false);
   let shortcutTask = Promise.resolve();
   let recordingRevision = 0;
 
@@ -62,6 +63,7 @@
     const revision = ++recordingRevision;
     recording = field;
     recordedKeys = [];
+    needsModifier = false;
     shortcutTask = shortcutTask
       .then(() => invoke<void>('disable_global_shortcut'))
       .catch((error) => {
@@ -128,6 +130,16 @@
       return;
     }
     if (!event.code || event.repeat) return;
+    if (
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !/^F([1-9]|1\d|2[0-4])$/.test(event.code)
+    ) {
+      recordedKeys = [];
+      needsModifier = true;
+      return;
+    }
     keys.push(event.code.replace(/^(?:Key|Digit)([A-Z0-9])$/, '$1'));
     settings[recording] = keys.join('+');
     void stopRecording();
@@ -165,14 +177,9 @@
         aria-labelledby={field + '-label'}
       >
         <div class="flex items-center justify-between gap-3">
-          <div class="space-y-0.5">
-            <span id={field + '-label'} class="text-sm font-medium">
-              {field === 'globalShortcut' ? t.openClipLeaf : t.pinnedShortcut}
-            </span>
-            {#if field === 'pinnedShortcut'}
-              <p class="text-xs text-muted-foreground">{t.pinnedShortcutDesc}</p>
-            {/if}
-          </div>
+          <span id={field + '-label'} class="text-sm font-medium">
+            {field === 'globalShortcut' ? t.openClipLeaf : t.pinnedShortcut}
+          </span>
           <div class="flex items-center gap-2">
             {#if field === 'pinnedShortcut' && value && !active}
               <Button
@@ -202,7 +209,7 @@
             <kbd class="kbd-keycap">{key}</kbd>
           {/each}
           {#if active}
-            <span>{t.recordingHint}</span>
+            <span>{needsModifier ? t.shortcutModifierRequired : t.recordingHint}</span>
           {:else if !value}
             <span>{t.shortcutUnset}</span>
           {/if}

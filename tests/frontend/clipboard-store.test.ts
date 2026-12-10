@@ -266,8 +266,8 @@ describe('clipboard store races', () => {
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
   });
 
-  test('merge size errors show a localized limit and log the original error', async () => {
-    const detail = 'Merge exceeds the 50 MB content limit';
+  test('merge size errors log only their category even when the error includes private text', async () => {
+    const detail = 'Merge exceeds the 50 MB content limit: private clipboard text';
     const logged: unknown[] = [];
     installTauriInvoke((cmd, args) => {
       if (cmd === 'paste_clips') throw new Error(detail);
@@ -278,7 +278,23 @@ describe('clipboard store races', () => {
     selectionStore.toggleSelected('second');
     await clipboardStore.useSelectedClips();
     expect(toastStore.toasts.at(-1)?.message).toBe(i18n.t.mergeTooLarge);
-    expect(logged).toEqual([detail]);
+    expect(logged).toEqual(['mergeTooLarge']);
+  });
+
+  test('photo errors never send paths, URLs or clipboard text to the log', async () => {
+    const logged: unknown[] = [];
+    installTauriInvoke((cmd, args) => {
+      if (cmd === 'copy_to_system_clipboard') {
+        throw new Error(
+          'Failed to read /Users/private/photo.jpg: https://private.example/ private note'
+        );
+      }
+      if (cmd === 'plugin:log|log') logged.push(args?.message);
+      return null;
+    });
+    await clipboardStore.copyToClipboard(clip({ id: 'photo' }), 'withoutLocation');
+    expect(toastStore.toasts.at(-1)?.message).toBe(i18n.t.photoCopyFailed);
+    expect(logged).toEqual(['photoCopyFailed']);
   });
 
   test('loadHistory clears isLoading even when a search becomes active mid-load', async () => {

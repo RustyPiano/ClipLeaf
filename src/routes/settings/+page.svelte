@@ -80,7 +80,7 @@
       settings = loaded;
       i18n.setLocale(loaded.locale);
     } catch (err) {
-      toastStore.add(userError(err, t.loadSettingsFailed), 'error');
+      toastStore.add(userError(err, 'loadSettingsFailed'), 'error');
     } finally {
       loading = false;
     }
@@ -92,7 +92,7 @@
     try {
       currentDataPath = await invoke<string>('get_current_data_path');
     } catch (err) {
-      dataPathError = userError(err, t.dataPathFailed);
+      dataPathError = userError(err, 'dataPathFailed');
     } finally {
       loadingDataPath = false;
     }
@@ -118,7 +118,7 @@
       if (result.warning) toastStore.add(t.historyCleanupFailed, 'info');
       if (reset) toastStore.add(t.saved, 'success');
     } catch (err) {
-      toastStore.add(userError(err, t.saveSettingsFailed), 'error');
+      toastStore.add(userError(err, 'saveSettingsFailed'), 'error');
       settings = JSON.parse(savedSnapshot);
     } finally {
       saving = false;
@@ -158,7 +158,7 @@
         document.getElementById(MIGRATION_CANCEL_ID)!.focus();
       }
     } catch (err) {
-      toastStore.add(userError(err, t.selectDirectoryFailed), 'error');
+      toastStore.add(userError(err, 'selectDirectoryFailed'), 'error');
     }
   }
 
@@ -177,7 +177,7 @@
         toastStore.add(i18n.format(t.migrationCleanupFailed, { path: currentDataPath }), 'info');
       }
     } catch (err) {
-      toastStore.add(userError(err, t.migrationFailed), 'error');
+      toastStore.add(userError(err, 'migrationFailed'), 'error');
     } finally {
       await loadDataPath();
       changingDataPath = false;
