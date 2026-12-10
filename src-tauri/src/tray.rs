@@ -310,7 +310,7 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                 .await
                 {
                     Ok(_) => notify_copied(&app_clone),
-                    Err(e) => log::error!("Failed to copy clip: {}", e),
+                    Err(_) => log::error!("Failed to copy the selected tray item"),
                 }
             });
         }

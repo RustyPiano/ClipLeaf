@@ -1,5 +1,5 @@
 use tauri::AppHandle;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::settings::Settings;
 use crate::window::{ForegroundWindowStore, QuickBarPanel, QuickBarPanelStore};
@@ -34,6 +34,26 @@ impl ShortcutRegistry for AppShortcutRegistry<'_> {
     }
 }
 
+pub fn parse_quickbar_shortcut(value: &str) -> Result<Shortcut, String> {
+    use Code::*;
+    let shortcut = value
+        .parse::<Shortcut>()
+        .map_err(|error| format!("Invalid shortcut: {error}"))?;
+    const FUNCTION_KEYS: [Code; 24] = [
+        F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19, F20,
+        F21, F22, F23, F24,
+    ];
+    if FUNCTION_KEYS.contains(&shortcut.key)
+        || shortcut
+            .mods
+            .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
+    {
+        Ok(shortcut)
+    } else {
+        Err("Shortcut requires a modifier or function key".into())
+    }
+}
+
 pub fn register_quickbar_shortcut(
     app: &AppHandle,
     shortcut: &str,
@@ -43,9 +63,10 @@ pub fn register_quickbar_shortcut(
 ) -> Result<(), String> {
     let app_clone = app.clone();
     let shortcut_display = shortcut.to_string();
+    let parsed = parse_quickbar_shortcut(shortcut)?;
 
     app.global_shortcut()
-        .on_shortcut(shortcut, move |_app, _shortcut, event| {
+        .on_shortcut(parsed, move |_app, _shortcut, event| {
             if !matches!(event.state, ShortcutState::Pressed) {
                 return;
             }

@@ -51,7 +51,7 @@
     }
   }
 
-  async function run(task: () => Promise<void>, failure: string) {
+  async function run(task: () => Promise<void>, failure: keyof typeof t) {
     if (busy) return;
     busy = true;
     try {
@@ -68,7 +68,7 @@
     try {
       await invoke('open_folder', { path: currentDataPath });
     } catch (err) {
-      toastStore.add(userError(err, t.openFolderFailed), 'error');
+      toastStore.add(userError(err, 'openFolderFailed'), 'error');
     }
   }
 
@@ -81,7 +81,7 @@
       if (!path) return;
       const count = await invoke<number>('export_favorites', { path });
       toastStore.add(i18n.format(t.exportedFavorites, { n: count }), 'success');
-    }, t.exportFavoritesFailed);
+    }, 'exportFavoritesFailed');
   }
 
   function importFavorites() {
@@ -95,7 +95,7 @@
         i18n.format(t.importedFavorites, { n: result.imported, skipped: result.skipped }),
         'success'
       );
-    }, t.importFavoritesFailed);
+    }, 'importFavoritesFailed');
   }
 
   function deleteBackups() {
@@ -109,11 +109,11 @@
       if (!confirmed) return;
       await invoke('delete_old_backups');
       toastStore.add(t.oldBackupsDeleted, 'success');
-    }, t.deleteOldBackupsFailed);
+    }, 'deleteOldBackupsFailed');
   }
 
   function clearHistory() {
-    return run(() => clipboardStore.clearNonPinned(), t.clearFailed);
+    return run(() => clipboardStore.clearNonPinned(), 'clearFailed');
   }
 </script>
 

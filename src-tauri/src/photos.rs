@@ -44,7 +44,7 @@ pub fn copies_without_location(paths: &[String], cache_dir: &Path) -> Result<Vec
         .map(|path| {
             format_of(path)
                 .map(|format| (Path::new(path), format))
-                .ok_or_else(|| format!("Unsupported photo: {path}"))
+                .ok_or_else(|| "Unsupported photo format".to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
     let root = cache_dir.join(COPY_DIR);
@@ -52,12 +52,10 @@ pub fn copies_without_location(paths: &[String], cache_dir: &Path) -> Result<Vec
     photos
         .into_iter()
         .map(|(source, format)| {
-            let name = source
-                .file_name()
-                .ok_or_else(|| format!("{} has no file name", source.display()))?;
+            let name = source.file_name().ok_or("Photo path has no file name")?;
             let directory = root.join(uuid::Uuid::new_v4().to_string());
             std::fs::create_dir_all(&directory)
-                .map_err(|e| format!("Failed to create {}: {e}", directory.display()))?;
+                .map_err(|e| format!("Failed to create the photo copy directory: {}", e.kind()))?;
             let target = directory.join(name);
             write_without_location(format, source, &target)?;
             Ok(target.to_string_lossy().into_owned())
@@ -76,10 +74,7 @@ fn remove_expired_copies(root: &Path) {
             .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > KEEP_COPIES_FOR));
         if expired {
             if let Err(e) = std::fs::remove_dir_all(entry.path()) {
-                log::warn!(
-                    "Failed to remove an old photo copy {}: {e}",
-                    entry.path().display()
-                );
+                log::warn!("Failed to remove an old photo copy: {}", e.kind());
             }
         }
     }
@@ -91,11 +86,11 @@ fn write_without_location(format: Format, source: &Path, target: &Path) -> Resul
         return copy_heif_with_orientation_only(source, target);
     }
     let bytes =
-        std::fs::read(source).map_err(|e| format!("Failed to read {}: {e}", source.display()))?;
+        std::fs::read(source).map_err(|e| format!("Failed to read the photo: {}", e.kind()))?;
     let stripped = strip_metadata(format, Bytes::from(bytes))
-        .map_err(|e| format!("Failed to read {}: {e}", source.display()))?;
+        .map_err(|e| format!("Failed to decode the photo: {e}"))?;
     std::fs::write(target, stripped)
-        .map_err(|e| format!("Failed to write {}: {e}", target.display()))
+        .map_err(|e| format!("Failed to write the photo copy: {}", e.kind()))
 }
 
 fn strip_metadata(format: Format, bytes: Bytes) -> Result<Bytes, img_parts::Error> {
@@ -203,7 +198,7 @@ fn copy_heif_with_orientation_only(source: &Path, target: &Path) -> Result<(), S
         CGImageSource, CGMutableImageMetadata,
     };
 
-    let failed = |step: &str| format!("Failed to {step} for {}", source.display());
+    let failed = |step: &str| format!("Failed to {step}");
     let source_url =
         CFURL::from_file_path(source).ok_or_else(|| failed("resolve the photo path"))?;
     let target_url =
