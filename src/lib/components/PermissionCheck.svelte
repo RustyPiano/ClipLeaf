@@ -4,28 +4,25 @@
   import { listen } from '@tauri-apps/api/event';
   import { i18n } from '$lib/i18n';
   import { isMac } from '$lib/utils/platform';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import Button from './ui/Button.svelte';
   import { AlertTriangle, RefreshCw, Settings } from 'lucide-svelte';
 
   const t = $derived(i18n.t);
 
-  let hasPermission = $state(true);
   let isChecking = $state(true);
   let errorMessage = $state('');
 
   let hasAccessibility = $state(true);
-  let isCheckingAccessibility = $state(false);
 
   async function checkPermission() {
     isChecking = true;
-    errorMessage = '';
     try {
       await invoke('check_clipboard_permission');
-      hasPermission = true;
+      errorMessage = '';
     } catch (e) {
-      hasPermission = false;
-      errorMessage = String(e);
+      errorMessage = userError(e, t.clipboardAccessDesc);
     } finally {
       isChecking = false;
     }
@@ -33,11 +30,10 @@
 
   async function checkAccessibility() {
     if (!isMac) return;
-    isCheckingAccessibility = true;
     try {
       hasAccessibility = await invoke<boolean>('check_accessibility_permission');
-    } finally {
-      isCheckingAccessibility = false;
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -45,7 +41,7 @@
     try {
       await invoke('open_accessibility_settings');
     } catch (e) {
-      toastStore.add(String(e), 'error');
+      toastStore.add(userError(e), 'error');
     }
   }
 
@@ -75,7 +71,7 @@
   });
 </script>
 
-{#snippet notice(title: string, desc: string, hint: string, error: string, actions: Snippet)}
+{#snippet notice(title: string, desc: string, hint: string, actions: Snippet)}
   <div class="mx-3 mt-3 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
     <div class="flex items-start gap-3">
       <AlertTriangle class="mt-0.5 h-4 w-4 flex-none text-amber-500/90" />
@@ -84,19 +80,7 @@
           <span class="font-semibold text-foreground">{title}</span>
           <span class="text-muted-foreground"> · {desc}</span>
         </p>
-        <p class="mt-0.5 text-muted-foreground">{hint}</p>
-        {#if error}
-          <details class="mt-1.5">
-            <summary class="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
-              {t.details}
-            </summary>
-            <p
-              class="mt-1.5 cursor-text rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all text-destructive select-text"
-            >
-              {t.errorLabel}: {error}
-            </p>
-          </details>
-        {/if}
+        {#if hint}<p class="mt-0.5 text-muted-foreground">{hint}</p>{/if}
       </div>
       <div class="flex flex-none items-center gap-1.5">
         {@render actions()}
@@ -117,33 +101,12 @@
     <Settings class="mr-1.5 h-3.5 w-3.5" />
     {t.openSettings}
   </Button>
-  <Button
-    onclick={checkAccessibility}
-    disabled={isCheckingAccessibility}
-    variant="outline"
-    size="sm"
-  >
-    <RefreshCw class="mr-1.5 h-3.5 w-3.5 {isCheckingAccessibility ? 'animate-spin' : ''}" />
-    {isCheckingAccessibility ? t.checking : t.recheck}
-  </Button>
 {/snippet}
 
-{#if !hasPermission}
-  {@render notice(
-    t.clipboardAccessTitle,
-    t.clipboardAccessDesc,
-    t.clipboardAccessHint,
-    errorMessage,
-    clipboardActions
-  )}
+{#if errorMessage}
+  {@render notice(t.clipboardAccessTitle, errorMessage, t.clipboardAccessHint, clipboardActions)}
 {/if}
 
 {#if !hasAccessibility}
-  {@render notice(
-    t.accessibilityTitle,
-    t.accessibilityDesc,
-    t.accessibilityHint,
-    '',
-    accessibilityActions
-  )}
+  {@render notice(t.accessibilityTitle, t.accessibilityDesc, '', accessibilityActions)}
 {/if}

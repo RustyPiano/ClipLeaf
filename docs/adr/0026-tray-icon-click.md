@@ -8,6 +8,8 @@
 
 ## 决定
 
+- 托盘的“清除未收藏记录…”打开 QuickBar 的清除确认框，默认聚焦取消。确认后才调用与设置页相同的清除命令。
+
 - 设置项 `tray_click_opens_quickbar` 默认关闭，各平台默认都是点击图标弹出菜单。打开后左键点击图标打开或关闭 QuickBar，右键仍弹出菜单。设置保存后用 `TrayIcon::set_show_menu_on_left_click` 立即切换，不重建托盘。
 - Linux 的 libappindicator 托盘不发出点击事件，Tauri 也不支持关闭左键菜单，设置页在 Linux 上不显示这个开关。
 - 点击图标的行为与主快捷键相同（`toggle_quickbar_with_panel`，最近面板）。Windows 上按下鼠标时任务栏先成为前台，QuickBar 因失焦隐藏，抬起时的点击事件看到的是已隐藏的窗口。所以失焦隐藏时记录时间，500 ms 内到达的托盘点击视为关闭操作，直接忽略。

@@ -9,11 +9,14 @@ export function formatShortcutKey(key: string): string {
     case 'Control':
       return isMac ? '⌃' : 'Ctrl';
     case 'Alt':
-      return isMac ? '⌥' : 'Alt';
     case 'Option':
-      return '⌥';
+      return isMac ? '⌥' : 'Alt';
     case 'Shift':
       return isMac ? '⇧' : 'Shift';
+    case 'Enter':
+      return isMac ? '↵' : 'Enter';
+    case 'Backspace':
+      return isMac ? '⌫' : 'Backspace';
     default:
       return key;
   }

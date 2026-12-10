@@ -6,6 +6,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { open, save } from '@tauri-apps/plugin-dialog';
   import { i18n } from '$lib/i18n';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -46,7 +47,7 @@
         invoke<BackupFile[]>('list_old_backups'),
       ]);
     } catch (err) {
-      toastStore.add(String(err), 'error');
+      toastStore.add(userError(err), 'error');
     }
   }
 
@@ -56,7 +57,7 @@
     try {
       await task();
     } catch (err) {
-      toastStore.add(`${failure}: ${String(err)}`, 'error');
+      toastStore.add(userError(err, failure), 'error');
     } finally {
       busy = false;
       await refresh();
@@ -67,7 +68,7 @@
     try {
       await invoke('open_folder', { path: currentDataPath });
     } catch (err) {
-      toastStore.add(String(err), 'error');
+      toastStore.add(userError(err, t.openFolderFailed), 'error');
     }
   }
 
@@ -108,7 +109,7 @@
       if (!confirmed) return;
       await invoke('delete_old_backups');
       toastStore.add(t.oldBackupsDeleted, 'success');
-    }, t.operationFailed);
+    }, t.deleteOldBackupsFailed);
   }
 
   function clearHistory() {
@@ -193,22 +194,17 @@
     </div>
   </Card>
 
-  <Card class="space-y-3 p-6">
-    <div class="flex items-center justify-between gap-4">
-      <div class="space-y-0.5">
-        <span class="text-sm font-medium">{t.oldBackups}</span>
-        <p class="text-xs text-muted-foreground">{t.oldBackupsDesc}</p>
+  {#if backups.length}
+    <Card class="space-y-3 p-6">
+      <div class="flex items-center justify-between gap-4">
+        <div class="space-y-0.5">
+          <span class="text-sm font-medium">{t.oldBackups}</span>
+          <p class="text-xs text-muted-foreground">{t.oldBackupsDesc}</p>
+        </div>
+        <Button variant="outline" size="sm" disabled={busy} onclick={deleteBackups}>
+          {t.deleteOldBackups}
+        </Button>
       </div>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={busy || backups.length === 0}
-        onclick={deleteBackups}
-      >
-        {t.deleteOldBackups}
-      </Button>
-    </div>
-    {#if backups.length}
       <ul class="space-y-1 text-xs text-muted-foreground">
         {#each backups as backup (backup.name)}
           <li class="flex justify-between gap-3">
@@ -217,18 +213,16 @@
           </li>
         {/each}
       </ul>
-    {:else}
-      <p class="text-xs text-muted-foreground">{t.noOldBackups}</p>
-    {/if}
-  </Card>
+    </Card>
+  {/if}
 
   <Card class="flex items-center justify-between gap-4 p-6">
     <div class="space-y-0.5">
       <span class="text-sm font-medium">{t.clearHistoryTitle}</span>
-      <p class="text-xs text-muted-foreground">{t.confirmClearHistory}</p>
+      <p class="text-xs text-muted-foreground">{t.clearHistoryDesc}</p>
     </div>
     <Button variant="destructive" size="sm" class="gap-1.5" disabled={busy} onclick={clearHistory}>
-      <Trash2 class="h-3.5 w-3.5" />{t.clear}
+      <Trash2 class="h-3.5 w-3.5" />{t.clearHistoryAction}
     </Button>
   </Card>
 </div>

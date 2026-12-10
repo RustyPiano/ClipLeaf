@@ -6,9 +6,10 @@
   import { selectionStore, type QuickBarPanel } from '$lib/stores/selection.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
-  import { isMac } from '$lib/utils/platform';
+  import { shortcutLabel } from '$lib/utils/shortcut';
   import { SEARCH_INPUT_ID, ONBOARDING_START_ID, ROW_HEIGHT_REM } from '$lib/constants';
   import type { ClipFilter, PasteMode } from '$lib/types';
   import SearchBar from '$lib/components/SearchBar.svelte';
@@ -33,7 +34,7 @@
 
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted);
-  const modifier = isMac ? '⌘' : 'Ctrl';
+  const enterKey = shortcutLabel('Enter');
   const displayItems = $derived(
     selectionStore.panel === 'pinned'
       ? clipboardStore.pinnedDisplayItems
@@ -131,7 +132,7 @@
 
   function openSettings(tab?: 'about') {
     invoke('open_settings_window', { tab }).catch((error) =>
-      toastStore.add(String(error), 'error')
+      toastStore.add(userError(error), 'error')
     );
   }
 
@@ -220,7 +221,7 @@
     if (!selectionStore.isCurrentUse(revision)) return;
     const selected = [...selectionStore.selectedIds];
     if (slot === undefined && selected.length >= 2) {
-      await clipboardStore.useSelectedClips(mode);
+      if (mergeOrder.size) await clipboardStore.useSelectedClips(mode);
     } else {
       const item =
         slot === undefined && selected.length === 1
@@ -312,7 +313,7 @@
         void clipboardStore
           .reorderPinned(selectedItem.id, event.key === 'ArrowUp' ? 'up' : 'down')
           .then(revealSelection)
-          .catch((error) => toastStore.add(String(error), 'error'));
+          .catch((error) => toastStore.add(userError(error), 'error'));
       } else {
         const delta = event.key === 'ArrowDown' ? 1 : -1;
         if (event.shiftKey && !mod) selectionStore.extendSelection(delta, displayItems);
@@ -388,8 +389,10 @@
         }
         resetPanel(panel);
       }),
+      listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-hidden', () => {
+        confirmStore.cancel();
         scrollTop = 0;
         actionsOpen = false;
       }),
@@ -465,11 +468,12 @@
         {#if selectionStore.selectedIds.size >= 2}
           <button
             type="button"
-            class="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+            class="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
+            disabled={!mergeOrder.size}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => void clipboardStore.useSelectedClips('default')}
           >
-            {t.mergePaste}
+            {clipboardStore.autoPaste ? t.mergePaste : t.mergeCopy}
           </button>
         {/if}
         <button
@@ -643,7 +647,7 @@
               canMoveUp={position > 0}
               canMoveDown={position < displayItems.length - 1}
               searchQuery={clipboardStore.activeSearchQuery}
-              slotLabel={position < 9 ? `${modifier}${position + 1}` : null}
+              slotLabel={position < 9 ? shortcutLabel(`CommandOrControl+${position + 1}`) : null}
               {position}
               onSelect={() => select(position)}
               onToggleSelect={() => selectionStore.toggleSelected(item.id)}
@@ -655,7 +659,7 @@
               onReorder={(direction) =>
                 void clipboardStore
                   .reorderPinned(item.id, direction)
-                  .catch((error) => toastStore.add(String(error), 'error'))}
+                  .catch((error) => toastStore.add(userError(error), 'error'))}
             />
           {/each}
           <div
@@ -691,20 +695,27 @@
       {#if clipboardStore.isUsing}
         {t.loading}
       {:else if selectionStore.selectedIds.size === 1}
-        {i18n.format(t.selectedCount, { n: 1 })} · ↵ {clipboardStore.autoPaste ? t.paste : t.copy}
+        {i18n.format(t.selectedCount, { n: 1 })} · {enterKey}
+        {clipboardStore.autoPaste ? t.paste : t.copy}
       {:else if selectionStore.selectedIds.size >= 2}
-        {i18n.format(t.selectedCount, { n: selectionStore.selectedIds.size })} · ↵ {t.mergePasteHint}
+        {i18n.format(t.selectedCount, { n: selectionStore.selectedIds.size })}
+        {#if mergeOrder.size}
+          · {enterKey} {clipboardStore.autoPaste ? t.mergePasteHint : t.mergeCopyHint}
+        {/if}
         {#if selectedImages.size}
           · {i18n.format(t.mergeImagesSkipped, { n: selectedImages.size })}
         {/if}
       {:else}
         <span class="inline-flex items-center gap-3">
-          <span><kbd class="kbd-keycap">↵</kbd> {clipboardStore.autoPaste ? t.paste : t.copy}</span>
           <span>
-            <kbd class="kbd-keycap">{modifier}↵</kbd>
+            <kbd class="kbd-keycap">{enterKey}</kbd>
+            {clipboardStore.autoPaste ? t.paste : t.copy}
+          </span>
+          <span>
+            <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+Enter')}</kbd>
             {clipboardStore.autoPaste ? t.copy : t.paste}
           </span>
-          <span><kbd class="kbd-keycap">{modifier}P</kbd> {t.pin}</span>
+          <span><kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+P')}</kbd> {t.pin}</span>
           <span><kbd class="kbd-keycap">Esc</kbd> {t.close}</span>
         </span>
       {/if}
@@ -785,20 +796,34 @@
                 {t.shortcutsTitle}
               </div>
               <div class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
-                <span class="font-mono text-foreground/80">{modifier}1–9</span><span>{t.slot}</span>
-                <span class="font-mono text-foreground/80">⌥↵</span><span>
-                  {clipboardStore.takesPlainText ? t.pasteRich : t.pastePlain}
+                <span class="font-mono text-foreground/80">
+                  {shortcutLabel('CommandOrControl+1–9')}
+                </span><span>{t.slot}</span>
+                <span class="font-mono text-foreground/80">{shortcutLabel('Alt+Enter')}</span><span>
+                  {clipboardStore.autoPaste
+                    ? clipboardStore.takesPlainText
+                      ? t.pasteRich
+                      : t.pastePlain
+                    : clipboardStore.takesPlainText
+                      ? t.copyRich
+                      : t.copyPlain}
                 </span>
-                <span class="font-mono text-foreground/80">{modifier}[ / ]</span><span>
+                <span class="font-mono text-foreground/80">
+                  {shortcutLabel('CommandOrControl+[ / ]')}
+                </span><span>
                   {t.switchPanel}
                 </span>
-                <span class="font-mono text-foreground/80">⇧↑↓</span><span>
+                <span class="font-mono text-foreground/80">{shortcutLabel('Shift+↑↓')}</span><span>
                   {t.multiSelectHint}
                 </span>
-                <span class="font-mono text-foreground/80">{modifier}⇧↑↓</span><span>
+                <span class="font-mono text-foreground/80">
+                  {shortcutLabel('CommandOrControl+Shift+↑↓')}
+                </span><span>
                   {t.reorder}
                 </span>
-                <span class="font-mono text-foreground/80">{modifier}⌫</span><span>{t.delete}</span>
+                <span class="font-mono text-foreground/80">
+                  {shortcutLabel('CommandOrControl+Backspace')}
+                </span><span>{t.delete}</span>
               </div>
             </div>
           </div>

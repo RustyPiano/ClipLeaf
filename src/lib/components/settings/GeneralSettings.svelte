@@ -1,12 +1,11 @@
 <script lang="ts">
   import Card from '$lib/components/ui/Card.svelte';
-  import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import { onDestroy, onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
-  import { Keyboard, X } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
   import { isLinux, isMac } from '$lib/utils/platform';
@@ -26,7 +25,6 @@
       id: 'tray-text-length',
       field: 'trayTextLength',
       labelKey: 'trayTextLength',
-      descKey: 'trayTextLengthDesc',
       min: 10,
       max: 200,
       step: 5,
@@ -35,7 +33,6 @@
       id: 'max-pinned',
       field: 'maxPinnedInTray',
       labelKey: 'maxPinnedInTray',
-      descKey: 'maxPinnedInTrayDesc',
       min: 0,
       max: 50,
       step: 1,
@@ -44,7 +41,6 @@
       id: 'max-recent',
       field: 'maxRecentInTray',
       labelKey: 'maxRecentInTray',
-      descKey: 'maxRecentInTrayDesc',
       min: 0,
       max: 100,
       step: 1,
@@ -53,47 +49,39 @@
 
   const t = $derived(i18n.t);
 
-  const shortcutPresets = ['CommandOrControl+Shift+V', 'CommandOrControl+Shift+C', 'Alt+V'];
-  const pinnedShortcutPresets = ['CommandOrControl+Shift+P', 'CommandOrControl+Alt+V'];
+  const shortcutFields = ['globalShortcut', 'pinnedShortcut'] as const;
+  type ShortcutField = (typeof shortcutFields)[number];
 
-  let isRecording = $state(false);
+  let recording = $state<ShortcutField | null>(null);
   let recordedKeys = $state<string[]>([]);
-  let recordingWarning = $state('');
-  let recordingTimeout: ReturnType<typeof setTimeout> | undefined;
-  const formattedKeys = $derived(formatShortcut(settings.globalShortcut));
-
   let shortcutTask = Promise.resolve();
   let recordingRevision = 0;
 
-  function startRecording() {
-    if (isRecording) return shortcutTask;
+  function startRecording(field: ShortcutField) {
+    if (recording) return shortcutTask;
     const revision = ++recordingRevision;
-    isRecording = true;
+    recording = field;
     recordedKeys = [];
-    recordingWarning = '';
     shortcutTask = shortcutTask
       .then(() => invoke<void>('disable_global_shortcut'))
       .catch((error) => {
         if (revision === recordingRevision) {
-          isRecording = false;
+          recording = null;
         }
-        toastStore.add(String(error), 'error');
+        toastStore.add(userError(error), 'error');
       });
     return shortcutTask;
   }
 
   function stopRecording() {
-    clearTimeout(recordingTimeout);
-    recordingTimeout = undefined;
-    if (!isRecording) return shortcutTask;
+    if (!recording) return shortcutTask;
     recordingRevision++;
-    isRecording = false;
+    recording = null;
     recordedKeys = [];
-    recordingWarning = '';
     shortcutTask = shortcutTask
       .then(() => invoke<void>('enable_global_shortcut'))
       .catch((error) => {
-        toastStore.add(String(error), 'error');
+        toastStore.add(userError(error), 'error');
       });
     return shortcutTask;
   }
@@ -114,7 +102,7 @@
   });
 
   function handleKeyDown(event: KeyboardEvent) {
-    if (!isRecording) return;
+    if (!recording || event.isComposing || event.keyCode === 229) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -126,9 +114,8 @@
 
     const keys: string[] = [];
 
-    if (event.metaKey || event.ctrlKey) {
-      keys.push('CommandOrControl');
-    }
+    if (event.metaKey) keys.push(isMac ? 'CommandOrControl' : 'Super');
+    if (event.ctrlKey) keys.push(isMac ? 'Control' : 'CommandOrControl');
     if (event.shiftKey) {
       keys.push('Shift');
     }
@@ -136,30 +123,14 @@
       keys.push('Alt');
     }
 
-    const mainKey = event.key.toUpperCase();
-    if (mainKey.length === 1) {
-      keys.push(mainKey);
-
-      const shortcut = keys.join('+');
-
-      if (shortcut === settings.globalShortcut) {
-        recordingWarning = t.alreadyCurrentHotkey;
-        recordingTimeout = setTimeout(() => {
-          void stopRecording();
-        }, 2000);
-      } else {
-        settings.globalShortcut = shortcut;
-        void stopRecording();
-      }
-    } else {
+    if (['Meta', 'Control', 'Shift', 'Alt', 'AltGraph'].includes(event.key)) {
       recordedKeys = keys.map(formatShortcutKey);
-      recordingWarning = '';
+      return;
     }
-  }
-
-  function handlePinnedShortcutChange(event: Event) {
-    const value = (event.currentTarget as HTMLInputElement).value.trim();
-    settings.pinnedShortcut = value.length > 0 ? value : null;
+    if (!event.code || event.repeat) return;
+    keys.push(event.code.replace(/^(?:Key|Digit)([A-Z0-9])$/, '$1'));
+    settings[recording] = keys.join('+');
+    void stopRecording();
   }
 
   onDestroy(() => {
@@ -179,163 +150,65 @@
 
   <Card class="p-6 space-y-6">
     <div class="flex items-center justify-between">
-      <div class="space-y-0.5">
-        <label for="enable-autostart" class="text-sm font-medium cursor-pointer">
-          {t.autostart}
-        </label>
-        <p class="text-xs text-muted-foreground">
-          {t.autostartDesc}
-        </p>
-      </div>
+      <label for="enable-autostart" class="text-sm font-medium cursor-pointer">
+        {t.autostart}
+      </label>
       <Switch id="enable-autostart" bind:checked={settings.enableAutostart} />
     </div>
 
-    <div class="space-y-3">
-      <div class="flex items-center justify-between">
-        <div class="space-y-1">
-          <label for="shortcut-input" class="text-sm font-medium">{t.globalHotkey}</label>
-          <p class="text-xs text-muted-foreground">
-            {t.globalHotkeyDesc}
-          </p>
-        </div>
-        {#if !isRecording}
-          <Button variant="outline" size="sm" onclick={startRecording} class="gap-2">
-            <Keyboard class="h-4 w-4" />
-            {t.recording}
-          </Button>
-        {:else}
-          <Button variant="outline" size="sm" onclick={stopRecording} class="gap-2">
-            <X class="h-4 w-4" />
-            {t.cancel}
-          </Button>
-        {/if}
-      </div>
-
+    {#each shortcutFields as field (field)}
+      {@const value = settings[field]}
+      {@const active = recording === field}
       <div
-        class={`flex items-center gap-2 p-3 rounded-lg border transition-all duration-200 ${
-          isRecording ? 'bg-primary/10 border-primary animate-pulse' : 'bg-muted/30 border-border'
-        }`}
+        class="space-y-2 border-t border-border pt-4"
+        role="group"
+        aria-labelledby={field + '-label'}
       >
-        {#if isRecording}
-          <div class="flex-1 text-center">
-            {#if recordingWarning}
-              <div
-                class="flex items-center justify-center gap-2 text-sm text-orange-600 dark:text-orange-400"
-              >
-                <span>⚠️</span>
-                <span>{recordingWarning}</span>
-              </div>
-            {:else if recordedKeys.length > 0}
-              <div class="flex items-center justify-center gap-1.5">
-                {#each recordedKeys as label (label)}
-                  <kbd
-                    class="inline-flex items-center justify-center min-w-[2rem] h-8 px-2.5 text-sm font-semibold
-                                               bg-gradient-to-b from-background to-muted
-                                               border border-border rounded-md shadow-sm
-                                               text-foreground"
-                  >
-                    {label}
-                  </kbd>
-                  <span class="text-muted-foreground text-sm">+</span>
-                {/each}
-                <span class="text-muted-foreground text-sm animate-pulse">?</span>
-              </div>
-            {:else}
-              <div class="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                <Keyboard class="h-4 w-4" />
-                <span>{t.recordingHint}</span>
-                <span class="text-xs">(ESC {t.cancel})</span>
-              </div>
+        <div class="flex items-center justify-between gap-3">
+          <div class="space-y-0.5">
+            <span id={field + '-label'} class="text-sm font-medium">
+              {field === 'globalShortcut' ? t.openClipLeaf : t.pinnedShortcut}
+            </span>
+            {#if field === 'pinnedShortcut'}
+              <p class="text-xs text-muted-foreground">{t.pinnedShortcutDesc}</p>
             {/if}
           </div>
-        {:else}
-          <div class="flex items-center gap-1.5">
-            {#each formattedKeys as label, index (index)}
-              <kbd
-                class="inline-flex items-center justify-center min-w-[2rem] h-8 px-2.5 text-sm font-semibold
-                                       bg-gradient-to-b from-background to-muted
-                                       border border-border rounded-md shadow-sm
-                                       text-foreground"
+          <div class="flex items-center gap-2">
+            {#if field === 'pinnedShortcut' && value && !active}
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!!recording}
+                onclick={() => (settings.pinnedShortcut = null)}
               >
-                {label}
-              </kbd>
-              {#if index < formattedKeys.length - 1}
-                <span class="text-muted-foreground text-sm">+</span>
-              {/if}
-            {/each}
+                {t.clear}
+              </Button>
+            {/if}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!!recording && !active}
+              onclick={() => (active ? stopRecording() : startRecording(field))}
+            >
+              {active ? t.cancel : value ? t.changeShortcut : t.setShortcut}
+            </Button>
           </div>
-        {/if}
-      </div>
-
-      <div class="flex flex-wrap gap-2 pt-1">
-        <span class="text-xs text-muted-foreground self-center">{t.commonHotkeys}</span>
-        {#each shortcutPresets as preset (preset)}
-          <Button
-            variant={settings.globalShortcut === preset ? 'default' : 'outline'}
-            size="sm"
-            onclick={() => (settings.globalShortcut = preset)}
-          >
-            {formatShortcut(preset).join(isMac ? '' : '+')}
-          </Button>
-        {/each}
-      </div>
-
-      <details class="group">
-        <summary
-          class="cursor-pointer text-xs text-muted-foreground hover:text-foreground transition-colors select-none"
-        >
-          {t.advancedManualInput}
-        </summary>
-        <div class="mt-2">
-          <Input
-            id="shortcut-input"
-            value={settings.globalShortcut}
-            onchange={(event) => (settings.globalShortcut = event.currentTarget.value.trim())}
-            placeholder="CommandOrControl+Shift+V"
-            class="text-sm font-mono"
-          />
         </div>
-      </details>
-    </div>
-
-    <div class="space-y-3 border-t border-border pt-6">
-      <div class="space-y-1">
-        <label for="pinned-shortcut-input" class="text-sm font-medium">{t.pinnedShortcut}</label>
-        <p class="text-xs text-muted-foreground">
-          {t.pinnedShortcutDesc}
-        </p>
-      </div>
-
-      <div class="flex gap-2">
-        <Input
-          id="pinned-shortcut-input"
-          value={settings.pinnedShortcut ?? ''}
-          onchange={handlePinnedShortcutChange}
-          placeholder="CommandOrControl+Shift+P"
-          class="text-sm font-mono"
-        />
-        <Button
-          variant="outline"
-          onclick={() => (settings.pinnedShortcut = null)}
-          disabled={!settings.pinnedShortcut}
+        <div
+          class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
+          aria-live="polite"
         >
-          {t.clear}
-        </Button>
+          {#each active ? recordedKeys : formatShortcut(value ?? '') as key, index (index)}
+            <kbd class="kbd-keycap">{key}</kbd>
+          {/each}
+          {#if active}
+            <span>{t.recordingHint}</span>
+          {:else if !value}
+            <span>{t.shortcutUnset}</span>
+          {/if}
+        </div>
       </div>
-
-      <div class="flex flex-wrap gap-2 pt-1">
-        <span class="text-xs text-muted-foreground self-center">{t.commonHotkeys}</span>
-        {#each pinnedShortcutPresets as preset (preset)}
-          <Button
-            variant={settings.pinnedShortcut === preset ? 'default' : 'outline'}
-            size="sm"
-            onclick={() => (settings.pinnedShortcut = preset)}
-          >
-            {formatShortcut(preset).join(isMac ? '' : '+')}
-          </Button>
-        {/each}
-      </div>
-    </div>
+    {/each}
   </Card>
 
   <section class="space-y-3">
@@ -355,10 +228,7 @@
       {#each traySliders as slider (slider.id)}
         <div class="space-y-3">
           <div class="flex justify-between">
-            <div class="space-y-0.5">
-              <label for={slider.id} class="text-sm font-medium">{t[slider.labelKey]}</label>
-              <p class="text-xs text-muted-foreground">{t[slider.descKey]}</p>
-            </div>
+            <label for={slider.id} class="text-sm font-medium">{t[slider.labelKey]}</label>
             <span class="text-sm font-semibold tabular-nums">{settings[slider.field]}</span>
           </div>
           <input

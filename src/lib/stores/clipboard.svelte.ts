@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { selectionStore, type QuickBarPanel } from './selection.svelte';
+import { userError } from '$lib/utils/user-error';
 import { toastStore } from './toast.svelte';
 import { confirmStore } from './confirm.svelte';
 import { i18n } from '$lib/i18n';
@@ -155,7 +156,7 @@ class ClipboardStore {
       const status = await invoke<UpdateInfo>('get_update_status');
       this.updateVersion = status.latestVersion;
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -164,7 +165,7 @@ class ClipboardStore {
       await invoke('complete_onboarding');
       this.onboardingCompleted = true;
     } catch (error) {
-      toastStore.add(`${i18n.t.operationFailed}: ${String(error)}`, 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -216,9 +217,8 @@ class ClipboardStore {
       }
     } catch (error) {
       if (this.historyRequests.isCurrent(requestId)) {
-        console.error('[ERROR] Failed to load clipboard history:', error);
-        this.historyError = error instanceof Error ? error.message : String(error);
-        toastStore.add(`${i18n.t.history}: ${this.historyError}`, 'error');
+        this.historyError = userError(error, i18n.t.loadHistoryFailed);
+        toastStore.add(this.historyError, 'error');
       }
     } finally {
       if (this.historyRequests.isCurrent(requestId)) {
@@ -262,9 +262,8 @@ class ClipboardStore {
       this.historyError = null;
     } catch (error) {
       if (this.pageRequests.isCurrent(requestId)) {
-        console.error('[ERROR] Failed to load more clipboard history:', error);
-        this.historyError = error instanceof Error ? error.message : String(error);
-        toastStore.add(`${i18n.t.history}: ${this.historyError}`, 'error');
+        this.historyError = userError(error, i18n.t.loadHistoryFailed);
+        toastStore.add(this.historyError, 'error');
       }
     } finally {
       if (this.pageRequests.isCurrent(requestId)) {
@@ -293,7 +292,7 @@ class ClipboardStore {
       this.pasteFormat = settings.pasteFormat;
       i18n.setLocale(settings.locale);
     } catch (error) {
-      toastStore.add(`${i18n.t.loadSettingsFailed}: ${String(error)}`, 'error');
+      toastStore.add(userError(error, i18n.t.loadSettingsFailed), 'error');
     }
   }
 
@@ -389,13 +388,12 @@ class ClipboardStore {
       }
     } catch (error) {
       if (this.searchRequests.isCurrent(requestId)) {
-        console.error('Search failed:', error);
         if (!silent) {
           this.searchResults = [];
           this.activeSearchQuery = query;
         }
-        this.searchError = error instanceof Error ? error.message : String(error);
-        toastStore.add(`${i18n.t.errorLabel}: ${this.searchError}`, 'error');
+        this.searchError = userError(error, i18n.t.searchFailed);
+        toastStore.add(this.searchError, 'error');
       }
     } finally {
       if (this.searchRequests.isCurrent(requestId)) {
@@ -432,9 +430,9 @@ class ClipboardStore {
     if (!confirmed) return;
     try {
       const warning = await invoke<string | null>('clear_non_pinned_history');
-      if (warning) toastStore.add(warning, 'info');
+      if (warning) toastStore.add(t.historyCleanupIncomplete, 'info');
     } catch (error) {
-      toastStore.add(`${t.clearFailed}: ${String(error)}`, 'error');
+      toastStore.add(userError(error, t.clearFailed), 'error');
     }
   }
 
@@ -457,7 +455,7 @@ class ClipboardStore {
       );
       await this.reloadFromBackend();
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
       await this.reloadFromBackend();
     } finally {
       this.pendingPinIds.delete(id);
@@ -497,7 +495,7 @@ class ClipboardStore {
       }
       await this.reloadFromBackend();
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
       await this.reloadFromBackend();
     } finally {
       for (const id of targetIds) this.pendingPinIds.delete(id);
@@ -510,7 +508,7 @@ class ClipboardStore {
       this.removeClipsLocally([id]);
       toastStore.add(i18n.t.deletedToast, 'info');
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -530,7 +528,7 @@ class ClipboardStore {
       this.removeClipsLocally(ids);
       toastStore.add(i18n.format(t.batchDeletedToast, { n: ids.length }), 'info');
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -570,7 +568,7 @@ class ClipboardStore {
       toastStore.add(i18n.t.createdPinnedToast, 'pin');
       return created;
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
       return null;
     }
   }
@@ -584,7 +582,7 @@ class ClipboardStore {
     try {
       await invoke('open_url', { url });
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -592,7 +590,7 @@ class ClipboardStore {
     try {
       await invoke('reveal_in_folder', { path });
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -619,7 +617,10 @@ class ClipboardStore {
     } catch (error) {
       const isPaste = (mode === 'default') === this.autoPaste;
       const failure = isPaste ? i18n.t.pasteFailed : i18n.t.copyFailed;
-      toastStore.add(`${failure}: ${String(error)}`, 'error');
+      toastStore.add(
+        userError(error, args.action === 'withoutLocation' ? i18n.t.photoCopyFailed : failure),
+        'error'
+      );
       return false;
     } finally {
       this.isUsing = false;
@@ -639,7 +640,7 @@ class ClipboardStore {
     try {
       await invoke('hide_quickbar');
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
     }
   }
 
@@ -659,7 +660,7 @@ class ClipboardStore {
     try {
       return await invoke<string | null>('decode_qr_code', { id });
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
       return null;
     }
   }
@@ -669,7 +670,7 @@ class ClipboardStore {
       await invoke('copy_plain_text', { text });
       return true;
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
       return false;
     }
   }
@@ -705,7 +706,7 @@ class ClipboardStore {
       }
       return full;
     } catch (error) {
-      toastStore.add(String(error), 'error');
+      toastStore.add(userError(error), 'error');
       return null;
     }
   }

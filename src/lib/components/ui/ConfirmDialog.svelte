@@ -5,6 +5,7 @@
 
   const t = $derived(i18n.t);
   const ACCEPT_ID = 'confirm-dialog-accept';
+  const CANCEL_ID = 'confirm-dialog-cancel';
   const TITLE_ID = 'confirm-dialog-title';
   const MESSAGE_ID = 'confirm-dialog-message';
   let dialog: HTMLDialogElement;
@@ -12,7 +13,7 @@
   $effect(() => {
     if (confirmStore.open) {
       dialog.showModal();
-      document.getElementById(ACCEPT_ID)!.focus();
+      document.getElementById(confirmStore.options?.destructive ? CANCEL_ID : ACCEPT_ID)!.focus();
     } else if (dialog.open) {
       dialog.close();
     }
@@ -31,7 +32,7 @@
     <h3 id={TITLE_ID} class="text-lg font-semibold">{confirmStore.options.title}</h3>
     <p id={MESSAGE_ID} class="text-sm text-muted-foreground">{confirmStore.options.message}</p>
     <div class="flex justify-end gap-3 pt-2">
-      <Button variant="outline" onclick={() => confirmStore.cancel()}>
+      <Button id={CANCEL_ID} variant="outline" onclick={() => confirmStore.cancel()}>
         {confirmStore.options.cancelLabel ?? t.cancel}
       </Button>
       <Button
