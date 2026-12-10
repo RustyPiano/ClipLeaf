@@ -6,16 +6,16 @@
 
 ## 当前状态
 
-- 待发布：托盘清除未收藏记录会打开确认框，删除操作默认选中取消。QuickBar 会按自动粘贴设置显示复制或粘贴，全选图片时禁用合并。两个全局快捷键均可直接录入，应用排除仅在 macOS 显示。操作错误提供中英文提示，日志只记错误类别。快捷键录入拒绝未加修饰键的普通按键。富文本预览可临时切换复制或粘贴格式。图片尺寸上限接受 0 或 512～16384 的整数，数值错误提示跟随应用语言。
+- v2.8.0：托盘清除未收藏记录会打开确认框，删除操作默认选中取消。QuickBar 会按自动粘贴设置显示复制或粘贴，全选图片时禁用合并。两个全局快捷键均可直接录入，应用排除仅在 macOS 显示。操作错误提供中英文提示，日志只记错误类别。快捷键录入拒绝未加修饰键的普通按键。富文本预览可临时切换复制或粘贴格式。图片尺寸上限接受 0 或 512～16384 的整数，数值错误提示跟随应用语言。
 
-- macOS 文件粘贴的待发布修改见 [ADR 0013](../adr/0013-macos-file-write-nspasteboard.md)。2.7.2 曾在文件粘贴后清理后台线程时崩溃，具体出错对象尚未确定。
+- v2.8.0 调整了 macOS 文件粘贴的写入方式，见 [ADR 0013](../adr/0013-macos-file-write-nspasteboard.md)。2.7.2 曾在文件粘贴后清理后台线程时崩溃，具体出错对象尚未确定，需观察新版是否仍有崩溃报告。
 - Windows 正式构建会裁剪静态权限清单之外的插件命令，使用 16 个代码生成单元。冷编译耗时和 MSI、NSIS 大小见[同机对照](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)。开发测试包可用 `python3 -B scripts/windows-package.py <远端分支或标签>` 获取。
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
 - QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
-- 待发布：清理链接跟踪参数（设置项默认关闭，规则库每天随更新检查刷新，ADR 0027）、链接转二维码、识别图片里的二维码、仅含支持格式的照片时可去掉位置信息后复制（ADR 0028）。规则库 v2 保留 YouTube 评论与时间参数，分享文案保留正文排版。规则文件随官网部署后才能远程更新，Windows 和 Linux 的编译需等 CI 确认。官网文案、README 和演示视频已加入这几项，官网跟随 `main` 部署，须随新版本一起提交。
-- 最新正式版为 [v2.7.2](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.7.2)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
+- v2.8.0 新增：清理链接跟踪参数（设置项默认关闭，规则库每天随更新检查刷新，ADR 0027）、链接转二维码、识别图片里的二维码、仅含支持格式的照片时可去掉位置信息后复制（ADR 0028）。规则库 v2 保留 YouTube 评论与时间参数，分享文案保留正文排版。规则文件随官网部署远程更新。
+- 最新正式版为 [v2.8.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.8.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 支持从[项目维护的 Homebrew tap](https://github.com/RustyPiano/homebrew-tap) 安装：`brew install --cask rustypiano/tap/clipleaf`。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
-- v2.7.2 的更新清单使用公开直链，11 个平台条目在草稿阶段通过验签。Windows 安装包比 v2.7.1 小：NSIS 小 14.7%，MSI 小 10.6%。
+- v2.8.0 的更新清单使用公开直链，11 个平台条目在草稿阶段通过验签。
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
 - 产品页使用本地字体。中英文标题共用 15.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。网页演示中的粘贴和定位文件标为模拟操作。
@@ -28,7 +28,7 @@
 2. Windows 代码签名：申请 SignPath Foundation 开源项目免费证书，通过后在 `release.yml` 接入签名步骤。
 3. 用 `v2.5.3` 正式包实机核对：macOS 从 ClipMan 2.5.x 自动更新后的数据迁移、`ClipLeaf.app` 改名、开机自启与辅助功能重新授权；Windows（MSI 与 NSIS 旧安装）和 Linux deb/rpm 的替换升级与自启迁移。
 4. 实机核对 Windows 旧版卸载失败时安装中止、Linux X11（无剪贴板管理器）取用历史后粘贴。
-5. 后续可在发布脚本或工作流中自动化草稿公开后的 `latest.json` 直链重写步骤，避免手工操作。四个 `publish-tauri` 作业会各自合并上传 `latest.json`，几乎同时结束时后写的会覆盖先写的：v2.7.1 草稿只剩 Windows 条目，`verify-release` 因此失败，手工按附件和 `.sig` 重建后重跑通过。可改为在所有发布作业结束后由单个作业生成清单。
+5. 后续可在发布脚本或工作流中自动化草稿公开后的 `latest.json` 直链重写步骤，避免手工操作。四个 `publish-tauri` 作业会各自合并上传 `latest.json`，几乎同时结束时后写的会覆盖先写的：v2.7.1 草稿只剩 Windows 条目，`verify-release` 因此失败，手工按附件和 `.sig` 重建后重跑通过。可改为在所有发布作业结束后由单个作业生成清单。手工改直链时用 `gh release upload latest.json --clobber` 覆盖，不要先删旧附件：把内容从标准输入传给上传接口会被拒绝（Bad Content-Length）。
 6. 实机核对“点击图标打开 QuickBar”：Windows 10/11 上从托盘图标和溢出区打开后自动粘贴回原窗口、再点图标能关闭；macOS 上再点图标能关闭、右键仍弹出菜单。
 7. 实机核对链接清理：浏览器、微信、小红书、B 站等 App 复制的链接在采集后被改写；“始终纯文本”以外的模式下富文本复制保持原样；Finder 粘贴“去掉位置信息”的 HEIC 副本。
 8. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
