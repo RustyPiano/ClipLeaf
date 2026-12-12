@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-- 未发布。鼠标斜移到预览区时保留选中项。QuickBar 新增右键菜单和窄屏详情，滚动时保留标签草稿，多选按选择顺序编号。搜索期间禁用旧记录操作，清空搜索会取消多选，鼠标静止时保持选中首条。QuickBar 内用 Cmd/Ctrl+Shift+P 暂停或恢复记录，Cmd/Ctrl+Shift+I 切换预览，Cmd/Ctrl+, 打开设置。
+- v2.10.0 支持鼠标斜移到预览区时保留选中项。QuickBar 新增右键菜单和窄屏详情，滚动时保留标签草稿，多选按选择顺序编号。搜索期间禁用旧记录操作，清空搜索会取消多选，鼠标静止时保持选中首条。QuickBar 内用 Cmd/Ctrl+Shift+P 暂停或恢复记录，Cmd/Ctrl+Shift+I 切换预览，Cmd/Ctrl+, 打开设置。
 - 删除返回时保留新搜索与筛选结果。关闭 QuickBar 或执行其他复制会取消等待中的二维码复制。菜单和预览共用文件状态，常见网络挂载不在预览时检查。托盘刷新串行执行，收紧隐私后若重建失败，改用不含剪贴板内容的菜单并报错。
 - 首次使用可复制示例，macOS 可选仅复制。全新安装默认保留 500 条未收藏记录，升级和重置保留原上限。设置新增数量预设、macOS 应用选择、托盘隐私和反馈入口。更新下载进度由后端保存，升级亮点可从「关于」重看。连续粘贴进度显示在菜单栏或托盘。
 
@@ -20,9 +20,9 @@
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
 - QuickBar 支持搜索命中定位、单个文件路径复制、多选顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
 - v2.8.0 新增：清理链接跟踪参数（设置项默认关闭，规则库每天随更新检查刷新，ADR 0027）、链接转二维码、识别图片里的二维码、仅含支持格式的照片时可去掉位置信息后复制（ADR 0028）。规则库 v2 保留 YouTube 评论与时间参数，分享文案保留正文排版。规则文件随官网部署远程更新。
-- 最新正式版为 [v2.9.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.9.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
+- 最新正式版为 [v2.10.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.10.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 支持从[项目维护的 Homebrew tap](https://github.com/RustyPiano/homebrew-tap) 安装：`brew install --cask rustypiano/tap/clipleaf`，Release 公开后由 `homebrew-tap.yml` 自动更新 cask，需 secret `HOMEBREW_TAP_TOKEN`。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
-- [v2.9.0 发布构建](https://github.com/RustyPiano/ClipLeaf/actions/runs/48927864861)已通过。公开更新清单有 11 个平台条目，7 份更新包签名均已验证。
+- [v2.10.0 发布构建](https://github.com/RustyPiano/ClipLeaf/actions/runs/49001226912)及[公开下载验证](https://github.com/RustyPiano/ClipLeaf/actions/runs/49001984834/job/150720661025)已通过。更新清单有 11 个平台条目，7 份更新包签名和两份 macOS 安装包内的应用签名均已验证。
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
 - 产品页使用本地字体。中英文标题共用 15.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。网页演示中的粘贴和定位文件标为模拟操作。
