@@ -22,7 +22,7 @@
   ] as const;
 </script>
 
-<aside class="flex w-52 flex-none flex-col border-r border-border bg-muted/30 px-3 py-5">
+<aside class="flex w-40 md:w-52 flex-none flex-col border-r border-border bg-muted/30 px-3 py-5">
   <nav class="space-y-0.5">
     {#each tabConfig as tab (tab.id)}
       <button

@@ -13,7 +13,7 @@
   type="checkbox"
   role="switch"
   bind:checked
-  class="w-11 h-6 appearance-none rounded-full relative cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50
+  class="w-11 h-6 shrink-0 appearance-none rounded-full relative cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50
          before:content-[''] before:absolute before:top-1 before:left-1 before:w-4 before:h-4 before:bg-white checked:before:bg-primary-foreground before:rounded-full before:transition-transform
          checked:before:translate-x-5 {className}"
   style:background-color={checked ? 'var(--primary)' : 'var(--muted)'}

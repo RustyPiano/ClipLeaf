@@ -4,11 +4,12 @@ import { calls, useTauriMock } from './tauri-mock';
 useTauriMock('main', () => {
   const w = window as any;
   w.onboardingCompleted = false;
-  w.accessibility = false;
-  return async (cmd: string) => {
+  w.accessibility = !location.search.includes('permission=missing');
+  w.autoPaste = true;
+  return async (cmd: string, args: any) => {
     if (cmd === 'get_settings')
       return {
-        autoPaste: true,
+        autoPaste: w.autoPaste,
         maxHistoryItems: 100,
         capturePaused: false,
         pasteFormat: 'original',
@@ -25,10 +26,33 @@ useTauriMock('main', () => {
         date: null,
       };
     if (cmd === 'check_accessibility_permission') return w.accessibility;
+    if (cmd === 'shortcut_failures')
+      return location.search.includes('shortcut=failed') ? ['globalShortcut'] : [];
     if (cmd === 'complete_onboarding') {
       w.onboardingCompleted = true;
+      w.autoPaste = args.autoPaste;
       return null;
     }
+    if (cmd === 'show_quickbar') w.emitTestEvent('quickbar-opened');
+    if (cmd === 'copy_example') {
+      w.emitTestEvent('clipboard-changed', {
+        id: 'example',
+        contentType: 'text',
+        content: btoa('sample'),
+        timestamp: Date.now() / 1000,
+        isPinned: false,
+        pinOrder: null,
+        label: null,
+        sourceApp: 'ClipLeaf',
+        hasHtml: false,
+        contentBytes: 6,
+        fileCount: 0,
+        isLink: false,
+      });
+      return null;
+    }
+    if (cmd === 'get_clip')
+      return { id: args.id, contentType: 'text', text: 'sample', truncated: false, filePaths: [] };
     if (cmd === 'get_recent_clips' || cmd === 'get_pinned_clips') return [];
     return null;
   };
@@ -47,7 +71,69 @@ test('first launch shows the welcome page until the user starts', async ({ page 
   expect((await calls(page, 'complete_onboarding')).length).toBe(1);
   await expect(page.locator('#quickbar-search')).toBeFocused();
   await expect(page.getByText('Nothing copied yet')).toBeVisible();
-  await expect(page.getByText('Copy any text, image, or file and it shows up here.')).toBeVisible();
+  await expect(page.getByText('Copy some text to get started')).toBeVisible();
+});
+
+test('welcome offers to change an unavailable shortcut instead of showing its keys', async ({
+  page,
+}) => {
+  await page.goto('/?shortcut=failed');
+  const welcome = page.getByRole('region', { name: 'Welcome to ClipLeaf' });
+  await expect(welcome.getByText('Shortcut unavailable')).toBeVisible();
+  await expect(welcome.locator('kbd')).toHaveCount(0);
+  await welcome.getByRole('button', { name: 'Change shortcut' }).click();
+  expect(await calls(page, 'open_settings_window', 'complete_onboarding')).toEqual([
+    { cmd: 'open_settings_window', args: { tab: 'globalShortcut' } },
+  ]);
+});
+
+test.describe('macOS Accessibility', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' });
+
+  test('copy only completes onboarding without prompting when QuickBar reopens', async ({
+    page,
+  }) => {
+    await page.goto('/?permission=missing');
+    await expect(page.getByRole('button', { name: 'Enable auto-paste' })).toBeFocused();
+    await page.getByRole('button', { name: 'Copy only' }).click();
+    await expect(page.locator('#quickbar-search')).toBeFocused();
+    expect(await calls(page, 'complete_onboarding', 'open_accessibility_settings')).toEqual([
+      { cmd: 'complete_onboarding', args: { autoPaste: false } },
+    ]);
+    await page.evaluate(() => {
+      (window as any).emitTestEvent('quickbar-opened');
+      (window as any).emitTestEvent('accessibility-permission-required');
+      window.dispatchEvent(new Event('focus'));
+    });
+    await expect(page.getByText('Allow auto-paste')).toHaveCount(0);
+  });
+
+  test('permission granted on return enables auto-paste and it can later be turned off', async ({
+    page,
+  }) => {
+    await page.goto('/?permission=missing');
+    await page.getByRole('button', { name: 'Enable auto-paste' }).click();
+    expect(await calls(page, 'open_accessibility_settings')).toHaveLength(1);
+    expect(await calls(page, 'complete_onboarding')).toHaveLength(0);
+    await page.evaluate(() => {
+      (window as any).accessibility = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.getByRole('button', { name: 'Get started' }).click();
+    await expect(page.locator('#quickbar-search')).toBeFocused();
+    await page.evaluate(() => {
+      (window as any).accessibility = false;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await expect(page.getByText('Allow auto-paste')).toBeVisible();
+    await page.getByRole('button', { name: 'Copy only' }).click();
+    await expect(page.getByText('Allow auto-paste')).toHaveCount(0);
+    await expect(page.locator('#quickbar-search')).toBeFocused();
+    expect((await calls(page, 'complete_onboarding')).map((c) => c.args.autoPaste)).toEqual([
+      true,
+      false,
+    ]);
+  });
 });
 
 test('keyboard focus cannot reach QuickBar controls behind the welcome page', async ({ page }) => {
@@ -82,4 +168,15 @@ test('an available update shows in the footer and opens the About page', async (
   expect((await calls(page, 'open_settings_window')).map((c) => c.args)).toEqual([
     { tab: 'about' },
   ]);
+});
+
+test('a first sample teaches taking an item without showing upgrade news', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Get started' }).click();
+  await page.getByRole('button', { name: 'Copy sample text' }).click();
+  await expect(page.getByRole('row')).toContainText('sample');
+  await expect(page.locator('.qb-footer')).toContainText('Press Enter to paste');
+  await expect(page.getByRole('button', { name: 'What’s new' })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  expect((await calls(page, 'paste_clip'))[0].args.id).toBe('example');
 });

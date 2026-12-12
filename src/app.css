@@ -50,7 +50,7 @@
   --secondary-foreground: #262626;
 
   --muted: #f3f3f4;
-  --muted-foreground: #737378;
+  --muted-foreground: #64646a;
 
   --accent: #eeeeef;
   --accent-foreground: #171717;
@@ -104,7 +104,7 @@
   --secondary-foreground: #ececef;
 
   --muted: #222226;
-  --muted-foreground: #8a8a93;
+  --muted-foreground: #a3a3ac;
 
   --accent: #2a2a2e;
   --accent-foreground: #f4f4f5;
@@ -156,7 +156,7 @@
   --secondary-foreground: #3a272f;
 
   --muted: #f5eef0;
-  --muted-foreground: #877078;
+  --muted-foreground: #745c65;
 
   --accent: #f0e5e9;
   --accent-foreground: #271b20;
@@ -222,7 +222,7 @@ html.quickbar-window body {
   --qb-hover: color-mix(in srgb, var(--foreground) 3.5%, var(--qb-surface));
   --qb-selection: color-mix(in srgb, var(--foreground) 7%, var(--qb-surface));
   --qb-divider: var(--border);
-  --qb-multi: color-mix(in srgb, var(--primary) 9%, var(--qb-surface));
+  --qb-multi: color-mix(in srgb, var(--primary) 5%, var(--qb-surface));
   border: 1px solid var(--quickbar-border);
   background: var(--qb-surface);
   box-shadow: inset 0 1px 0 var(--quickbar-inset-highlight);
@@ -252,6 +252,15 @@ html.quickbar-window body {
 .quickbar-panel .qb-search:focus-visible {
   outline: none;
   box-shadow: none;
+}
+
+@keyframes delayed-status {
+  from {visibility:hidden;}
+  to {visibility:visible;}
+}
+
+.qb-wait {
+  animation: delayed-status 0s 150ms backwards;
 }
 
 .qb-header {
@@ -304,6 +313,15 @@ html.quickbar-window body {
   box-shadow:
     0 1px 2px rgb(0 0 0 / 8%),
     0 0 0 0.5px var(--border);
+}
+
+.qb-body {
+  grid-template-columns: 100fr 0fr;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.qb-body.split {
+  grid-template-columns: 59fr 41fr;
 }
 
 .qb-preview {
@@ -394,6 +412,19 @@ summary:active {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .qb-body.resizing {
+    transition: grid-template-columns 160ms ease-out;
+  }
+
+  .qb-body.resizing .qb-preview {
+    animation: preview-in 140ms ease-out;
+  }
+
+  @keyframes preview-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
   @keyframes pin-pop {
     0% {
       scale: 0.7;
@@ -407,7 +438,7 @@ summary:active {
   }
 
   .animate-pin-pop {
-    animation: pin-pop 240ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+    animation: pin-pop 200ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
   }
 
   @keyframes popover-in {
@@ -425,7 +456,7 @@ summary:active {
 
   .qb-popover-panel {
     transform-origin: bottom right;
-    animation: popover-in 120ms ease-out both;
+    animation: popover-in 110ms ease-out both;
   }
 }
 

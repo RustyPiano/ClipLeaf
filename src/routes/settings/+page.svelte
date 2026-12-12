@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
@@ -26,10 +26,11 @@
   let settings = $state<Settings | null>(null);
   let savedSnapshot = '';
   let loading = $state(true);
-  let saving = $state(false);
+  let saving = $state<Promise<void> | null>(null);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let saveAgain = false;
   let resetQueued = false;
+  let refreshQueued = false;
 
   let currentDataPath = $state('');
   let loadingDataPath = $state(true);
@@ -44,6 +45,21 @@
   const MIGRATION_CANCEL_ID = 'migration-dialog-cancel';
 
   let activeTab = $state<SettingsTab>('general');
+  let content: HTMLElement;
+  let general = $state<ReturnType<typeof GeneralSettings>>();
+  let shortcutRequest: 'globalShortcut' | 'pinnedShortcut' | null = null;
+  const scrollPositions: Partial<Record<SettingsTab, number>> = {};
+
+  async function switchTab(tab: SettingsTab) {
+    scrollPositions[activeTab] = content.scrollTop;
+    activeTab = tab;
+    await tick();
+    content.scrollTop = scrollPositions[tab] ?? 0;
+    if (shortcutRequest && general) {
+      void general.startRecording(shortcutRequest);
+      shortcutRequest = null;
+    }
+  }
 
   onMount(() => {
     void loadSettings();
@@ -52,10 +68,19 @@
     let disposed = false;
     for (const subscription of [
       listen<string>('settings-open-tab', (event) => {
+        if (event.payload === 'globalShortcut' || event.payload === 'pinnedShortcut') {
+          shortcutRequest = event.payload;
+          void switchTab('general');
+          return;
+        }
         const tab = SETTINGS_TABS.find((candidate) => candidate === event.payload);
-        if (tab) activeTab = tab;
+        if (tab) void switchTab(tab);
       }),
-      listen('settings-hidden', () => void flushSave()),
+      listen('settings-changed', () => void syncQuickbarSettings()),
+      listen('settings-hidden', () => {
+        shortcutRequest = null;
+        void flushSave();
+      }),
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
     return () => {
@@ -83,6 +108,39 @@
       toastStore.add(userError(err, 'loadSettingsFailed'), 'error');
     } finally {
       loading = false;
+      if (settings && shortcutRequest) void switchTab('general');
+    }
+  }
+
+  function mergeQuickbarChanges(before: Settings, latest: Settings) {
+    if (!settings) return;
+    if (settings.autoPaste === before.autoPaste) settings.autoPaste = latest.autoPaste;
+    const ignored = settings.ignoredApps;
+    const added = latest.ignoredApps.filter(
+      (app) =>
+        !before.ignoredApps.includes(app) &&
+        !ignored.some((value) => value.toLowerCase() === app.toLowerCase())
+    );
+    if (added.length) ignored.push(...added);
+  }
+
+  async function syncQuickbarSettings() {
+    if (!settings) return;
+    if (saving) {
+      refreshQueued = true;
+      return;
+    }
+    const snapshot = savedSnapshot;
+    try {
+      const latest = await invoke<Settings>('get_settings');
+      if (snapshot !== savedSnapshot) return;
+      const saved: Settings = JSON.parse(snapshot);
+      mergeQuickbarChanges(saved, latest);
+      saved.autoPaste = latest.autoPaste;
+      saved.ignoredApps = latest.ignoredApps;
+      savedSnapshot = JSON.stringify(saved);
+    } catch (error) {
+      toastStore.add(userError(error, 'loadSettingsFailed'), 'error');
     }
   }
 
@@ -98,35 +156,51 @@
     }
   }
 
-  async function flushSave(reset = false) {
+  async function flushSave(reset = false): Promise<void> {
     clearTimeout(saveTimer);
     if (!settings) return;
     if (saving) {
       saveAgain = true;
       resetQueued ||= reset;
-      return;
+      return saving;
     }
     const request = reset ? null : $state.snapshot(settings);
     const requestSnapshot = JSON.stringify(request);
     if (!reset && requestSnapshot === savedSnapshot) return;
-    saving = true;
+    saving = saveSettings(request, requestSnapshot);
+    return saving;
+  }
+
+  async function saveSettings(request: Settings | null, requestSnapshot: string) {
     try {
-      const result = await invoke<SettingsUpdateResult>('update_settings', { settings: request });
+      const previous: Settings = JSON.parse(savedSnapshot);
+      const result = await invoke<SettingsUpdateResult>('update_settings', {
+        settings: request,
+        ...(request && {
+          previousIgnoredApps: previous.ignoredApps,
+          previousAutoPaste: previous.autoPaste,
+        }),
+      });
       savedSnapshot = JSON.stringify(result.settings);
-      if (reset || JSON.stringify(settings) === requestSnapshot) settings = result.settings;
+      if (!request || JSON.stringify(settings) === requestSnapshot) settings = result.settings;
+      else mergeQuickbarChanges(request, result.settings);
       i18n.setLocale(result.settings.locale);
       if (result.warning) toastStore.add(t.historyCleanupFailed, 'info');
-      if (reset) toastStore.add(t.saved, 'success');
+      if (!request) toastStore.add(t.saved, 'success');
     } catch (err) {
       toastStore.add(userError(err, 'saveSettingsFailed'), 'error');
       settings = JSON.parse(savedSnapshot);
     } finally {
-      saving = false;
+      saving = null;
+      if (refreshQueued) {
+        refreshQueued = false;
+        void syncQuickbarSettings();
+      }
       if (saveAgain) {
         const queuedReset = resetQueued;
         saveAgain = false;
         resetQueued = false;
-        void flushSave(queuedReset);
+        await flushSave(queuedReset);
       }
     }
   }
@@ -186,9 +260,13 @@
 </script>
 
 <div class="flex h-screen overflow-hidden bg-background text-foreground">
-  <Sidebar bind:activeTab {saving} />
+  <Sidebar bind:activeTab={() => activeTab, switchTab} saving={!!saving} />
 
-  <main inert={changingDataPath} class="flex-1 overflow-y-auto px-8 py-7">
+  <main
+    bind:this={content}
+    inert={changingDataPath}
+    class="flex-1 overflow-y-auto px-5 md:px-8 py-7 [overflow-anchor:none]"
+  >
     {#if loading}
       <div class="flex h-full items-center justify-center">
         <Loader2 class="h-6 w-6 animate-spin text-muted-foreground" />
@@ -196,7 +274,12 @@
     {:else if settings}
       <div class="mx-auto max-w-2xl">
         {#if activeTab === 'general'}
-          <GeneralSettings bind:settings {resetSettings} />
+          <GeneralSettings
+            bind:this={general}
+            bind:settings
+            {resetSettings}
+            saveShortcut={flushSave}
+          />
         {:else if activeTab === 'clipboard'}
           <ClipboardSettings bind:settings />
         {:else if activeTab === 'appearance'}

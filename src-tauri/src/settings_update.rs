@@ -110,24 +110,53 @@ fn requested_settings(old: &Settings, settings: Option<Settings>) -> Result<Sett
 pub fn update_settings_blocking(
     app: &AppHandle,
     state: &AppState,
-    settings: Option<Settings>,
+    mut settings: Option<Settings>,
+    previous_ignored_apps: Option<Vec<String>>,
+    previous_auto_paste: Option<bool>,
 ) -> Result<SettingsUpdateResult, String> {
     let _settings_write_guard = state.settings_write_lock.lock().unwrap();
 
     let old = state.settings.get();
+    if let Some(next) = &mut settings {
+        if let Some(previous) = previous_ignored_apps {
+            next.ignored_apps.extend(
+                old.ignored_apps
+                    .iter()
+                    .filter(|name| !previous.contains(name))
+                    .cloned(),
+            );
+        }
+        if previous_auto_paste == Some(next.auto_paste) {
+            next.auto_paste = old.auto_paste;
+        }
+    }
     let settings = requested_settings(&old, settings)?;
     let settings = apply_settings_update(&old, settings, &AppSettingsEffects { app, state })?;
 
     state.settings.set(settings.clone());
     let _ = app.emit("settings-changed", ());
 
-    if old.tray_text_length != settings.tray_text_length
+    if old.tray_labels_only != settings.tray_labels_only
+        || old.hide_tray_recent != settings.hide_tray_recent
+        || old.tray_text_length != settings.tray_text_length
         || old.max_pinned_in_tray != settings.max_pinned_in_tray
         || old.max_recent_in_tray != settings.max_recent_in_tray
         || old.locale != settings.locale
     {
-        log::info!("Tray settings changed, rebuilding menu...");
-        update_tray_menu(app);
+        let restricted = (settings.tray_labels_only && !old.tray_labels_only)
+            || (settings.hide_tray_recent && !old.hide_tray_recent)
+            || settings.max_recent_in_tray < old.max_recent_in_tray
+            || settings.max_pinned_in_tray < old.max_pinned_in_tray
+            || settings.tray_text_length < old.tray_text_length;
+        if let Err(error) = crate::tray::refresh_menu(app, restricted) {
+            log::error!("Could not apply tray settings: {error}");
+            let message = if settings.locale == "zh-CN" {
+                "设置已保存，但托盘菜单更新失败。请重启 ClipLeaf。"
+            } else {
+                "Settings were saved, but the tray menu could not be updated. Restart ClipLeaf."
+            };
+            crate::notify_issue(app, "ClipLeaf", message);
+        }
     }
 
     if old.tray_click_opens_quickbar != settings.tray_click_opens_quickbar {
@@ -193,12 +222,33 @@ pub fn start_history_expiry(app: AppHandle) {
     });
 }
 
-pub fn complete_onboarding(app: &AppHandle, state: &AppState) -> Result<(), String> {
+pub fn set_capture_paused(
+    app: &AppHandle,
+    state: &AppState,
+    paused: Option<bool>,
+) -> Result<(), String> {
+    let _guard = state.settings_write_lock.lock().unwrap();
+    let mut settings = state.settings.get();
+    settings.capture_paused = paused.unwrap_or(!settings.capture_paused);
+    state.settings.save(app, &settings)?;
+    state.settings.set(settings);
+    let _ = app.emit("settings-changed", ());
+    crate::tray::update_indicator(app);
+    update_tray_menu(app);
+    Ok(())
+}
+
+pub fn complete_onboarding(
+    app: &AppHandle,
+    state: &AppState,
+    auto_paste: bool,
+) -> Result<(), String> {
     let _settings_write_guard = state.settings_write_lock.lock().unwrap();
     let mut settings = state.settings.get();
-    if settings.onboarding_completed {
+    if settings.onboarding_completed && settings.auto_paste == auto_paste {
         return Ok(());
     }
+    settings.auto_paste = auto_paste;
     settings.onboarding_completed = true;
     state.settings.save(app, &settings)?;
     state.settings.set(settings);

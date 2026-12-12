@@ -14,6 +14,8 @@ useTauriMock('settings', () => {
     maxHistoryItems: 321,
     historyRetentionDays: 0,
     trayTextLength: 70,
+    trayLabelsOnly: false,
+    hideTrayRecent: false,
     maxPinnedInTray: 5,
     maxRecentInTray: 20,
     customDataPath: '/qa/data',
@@ -37,6 +39,7 @@ useTauriMock('settings', () => {
     body: null,
     date: null,
     readyToRestart: false,
+    progress: null,
   };
   return async (cmd: string, args: any) => {
     if (cmd === 'disable_global_shortcut' && w.holdDisable)
@@ -45,8 +48,10 @@ useTauriMock('settings', () => {
       });
     if (cmd === 'get_settings') {
       if (w.failLoad) throw new Error('load unavailable');
-      return w.settings;
+      return structuredClone(w.settings);
     }
+    if (cmd === 'check_accessibility_permission') return w.hasAccess ?? false;
+    if (cmd === 'pick_ignored_app') return 'Notes';
     if (cmd === 'get_current_data_path') {
       if (w.failDataPath) throw new Error('data path unavailable');
       return '/qa/data';
@@ -59,7 +64,7 @@ useTauriMock('settings', () => {
     if (cmd === 'delete_old_backups') w.backups = [];
     if (cmd === 'get_update_status') return w.update;
     if (cmd === 'install_update') {
-      w.update = { ...w.update, readyToRestart: true };
+      w.update = { ...w.update, progress: null, readyToRestart: true };
       return null;
     }
     if (cmd === 'update_settings') {
@@ -194,11 +199,15 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
     await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
     const app = page.getByPlaceholder('App name, e.g. 1Password');
     if (platform === 'Mac') {
+      await app.fill('wei');
+      await app.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
+      await expect(app).toHaveValue('wei');
       await app.fill('Mail');
       await app.press('Enter');
+      await page.getByRole('button', { name: 'Choose app…' }).click();
       await expect
         .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
-        .toEqual(['Mail']);
+        .toEqual(['Mail', 'Notes']);
     } else {
       await expect(app).toHaveCount(0);
     }
@@ -405,39 +414,40 @@ test('retention changes confirm expiration before updating settings', async ({ p
     .toEqual([1]);
 });
 
-test('history limit saves only when the slider is released and confirms deletions', async ({
-  page,
-}) => {
+test('history limit validates on commit and confirms deletions before saving', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
-  const slider = page.locator('#max-items');
-  const drag = (event: string) =>
-    slider.evaluate((input: HTMLInputElement, type) => {
-      input.value = '1';
-      input.dispatchEvent(new Event(type, { bubbles: true }));
-    }, event);
-
-  await drag('input');
-  await expect(page.getByText('1', { exact: true })).toBeVisible();
+  const limit = page.locator('#max-items');
+  for (const invalid of ['0', '10001', '1.5', '']) {
+    await limit.fill(invalid);
+    await limit.press('Tab');
+    await expect(limit).toHaveAccessibleDescription('Enter a whole number from 1 to 10000.');
+  }
+  await limit.fill('1');
   await page.waitForTimeout(500);
   expect(await calls(page, 'update_settings')).toEqual([]);
 
-  await drag('change');
+  await limit.press('Tab');
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('The oldest 1 non-favorite items will be deleted now.');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(slider).toHaveValue('321');
-  await expect(page.getByText('321', { exact: true })).toBeVisible();
+  await expect(limit).toHaveValue('321');
   await page.waitForTimeout(500);
   expect(await calls(page, 'update_settings')).toEqual([]);
 
-  await drag('change');
+  await limit.fill('1');
+  await limit.press('Enter');
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect
     .poll(async () =>
       (await calls(page, 'update_settings')).map((c) => c.args.settings.maxHistoryItems)
     )
     .toEqual([1]);
+  await page.getByRole('button', { name: '500', exact: true }).click();
+  await expect(limit).toHaveValue('500');
+  await expect
+    .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.maxHistoryItems)
+    .toBe(500);
 });
 
 test('a reset confirmed while a save is in flight runs after it', async ({ page }) => {
@@ -469,4 +479,121 @@ test('an installed update keeps the restart button after switching tabs', async 
   await page.getByRole('button', { name: 'About', exact: true }).click();
   await expect(restart).toBeVisible();
   await expect(page.getByRole('button', { name: 'Install update', exact: true })).toHaveCount(0);
+});
+
+test('tabs restore their own scroll position and a shortcut conflict opens the requested recorder', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  const content = page.locator('main');
+  await content.evaluate((main) => (main.scrollTop = 500));
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+  await expect.poll(() => content.evaluate((main) => main.scrollTop)).toBe(0);
+  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  await expect.poll(() => content.evaluate((main) => main.scrollTop)).toBe(500);
+  await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'pinnedShortcut'));
+  await expect(
+    page.getByRole('group', { name: 'Open favorites' }).getByRole('button', { name: 'Cancel' })
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
+});
+
+test('QuickBar privacy changes preserve local edits without enabling automatic paste again', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mac' })
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Open System Settings' })).toBeVisible();
+  await page.clock.install();
+  await page.locator('#skip-secrets').uncheck();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.settings.ignoredApps = ['Notes'];
+    w.settings.autoPaste = false;
+    w.emitTestEvent('settings-changed');
+  });
+  await expect(page.getByText('Notes', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0);
+  await expect(page.locator('#auto-paste')).not.toBeChecked();
+  await page.clock.runFor(500);
+  await expect
+    .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings)
+    .toMatchObject({
+      autoPaste: false,
+      ignoredApps: ['Notes'],
+      skipSecrets: false,
+    });
+});
+
+test('returning to About restores a pending download with known or unknown total size', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.update = {
+      ...w.update,
+      available: true,
+      latestVersion: '2.6.0',
+      progress: { downloaded: 700, total: 1000 },
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  await expect(page.getByText('Downloading 70%')).toBeVisible();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const bar = page.getByRole('progressbar');
+  await expect(bar).toHaveAttribute('value', '70');
+  await expect(page.getByRole('button', { name: 'Install update', exact: true })).toHaveCount(0);
+  await page.evaluate(() =>
+    (window as any).emitTestEvent('update-progress', { downloaded: 720, total: null })
+  );
+  await expect(bar).not.toHaveAttribute('value');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitTestEvent('update-status', {
+      ...w.update,
+      progress: null,
+      readyToRestart: true,
+    });
+  });
+  await expect(page.getByRole('button', { name: 'Restart now' })).toBeVisible();
+  await expect(page.getByText('Update available', { exact: true })).toHaveCount(0);
+});
+
+test('a new shortcut saves before restoring shortcuts even if another save is pending', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    (window as any).holdSave = true;
+  });
+  await page.locator('#enable-autostart').check();
+  await expect.poll(async () => (await calls(page, 'update_settings')).length).toBe(1);
+  await page.locator('#globalShortcut-record').click();
+  await page.keyboard.press('Control+Shift+K');
+  await expect(
+    page.getByRole('group', { name: 'Open ClipLeaf' }).getByText('K', { exact: true })
+  ).toBeVisible();
+  expect(await calls(page, 'enable_global_shortcut')).toEqual([]);
+  await page.evaluate(() => (window as any).finishSave());
+  await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
+  const events = await calls(
+    page,
+    'update_settings',
+    'enable_global_shortcut',
+    'disable_global_shortcut'
+  );
+  expect(events.map((event) => event.cmd)).toEqual([
+    'update_settings',
+    'disable_global_shortcut',
+    'update_settings',
+    'enable_global_shortcut',
+  ]);
+  expect(events[2].args.settings.globalShortcut).toMatch(/Shift\+K$/);
 });

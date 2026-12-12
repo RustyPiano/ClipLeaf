@@ -15,7 +15,7 @@ const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
 #[derive(Default)]
 pub struct UpdateState {
     pending: Mutex<Option<Update>>,
-    installing: AtomicBool,
+    progress: Mutex<Option<UpdateProgress>>,
     ready_to_restart: AtomicBool,
 }
 
@@ -29,6 +29,7 @@ pub struct UpdateInfo {
     pub body: Option<String>,
     pub date: Option<String>,
     pub ready_to_restart: bool,
+    pub progress: Option<UpdateProgress>,
 }
 
 #[derive(Clone, Serialize, ts_rs::TS)]
@@ -41,7 +42,9 @@ pub struct UpdateProgress {
 
 fn info(app: &AppHandle, update: Option<&Update>) -> UpdateInfo {
     let state = app.state::<UpdateState>();
+    let progress = state.progress.lock().unwrap().clone();
     UpdateInfo {
+        progress,
         available: update.is_some(),
         current_version: app.package_info().version.to_string(),
         latest_version: update.map(|update| update.version.clone()),
@@ -58,7 +61,7 @@ pub fn is_ready_to_restart(app: &AppHandle) -> bool {
 
 fn is_busy(app: &AppHandle) -> bool {
     let state = app.state::<UpdateState>();
-    state.installing.load(Ordering::SeqCst) || state.ready_to_restart.load(Ordering::SeqCst)
+    state.progress.lock().unwrap().is_some() || state.ready_to_restart.load(Ordering::SeqCst)
 }
 
 pub fn pending_version(app: &AppHandle) -> Option<String> {
@@ -84,10 +87,14 @@ pub async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
         .await
         .map_err(|e| format!("Failed to check for updates: {e}"))?;
 
-    let result = info(app, update.as_ref());
+    let result;
     let changed = {
         let state = app.state::<UpdateState>();
         let mut pending = state.pending.lock().unwrap();
+        if is_busy(app) {
+            return Ok(info(app, pending.as_ref()));
+        }
+        result = info(app, update.as_ref());
         let changed =
             pending.as_ref().map(|update| &update.version) != result.latest_version.as_ref();
         *pending = update;
@@ -108,19 +115,25 @@ pub async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
 
 pub async fn install(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<UpdateState>();
-    let update = state
-        .pending
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| "No update has been found; check for updates first".to_string())?;
-    if state.ready_to_restart.load(Ordering::SeqCst) {
-        return Err("The update is already installed; restart ClipLeaf to finish".into());
-    }
-    if state.installing.swap(true, Ordering::SeqCst) {
-        return Err("An update is already being installed".into());
-    }
-
+    let update = {
+        let pending = state.pending.lock().unwrap();
+        let update = pending
+            .clone()
+            .ok_or_else(|| "No update has been found; check for updates first".to_string())?;
+        let mut progress = state.progress.lock().unwrap();
+        if state.ready_to_restart.load(Ordering::SeqCst) {
+            return Err("The update is already installed; restart ClipLeaf to finish".into());
+        }
+        if progress.is_some() {
+            return Err("An update is already being installed".into());
+        }
+        *progress = Some(UpdateProgress {
+            downloaded: 0,
+            total: None,
+        });
+        update
+    };
+    let _ = app.emit("update-status", status(app));
     log::info!("Downloading and installing update {}", update.version);
     let mut downloaded: u64 = 0;
     let mut reported: u64 = 0;
@@ -131,8 +144,10 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
                 downloaded += chunk_length as u64;
                 if downloaded - reported >= PROGRESS_STEP_BYTES || Some(downloaded) == total {
                     reported = downloaded;
-                    let _ =
-                        progress_app.emit("update-progress", UpdateProgress { downloaded, total });
+                    let next = UpdateProgress { downloaded, total };
+                    *progress_app.state::<UpdateState>().progress.lock().unwrap() =
+                        Some(next.clone());
+                    let _ = progress_app.emit("update-progress", next);
                 }
             },
             || log::info!("Update download finished"),
@@ -143,11 +158,11 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     if result.is_ok() {
         state.ready_to_restart.store(true, Ordering::SeqCst);
     }
-    state.installing.store(false, Ordering::SeqCst);
+    *state.progress.lock().unwrap() = None;
+    let _ = app.emit("update-status", status(app));
     result?;
     log::info!("Update {} installed; waiting for restart", update.version);
     crate::tray::update_tray_menu(app);
-    let _ = app.emit("update-status", status(app));
     Ok(())
 }
 

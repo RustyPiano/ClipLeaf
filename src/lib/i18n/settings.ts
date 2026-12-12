@@ -1,0 +1,28 @@
+export const settingsText = {
+  'zh-CN': {
+    privacy: '隐私',
+    links: '链接',
+    capacity: '容量限制',
+    historyLimit: '未收藏记录上限',
+    historyRange: '请输入 1～10000 之间的整数。',
+    accessibilityGranted: '已允许辅助功能',
+    accessibilityRequired: '需要辅助功能权限',
+    chooseApp: '选择应用…',
+    trayLabelsOnly: '收藏只显示标签',
+    hideTrayRecent: '隐藏最近记录',
+    feedback: '反馈问题',
+  },
+  en: {
+    privacy: 'Privacy',
+    links: 'Links',
+    capacity: 'Size limits',
+    historyLimit: 'Non-favorite history limit',
+    historyRange: 'Enter a whole number from 1 to 10000.',
+    accessibilityGranted: 'Accessibility access granted',
+    accessibilityRequired: 'Accessibility access required',
+    chooseApp: 'Choose app…',
+    trayLabelsOnly: 'Show only labels for favorites',
+    hideTrayRecent: 'Hide recent items',
+    feedback: 'Report an issue',
+  },
+};

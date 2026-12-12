@@ -1,33 +1,46 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { Check, ClipboardCopy, Keyboard, MousePointerClick } from 'lucide-svelte';
+  import { Check, Keyboard, MousePointerClick } from 'lucide-svelte';
   import Button from './ui/Button.svelte';
   import { i18n } from '$lib/i18n';
+  import { guide } from '$lib/i18n/guide';
   import { isMac } from '$lib/utils/platform';
-  import { formatShortcut, shortcutLabel } from '$lib/utils/shortcut';
+  import { formatShortcut } from '$lib/utils/shortcut';
   import { ONBOARDING_START_ID } from '$lib/constants';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
 
-  let { onDone }: { onDone: () => void } = $props();
+  let {
+    onDone,
+    shortcutFailed,
+    onChangeShortcut,
+  }: {
+    onDone: () => void;
+    shortcutFailed: boolean;
+    onChangeShortcut: () => void;
+  } = $props();
 
   const t = $derived(i18n.t);
+  const labels = $derived(guide[i18n.locale]);
   const shortcutKeys = $derived(formatShortcut(clipboardStore.globalShortcut));
-  const favoriteShortcut = shortcutLabel('CommandOrControl+P');
 
-  let hasAccessibility = $state(true);
+  let hasAccessibility = $state<boolean | null>(isMac ? null : true);
+  let saving = $state(false);
 
   async function checkAccessibility() {
     if (!isMac) return;
     try {
       hasAccessibility = await invoke<boolean>('check_accessibility_permission');
     } catch (error) {
+      hasAccessibility = false;
       toastStore.add(userError(error), 'error');
     }
   }
 
-  async function grantAccess() {
+  async function start() {
+    if (hasAccessibility === null) return;
+    if (hasAccessibility) return finish(true);
     try {
       await invoke('open_accessibility_settings');
     } catch (error) {
@@ -35,8 +48,11 @@
     }
   }
 
-  async function finish() {
-    await clipboardStore.completeOnboarding();
+  async function finish(autoPaste: boolean) {
+    if (saving) return;
+    saving = true;
+    await clipboardStore.completeOnboarding(autoPaste);
+    saving = false;
     if (clipboardStore.onboardingCompleted) onDone();
   }
 
@@ -62,11 +78,20 @@
         <Keyboard class="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
         <div class="min-w-0 flex-1">
           <h2 class="text-sm font-medium">{t.openClipLeaf}</h2>
-          <div class="mt-2 flex items-center gap-1">
-            {#each shortcutKeys as key, index (index)}
-              <kbd class="kbd-keycap">{key}</kbd>
-            {/each}
-          </div>
+          {#if shortcutFailed}
+            <div class="mt-2 flex flex-wrap items-center gap-2">
+              <span role="alert" class="text-xs text-destructive">{labels.shortcutFailed}</span>
+              <Button size="sm" variant="outline" onclick={onChangeShortcut}>
+                {labels.changeShortcut}
+              </Button>
+            </div>
+          {:else}
+            <div class="mt-2 flex flex-wrap items-center gap-1.5">
+              {#each shortcutKeys as key (key)}
+                <kbd class="kbd-keycap">{key}</kbd>
+              {/each}
+            </div>
+          {/if}
         </div>
       </li>
 
@@ -75,9 +100,11 @@
           <MousePointerClick class="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
           <div class="min-w-0 flex-1">
             <h2 class="text-sm font-medium">{t.autoPaste}</h2>
-            <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              {t.welcomeAccessibilityDesc}
-            </p>
+            {#if !hasAccessibility}
+              <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {t.welcomeAccessibilityDesc}
+              </p>
+            {/if}
           </div>
           <div class="flex-none self-center">
             {#if hasAccessibility}
@@ -87,26 +114,37 @@
               >
                 <Check class="h-3.5 w-3.5" />{t.welcomeAccessibilityGranted}
               </span>
-            {:else}
-              <Button variant="outline" size="sm" onclick={grantAccess}>{t.grantAccess}</Button>
             {/if}
           </div>
         </li>
       {/if}
-
-      <li class="flex gap-3">
-        <ClipboardCopy class="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
-        <div class="min-w-0 flex-1">
-          <h2 class="text-sm font-medium">{t.welcomeTryTitle}</h2>
-          <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            {i18n.format(t.welcomeTryDesc, { shortcut: favoriteShortcut })}
-          </p>
-        </div>
-      </li>
     </ol>
 
-    <Button id={ONBOARDING_START_ID} class="mt-7 w-full" onclick={finish} {@attach focusOnMount}>
-      {t.getStarted}
+    <Button
+      id={ONBOARDING_START_ID}
+      class="mt-7 w-full"
+      onclick={start}
+      disabled={saving}
+      aria-disabled={hasAccessibility === null || saving}
+      {@attach focusOnMount}
+    >
+      {hasAccessibility === null
+        ? t.checking
+        : hasAccessibility
+          ? t.getStarted
+          : labels.enablePaste}
     </Button>
+    {#if hasAccessibility === false}
+      <Button class="mt-1.5 w-full" variant="ghost" disabled={saving} onclick={() => finish(false)}>
+        {labels.copyOnly}
+      </Button>
+    {/if}
   </div>
 </section>
+
+<style>
+  .kbd-keycap {
+    font-size: 0.875rem;
+    padding: 0.3rem 0.5rem;
+  }
+</style>

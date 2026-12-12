@@ -2,9 +2,13 @@
 
 > 记录当前状态、待办和已知问题，保持全文 ≤ 100 行。代码或发布状态变化时更新，过时条目直接删除。
 
-**最后更新：2026-12-12**
+**最后更新：2026-12-13**
 
 ## 当前状态
+
+- 本地未发布。鼠标斜移到预览区时保留选中项。QuickBar 新增右键菜单和窄屏详情，滚动时保留标签草稿，多选按选择顺序编号。搜索期间禁用旧记录操作，清空搜索会取消多选。QuickBar 内用 Cmd/Ctrl+Shift+P 暂停或恢复记录，Cmd/Ctrl+Shift+I 切换预览，Cmd/Ctrl+, 打开设置。
+- 删除返回时保留新搜索与筛选结果。关闭 QuickBar 或执行其他复制会取消等待中的二维码复制。菜单和预览共用文件状态，常见网络挂载不在预览时检查。托盘刷新串行执行，收紧隐私后若重建失败，改用不含剪贴板内容的菜单并报错。
+- 首次使用可复制示例，macOS 可选仅复制。全新安装默认保留 500 条未收藏记录，升级和重置保留原上限。设置新增数量预设、macOS 应用选择、托盘隐私和反馈入口。更新下载进度由后端保存，升级亮点可从「关于」重看。连续粘贴进度显示在菜单栏或托盘。
 
 - v2.9.0 支持单条删除后撤销、取消收藏回到历史顶部、编辑后仅粘贴一次、F8 连续粘贴、按时间清理未收藏记录。恢复默认设置保留历史上限。搜索、导入收藏、链接清理、HTML 密钥过滤和全文索引删除已补充回归检查。
 - 发布草稿由单个作业生成并校验公开直链清单。正式发布后检查公开链接和签名，再更新 Homebrew。仓库尚未配置 `VERCEL_DEPLOY_HOOK`，需在正式版公开后通过 `main` 推送或手动重建官网刷新下载链接，详见[发布指南](../../.github/RELEASE_GUIDE.md)。
@@ -14,7 +18,7 @@
 - v2.8.0 调整了 macOS 文件粘贴的写入方式，见 [ADR 0013](../adr/0013-macos-file-write-nspasteboard.md)。2.7.2 曾在文件粘贴后清理后台线程时崩溃，具体出错对象尚未确定，需观察新版是否仍有崩溃报告。
 - Windows 正式构建会裁剪静态权限清单之外的插件命令，使用 16 个代码生成单元。冷编译耗时和 MSI、NSIS 大小见[同机对照](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)。开发测试包可用 `python3 -B scripts/windows-package.py <远端分支或标签>` 获取。
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
-- QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
+- QuickBar 支持搜索命中定位、单个文件路径复制、多选顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
 - v2.8.0 新增：清理链接跟踪参数（设置项默认关闭，规则库每天随更新检查刷新，ADR 0027）、链接转二维码、识别图片里的二维码、仅含支持格式的照片时可去掉位置信息后复制（ADR 0028）。规则库 v2 保留 YouTube 评论与时间参数，分享文案保留正文排版。规则文件随官网部署远程更新。
 - 最新正式版为 [v2.9.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.9.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 支持从[项目维护的 Homebrew tap](https://github.com/RustyPiano/homebrew-tap) 安装：`brew install --cask rustypiano/tap/clipleaf`，Release 公开后由 `homebrew-tap.yml` 自动更新 cask，需 secret `HOMEBREW_TAP_TOKEN`。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
@@ -32,7 +36,7 @@
 2. Windows 代码签名：申请 SignPath Foundation 开源项目免费证书，通过后在 `release.yml` 接入签名步骤。
 3. 用 `v2.5.3` 正式包实机核对：macOS 从 ClipMan 2.5.x 自动更新后的数据迁移、`ClipLeaf.app` 改名、开机自启与辅助功能重新授权；Windows（MSI 与 NSIS 旧安装）和 Linux deb/rpm 的替换升级与自启迁移。
 4. 实机核对 Windows 旧版卸载失败时安装中止、Linux X11（无剪贴板管理器）取用历史后粘贴。
-5. 在隔离测试环境执行[桌面回归检查](NATIVE_QA.md)，核对 F8、Esc、文件连续取用、升级和历史清理。
+5. 在隔离测试环境执行[桌面回归检查](NATIVE_QA.md)，核对 F8、Esc、连续取用、托盘隐私、应用排除、外接盘恢复、跨屏缩放、唤醒和升级。
 6. 实机核对“点击图标打开 QuickBar”：Windows 10/11 上从托盘图标和溢出区打开后自动粘贴回原窗口、再点图标能关闭；macOS 上再点图标能关闭、右键仍弹出菜单。
 7. 实机核对链接清理：浏览器、微信、小红书、B 站等 App 复制的链接在采集后被改写；“始终纯文本”以外的模式下富文本复制保持原样；Finder 粘贴“去掉位置信息”的 HEIC 副本。
 8. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
@@ -42,5 +46,5 @@
 - 打开 QuickBar 会短暂激活 ClipLeaf，导致 Finder 文件重命名等失焦即退出的临时编辑框中断（详见 `docs/adr/0014-quickbar-macos-window.md`）。
 - Linux 纯 Wayland（无 XWayland）下剪贴板监听无法启动。
 - `tauri::Builder` 创建之前的日志（ClipMan 身份迁移的信息日志）不写入日志文件；迁移失败的错误在 `setup()` 里记录，会写入。
-- 自定义数据目录启动时若数据库损坏会隔离备份为 `.corrupt-*` 并重建空库；若目录本身不可用则弹出致命错误并退出。
+- 自定义数据目录启动时若数据库损坏会隔离备份为 `.corrupt-*` 并重建空库；若目录或数据库缺失，可重新选择已有 ClipLeaf 数据目录。取消后退出，保留原配置。
 - 搜索最多展示 1000 条；应用排除目前仅支持 macOS；合并粘贴跳过图片；原图预览上限 16 MiB，文本/文件预览与在线编辑上限 1 MiB（复制/粘贴始终使用完整内容）。

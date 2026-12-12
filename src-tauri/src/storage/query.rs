@@ -111,6 +111,17 @@ impl ClipStorage {
         items.collect()
     }
 
+    pub fn get_labeled_favorites(&self, limit: usize) -> Result<Vec<(String, String)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id,label FROM clips WHERE is_pinned=1 AND length(trim(label))>0
+             ORDER BY pin_order IS NULL, pin_order ASC, timestamp DESC LIMIT ?1",
+        )?;
+        let labels = statement.query_map([limit], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        labels.collect()
+    }
+
     pub fn get_pinned_clip_previews(&self, limit: i64) -> Result<Vec<ClipPreviewItem>> {
         let columns = preview_columns(TEXT_HEAD_PREVIEW);
         let mut stmt = self.conn.prepare(&format!(
@@ -516,6 +527,18 @@ mod tests {
             .collect();
         assert_eq!(vec!["pinned-first", "pinned-later"], pinned_ids);
         assert_eq!(storage.get_pinned_clip_previews(1).unwrap().len(), 1);
+        assert!(storage.get_labeled_favorites(1).unwrap().is_empty());
+        storage
+            .conn
+            .execute(
+                "UPDATE clips SET label='Template' WHERE id='pinned-later'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            storage.get_labeled_favorites(1).unwrap(),
+            vec![("pinned-later".into(), "Template".into())]
+        );
 
         drop(storage);
         cleanup_db(&db_path);

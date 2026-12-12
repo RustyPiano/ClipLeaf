@@ -6,6 +6,26 @@ use super::maintenance::backup_connection;
 use super::{io_to_rusqlite_error, string_to_rusqlite_error, ClipStorage};
 
 impl ClipStorage {
+    fn schema_version(conn: &Connection) -> Result<i64> {
+        let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+        if version > crate::migration::CURRENT_DB_USER_VERSION {
+            return Err(string_to_rusqlite_error(format!(
+                "Database format {version} is newer than this app supports"
+            )));
+        }
+        Ok(version)
+    }
+
+    pub fn validate_existing(db_path: &Path) -> Result<()> {
+        let conn =
+            Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self::schema_version(&conn)?;
+        conn.prepare(
+            "SELECT id,content_type,content,timestamp,is_pinned,pin_order FROM clips LIMIT 0",
+        )?;
+        Ok(())
+    }
+
     pub fn new(db_path: &Path) -> Result<Self> {
         let conn = Connection::open(db_path)?;
         conn.pragma_update(None, "secure_delete", "ON")?;
@@ -14,12 +34,7 @@ impl ClipStorage {
             .parent()
             .unwrap()
             .to_path_buf();
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > crate::migration::CURRENT_DB_USER_VERSION {
-            return Err(string_to_rusqlite_error(format!(
-                "Database format {version} is newer than this app supports"
-            )));
-        }
+        let version = Self::schema_version(&conn)?;
         let existing: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='clips')",
             [],

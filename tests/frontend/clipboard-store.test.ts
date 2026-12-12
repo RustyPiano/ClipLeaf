@@ -160,6 +160,60 @@ describe('clipboard store races', () => {
     expect([...selectionStore.selectedIds]).toEqual(['kept-recent']);
   });
 
+  test('late delete removes stale matches without cancelling the next search or filter', async () => {
+    let finishDelete!: () => void;
+    let finishSearch!: (items: ClipItem[]) => void;
+    let finishFilter!: (items: ClipItem[]) => void;
+    installTauriInvoke((cmd) => {
+      if (cmd === 'delete_clip') return new Promise<void>((resolve) => (finishDelete = resolve));
+      if (cmd === 'get_recent_clips')
+        return new Promise<ClipItem[]>((resolve) => (finishFilter = resolve));
+      if (cmd === 'search_clips')
+        return new Promise<ClipItem[]>((resolve) => (finishSearch = resolve));
+      return [];
+    });
+    const deleted = clip({ id: 'deleted' });
+    const kept = clip({ id: 'kept' });
+    clipboardStore.recentItems = [deleted];
+    const deletion = clipboardStore.deleteItem(deleted.id);
+    clipboardStore.setFilter('text');
+    clipboardStore.setSearchQuery('match');
+    const search = clipboardStore.search('match');
+    finishDelete();
+    await deletion;
+    expect(clipboardStore.interactionPending).toBe(true);
+    finishSearch([deleted, kept]);
+    await search;
+    expect(clipboardStore.isSearchPending).toBe(false);
+    expect(clipboardStore.activeSearchQuery).toBe('match');
+    expect(clipboardStore.searchResults).toEqual([kept]);
+    finishFilter([deleted, kept]);
+    expect(await clipboardStore.waitForFilter()).toBe(true);
+    expect(clipboardStore.recentItems).toEqual([kept]);
+  });
+
+  test('late QR decoding cannot overwrite a subsequent copy or write after dismissal', async () => {
+    let finish!: (value: string) => void;
+    const writes: unknown[] = [];
+    installTauriInvoke((cmd, args) => {
+      if (cmd === 'decode_qr_code') return new Promise<string>((resolve) => (finish = resolve));
+      if (cmd === 'copy_plain_text') writes.push(args?.text);
+      return null;
+    });
+    const first = clipboardStore.copyQrContent('image');
+    await clipboardStore.copyPlainText('newer');
+    finish('old');
+    await first;
+    const second = clipboardStore.copyQrContent('image');
+    await clipboardStore.hideQuickbar();
+    finish('closed');
+    await second;
+    const third = clipboardStore.copyQrContent('image');
+    finish('current');
+    await third;
+    expect(writes).toEqual(['newer', 'current']);
+  });
+
   test('replays incoming clipboard events over an older in-flight history response', async () => {
     const oldItem = clip({ id: 'old', timestamp: 1 });
     const incoming = clip({ id: 'new', timestamp: 2 });

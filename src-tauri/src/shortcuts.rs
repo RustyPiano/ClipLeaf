@@ -29,6 +29,9 @@ impl ShortcutRegistry for AppShortcutRegistry<'_> {
     }
 
     fn unregister(&self, shortcut: &str) -> Result<(), String> {
+        if !self.app.global_shortcut().is_registered(shortcut) {
+            return Ok(());
+        }
         self.app
             .global_shortcut()
             .unregister(shortcut)
@@ -149,19 +152,53 @@ pub fn apply_shortcut_changes(
     result
 }
 
+pub fn shortcut_failures_for(app: &AppHandle) -> Vec<&'static str> {
+    use tauri::Manager;
+    let settings = app.state::<crate::AppState>().settings.get();
+    let keys = app.global_shortcut();
+    let mut failed = Vec::new();
+    if !keys.is_registered(settings.global_shortcut.as_str()) {
+        failed.push("globalShortcut");
+    }
+    if settings
+        .pinned_shortcut
+        .as_deref()
+        .is_some_and(|key| !keys.is_registered(key))
+    {
+        failed.push("pinnedShortcut");
+    }
+    failed
+}
+
+#[tauri::command]
+pub fn shortcut_failures(app: AppHandle) -> Result<Vec<&'static str>, String> {
+    Ok(shortcut_failures_for(&app))
+}
+
 pub fn disable_quickbar_shortcuts(app: &AppHandle, settings: Settings) -> Result<(), String> {
     let current_shortcut = settings.global_shortcut;
 
-    app.global_shortcut()
-        .unregister(current_shortcut.as_str())
-        .map_err(|e| format!("Failed to disable shortcut: {}", e))?;
+    if app
+        .global_shortcut()
+        .is_registered(current_shortcut.as_str())
+    {
+        app.global_shortcut()
+            .unregister(current_shortcut.as_str())
+            .map_err(|e| format!("Failed to disable shortcut: {}", e))?;
 
-    log::info!(
-        "Global shortcut '{}' temporarily disabled",
-        current_shortcut
-    );
+        log::info!(
+            "Global shortcut '{}' temporarily disabled",
+            current_shortcut
+        );
+    }
 
     if let Some(pinned_shortcut) = settings.pinned_shortcut {
+        if !app
+            .global_shortcut()
+            .is_registered(pinned_shortcut.as_str())
+        {
+            return Ok(());
+        }
         if let Err(e) = app.global_shortcut().unregister(pinned_shortcut.as_str()) {
             log::warn!(
                 "Failed to disable pinned shortcut '{}': {}",
@@ -184,39 +221,41 @@ pub fn enable_quickbar_shortcuts(
 ) -> Result<(), String> {
     let current_shortcut = settings.global_shortcut;
 
+    let mut failures = Vec::new();
     if !app
         .global_shortcut()
         .is_registered(current_shortcut.as_str())
     {
-        register_quickbar_shortcut(
+        if let Err(e) = register_quickbar_shortcut(
             app,
             current_shortcut.as_str(),
             foreground_store.clone(),
             panel_store.clone(),
             QuickBarPanel::Recent,
-        )
-        .map_err(|e| format!("Failed to re-enable shortcut: {}", e))?;
+        ) {
+            failures.push(e);
+        }
     }
-
-    log::info!("Global shortcut '{}' re-enabled", current_shortcut);
 
     if let Some(pinned_shortcut) = settings.pinned_shortcut {
         if !app
             .global_shortcut()
             .is_registered(pinned_shortcut.as_str())
         {
-            register_quickbar_shortcut(
+            if let Err(e) = register_quickbar_shortcut(
                 app,
                 pinned_shortcut.as_str(),
                 foreground_store,
                 panel_store,
                 QuickBarPanel::Pinned,
-            )
-            .map_err(|e| format!("Failed to re-enable pinned shortcut: {}", e))?;
-            log::info!("Pinned shortcut '{}' re-enabled", pinned_shortcut);
+            ) {
+                failures.push(e);
+            }
         }
     }
-
+    if !failures.is_empty() {
+        return Err(failures.join(", "));
+    }
     Ok(())
 }
 
@@ -293,7 +332,9 @@ pub async fn start_paste_sequence(
     let run = hidden.is_ok();
     tauri::async_runtime::spawn(async move {
         if run {
-            for id in ids {
+            let total = ids.len();
+            crate::tray::show_progress(&app, Some((0, total)));
+            for (index, id) in ids.into_iter().enumerate() {
                 let Ok(Some(target)) =
                     tokio::time::timeout(std::time::Duration::from_secs(120), events.recv()).await
                 else {
@@ -311,7 +352,9 @@ pub async fn start_paste_sequence(
                     hide: false,
                 };
                 match crate::paste::use_clips(&app, &state, request).await {
-                    Ok(UseOutcome::PasteRequested) => {}
+                    Ok(UseOutcome::PasteRequested) => {
+                        crate::tray::show_progress(&app, Some((index + 1, total)))
+                    }
                     Ok(_) => break,
                     Err(_) => {
                         let _ = app
@@ -329,6 +372,7 @@ pub async fn start_paste_sequence(
                 }
             }
         }
+        crate::tray::show_progress(&app, None);
         app.unlisten(opened);
         for key in ["F8", "Escape"] {
             if let Err(error) = app.global_shortcut().unregister(key) {

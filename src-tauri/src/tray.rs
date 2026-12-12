@@ -146,10 +146,17 @@ fn add_clip_menu_item(
     max_len: usize,
     i18n: &TrayI18n,
 ) -> Result<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>, tauri::Error> {
-    let preview = truncate_content(&item.preview_content, &item.content_type, max_len, i18n);
+    let preview = match item
+        .label
+        .as_deref()
+        .filter(|label| !label.trim().is_empty())
+    {
+        Some(label) => truncate_content(label.as_bytes(), &ContentType::Text, max_len, i18n),
+        None => truncate_content(&item.preview_content, &item.content_type, max_len, i18n),
+    };
 
     let icon = matches!(item.content_type, ContentType::Image)
-        .then(|| item.thumbnail.as_deref())
+        .then_some(item.thumbnail.as_deref())
         .flatten()
         .and_then(|content| icon_cache.get_or_create(&item.id, content));
 
@@ -172,14 +179,27 @@ pub fn build_tray_menu(
 
     let settings = state.settings.get();
     let max_pinned_in_tray = settings.max_pinned_in_tray;
-    let max_recent_in_tray = settings.max_recent_in_tray;
+    let max_recent_in_tray = if settings.hide_tray_recent {
+        0
+    } else {
+        settings.max_recent_in_tray
+    };
     let max_len = settings.tray_text_length;
     let i18n = TrayI18n::new(&settings.locale);
 
-    let (pinned_items, recent_items) = {
+    let (pinned_items, labels, recent_items) = {
         let storage = state.storage.lock().unwrap();
         (
-            storage.get_pinned_clip_previews(max_pinned_in_tray as i64)?,
+            if settings.tray_labels_only {
+                Vec::new()
+            } else {
+                storage.get_pinned_clip_previews(max_pinned_in_tray as i64)?
+            },
+            if settings.tray_labels_only {
+                storage.get_labeled_favorites(max_pinned_in_tray)?
+            } else {
+                Vec::new()
+            },
             storage.get_recent_clip_previews(max_recent_in_tray)?,
         )
     };
@@ -201,6 +221,19 @@ pub fn build_tray_menu(
     }
     menu_builder = menu_builder.separator();
 
+    if !labels.is_empty() {
+        menu_builder = menu_builder.item(
+            &MenuItemBuilder::with_id("pinned_header", i18n.pinned_header)
+                .enabled(false)
+                .build(app)?,
+        );
+        for (id, label) in labels {
+            let text = truncate_content(label.as_bytes(), &ContentType::Text, max_len, &i18n);
+            menu_builder = menu_builder
+                .item(&MenuItemBuilder::with_id(format!("clip:{id}"), text).build(app)?);
+        }
+        menu_builder = menu_builder.separator();
+    }
     for (header_id, header_text, items) in [
         ("pinned_header", i18n.pinned_header, &pinned_items),
         ("recent_header", i18n.recent_header, &recent_items),
@@ -276,23 +309,9 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let state: tauri::State<AppState> = app.state();
-                let _settings_write_guard = state.settings_write_lock.lock().unwrap();
-
-                let mut settings = state.settings.get();
-                settings.capture_paused = !settings.capture_paused;
-                let now_paused = settings.capture_paused;
-                if let Err(e) = state.settings.save(&app, &settings) {
-                    log::error!("Failed to persist capture_paused toggle: {}", e);
-                    return;
+                if let Err(error) = crate::settings_update::set_capture_paused(&app, &state, None) {
+                    log::error!("Failed to change recording state: {error}");
                 }
-                state.settings.set(settings);
-                log::info!(
-                    "Clipboard capture {} via tray menu",
-                    if now_paused { "paused" } else { "resumed" }
-                );
-
-                let _ = app.emit("settings-changed", ());
-                update_tray_menu(&app);
             });
         }
 
@@ -362,16 +381,81 @@ fn notify_copied(app: &AppHandle) {
 #[cfg(target_os = "linux")]
 fn notify_copied(_app: &AppHandle) {}
 
-pub fn update_tray_menu(app: &AppHandle) {
-    let result = build_tray_menu(app).and_then(|menu| {
-        if let Some(tray) = app.tray_by_id(TRAY_ID) {
-            tray.set_menu(Some(menu))?;
-        }
-        Ok(())
-    });
-    if let Err(error) = result {
-        log::error!("Failed to refresh tray menu; keeping previous menu: {error}");
+pub fn show_progress(app: &AppHandle, progress: Option<(usize, usize)>) {
+    *app.state::<AppState>().sequence_progress.lock().unwrap() = progress;
+    update_indicator(app);
+}
+
+pub fn update_indicator(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let paused = state.settings.get().capture_paused;
+    let progress = *state.sequence_progress.lock().unwrap();
+    let title = match progress {
+        Some((n, total)) => format!("{n}/{total} · F8 / Esc"),
+        None if paused => "Ⅱ".to_owned(),
+        None => String::new(),
+    };
+    #[cfg(not(windows))]
+    if let Err(e) = tray.set_title(Some(&title)) {
+        log::warn!("Tray status failed: {e}");
     }
+    #[cfg(not(target_os = "linux"))]
+    if let Err(e) = tray.set_tooltip(Some(format!("ClipLeaf {title}"))) {
+        log::warn!("Tray tooltip failed: {e}");
+    }
+    #[cfg(windows)]
+    if let Some(original) = app.default_window_icon() {
+        let width = original.width();
+        let height = original.height();
+        let mut pixels = original.rgba().to_vec();
+        for y in 0..height {
+            for x in 0..width {
+                let bar = progress.is_some_and(|(n, total)| {
+                    y * 6 >= height * 5 && (x as usize) * total < (width as usize) * n
+                });
+                let pause = paused && y * 2 >= height && (matches!(x * 8 / width, 4 | 6));
+                if bar || pause {
+                    let offset = ((y * width + x) * 4) as usize;
+                    pixels[offset..offset + 4].copy_from_slice(&[255, 177, 40, 255]);
+                }
+            }
+        }
+        if let Err(e) = tray.set_icon(Some(tauri::image::Image::new_owned(pixels, width, height))) {
+            log::warn!("Tray badge failed: {e}");
+        }
+    }
+}
+
+pub fn update_tray_menu(app: &AppHandle) {
+    if let Err(error) = refresh_menu(app, false) {
+        log::error!("Failed to refresh tray menu: {error}");
+    }
+}
+
+pub fn refresh_menu(app: &AppHandle, restrict_content: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _guard = state.tray_menu_lock.lock().unwrap();
+    let tray = app.tray_by_id(TRAY_ID).ok_or("Tray unavailable")?;
+    let result = build_tray_menu(app).and_then(|menu| Ok(tray.set_menu(Some(menu))?));
+    if let Err(error) = result {
+        if restrict_content {
+            let labels = TrayI18n::new(&state.settings.get().locale);
+            let safe_menu = MenuBuilder::new(app)
+                .text("open_quickbar", labels.open_quickbar)
+                .text("settings", labels.settings)
+                .text("quit", labels.quit)
+                .build();
+            if let Err(e) = safe_menu.and_then(|menu| tray.set_menu(Some(menu))) {
+                log::error!("Could not replace tray menu: {e}");
+                tray.set_visible(false).map_err(|e| e.to_string())?;
+            }
+        }
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

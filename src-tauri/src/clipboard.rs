@@ -522,6 +522,50 @@ fn downscale_if_oversized(image: DynamicImage, max_dimension: u32) -> DynamicIma
     )
 }
 
+#[tauri::command]
+pub async fn copy_example(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let _operation = state
+        .clipboard_use_lock
+        .try_lock()
+        .map_err(|_| "Clipboard busy")?;
+    let marker = state.last_copied_by_us.clone();
+    let generation = state
+        .capture_generation
+        .load(std::sync::atomic::Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = app.state::<AppState>().settings.get();
+        if settings.capture_paused
+            || app_name_matches_ignore_list("ClipLeaf", &settings.ignored_apps)
+        {
+            return Err("Recording disabled".into());
+        }
+        let text = if settings.locale == "zh-CN" {
+            "这是我用 ClipLeaf 复制的第一段文字。"
+        } else {
+            "This is my first clip in ClipLeaf."
+        };
+        crate::paste::write_plain_text_to_system_clipboard(text, &marker)?;
+        let mut saved = false;
+        capture_text(
+            text,
+            None,
+            None,
+            Some("ClipLeaf".into()),
+            &settings,
+            |item| {
+                saved = save_to_storage(&app, item, generation);
+                saved
+            },
+        );
+        if !saved {
+            return Err("Failed to save sample".into());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn capture_text(
     text: &str,
     html: Option<String>,
@@ -971,6 +1015,45 @@ fn frontmost_app() -> FrontApp {
         front.bundleIdentifier().map(|id| id.to_string()),
         icon,
     )
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn pick_ignored_app(app: AppHandle) -> Result<Option<String>, String> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSFileManager, NSString};
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .set_directory("/Applications")
+            .add_filter("Application", &["app"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        if path.extension().is_none_or(|ext| ext != "app") || !path.is_dir() {
+            return Err("Expected an application".into());
+        }
+        let path = NSString::from_str(path.to_str().ok_or("Invalid application path")?);
+        let display = NSFileManager::defaultManager()
+            .displayNameAtPath(&path)
+            .to_string();
+        let name = display.strip_suffix(".app").unwrap_or(&display);
+        let icon = NSWorkspace::sharedWorkspace().iconForFile(&path);
+        save_app_icon(&app, name, render_app_icon(&icon));
+        Ok(Some(name.to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub async fn pick_ignored_app() -> Result<Option<String>, String> {
+    Err("App exclusions require macOS".into())
 }
 
 #[cfg(target_os = "macos")]
