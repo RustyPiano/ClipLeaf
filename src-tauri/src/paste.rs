@@ -79,6 +79,7 @@ pub enum UseOutcome {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ClipAction {
     Single,
+    Next(Option<isize>),
     Merge,
     JoinLines,
     CleanLinks,
@@ -126,8 +127,17 @@ pub async fn use_clips(
         .try_lock()
         .map_err(|_| "A clipboard operation is already running".to_string())?;
     let mode = PasteMode::try_from(mode.as_str())?;
-    let simulate = should_simulate_paste(mode, state.settings.get().auto_paste);
-    let foreground = *state.quickbar_foreground_window.lock().unwrap();
+    let (simulate, foreground) = if let ClipAction::Next(target) = action {
+        if crate::window::active_paste_target(app)? != target {
+            return Err("Paste target changed".into());
+        }
+        (true, target)
+    } else {
+        (
+            should_simulate_paste(mode, state.settings.get().auto_paste),
+            *state.quickbar_foreground_window.lock().unwrap(),
+        )
+    };
     if ids.is_empty() || ids.len() > 10_000 {
         return Err("Select between 1 and 10000 clips".to_string());
     }
@@ -213,7 +223,7 @@ pub async fn use_clips(
                     let copies = crate::photos::copies_without_location(&paths, &cache_dir)?;
                     with_write_clipboard(|clipboard| write_file_paths(clipboard, copies, &marker))?;
                 }
-                ClipAction::Single | ClipAction::Merge => {
+                ClipAction::Single | ClipAction::Merge | ClipAction::Next(_) => {
                     write_clip_to_system_clipboard(item, &marker, plain)?;
                 }
             }
@@ -223,6 +233,57 @@ pub async fn use_clips(
     .await
     .map_err(|error| error.to_string())??;
 
+    let outcome = finish_copy(app, state, simulate, hide, foreground).await;
+    let storage = state.storage.clone();
+    let timestamp = crate::storage::current_timestamp();
+    match tauri::async_runtime::spawn_blocking(move || {
+        storage
+            .lock()
+            .unwrap()
+            .touch_timestamps(&ids, timestamp)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    {
+        Ok(Ok(())) => {
+            let _ = app.emit("clips-used", ());
+        }
+        result => log::warn!("Copied content, but failed to update recent history: {result:?}"),
+    }
+    update_tray_menu(app);
+    Ok(outcome)
+}
+
+pub async fn use_draft(
+    app: &AppHandle,
+    state: &AppState,
+    text: String,
+) -> Result<UseOutcome, String> {
+    if text.trim().is_empty() {
+        return Err("Content cannot be empty".into());
+    }
+    let _operation = state
+        .clipboard_use_lock
+        .try_lock()
+        .map_err(|_| "A clipboard operation is already running".to_string())?;
+    let foreground = *state.quickbar_foreground_window.lock().unwrap();
+    let simulate = state.settings.get().auto_paste;
+    let marker = state.last_copied_by_us.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        write_plain_text_to_system_clipboard(&text, &marker)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(finish_copy(app, state, simulate, true, foreground).await)
+}
+
+async fn finish_copy(
+    app: &AppHandle,
+    state: &AppState,
+    simulate: bool,
+    hide: bool,
+    foreground: Option<isize>,
+) -> UseOutcome {
     let foreground_store = state.quickbar_foreground_window.clone();
     let action = async {
         if hide && !simulate {
@@ -242,6 +303,9 @@ pub async fn use_clips(
             .map_err(|e| format!("Failed to hide QuickBar before paste: {e}"))?;
         }
         if simulate {
+            if !hide && crate::window::active_paste_target(app)? != foreground {
+                return Err("Paste target changed".into());
+            }
             let result = simulate_paste(app, foreground).await;
             if result.is_err() && hide && crate::accessibility::is_trusted() {
                 let app_for_restore = app.clone();
@@ -283,24 +347,7 @@ pub async fn use_clips(
             .show();
     }
 
-    let storage = state.storage.clone();
-    let timestamp = crate::storage::current_timestamp();
-    match tauri::async_runtime::spawn_blocking(move || {
-        storage
-            .lock()
-            .unwrap()
-            .touch_timestamps(&ids, timestamp)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    {
-        Ok(Ok(())) => {
-            let _ = app.emit("clips-used", ());
-        }
-        result => log::warn!("Copied content, but failed to update recent history: {result:?}"),
-    }
-    update_tray_menu(app);
-    Ok(outcome)
+    outcome
 }
 
 fn use_outcome(simulate: bool, action: Result<(), String>) -> UseOutcome {
@@ -852,7 +899,10 @@ mod tests {
             let paths = [root.join("Cargo.toml"), root.join("src")]
                 .map(|path| path.to_str().unwrap().to_owned());
             let board = NSPasteboard::pasteboardWithUniqueName();
-            let result = autoreleasepool(|_| write_file_urls(&board, &paths));
+            let result = (0..32).try_for_each(|index| {
+                let count = 1 + index % paths.len();
+                autoreleasepool(|_| write_file_urls(&board, &paths[..count]))
+            });
             let _: () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
             result.unwrap();
         })

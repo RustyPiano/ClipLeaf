@@ -321,6 +321,27 @@ impl LinkRules {
         Ok(rules)
     }
 
+    pub fn clean_copied_text(&self, text: &str, excluded_domains: &[String]) -> Option<Cleaned> {
+        if !URL_START.is_match(text) {
+            return None;
+        }
+        for line in text.lines() {
+            if !URL_START.is_match(line) {
+                continue;
+            }
+            if line.contains(['\t', '"', '\'', '<', '>', '\x60', '{', '}', '\\'])
+                || line.trim_start().starts_with(['[', '$'])
+                || line.contains(" = ")
+                || urls_in(line).any(|(start, url)| {
+                    url.contains([',', ';', '|']) || line[..start].ends_with([',', ';', '|', '='])
+                })
+            {
+                return None;
+            }
+        }
+        Some(self.clean_links(text, excluded_domains))
+    }
+
     pub fn clean_links(&self, text: &str, excluded_domains: &[String]) -> Cleaned {
         let mut output = String::with_capacity(text.len());
         let mut removed = Vec::new();
@@ -605,6 +626,26 @@ mod tests {
     #[test]
     fn bundled_rules_parse_and_pass_their_examples() {
         assert!(LinkRules::bundled().version >= 1);
+    }
+
+    #[test]
+    fn automatic_cleanup_leaves_ambiguous_text_unchanged() {
+        let rules = LinkRules::bundled();
+        for text in [
+            "2026,https://example.org/p?utm_source=feed,42,已完成",
+            "https://example.org/p?utm_source=feed,正文",
+            "const url = 'https://example.org/p?utm_source=feed';",
+            r#"{"url":"https://example.org/p?utm_source=feed"}"#,
+        ] {
+            assert!(rules.clean_copied_text(text, &[]).is_none());
+        }
+        assert_eq!(
+            rules
+                .clean_copied_text("详情：https://example.org/p?utm_source=feed，见附件", &[])
+                .unwrap()
+                .text,
+            "详情：https://example.org/p，见附件"
+        );
     }
 
     #[test]

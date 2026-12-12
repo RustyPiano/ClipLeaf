@@ -52,8 +52,13 @@ impl ClipStorage {
         tx.commit()
     }
 
+    pub(super) fn delete_fts_entry(conn: &Connection, id: &str) -> Result<()> {
+        conn.execute("DELETE FROM clips_fts WHERE rowid = (SELECT rowid FROM clips WHERE id = ?1) AND clip_id = ?1", [id])?;
+        Ok(())
+    }
+
     pub(super) fn sync_fts_for_clip_id_with_conn(conn: &Connection, id: &str) -> Result<()> {
-        conn.execute("DELETE FROM clips_fts WHERE clip_id = ?1", params![id])?;
+        Self::delete_fts_entry(conn, id)?;
         conn.execute(&fts_insert_sql("WHERE id = ?1"), params![id])?;
         Ok(())
     }

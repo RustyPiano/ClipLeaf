@@ -49,7 +49,11 @@ impl ClipStorage {
         Self::initialize_fts(&conn)?;
         Self::ensure_incremental_auto_vacuum(&conn)?;
 
-        let storage = Self { conn, data_dir };
+        let storage = Self {
+            conn,
+            data_dir,
+            deleted: None,
+        };
         if needs_fts_rebuild || storage.fts_needs_rebuild()? {
             storage.rebuild_fts_index()?;
         }

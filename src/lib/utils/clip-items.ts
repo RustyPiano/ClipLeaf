@@ -74,7 +74,7 @@ export function encodeClipTextPreview(text: string): string {
 }
 
 export function isSingleUrl(text: string): boolean {
-  return /^\s*https?:\/\/\S+\s*$/.test(text);
+  return /^\s*https?:\/\/\S+\s*$/i.test(text);
 }
 
 export function looksLikeCode(text: string): boolean {

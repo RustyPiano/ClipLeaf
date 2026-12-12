@@ -23,15 +23,15 @@ mod window;
 use commands::{
     batch_delete_clips, batch_toggle_pin, check_accessibility_permission,
     check_clipboard_permission, check_for_updates, clear_non_pinned_history, complete_onboarding,
-    copy_plain_text, copy_to_system_clipboard, create_pinned_clip, decode_qr_code, delete_clip,
-    delete_old_backups, disable_global_shortcut, enable_global_shortcut, export_favorites,
-    get_app_icon, get_clip, get_current_data_path, get_diagnostics, get_pinned_clips,
-    get_recent_clips, get_settings, get_storage_usage, get_update_status, hide_quickbar,
-    import_favorites, install_update, list_old_backups, migrate_data_location,
-    open_accessibility_settings, open_folder, open_log_folder, open_settings_window, open_url,
-    paste_clip, paste_clips, reorder_pinned, restart_app, reveal_in_folder, search_clips,
-    set_clip_label, set_quickbar_panel, show_quickbar, toggle_pin, update_clip_content,
-    update_settings,
+    copy_plain_text, copy_to_system_clipboard, count_expired_clips, create_pinned_clip,
+    decode_qr_code, delete_clip, delete_old_backups, disable_global_shortcut,
+    enable_global_shortcut, export_favorites, get_app_icon, get_clip, get_current_data_path,
+    get_diagnostics, get_pinned_clips, get_recent_clips, get_settings, get_storage_usage,
+    get_update_status, hide_quickbar, import_favorites, install_update, list_old_backups,
+    migrate_data_location, open_accessibility_settings, open_folder, open_log_folder,
+    open_settings_window, open_url, paste_clip, paste_clips, reorder_pinned, restart_app,
+    reveal_in_folder, search_clips, set_clip_label, set_quickbar_panel, show_quickbar, toggle_pin,
+    undo_delete_clip, update_clip_content, update_settings,
 };
 use paste::CopyWrite;
 use settings::SettingsManager;
@@ -45,6 +45,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
 pub struct AppState {
+    pub capture_generation: Arc<std::sync::atomic::AtomicU64>,
     pub storage: Arc<Mutex<ClipStorage>>,
     pub clipboard_use_lock: tokio::sync::Mutex<()>,
     pub settings: Arc<SettingsManager>,
@@ -271,6 +272,7 @@ fn main() {
             let quickbar_panel = Arc::new(Mutex::new(window::QuickBarPanel::Recent));
 
             app.manage(AppState {
+                capture_generation: Arc::default(),
                 storage: Arc::new(Mutex::new(storage)),
                 clipboard_use_lock: tokio::sync::Mutex::new(()),
                 settings: settings_manager.clone(),
@@ -352,6 +354,7 @@ fn main() {
 
             log::info!("Global shortcuts registered: {}", current_shortcut);
 
+            settings_update::start_history_expiry(app.handle().clone());
             updates::spawn_periodic_checks(app.handle().clone());
 
             Ok(())
@@ -365,6 +368,7 @@ fn main() {
             toggle_pin,
             batch_toggle_pin,
             delete_clip,
+            undo_delete_clip,
             batch_delete_clips,
             get_settings,
             update_settings,
@@ -375,6 +379,8 @@ fn main() {
             copy_plain_text,
             copy_to_system_clipboard,
             decode_qr_code,
+            commands::use_draft,
+            shortcuts::start_paste_sequence,
             paste_clip,
             paste_clips,
             set_clip_label,
@@ -391,6 +397,7 @@ fn main() {
             restart_app,
             complete_onboarding,
             get_storage_usage,
+            count_expired_clips,
             list_old_backups,
             delete_old_backups,
             export_favorites,
@@ -400,6 +407,7 @@ fn main() {
             disable_global_shortcut,
             enable_global_shortcut,
             open_folder,
+            commands::open_clip_url,
             open_url,
             reveal_in_folder,
             migrate_data_location,

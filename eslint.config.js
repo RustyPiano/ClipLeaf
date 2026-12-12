@@ -61,6 +61,7 @@ export default [
   {
     ignores: [
       'dist/',
+      'promo/out/',
       'website/dist/',
       'website/dist-ssr/',
       'node_modules/',

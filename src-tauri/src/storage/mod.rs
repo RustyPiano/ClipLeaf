@@ -218,7 +218,16 @@ pub struct ExportedClip {
     pub original_text: Option<String>,
 }
 
+pub const UNDO_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub(crate) struct DeletedClip {
+    pub(crate) at: std::time::Instant,
+    item: ClipItem,
+    had_duplicate: bool,
+}
+
 pub struct ClipStorage {
+    pub(crate) deleted: Option<DeletedClip>,
     conn: Connection,
     data_dir: PathBuf,
 }

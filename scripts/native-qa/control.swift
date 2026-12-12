@@ -176,6 +176,13 @@ case "copy":
   NSPasteboard.general.clearContents()
   NSPasteboard.general.setString(args[2], forType: .string)
   print("Synthetic text copied")
+case "copyfiles":
+  let urls = args.dropFirst(2).map { NSURL(fileURLWithPath: $0) }
+  NSPasteboard.general.clearContents()
+  print(NSPasteboard.general.writeObjects(urls))
+case "readfiles":
+  let files = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+  print(String(decoding: try JSONEncoder().encode(files.map { $0.path }), as: UTF8.self))
 case "copyimage":
   let image = NSImage(size: NSSize(width: 96, height: 64))
   image.lockFocus()

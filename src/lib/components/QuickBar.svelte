@@ -137,9 +137,10 @@
   }
 
   function resetPanel(panel: QuickBarPanel) {
+    const changed = selectionStore.panel !== panel;
     selectionStore.reset(panel);
     clipboardStore.syncQuickbarPanel(panel);
-    clipboardStore.setFilter('all', null);
+    clipboardStore.setFilter('all', null, changed);
     actionsOpen = false;
     if (panel === 'recent') clipboardStore.resetRecentPagination();
     if (resultsScroller) resultsScroller.scrollTop = 0;
@@ -239,8 +240,8 @@
 
   function openNewPinned() {
     actionsOpen = false;
-    selectionStore.panel = 'pinned';
-    clipboardStore.syncQuickbarPanel('pinned');
+    if (clipboardStore.searchQuery) void clipboardStore.clearSearch();
+    resetPanel('pinned');
     clipboardStore.newFavoriteOpen = true;
   }
 
@@ -342,6 +343,8 @@
       }
     } else if (
       mod &&
+      !event.repeat &&
+      !(input && clipboardStore.searchQuery.length) &&
       ['Backspace', 'Delete'].includes(event.key) &&
       !clipboardStore.isSearchPending
     ) {
@@ -461,7 +464,7 @@
     inert={onboardingOpen}
   >
     {#if selectionStore.selectedIds.size > 0}
-      <div class="flex min-w-0 flex-1 items-center gap-2 text-xs">
+      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-xs">
         <span class="font-medium text-foreground">
           {i18n.format(t.selectedCount, { n: selectionStore.selectedIds.size })}
         </span>
@@ -474,6 +477,17 @@
             onclick={() => void clipboardStore.useSelectedClips('default')}
           >
             {clipboardStore.autoPaste ? t.mergePaste : t.mergeCopy}
+          </button>
+          <button
+            type="button"
+            class="rounded-md px-2 py-0.5 text-[11px] font-medium hover:bg-accent disabled:opacity-45"
+            disabled={clipboardStore.isSearchPending || clipboardStore.isUsing}
+            aria-label={t.sequence}
+            title={t.sequenceHint}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => void clipboardStore.startSequence()}
+          >
+            {t.sequence} <kbd class="kbd-keycap">F8</kbd>
           </button>
         {/if}
         <button

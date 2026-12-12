@@ -12,10 +12,10 @@ const MAX_BATCH_IDS: usize = 10_000;
 
 async fn with_storage<T, F>(storage: Arc<Mutex<ClipStorage>>, op: F) -> Result<T, String>
 where
-    F: FnOnce(&ClipStorage) -> Result<T, String> + Send + 'static,
+    F: FnOnce(&mut ClipStorage) -> Result<T, String> + Send + 'static,
     T: Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(move || op(&storage.lock().unwrap()))
+    tauri::async_runtime::spawn_blocking(move || op(&mut storage.lock().unwrap()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -136,13 +136,19 @@ pub async fn get_app_icon(
 pub async fn search_clips(
     state: State<'_, AppState>,
     query: String,
+    pinned_only: Option<bool>,
     filter: Option<String>,
     source_app: Option<String>,
 ) -> Result<Vec<FrontendClipItem>, String> {
     let filter = ClipFilter::from_optional(filter.as_deref())?;
     with_storage(state.storage.clone(), move |storage| {
         let items = storage
-            .search_clip_previews_filtered(&query, filter, source_app.as_deref())
+            .search_clip_previews_filtered(
+                &query,
+                filter,
+                source_app.as_deref(),
+                pinned_only.unwrap_or(false),
+            )
             .map_err(|e| e.to_string())?;
         Ok(items
             .into_iter()
@@ -159,10 +165,10 @@ pub async fn toggle_pin(
     id: String,
     is_pinned: bool,
 ) -> Result<(), String> {
-    let limit = state.settings.get().max_history_items;
+    let settings = state.settings.clone();
     with_storage(state.storage.clone(), move |storage| {
         storage
-            .update_pin(&id, is_pinned, limit)
+            .update_pin(&id, is_pinned, settings.get().max_history_items)
             .map_err(|e| e.to_string())
     })
     .await?;
@@ -177,13 +183,48 @@ pub async fn delete_clip(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    with_storage(state.storage.clone(), move |storage| {
+    let deleted_at = with_storage(state.storage.clone(), move |storage| {
         storage.delete(&id).map_err(|e| e.to_string())
     })
     .await?;
-
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(crate::storage::UNDO_DURATION).await;
+        tauri::async_runtime::spawn_blocking(move || {
+            storage
+                .lock()
+                .unwrap()
+                .deleted
+                .take_if(|deleted| deleted.at == deleted_at);
+        });
+    });
     update_tray_menu(&app);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn undo_delete_clip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let settings = state.settings.clone();
+    with_storage(state.storage.clone(), move |storage| {
+        storage
+            .undo_delete(&id, settings.get().max_history_items)
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+    update_tray_menu(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn count_expired_clips(state: State<'_, AppState>, days: u8) -> Result<usize, String> {
+    with_storage(state.storage.clone(), move |storage| {
+        storage.count_expired(days).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -226,7 +267,10 @@ pub async fn clear_non_pinned_history(
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
     log::info!("Clearing non-pinned clipboard history (user requested)");
-    let wal_truncated = with_storage(state.storage.clone(), |storage| {
+    let generation = state.capture_generation.clone();
+    let wal_truncated = with_storage(state.storage.clone(), move |storage| {
+        generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        storage.deleted = None;
         storage.clear_non_pinned().map_err(|e| e.to_string())
     })
     .await?;
@@ -271,6 +315,15 @@ pub async fn copy_plain_text(state: State<'_, AppState>, text: String) -> Result
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn use_draft(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<crate::paste::UseOutcome, String> {
+    crate::paste::use_draft(&app, state.inner(), text).await
 }
 
 #[tauri::command]
@@ -334,6 +387,21 @@ pub async fn set_clip_label(
     Ok(())
 }
 
+fn validate_edit(content: &str, max_bytes: usize) -> Result<(), String> {
+    if content.trim().is_empty() {
+        return Err("Content cannot be empty".to_string());
+    }
+    if content.len() > crate::storage::MAX_TEXT_DETAIL_BYTES {
+        return Err("Clip exceeds the 1 MiB safe editing limit".into());
+    }
+    if content.len() > max_bytes {
+        return Err(format!(
+            "Content exceeds max text limit ({max_bytes} bytes)"
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn update_clip_content(
     app: AppHandle,
@@ -341,15 +409,7 @@ pub async fn update_clip_content(
     id: String,
     content: String,
 ) -> Result<(), String> {
-    if content.trim().is_empty() {
-        return Err("Content cannot be empty".to_string());
-    }
-    let max_bytes = state.settings.get().max_text_bytes;
-    if content.len() > max_bytes {
-        return Err(format!(
-            "Content exceeds max text limit ({max_bytes} bytes)"
-        ));
-    }
+    validate_edit(&content, state.settings.get().max_text_bytes)?;
     let updated = with_storage(state.storage.clone(), move |storage| {
         storage.update_text_content(&id, &content)
     })
@@ -369,15 +429,7 @@ pub async fn create_pinned_clip(
     content: String,
     label: Option<String>,
 ) -> Result<FrontendClipItem, String> {
-    if content.trim().is_empty() {
-        return Err("Content cannot be empty".to_string());
-    }
-    let max_bytes = state.settings.get().max_text_bytes;
-    if content.len() > max_bytes {
-        return Err(format!(
-            "Content exceeds max text limit ({max_bytes} bytes)"
-        ));
-    }
+    validate_edit(&content, state.settings.get().max_text_bytes)?;
     let preview = with_storage(state.storage.clone(), move |storage| {
         storage
             .create_pinned_text(&content, label)
@@ -401,10 +453,10 @@ pub async fn batch_toggle_pin(
             "Cannot process more than {MAX_BATCH_IDS} clips at once"
         ));
     }
-    let limit = state.settings.get().max_history_items;
+    let settings = state.settings.clone();
     let changed = with_storage(state.storage.clone(), move |storage| {
         storage
-            .batch_update_pin(&ids, is_pinned, limit)
+            .batch_update_pin(&ids, is_pinned, settings.get().max_history_items)
             .map_err(|e| e.to_string())
     })
     .await?;
@@ -434,12 +486,36 @@ pub async fn batch_delete_clips(
 }
 
 #[tauri::command]
+pub async fn open_clip_url(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let url = with_storage(state.storage.clone(), move |storage| {
+        let item = storage
+            .get_by_id(&id)
+            .map_err(|e| e.to_string())?
+            .filter(|item| item.content_type == ContentType::Text)
+            .ok_or("Text clip not found")?;
+        String::from_utf8(item.content).map_err(|e| e.to_string())
+    })
+    .await?;
+    open_url(app, url).await
+}
+
+#[tauri::command]
 pub async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
 
     let trimmed = url.trim();
-    if (!trimmed.starts_with("http://") && !trimmed.starts_with("https://"))
-        || trimmed.chars().any(char::is_whitespace)
+    if trimmed.chars().any(char::is_whitespace)
+        || !url::Url::parse(trimmed).is_ok_and(|parsed| {
+            matches!(parsed.scheme(), "http" | "https")
+                && parsed.host_str().is_some()
+                && trimmed
+                    .split_once(':')
+                    .is_some_and(|(_, rest)| rest.starts_with("//"))
+        })
     {
         return Err("Only http:// and https:// URLs can be opened".to_string());
     }

@@ -67,6 +67,29 @@
     maxItemsDraft = null;
   }
 
+  async function changeRetention(select: HTMLSelectElement) {
+    const days = Number(select.value);
+    select.value = String(settings.historyRetentionDays);
+    try {
+      if (days && (!settings.historyRetentionDays || days < settings.historyRetentionDays)) {
+        const count = await invoke<number>('count_expired_clips', { days });
+        if (
+          count &&
+          !(await confirmStore.ask({
+            title: t.retention,
+            message: i18n.format(t.confirmShrinkHistory, { count }),
+            confirmLabel: t.delete,
+            destructive: true,
+          }))
+        )
+          return;
+      }
+      settings.historyRetentionDays = days;
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    }
+  }
+
   function addIgnoredApp() {
     const trimmed = newIgnoredApp.trim();
     if (!trimmed) {
@@ -138,6 +161,22 @@
         onchange={(event) => commitMaxItems(event.currentTarget)}
         class="w-full accent-primary h-2 bg-muted rounded-lg appearance-none cursor-pointer"
       />
+    </div>
+
+    <div class="flex items-center justify-between gap-3">
+      <label for="history-retention" class="text-sm font-medium">{t.retention}</label>
+      <select
+        id="history-retention"
+        class="rounded-md border border-input bg-background px-2 py-1 text-sm"
+        value={settings.historyRetentionDays}
+        onchange={(event) => void changeRetention(event.currentTarget)}
+      >
+        <option value={0}>{t.noExpiry}</option>
+        <option value={1}>{t.oneDay}</option>
+        {#each [7, 30] as days (days)}
+          <option value={days}>{i18n.format(t.retentionDays, { days })}</option>
+        {/each}
+      </select>
     </div>
 
     <div class="flex items-center justify-between">

@@ -125,7 +125,9 @@ useTauriMock('main', () => {
     if (cmd === 'search_clips') {
       await new Promise((resolve) => setTimeout(resolve, 90));
       return args.query === 'many'
-        ? clips.filter((item) => matchesFilter(item, args.filter))
+        ? clips.filter(
+            (item) => (!args.pinnedOnly || item.isPinned) && matchesFilter(item, args.filter)
+          )
         : [
             {
               ...clips[0],
@@ -239,7 +241,11 @@ useTauriMock('main', () => {
         imageUrl: null,
       };
     }
-    if (cmd === 'paste_clip' || cmd === 'paste_clips' || cmd === 'hide_quickbar') {
+    if (
+      ['paste_clip', 'paste_clips', 'hide_quickbar', 'use_draft', 'start_paste_sequence'].includes(
+        cmd
+      )
+    ) {
       w.emitTestEvent('quickbar-hidden');
       return 'pasteRequested';
     }
@@ -636,6 +642,89 @@ test('shift-click selects a range and Enter uses a single checked row', async ({
   expect(used.map((c) => c.args.id ?? c.args.ids)).toEqual(['clip-3']);
 });
 
+test('opening a link requests the stored record by id, including a partial preview', async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore: store } = await import(path);
+    store.recentItems = [
+      {
+        ...store.recentItems[0],
+        id: 'partial',
+        content: btoa('https://example.org/short'),
+        contentBytes: 300000,
+        isLink: true,
+      },
+    ];
+  });
+  await page.locator('aside').getByRole('button', { name: 'Open link' }).click();
+  expect(await calls(page, 'open_url', 'open_clip_url')).toEqual([
+    { cmd: 'open_clip_url', args: { id: 'partial' } },
+  ]);
+});
+
+test('search editing never deletes a matching clip', async ({ page }) => {
+  const input = page.getByRole('combobox');
+  for (const shortcut of ['Meta+Backspace', 'Control+Backspace', 'Control+Delete']) {
+    await input.fill('needle');
+    await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-needle');
+    await input.press(shortcut);
+    expect(await calls(page, 'delete_clip', 'batch_delete_clips')).toEqual([]);
+  }
+});
+
+test('switching panels searches within favorites before truncating results', async ({ page }) => {
+  await page.evaluate(async () => {
+    await (window as any).__TAURI_INTERNALS__.invoke('toggle_pin', {
+      id: 'clip-1000',
+      isPinned: true,
+    });
+  });
+  await page.getByRole('combobox').fill('many');
+  await expect(page.getByText('Showing the first 1000 results. Refine your search.')).toBeVisible();
+  await page
+    .getByRole('button', { name: /Favorites/ })
+    .first()
+    .click();
+  await expect(page.locator('#clip-item-clip-1000')).toBeVisible();
+  await expect(page.getByText('Showing the first 1000 results. Refine your search.')).toHaveCount(
+    0
+  );
+});
+
+test('deletion during page load permits a new page request', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore: store } = await import(path);
+    const fetch = store.loadMoreRecent();
+    await store.deleteItem('clip-3');
+    await fetch;
+    await store.loadMoreRecent();
+    return [store.isLoadingMore, store.recentItems.length];
+  });
+  expect(result).toEqual([false, 199]);
+});
+
+test('one-time edits keep the original and sequence paste uses selection order', async ({
+  page,
+}) => {
+  const aside = page.locator('aside');
+  await aside.getByRole('button', { name: 'Edit content', exact: true }).click();
+  await aside.locator('textarea').fill('temporary draft');
+  await aside.getByRole('button', { name: 'Paste once' }).click();
+  await expect(aside.locator('textarea')).toHaveCount(0);
+  expect(await calls(page, 'use_draft', 'update_clip_content')).toEqual([
+    { cmd: 'use_draft', args: { text: 'temporary draft' } },
+  ]);
+  await expect(aside.locator('pre')).toContainText('Keep common actions');
+  const input = page.getByRole('combobox');
+  await input.focus();
+  await input.press('Shift+ArrowDown');
+  await page.getByRole('button', { name: /Paste in order/ }).click();
+  expect((await calls(page, 'start_paste_sequence'))[0].args.ids).toEqual(['clip-0', 'clip-1']);
+});
+
 test('deleting the cursor row keeps the cursor in place', async ({ page }) => {
   await page.getByRole('combobox').focus();
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
@@ -643,6 +732,11 @@ test('deleting the cursor row keeps the cursor in place', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+Backspace');
   await expect(page.locator('#clip-item-clip-3')).toHaveCount(0);
   await expect(page.locator('#clip-item-clip-4')).toHaveAttribute('data-active', 'true');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect
+    .poll(async () => (await calls(page, 'undo_delete_clip')).at(-1)?.args)
+    .toEqual({ id: 'clip-3' });
+  await expect(page.locator('#clip-item-clip-3')).toBeVisible();
 });
 
 test('limited text preview explains that copy still uses complete content', async ({ page }) => {

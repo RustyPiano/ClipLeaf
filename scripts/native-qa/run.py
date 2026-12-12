@@ -23,9 +23,12 @@ def main():
     bundle = Path(sys.argv[1]).resolve()
     info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
     if info.get('CFBundleIdentifier') != QA: raise RuntimeError('Refusing to use the daily ClipLeaf database')
-    work = Path(tempfile.mkdtemp(prefix='clipleaf-native-qa-'))
+    output = Path(__file__).resolve().parents[2] / 'src-tauri/target/native-qa'
+    output.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix='run-', dir=output))
     control = work / 'control'
-    subprocess.run(['swiftc', str(Path(__file__).with_name('control.swift')), '-o', str(control)], check=True)
+    subprocess.run(['swiftc', str(Path(__file__).resolve().with_name('control.swift')), '-o', str(control)],
+                   cwd=work, env={**os.environ, 'TMPDIR': '.'}, check=True)
 
     def ctl(*args):
         return subprocess.check_output([str(control), *map(str, args)], text=True)
@@ -74,14 +77,20 @@ def main():
         started = True
         wait(lambda: f'app {QA} ' in ctl('state'), 'QA app did not start')
         wait(database.exists, 'QA database was not created')
-        wait(lambda: any(label in ctl('tree', QA).splitlines() for label in ['Pause Capture', '暂停采集']),
-             'Native tray menu did not initialize')
+        pause_labels = ['Pause Recording', '暂停记录']
+        resume_labels = ['Resume Recording', '恢复记录']
+        def menu_action(labels):
+            items = ctl('tree', QA).splitlines()
+            return next((label for label in labels if label in items), None)
+        wait(lambda: menu_action(pause_labels + resume_labels), 'Native tray menu did not initialize')
         settings = json.loads(settings_file.read_text())['settings'] if settings_file.exists() else {}
-        pause_label = 'Pause Capture' if 'Pause Capture' in ctl('tree', QA).splitlines() else '暂停采集'
+        if not settings.get('onboardingCompleted', True):
+            wait(lambda: any(ctl('press', QA, label).strip() == 'true' for label in ['Get started', '开始使用']), 'Onboarding button not found')
+            wait(lambda: json.loads(settings_file.read_text())['settings']['onboardingCompleted'], 'Onboarding did not finish')
         if not storage_only and not settings.get('autoPaste', True): raise RuntimeError('QA settings must enable auto-paste')
         if not storage_only and settings.get('globalShortcut', 'CommandOrControl+Shift+V') != 'CommandOrControl+Shift+V': raise RuntimeError('QA shortcut must use the default')
         if settings.get('capturePaused'):
-            if ctl('press', QA, pause_label).strip() != 'true': raise RuntimeError('Pause menu item not found')
+            if ctl('press', QA, menu_action(resume_labels)).strip() != 'true': raise RuntimeError('Resume menu item not found')
             wait(lambda: not json.loads(settings_file.read_text())['settings']['capturePaused'], 'Capture did not resume')
         if not storage_only:
             ctl('focus', TARGET)
@@ -91,6 +100,11 @@ def main():
             with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as conn:
                 return conn.execute('SELECT count(*) FROM clips WHERE content=?', (value.encode(),)).fetchone()[0] > 0
 
+        wait(lambda: menu_action(pause_labels), 'Capture was not enabled')
+        pause_label = menu_action(pause_labels)
+        marker = 'CLIPLEAF_QA_' + work.name
+        ctl('copy', marker)
+        wait(lambda: captured(marker), 'Initial synthetic text was not captured')
         for index in range(0 if storage_only else 8):
             value = f'CLIPLEAF_QA_{work.name}_MATCH_{index}_中文'
             ctl('copy', value)
@@ -112,6 +126,41 @@ def main():
             wait(lambda: front(TARGET), 'Paste did not restore TextEdit focus')
             results.append({'iteration': index, 'search': bool(index % 2), 'passed': True})
             print(results[-1], flush=True)
+
+        if not storage_only:
+            series = [f'{marker}_sequence_{n}' for n in [1, 2]]
+            for value in reversed(series):
+                ctl('copy', value)
+                wait(lambda: captured(value), 'Sequence item missing')
+            ctl('key', TARGET, 0, 'cmd')
+            open_quickbar_over(TARGET)
+            ctl('key', QA, 125, 'shift')
+            label = '连续粘贴' if settings.get('locale') == 'zh-CN' else 'Paste in order'
+            wait(lambda: ctl('press', QA, label).strip() == 'true', 'Sequence action missing')
+            wait(lambda: front(TARGET), 'Sequence did not restore TextEdit')
+            for value in series:
+                ctl('key', TARGET, 100)
+                wait(lambda: ctl('read-receiver', receiver.name) == value, 'Sequence order mismatch')
+                ctl('key', TARGET, 0, 'cmd')
+            results.append({'pasteSequence': True})
+
+        for index in range(0 if storage_only else 4):
+            paths = [work / f'文件 {index}.txt', work / f'item-{index}.txt']
+            for path in paths:
+                path.write_text(marker)
+            expected = [str(path) for path in paths]
+            if ctl('copyfiles', *paths).strip() != 'true':
+                raise RuntimeError('Could not write test files')
+            wait(lambda: captured(json.dumps(expected, ensure_ascii=False, separators=(',', ':'))), 'File list not captured')
+            distractor = f'{marker}_file_test_{index}'
+            ctl('copy', distractor)
+            wait(lambda: captured(distractor), 'File test distractor missing')
+            open_quickbar_over(TARGET)
+            ctl('key', QA, 125)
+            ctl('key', QA, 36, 'cmd')
+            wait(lambda: sorted(json.loads(ctl('readfiles'))) == sorted(expected), 'Restored file paths differ')
+            wait(lambda: front(TARGET), 'File copy did not restore target focus')
+            results.append({'fileCopy': index, 'passed': True})
 
         ctl('copyimage')
         def small_image():

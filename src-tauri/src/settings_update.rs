@@ -98,15 +98,24 @@ pub fn apply_settings_update(
     Ok(settings)
 }
 
+fn requested_settings(old: &Settings, settings: Option<Settings>) -> Result<Settings, String> {
+    settings
+        .unwrap_or_else(|| Settings {
+            max_history_items: old.max_history_items,
+            ..Settings::default()
+        })
+        .validate_and_normalize()
+}
+
 pub fn update_settings_blocking(
     app: &AppHandle,
     state: &AppState,
     settings: Option<Settings>,
 ) -> Result<SettingsUpdateResult, String> {
-    let settings = settings.unwrap_or_default().validate_and_normalize()?;
     let _settings_write_guard = state.settings_write_lock.lock().unwrap();
 
     let old = state.settings.get();
+    let settings = requested_settings(&old, settings)?;
     let settings = apply_settings_update(&old, settings, &AppSettingsEffects { app, state })?;
 
     state.settings.set(settings.clone());
@@ -129,19 +138,11 @@ pub fn update_settings_blocking(
         }
     }
 
-    let warning = if old.max_history_items != settings.max_history_items {
-        match state
-            .storage
-            .lock()
-            .unwrap()
-            .enforce_history_limit(settings.max_history_items)
-        {
-            Ok(removed) => {
-                if removed > 0 {
-                    let _ = app.emit("history-cleared", ());
-                }
-                None
-            }
+    let warning = if old.max_history_items != settings.max_history_items
+        || old.history_retention_days != settings.history_retention_days
+    {
+        match prune_history(app, state) {
+            Ok(()) => None,
             Err(error) => {
                 let warning = format!("Settings saved, but history cleanup failed: {error}");
                 log::warn!("{warning}");
@@ -152,6 +153,44 @@ pub fn update_settings_blocking(
         None
     };
     Ok(SettingsUpdateResult { settings, warning })
+}
+
+fn prune_history(app: &AppHandle, state: &AppState) -> rusqlite::Result<()> {
+    let removed = {
+        let storage = state.storage.lock().unwrap();
+        let settings = state.settings.get();
+        storage.trim_history(settings.max_history_items, settings.history_retention_days)?
+    };
+    if !removed.is_empty() {
+        update_tray_menu(app);
+        let _ = app.emit("history-trimmed", removed);
+    }
+    Ok(())
+}
+
+pub fn start_history_expiry(app: AppHandle) {
+    use tauri::Manager;
+    tauri::async_runtime::spawn(async move {
+        loop {
+            if app
+                .state::<AppState>()
+                .settings
+                .get()
+                .history_retention_days
+                != 0
+            {
+                let app = app.clone();
+                let result = tauri::async_runtime::spawn_blocking(move || {
+                    prune_history(&app, &app.state::<AppState>())
+                })
+                .await;
+                if !matches!(result, Ok(Ok(()))) {
+                    log::error!("History expiration failed: {result:?}");
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+        }
+    });
 }
 
 pub fn complete_onboarding(app: &AppHandle, state: &AppState) -> Result<(), String> {
@@ -223,6 +262,18 @@ mod tests {
             enable_autostart,
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn reset_preserves_history_limit_and_disables_expiration() {
+        let old = Settings {
+            max_history_items: 321,
+            history_retention_days: 7,
+            ..Settings::default()
+        };
+        let reset = requested_settings(&old, None).unwrap();
+        assert_eq!(reset.max_history_items, 321);
+        assert_eq!(reset.history_retention_days, 0);
     }
 
     #[test]
