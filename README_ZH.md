@@ -34,9 +34,11 @@
 <details>
 <summary>更多贴心细节（自动更新、备份管理、首次引导、多语言）</summary>
 
-- 首次启动引导：一步完成快捷键、辅助功能授权与使用说明
+- 第一次使用时可复制示例文字。macOS 用户可选择「仅使用复制」，以后再开启自动粘贴
+- 右键点击记录即可编辑标签和内容，也可以根据记录类型复制路径、显示二维码或清理链接
+- 托盘可隐藏最近记录。开启「收藏只显示标签」后，未命名的收藏和图片缩略图都会隐藏
 - 后台自动检查更新并显示下载进度，装完由你决定何时重启
-- 单条删除后 5 秒内可撤销。未收藏记录默认不限保留时间，也可选 24 小时、7 天或 30 天。
+- 单条删除后 5 秒内可撤销。全新安装默认保留 500 条未收藏记录，升级保留已有上限。可另设 24 小时、7 天或 30 天后自动清理。
 - 自定义存储位置、查看占用空间、导出/导入收藏、清理旧备份
 - 开机自启动，设置修改后即时自动保存
 - 支持简体中文与英文界面，自动跟随系统语言
@@ -54,20 +56,20 @@
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.9.0_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.9.0_x64.dmg`（Intel）。
+也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.10.0_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.10.0_x64.dmg`（Intel）。
 
 > **macOS 首次打开与自动粘贴权限说明**
 > - **首次打开：** Mac 版使用自签名证书，尚未通过 Apple 公证。若系统拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」。
-> - **回车自动粘贴：** 在「系统设置 → 隐私与安全性 → 辅助功能」中启用 ClipLeaf，也可以从 QuickBar 复制后手动按 `⌘V` 粘贴。
+> - **回车自动粘贴：** 在「系统设置 → 隐私与安全性 → 辅助功能」中启用 ClipLeaf，也可以在首次启动时选「仅使用复制」，从 QuickBar 复制后手动按 `⌘V` 粘贴。
 
 ### Windows（Windows 10 / 11，64 位）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.9.0_x64_en-US.msi`。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.0_x64_en-US.msi`。
 - **WinGet：** [软件包正在审核中](https://github.com/microsoft/winget-pkgs/pull/495870)。
 
 ### Linux（x86_64，X11 / XWayland）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.9.0_amd64.AppImage` 运行。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.0_amd64.AppImage` 运行。
 
 > *从旧版 ClipMan 升级？* ClipLeaf 会自动迁移你的历史记录、收藏和设置，中断后下次启动也会继续完成。
 
@@ -80,6 +82,9 @@ brew install --cask rustypiano/tap/clipleaf
 | 单次临时切换纯文本 / 原格式 | Mac 按 `⌥Enter`，Windows / Linux 按 `Alt+Enter` |
 | 多选并合并粘贴 | `⇧↑/↓`、`⇧`+点击或 `⌘`/`Ctrl`+点击，按 `Enter` 一次合并粘贴 |
 | 连续粘贴 | 多选后点击「连续粘贴」，按 `F8` 粘贴下一条，按 `Esc` 结束 |
+| 打开记录菜单 | 右键点击记录或在 QuickBar 内按 `Shift+F10` |
+| 暂停或恢复记录 | 在 QuickBar 内按 `Cmd+Shift+P`（Mac）或 `Ctrl+Shift+P`（Windows / Linux） |
+| 显示或隐藏预览 | 在 QuickBar 内按 `Cmd+Shift+I`（Mac）或 `Ctrl+Shift+I`（Windows / Linux） |
 | 托盘速取（始终仅复制） | 在菜单栏或系统托盘中选择一条记录 |
 
 ## 常见问题
@@ -95,7 +100,7 @@ Mac 安装包约 6 MB，Windows MSI 约 4 MB，Linux AppImage 约 83 MB。
 <details>
 <summary>查看技术栈与源码编译步骤</summary>
 
-- **技术栈：** Rust、Tauri 2.11、SQLite（FTS5）、Svelte 5、Tailwind CSS 4、Vite 8
+- **技术栈：** Rust、Tauri 2.13、SQLite（FTS5）、Svelte 5、Tailwind CSS 4、Vite 8
 - **环境要求：** Bun 1.3+、Rust 1.96.0（由 `rust-toolchain.toml` 固定）、Windows 10+（WebView2 111+）/ macOS 13.3+ / Linux（WebKitGTK 4.1）
 
 ```bash
