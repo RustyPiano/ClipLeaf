@@ -152,8 +152,17 @@ impl ClipStorage {
                 .query_row(
                     "SELECT id, is_pinned FROM clips
                      WHERE content_hash = ?1 AND content_type = ?2
-                     ORDER BY timestamp DESC LIMIT 1",
-                    params![content_hash, content_type.as_db_value()],
+                       AND (label IS ?3 OR (is_pinned = 0 AND label IS NULL))
+                       AND (html IS ?4 OR (is_pinned = 0 AND html IS NULL))
+                       AND (original_text IS ?5 OR (is_pinned = 0 AND original_text IS NULL))
+                     ORDER BY is_pinned DESC, timestamp DESC LIMIT 1",
+                    params![
+                        content_hash,
+                        content_type.as_db_value(),
+                        label,
+                        html,
+                        original_text
+                    ],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
@@ -312,6 +321,38 @@ mod tests {
         drop(target);
         fs::remove_dir_all(&source_root).unwrap();
         fs::remove_dir_all(&target_root).unwrap();
+    }
+
+    #[test]
+    fn import_preserves_distinct_favorites_with_identical_text() {
+        let path = temp_db_path("favorites_labels");
+        let storage = ClipStorage::new(&path).unwrap();
+        storage
+            .create_pinned_text("hello", Some("A".into()))
+            .unwrap();
+        storage
+            .create_pinned_text("hello", Some("B".into()))
+            .unwrap();
+        let file = storage.export_pinned().unwrap();
+        storage
+            .batch_delete(
+                &storage
+                    .get_pinned_clip_previews(-1)
+                    .unwrap()
+                    .into_iter()
+                    .map(|item| item.id)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        assert_eq!(storage.import_pinned(file).unwrap(), (2, 0));
+        assert_eq!(
+            storage
+                .import_pinned(storage.export_pinned().unwrap())
+                .unwrap(),
+            (0, 2)
+        );
+        drop(storage);
+        cleanup_db(&path);
     }
 
     #[test]

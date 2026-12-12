@@ -264,6 +264,21 @@
     document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
   }
 
+  async function useDraftOnce() {
+    if (!item || savingContent || !contentDraft.trim()) return;
+    const id = item.id;
+    savingContent = true;
+    try {
+      if (await clipboardStore.useDraft(contentDraft)) {
+        clipboardStore.clearContentDraft(id);
+        if (clipboardStore.editingClipId === id) clipboardStore.editingClipId = null;
+        if (item?.id === id) editingContent = false;
+      }
+    } finally {
+      savingContent = false;
+    }
+  }
+
   async function saveContent() {
     if (!item || savingContent || !contentDraft.trim()) return;
     savingContent = true;
@@ -374,14 +389,14 @@
             <QrCode class="h-3.5 w-3.5" />
           </button>
         {/if}
-        {#if isUrl}
+        {#if item.isLink}
           <button
             type="button"
             class="preview-icon-btn"
             title={t.openLink}
             aria-label={t.openLink}
             onmousedown={(event) => event.preventDefault()}
-            onclick={() => void clipboardStore.openUrl(text)}
+            onclick={() => void clipboardStore.openClipUrl(item.id)}
           >
             <ExternalLink class="h-3.5 w-3.5" />
           </button>
@@ -445,16 +460,24 @@
                 void saveContent();
               }
             }}></textarea>
-          <div class="flex justify-end gap-1.5">
+          <div class="flex flex-wrap justify-end gap-1.5">
             <Button variant="ghost" size="sm" disabled={savingContent} onclick={cancelEditContent}>
               <X class="mr-1 h-3.5 w-3.5" />{t.cancel}
             </Button>
             <Button
               size="sm"
+              variant="outline"
               disabled={savingContent || !contentDraft.trim()}
               onclick={() => void saveContent()}
             >
               <Check class="mr-1 h-3.5 w-3.5" />{t.save}
+            </Button>
+            <Button
+              size="sm"
+              disabled={savingContent || !contentDraft.trim()}
+              onclick={() => void useDraftOnce()}
+            >
+              {clipboardStore.autoPaste ? t.pasteOnce : t.copyOnce}
             </Button>
           </div>
         </div>
@@ -761,55 +784,57 @@
       {/if}
     </div>
 
-    <footer
-      class="flex flex-none items-center justify-between gap-1.5 border-t border-border px-3 py-2"
-    >
-      <div class="flex items-center gap-1">
-        <button
-          type="button"
-          class="preview-ghost-btn gap-1 {clipboardStore.autoPaste && copiedItem
-            ? 'qb-success-text'
-            : ''}"
-          disabled={clipboardStore.isUsing}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() =>
-            clipboardStore.autoPaste
-              ? void handleCopy()
-              : void clipboardStore.useClip(item, 'opposite')}
-        >
-          {#if clipboardStore.autoPaste && copiedItem}
-            <Check class="h-3.5 w-3.5" />
-            {t.copied}
-          {:else}
-            {clipboardStore.autoPaste ? t.copy : t.paste}
-          {/if}
-        </button>
-        {#if item.hasHtml}
+    {#if !editingContent}
+      <footer
+        class="flex flex-none items-center justify-between gap-1.5 border-t border-border px-3 py-2"
+      >
+        <div class="flex items-center gap-1">
           <button
             type="button"
-            class="preview-ghost-btn"
+            class="preview-ghost-btn gap-1 {clipboardStore.autoPaste && copiedItem
+              ? 'qb-success-text'
+              : ''}"
             disabled={clipboardStore.isUsing}
             onmousedown={(event) => event.preventDefault()}
             onclick={() =>
-              void clipboardStore.useClip(item, 'default', {
-                plain: !clipboardStore.takesPlainText,
-              })}
+              clipboardStore.autoPaste
+                ? void handleCopy()
+                : void clipboardStore.useClip(item, 'opposite')}
           >
-            {clipboardStore.alternateFormatLabel}
+            {#if clipboardStore.autoPaste && copiedItem}
+              <Check class="h-3.5 w-3.5" />
+              {t.copied}
+            {:else}
+              {clipboardStore.autoPaste ? t.copy : t.paste}
+            {/if}
           </button>
-        {/if}
-      </div>
-      <button
-        type="button"
-        class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
-        disabled={clipboardStore.isUsing}
-        onmousedown={(event) => event.preventDefault()}
-        onclick={() => void clipboardStore.useClip(item)}
-      >
-        {clipboardStore.autoPaste ? t.paste : t.copy}
-        <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
-      </button>
-    </footer>
+          {#if item.hasHtml}
+            <button
+              type="button"
+              class="preview-ghost-btn"
+              disabled={clipboardStore.isUsing}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() =>
+                void clipboardStore.useClip(item, 'default', {
+                  plain: !clipboardStore.takesPlainText,
+                })}
+            >
+              {clipboardStore.alternateFormatLabel}
+            </button>
+          {/if}
+        </div>
+        <button
+          type="button"
+          class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
+          disabled={clipboardStore.isUsing}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => void clipboardStore.useClip(item)}
+        >
+          {clipboardStore.autoPaste ? t.paste : t.copy}
+          <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
+        </button>
+      </footer>
+    {/if}
   </div>
 {/if}
 

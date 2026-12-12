@@ -424,21 +424,47 @@ fn setup_quickbar_windows(_window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
+    if get_window(app, QUICKBAR_WINDOW_LABEL)?
+        .is_visible()
+        .map_err(to_string)?
+    {
+        return Err("QuickBar is open".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let pid = frontmost_app_pid()
+            .filter(|pid| *pid != std::process::id() as i32)
+            .ok_or("No external paste target")?;
+        Ok(Some(pid as isize))
+    }
+    #[cfg(windows)]
+    {
+        external_foreground()
+            .map(Some)
+            .ok_or_else(|| "No external paste target".into())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Ok(None)
+    }
+}
+
 #[cfg(windows)]
-fn remember_foreground_window(store: &ForegroundWindowStore) {
+fn external_foreground() -> Option<isize> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
     let foreground = unsafe { GetForegroundWindow() };
     let mut process_id = 0;
     unsafe { GetWindowThreadProcessId(foreground, Some(&mut process_id)) };
-    let target = if foreground.is_invalid()
-        || process_id == std::process::id()
-        || is_taskbar_window(foreground)
-    {
-        LAST_EXTERNAL_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed)
-    } else {
-        foreground.0 as isize
-    };
+    (!foreground.is_invalid() && process_id != std::process::id() && !is_taskbar_window(foreground))
+        .then_some(foreground.0 as isize)
+}
+
+#[cfg(windows)]
+fn remember_foreground_window(store: &ForegroundWindowStore) {
+    let target = external_foreground()
+        .unwrap_or_else(|| LAST_EXTERNAL_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed));
 
     if target == 0 {
         log::warn!("No Windows foreground window to record");
