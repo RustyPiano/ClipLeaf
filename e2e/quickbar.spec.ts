@@ -1000,9 +1000,14 @@ test('pending search blocks stale preview actions and clearing it discards hidde
   await expect(grid).toHaveAttribute('aria-rowcount', '1000');
   await grid.evaluate((el) => (el.scrollTop = 601 * 60));
   await page.locator('#clip-item-clip-602 .clip-glyph').click();
-  await page.locator('#clip-item-clip-603 .clip-glyph').click();
+  const lastGlyph = page.locator('#clip-item-clip-603 .clip-glyph');
+  await lastGlyph.click();
+  const point = await lastGlyph.boundingBox();
+  if (!point) throw new Error('Missing selection button');
   await input.fill('');
   await expect(page.locator('.qb-filter-bar')).not.toContainText('selected');
+  await expect(page.locator('#clip-item-clip-0')).toBeVisible();
+  await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
   await input.press('Enter');
   expect(
     (await calls(page, 'paste_clip', 'paste_clips', 'delete_clip')).map((c) => c.args.id)
