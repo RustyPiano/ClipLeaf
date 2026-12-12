@@ -954,18 +954,38 @@ test('labeled rows keep a one-line preview next to the label', async ({ page }) 
   await expect(labeled).toContainText('bun run check');
 });
 
-test('diagonal pointer travel into the preview keeps the intended item', async ({ page }) => {
-  await page.locator('#clip-item-clip-0 .clip-hit').hover();
-  await page.locator('#clip-item-clip-1 .clip-hit').hover();
-  await expect(page.locator('[data-active=true]')).toHaveId('clip-item-clip-1');
-  const box = await page.locator('aside footer button').last().boundingBox();
-  if (!box) throw new Error('Missing paste button');
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 26 });
-  await expect(page.locator('[data-active=true]')).toHaveId('clip-item-clip-1');
-  await page.mouse.down();
-  await page.mouse.up();
-  await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.id).toBe('clip-1');
-});
+for (const [dwell, expected] of [
+  [120, 'clip-1'],
+  [160, 'clip-3'],
+] as const) {
+  test(`diagonal pointer travel into the preview with a ${dwell} ms stop`, async ({ page }) => {
+    const start = page.locator('#clip-item-clip-1 .clip-hit');
+    await page.locator('#clip-item-clip-0 .clip-hit').hover();
+    await start.hover();
+    const active = page.locator('[data-active=true]');
+    await expect(active).toHaveId('clip-item-clip-1');
+    const from = await start.boundingBox();
+    const to = await page.locator('aside footer button').last().boundingBox();
+    if (!from || !to) throw new Error('Missing clip or paste button');
+    const x = from.x + from.width / 2;
+    const y = from.y + from.height / 2;
+    const endX = to.x + to.width / 2;
+    const endY = to.y + to.height / 2;
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 1000);
+    await page.mouse.move(x + (endX - x) / 3, y + (endY - y) / 3, { steps: 9 });
+    await expect(page.locator('.clip-row:hover')).toHaveId('clip-item-clip-3');
+    await page.clock.runFor(dwell);
+    await expect(active).toHaveId(`clip-item-${expected}`);
+    await page.mouse.move(endX, endY, { steps: 17 });
+    await page.clock.runFor(200);
+    await expect(active).toHaveId(`clip-item-${expected}`);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.id).toBe(expected);
+  });
+}
 
 test('multi-select body toggles and preview submits the entire selection', async ({ page }) => {
   await page.locator('#clip-item-clip-1 .clip-glyph').click();
