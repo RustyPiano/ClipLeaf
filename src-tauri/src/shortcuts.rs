@@ -1,5 +1,7 @@
+use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tokio::sync::mpsc;
 
 use crate::settings::Settings;
 use crate::window::{ForegroundWindowStore, QuickBarPanel, QuickBarPanelStore};
@@ -218,6 +220,125 @@ pub fn enable_quickbar_shortcuts(
     Ok(())
 }
 
+struct PasteSteps(Mutex<Option<mpsc::Sender<Option<isize>>>>);
+
+impl PasteSteps {
+    fn new(count: usize) -> (Arc<Self>, mpsc::Receiver<Option<isize>>) {
+        let (sender, receiver) = mpsc::channel(count);
+        (Arc::new(Self(Mutex::new(Some(sender)))), receiver)
+    }
+
+    fn push(&self, target: Option<isize>) {
+        if let Some(sender) = self.0.lock().unwrap().as_ref() {
+            let _ = sender.try_send(target);
+        }
+    }
+
+    fn cancel(&self) {
+        self.0.lock().unwrap().take();
+    }
+}
+
+#[tauri::command]
+pub async fn start_paste_sequence(
+    app: AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    use crate::paste::{ClipAction, UseOutcome, UseRequest};
+    use tauri::{Listener, Manager};
+    use tauri_plugin_notification::NotificationExt;
+
+    if !(2..=10_000).contains(&ids.len()) {
+        return Err("Select between 2 and 10000 clips".into());
+    }
+    if !crate::accessibility::is_trusted()
+        || (cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some())
+    {
+        return Err("Paste simulation unavailable".into());
+    }
+
+    let keys = app.global_shortcut();
+    let unavailable = "Paste sequence shortcut unavailable";
+    if keys.is_registered("F8") || keys.is_registered("Escape") {
+        return Err(unavailable.into());
+    }
+    let (steps, mut events) = PasteSteps::new(ids.len());
+    let next = steps.clone();
+    keys.on_shortcut("F8", move |app, _, event| {
+        if event.state == ShortcutState::Released {
+            match crate::window::active_paste_target(app) {
+                Ok(target) => next.push(target),
+                Err(_) => next.cancel(),
+            }
+        }
+    })
+    .map_err(|_| unavailable.to_string())?;
+    let cancel = steps.clone();
+    if keys
+        .on_shortcut("Escape", move |_, _, event| {
+            if event.state == ShortcutState::Pressed {
+                cancel.cancel();
+            }
+        })
+        .is_err()
+    {
+        keys.unregister("F8").map_err(|e| e.to_string())?;
+        return Err(unavailable.into());
+    }
+    let opened = app.listen("quickbar-opened", move |_| {
+        steps.cancel();
+    });
+    let hidden = crate::commands::hide_quickbar(app.clone(), state).await;
+    let run = hidden.is_ok();
+    tauri::async_runtime::spawn(async move {
+        if run {
+            for id in ids {
+                let Ok(Some(target)) =
+                    tokio::time::timeout(std::time::Duration::from_secs(120), events.recv()).await
+                else {
+                    break;
+                };
+                if events.is_closed() {
+                    break;
+                }
+                let state = app.state::<crate::AppState>();
+                let request = UseRequest {
+                    ids: vec![id],
+                    mode: "default".into(),
+                    plain: state.settings.get().takes_plain_text(),
+                    action: ClipAction::Next(target),
+                    hide: false,
+                };
+                match crate::paste::use_clips(&app, &state, request).await {
+                    Ok(UseOutcome::PasteRequested) => {}
+                    Ok(_) => break,
+                    Err(_) => {
+                        let _ = app
+                            .notification()
+                            .builder()
+                            .title("ClipLeaf")
+                            .body(if state.settings.get().locale == "zh-CN" {
+                                "连续粘贴已停止，未能粘贴下一条。"
+                            } else {
+                                "Could not paste the next item. Sequence stopped."
+                            })
+                            .show();
+                        break;
+                    }
+                }
+            }
+        }
+        app.unlisten(opened);
+        for key in ["F8", "Escape"] {
+            if let Err(error) = app.global_shortcut().unregister(key) {
+                log::error!("Failed to release paste shortcut {key}: {error}");
+            }
+        }
+    });
+    hidden
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +377,20 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn paste_steps_queue_each_release_and_discard_pending_work_on_cancel() {
+        let (steps, mut events) = PasteSteps::new(4);
+        steps.push(Some(1));
+        assert_eq!(events.try_recv().unwrap(), Some(1));
+        steps.push(Some(2));
+        steps.push(Some(2));
+        steps.push(Some(3));
+        assert_eq!(events.try_recv().unwrap(), Some(2));
+        assert_eq!(events.try_recv().unwrap(), Some(2));
+        steps.cancel();
+        assert!(events.is_closed());
     }
 
     #[test]

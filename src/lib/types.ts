@@ -29,6 +29,7 @@ export interface Toast {
   id: number;
   message: string;
   type: ToastType;
+  undo?: () => void;
 }
 
 export type SettingsTab = 'general' | 'clipboard' | 'storage' | 'about' | 'appearance';

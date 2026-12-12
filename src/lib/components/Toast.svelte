@@ -1,5 +1,6 @@
 <script lang="ts">
   import { toastStore } from '$lib/stores/toast.svelte';
+  import { i18n } from '$lib/i18n';
   import { fly } from 'svelte/transition';
   import { Check, AlertCircle, Info, Star } from 'lucide-svelte';
 </script>
@@ -26,6 +27,11 @@
         <Info class="h-3.5 w-3.5 flex-none text-zinc-400" />
       {/if}
       <span>{toast.message}</span>
+      {#if toast.undo}
+        <button type="button" class="pointer-events-auto px-1 underline" onclick={toast.undo}>
+          {i18n.t.undo}
+        </button>
+      {/if}
     </div>
   {/each}
 </div>

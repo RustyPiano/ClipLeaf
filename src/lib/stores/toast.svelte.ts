@@ -6,14 +6,22 @@ class ToastStore {
   toasts = $state<Toast[]>([]);
   private counter = 0;
 
-  add(message: string, type: Toast['type'] = 'info') {
+  clearUndo() {
+    this.toasts = this.toasts.filter((toast) => !toast.undo);
+  }
+
+  add(message: string, type: Toast['type'] = 'info', undo?: () => void) {
+    if (undo) this.clearUndo();
     const id = ++this.counter;
-    const toast = { id, message, type };
+    const toast = { id, message, type, undo };
     this.toasts.push(toast);
 
-    setTimeout(() => {
-      this.toasts = this.toasts.filter((t) => t.id !== id);
-    }, TOAST_DURATION_MS);
+    setTimeout(
+      () => {
+        this.toasts = this.toasts.filter((t) => t.id !== id);
+      },
+      undo ? 5000 : TOAST_DURATION_MS
+    );
   }
 }
 

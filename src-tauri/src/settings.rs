@@ -72,6 +72,7 @@ pub struct Settings {
     pub ignore_concealed: bool,
     pub pinned_shortcut: Option<String>,
     pub max_history_items: usize,
+    pub history_retention_days: u8,
     pub tray_text_length: usize,
     pub max_pinned_in_tray: usize,
     pub max_recent_in_tray: usize,
@@ -100,6 +101,7 @@ impl Default for Settings {
             ignore_concealed: true,
             pinned_shortcut: None,
             max_history_items: 100,
+            history_retention_days: 0,
             tray_text_length: 70,
             max_pinned_in_tray: 5,
             max_recent_in_tray: 20,
@@ -133,6 +135,9 @@ impl Settings {
         }
         self.normalize_common();
         self.validate_shortcuts()?;
+        if !matches!(self.history_retention_days, 0 | 1 | 7 | 30) {
+            return Err("Invalid history retention period".into());
+        }
 
         for (name, value, min, max) in [
             ("maxHistoryItems", self.max_history_items, 1, 10_000),
@@ -180,6 +185,9 @@ impl Settings {
         }
 
         self.max_history_items = self.max_history_items.clamp(1, 10_000);
+        if !matches!(self.history_retention_days, 0 | 1 | 7 | 30) {
+            self.history_retention_days = 0;
+        }
         self.tray_text_length = self.tray_text_length.clamp(10, 200);
         self.max_pinned_in_tray = self.max_pinned_in_tray.clamp(0, 50);
         self.max_recent_in_tray = self.max_recent_in_tray.clamp(0, 100);

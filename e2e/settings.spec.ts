@@ -12,6 +12,7 @@ useTauriMock('settings', () => {
     pasteFormat: 'original',
     ignoreConcealed: true,
     maxHistoryItems: 321,
+    historyRetentionDays: 0,
     trayTextLength: 70,
     maxPinnedInTray: 5,
     maxRecentInTray: 20,
@@ -52,6 +53,7 @@ useTauriMock('settings', () => {
     }
     if (cmd === 'open_folder' && w.failOpenFolder) throw new Error('folder unavailable');
     if (cmd === 'plugin:dialog|open') return '/qa/new-data';
+    if (cmd === 'count_expired_clips') return 2;
     if (cmd === 'get_storage_usage') return { total: 3, pinned: 1, images: 0, databaseBytes: 4096 };
     if (cmd === 'list_old_backups') return w.backups ?? [];
     if (cmd === 'delete_old_backups') w.backups = [];
@@ -71,7 +73,7 @@ useTauriMock('settings', () => {
       return {
         settings: args.settings ?? {
           ...w.settings,
-          maxHistoryItems: 100,
+          historyRetentionDays: 0,
           pinnedShortcut: null,
         },
         warning: null,
@@ -381,6 +383,26 @@ test('settings-open-tab switches the visible page', async ({ page }) => {
     });
   });
   await expect(page.locator('#auto-check-updates')).toBeVisible();
+});
+
+test('retention changes confirm expiration before updating settings', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  const select = page.locator('#history-retention');
+  await expect(select).toHaveValue('0');
+  await select.selectOption('7');
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('2 non-favorite');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(select).toHaveValue('0');
+  await select.selectOption('1');
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(select).toHaveValue('1');
+  await expect
+    .poll(async () =>
+      (await calls(page, 'update_settings')).map((c) => c.args.settings.historyRetentionDays)
+    )
+    .toEqual([1]);
 });
 
 test('history limit saves only when the slider is released and confirms deletions', async ({

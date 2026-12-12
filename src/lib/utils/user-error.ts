@@ -19,6 +19,11 @@ function errorKey(message: string, fallback: MessageKey): MessageKey {
     return 'invalidDomain';
   if (message === 'File or folder no longer exists') return 'fileMissing';
   if (message.startsWith('Found a QR code but could not read its content')) return 'qrUnreadable';
+  if (message === 'Paste sequence shortcut unavailable') return 'sequenceUnavailable';
+  if (message === 'Paste simulation unavailable') return 'simulationUnavailable';
+  if (message.includes('Undo exceeds history limit')) return 'undoFull';
+  if (message.includes('Unpin exceeds history limit')) return 'unpinLimit';
+  if (message.includes('1 MiB safe editing limit')) return 'cannotEditTruncated';
   if (message.startsWith('Content exceeds max text limit')) return 'contentTooLarge';
   return fallback;
 }

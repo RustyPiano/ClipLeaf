@@ -56,6 +56,12 @@ impl ClipStorage {
             return Ok(Some(id));
         }
 
+        Self::insert_row(conn, item, &content_hash)?;
+        Self::prune_history_with_conn(conn, max_history_items)?;
+        Ok(None)
+    }
+
+    fn insert_row(conn: &Connection, item: &ClipItem, content_hash: &str) -> Result<()> {
         conn.execute(
             "INSERT INTO clips (
                 id, content, thumbnail, content_hash, content_type, timestamp,
@@ -78,32 +84,12 @@ impl ClipStorage {
             ],
         )?;
 
-        Self::sync_fts_for_clip_id_with_conn(conn, &item.id)?;
-        Self::prune_history_with_conn(conn, max_history_items)?;
-
-        Ok(None)
+        Self::sync_fts_for_clip_id_with_conn(conn, &item.id)
     }
 
     pub fn update_pin(&self, id: &str, is_pinned: bool, limit: usize) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        let pin_order = if is_pinned {
-            let max_order: Option<i32> = tx.query_row(
-                "SELECT MAX(pin_order) FROM clips WHERE is_pinned = 1",
-                [],
-                |row| row.get(0),
-            )?;
-
-            Some(max_order.unwrap_or(0) + 1)
-        } else {
-            None
-        };
-
-        tx.execute(
-            "UPDATE clips SET is_pinned = ?1, pin_order = ?2 WHERE id = ?3",
-            params![is_pinned as i32, pin_order, id],
-        )?;
-        Self::prune_history_with_conn(&tx, limit)?;
-        tx.commit()
+        self.batch_update_pin(&[id.to_owned()], is_pinned, limit)
+            .map(|_| ())
     }
 
     pub fn set_clip_label(&self, id: &str, label: Option<String>) -> Result<()> {
@@ -137,7 +123,7 @@ impl ClipStorage {
         if content_type != ContentType::Text {
             return Ok(false);
         }
-        if existing_bytes > MAX_TEXT_DETAIL_BYTES {
+        if existing_bytes > MAX_TEXT_DETAIL_BYTES || bytes.len() > MAX_TEXT_DETAIL_BYTES {
             return Err("Clip exceeds the 1 MiB safe editing limit".to_string());
         }
         let updated = tx
@@ -185,35 +171,46 @@ impl ClipStorage {
             return Ok(0);
         }
         let tx = self.conn.unchecked_transaction()?;
-        let mut next_order = if is_pinned {
-            let max_order: Option<i32> = tx.query_row(
-                "SELECT MAX(pin_order) FROM clips WHERE is_pinned = 1",
+        let changed_total = if is_pinned {
+            let mut next_order: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(pin_order), 0) + 1 FROM clips WHERE is_pinned = 1",
                 [],
                 |row| row.get(0),
             )?;
-            max_order.unwrap_or(0) + 1
-        } else {
-            0
-        };
-        let mut changed_total = 0usize;
-        for id in ids {
-            let changed = if is_pinned {
-                let updated = tx.execute(
-                    "UPDATE clips SET is_pinned = 1, pin_order = ?1 WHERE id = ?2 AND is_pinned = 0",
-                    params![next_order, id],
-                )?;
-                if updated > 0 {
+            let mut changed = 0;
+            let mut stmt = tx.prepare(
+                "UPDATE clips SET is_pinned = 1, pin_order = ?1 WHERE id = ?2 AND is_pinned = 0",
+            )?;
+            for id in ids {
+                if stmt.execute(params![next_order, id])? > 0 {
                     next_order += 1;
+                    changed += 1;
                 }
-                updated
-            } else {
-                tx.execute(
-                    "UPDATE clips SET is_pinned = 0, pin_order = NULL WHERE id = ?1 AND is_pinned = 1",
-                    params![id],
-                )?
-            };
-            changed_total += changed;
-        }
+            }
+            changed
+        } else {
+            let newest: f64 = tx.query_row(
+                "SELECT COALESCE(MAX(timestamp), 0) FROM clips WHERE is_pinned = 0",
+                [],
+                |row| row.get(0),
+            )?;
+            let top = current_timestamp().max(newest + ids.len() as f64 * 0.000001);
+            let changed = tx.execute(
+                "WITH selected AS MATERIALIZED (
+                    SELECT id, row_number() OVER (ORDER BY pin_order IS NULL, pin_order, timestamp DESC, id DESC) AS position
+                    FROM clips WHERE is_pinned = 1 AND id IN (SELECT value FROM json_each(?1))
+                 )
+                 UPDATE clips SET is_pinned = 0, pin_order = NULL, timestamp = ?2 - (selected.position - 1) * 0.000001
+                 FROM selected WHERE clips.id = selected.id",
+                params![serde_json::to_string(ids).unwrap(), top],
+            )?;
+            if changed > limit {
+                return Err(super::string_to_rusqlite_error(
+                    "Unpin exceeds history limit".into(),
+                ));
+            }
+            changed
+        };
         Self::prune_history_with_conn(&tx, limit)?;
         tx.commit()?;
         Ok(changed_total)
@@ -224,12 +221,24 @@ impl ClipStorage {
             return Ok(());
         }
         let tx = self.conn.unchecked_transaction()?;
-        for id in ids {
-            tx.execute("DELETE FROM clips_fts WHERE clip_id = ?1", params![id])?;
-            tx.execute("DELETE FROM clips WHERE id = ?1", params![id])?;
-        }
+        Self::delete_rows(&tx, ids)?;
         tx.commit()?;
         self.reclaim_space();
+        Ok(())
+    }
+
+    fn delete_rows(conn: &Connection, ids: &[String]) -> Result<()> {
+        let encoded = serde_json::to_string(ids).unwrap();
+        conn.execute(
+            "DELETE FROM clips_fts WHERE rowid IN (
+            SELECT rowid FROM clips WHERE id IN (SELECT value FROM json_each(?1))
+        )",
+            [&encoded],
+        )?;
+        conn.execute(
+            "DELETE FROM clips WHERE id IN (SELECT value FROM json_each(?1))",
+            [&encoded],
+        )?;
         Ok(())
     }
 
@@ -277,12 +286,69 @@ impl ClipStorage {
         tx.commit()
     }
 
-    pub fn delete(&self, id: &str) -> Result<()> {
+    pub fn delete(&mut self, id: &str) -> Result<std::time::Instant> {
+        let item = self
+            .get_by_id(id)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let had_duplicate = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE content_hash = ?1 AND content_type = ?2 AND id != ?3)",
+            params![hash_bytes(&item.content), item.content_type.as_db_value(), id],
+            |row| row.get(0),
+        )?;
+        self.batch_delete(&[id.to_owned()])?;
+        let deleted_at = std::time::Instant::now();
+        self.deleted = Some(super::DeletedClip {
+            at: deleted_at,
+            item,
+            had_duplicate,
+        });
+        Ok(deleted_at)
+    }
+
+    pub fn undo_delete(&mut self, id: &str, limit: usize) -> Result<()> {
+        let deleted = self
+            .deleted
+            .as_ref()
+            .filter(|deleted| deleted.item.id == id && deleted.at.elapsed() < super::UNDO_DURATION)
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let item = &deleted.item;
+        let hash = hash_bytes(&item.content);
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM clips_fts WHERE clip_id = ?1", params![id])?;
-        tx.execute("DELETE FROM clips WHERE id = ?1", params![id])?;
+        if !deleted.had_duplicate {
+            let recopy: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM clips WHERE content_hash = ?1 AND content_type = ?2
+                   AND is_pinned = 0 AND label IS NULL
+                   AND (html IS NULL OR html IS ?3)
+                   AND (original_text IS NULL OR original_text IS ?4)
+                 ORDER BY timestamp DESC LIMIT 1",
+                    params![
+                        hash,
+                        item.content_type.as_db_value(),
+                        item.html,
+                        item.original_text
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(id) = recopy {
+                Self::delete_rows(&tx, &[id])?;
+            }
+        }
+        if !item.is_pinned
+            && tx.query_row(
+                "SELECT COUNT(*) >= ?1 FROM clips WHERE is_pinned = 0",
+                [limit],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Err(super::string_to_rusqlite_error(
+                "Undo exceeds history limit".into(),
+            ));
+        }
+        Self::insert_row(&tx, item, &hash)?;
         tx.commit()?;
-        self.reclaim_space();
+        self.deleted = None;
         Ok(())
     }
 
@@ -291,7 +357,7 @@ impl ClipStorage {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM clips_fts
-             WHERE clip_id IN (SELECT id FROM clips WHERE is_pinned = 0)",
+             WHERE rowid IN (SELECT rowid FROM clips WHERE is_pinned = 0)",
             [],
         )?;
         tx.execute("DELETE FROM clips WHERE is_pinned = 0", [])?;
@@ -325,11 +391,36 @@ impl ClipStorage {
         Ok(())
     }
 
-    pub fn enforce_history_limit(&self, limit: usize) -> Result<usize> {
+    pub fn count_expired(&self, days: u8) -> Result<usize> {
+        if days == 0 {
+            return Ok(0);
+        }
+        self.conn.query_row(
+            "SELECT COUNT(*) FROM clips WHERE is_pinned = 0 AND timestamp < ?1",
+            [current_timestamp() - f64::from(days) * 86400.0],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn trim_history(&self, limit: usize, days: u8) -> Result<Vec<String>> {
+        let cutoff = (days != 0).then(|| current_timestamp() - f64::from(days) * 86400.0);
         let tx = self.conn.unchecked_transaction()?;
-        let removed = Self::prune_history_with_conn(&tx, limit)?;
+        let removed = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM clips WHERE is_pinned = 0 AND timestamp < ?1
+                 UNION SELECT id FROM (
+                    SELECT id FROM clips WHERE is_pinned = 0
+                    ORDER BY timestamp DESC, id DESC LIMIT -1 OFFSET ?2
+                 )",
+            )?;
+            let rows = stmt.query_map(params![cutoff, limit], |row| row.get(0))?;
+            rows.collect::<Result<Vec<String>>>()?
+        };
+        if !removed.is_empty() {
+            Self::delete_rows(&tx, &removed)?;
+        }
         tx.commit()?;
-        if removed > 0 {
+        if !removed.is_empty() {
             self.reclaim_space();
         }
         Ok(removed)
@@ -338,8 +429,8 @@ impl ClipStorage {
     fn prune_history_with_conn(conn: &Connection, max_history_items: usize) -> Result<usize> {
         conn.execute(
             "DELETE FROM clips_fts
-             WHERE clip_id IN (
-                SELECT id FROM clips
+             WHERE rowid IN (
+                SELECT rowid FROM clips
                 WHERE is_pinned = 0
                 ORDER BY timestamp DESC, id DESC
                 LIMIT -1 OFFSET ?1
@@ -368,6 +459,35 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
+    fn expiry_keeps_favorites_and_recently_used_items() {
+        let path = temp_db_path("expiry");
+        let storage = ClipStorage::new(&path).unwrap();
+        let now = current_timestamp() as i64;
+        for (id, age, pinned) in [
+            ("old", 8, false),
+            ("recent", 2, false),
+            ("pinned", 10, true),
+        ] {
+            storage
+                .insert(
+                    &test_item(id, id.as_bytes(), now - age * 86400, pinned, None),
+                    100,
+                )
+                .unwrap();
+        }
+        assert_eq!(storage.trim_history(100, 0).unwrap().len(), 0);
+        assert_eq!(storage.count_expired(7).unwrap(), 1);
+        assert_eq!(storage.trim_history(100, 7).unwrap().len(), 1);
+        assert!(storage.search_clip_previews("old").unwrap().is_empty());
+        assert!(!storage.fts_needs_rebuild().unwrap());
+        assert_eq!(storage.usage().unwrap().total, 2);
+        assert_eq!(storage.trim_history(100, 1).unwrap().len(), 1);
+        assert_eq!(storage.usage().unwrap().pinned, 1);
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    #[test]
     fn history_limit_applies_to_recopies_unpins_and_delayed_images() {
         let root = std::env::temp_dir().join(format!("clipleaf-limit-{}", Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
@@ -385,14 +505,15 @@ mod tests {
             .insert(&test_item("pin", b"pin", 1, true, Some(1)), 1)
             .unwrap();
         storage.update_pin("pin", false, 1).unwrap();
-        assert!(storage.get_by_id("pin").unwrap().is_none());
+        assert!(storage.get_by_id("pin").unwrap().is_some());
+        assert!(storage.get_by_id("2").unwrap().is_none());
         let old_image = ClipItem {
             content_type: ContentType::Image,
             ..test_item("late", b"image", 0, false, None)
         };
         storage.insert(&old_image, 1).unwrap();
         assert!(storage.get_preview_by_id("late").unwrap().is_none());
-        assert_eq!(storage.enforce_history_limit(0).unwrap(), 1);
+        assert_eq!(storage.trim_history(0, 0).unwrap().len(), 1);
         assert!(storage.search_clip_previews("").unwrap().is_empty());
         drop(storage);
         fs::remove_dir_all(root).unwrap();
@@ -544,9 +665,62 @@ mod tests {
     }
 
     #[test]
+    fn undo_after_recopy_preserves_other_history_and_original_metadata() {
+        let path = temp_db_path("undo_recopy");
+        let mut storage = ClipStorage::new(&path).unwrap();
+        storage
+            .insert(&test_item("a", b"alpha", 1, false, None), 2)
+            .unwrap();
+        let mut b = test_item("b", b"banana", 2, false, None);
+        b.label = Some("fruit".into());
+        b.html = Some("<b>banana</b>".into());
+        storage.insert(&b, 2).unwrap();
+        storage.delete("b").unwrap();
+        storage
+            .insert(&test_item("c", b"banana", 3, false, None), 2)
+            .unwrap();
+        storage.undo_delete("b", 2).unwrap();
+        assert!(storage.get_by_id("a").unwrap().is_some());
+        assert_eq!(storage.get_by_id("b").unwrap().unwrap().html, b.html);
+        assert_eq!(storage.search_clip_previews("fruit").unwrap().len(), 1);
+        assert_eq!(storage.search_clip_previews("banana").unwrap().len(), 1);
+        assert!(!storage.fts_needs_rebuild().unwrap());
+        storage.delete("b").unwrap();
+        storage
+            .insert(&test_item("d", b"pear", 4, false, None), 2)
+            .unwrap();
+        assert!(storage.undo_delete("b", 2).is_err());
+        assert!(storage.get_by_id("d").unwrap().is_some());
+        assert!(storage.get_by_id("a").unwrap().is_some());
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    #[test]
+    fn undo_restores_full_favorite_and_fts_once() {
+        let path = temp_db_path("undo");
+        let mut storage = ClipStorage::new(&path).unwrap();
+        let mut clip = test_item("id", b"hello", 12, true, Some(3));
+        clip.html = Some("<b>hello</b>".into());
+        clip.label = Some("greeting".into());
+        storage.insert(&clip, 10).unwrap();
+        storage.delete("id").unwrap();
+        assert!(storage.undo_delete("other", 10).is_err());
+        storage.undo_delete("id", 10).unwrap();
+        assert_eq!(storage.get_by_id("id").unwrap().unwrap().html, clip.html);
+        assert_eq!(
+            storage.search_clip_previews("greeting").unwrap()[0].pin_order,
+            Some(3)
+        );
+        assert!(storage.undo_delete("id", 10).is_err());
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    #[test]
     fn set_clip_label_trims_empty_labels_and_updates_search_index() {
         let db_path = temp_db_path("label_update");
-        let storage = ClipStorage::new(&db_path).unwrap();
+        let mut storage = ClipStorage::new(&db_path).unwrap();
 
         storage
             .insert(&test_item("clip", b"body text", 1, true, Some(1)), 100)
@@ -800,7 +974,17 @@ mod tests {
         storage.insert(&img, 100).unwrap();
         assert!(!storage.update_text_content("img-1", "text").unwrap());
 
+        storage
+            .insert(&test_item("short", b"unchanged", 2, false, None), 100)
+            .unwrap();
         let oversized = vec![b'a'; MAX_TEXT_DETAIL_BYTES + 16];
+        assert!(storage
+            .update_text_content("short", std::str::from_utf8(&oversized).unwrap())
+            .is_err());
+        assert_eq!(
+            storage.get_by_id("short").unwrap().unwrap().content,
+            b"unchanged"
+        );
         storage
             .insert(&test_item("big-1", &oversized, 2, false, None), 100)
             .unwrap();
@@ -847,9 +1031,10 @@ mod tests {
             .collect();
         assert_eq!(pinned_ids, vec!["p1", "p2", "r1"]);
 
-        let unpinned = storage
-            .batch_update_pin(&["p1".into(), "p2".into(), "r1".into()], false, 2)
-            .unwrap();
+        let ids = ["p2".into(), "p1".into(), "r1".into()];
+        assert!(storage.batch_update_pin(&ids, false, 2).is_err());
+        assert_eq!(storage.get_pinned_clip_previews(-1).unwrap().len(), 3);
+        let unpinned = storage.batch_update_pin(&ids, false, 3).unwrap();
         assert_eq!(unpinned, 3);
         let recent_ids: Vec<_> = storage
             .get_recent_clip_previews(10)
@@ -857,7 +1042,7 @@ mod tests {
             .into_iter()
             .map(|c| c.id)
             .collect();
-        assert_eq!(recent_ids, vec!["r2", "r1"]);
+        assert_eq!(recent_ids, vec!["p1", "p2", "r1"]);
 
         drop(storage);
         cleanup_db(&db_path);

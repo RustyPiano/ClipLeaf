@@ -130,10 +130,16 @@ class ClipboardStore {
       this.applyIncomingItem(event.payload);
     });
 
+    await listen<string[]>('history-trimmed', async ({ payload }) => {
+      this.removeClipsLocally(payload);
+      await this.reloadFromBackend();
+    });
+
     await listen('history-cleared', async () => {
       this.cacheRevision += 1;
       this.fullClipCache.clear();
       this.imageDetailCache.clear();
+      toastStore.clearUndo();
       this.clearUnpinnedDrafts();
       selectionStore.clearSelection();
       await this.reloadFromBackend();
@@ -302,8 +308,13 @@ class ClipboardStore {
     }
   }
 
-  setFilter(next: ClipFilter, sourceApp: string | null = this.sourceApp) {
-    if (this.filter === next && this.sourceApp === sourceApp) return;
+  setFilter(next: ClipFilter, sourceApp: string | null = this.sourceApp, panelChanged = false) {
+    if (
+      this.filter === next &&
+      this.sourceApp === sourceApp &&
+      !(panelChanged && this.searchQuery.trim())
+    )
+      return;
     this.filter = next;
     this.sourceApp = sourceApp;
     this.pendingSearch = null;
@@ -383,6 +394,7 @@ class ClipboardStore {
     try {
       const results = await invoke<ClipItem[]>('search_clips', {
         query,
+        ...(selectionStore.panel === 'pinned' ? { pinnedOnly: true } : {}),
         ...this.filterArgs,
       });
       if (this.searchRequests.isCurrent(requestId)) {
@@ -512,7 +524,17 @@ class ClipboardStore {
     try {
       await invoke('delete_clip', { id });
       this.removeClipsLocally([id]);
-      toastStore.add(i18n.t.deletedToast, 'info');
+      toastStore.add(i18n.t.deletedToast, 'info', () => void this.undoDelete(id));
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    }
+  }
+
+  private async undoDelete(id: string) {
+    toastStore.clearUndo();
+    try {
+      await invoke('undo_delete_clip', { id });
+      await this.reloadFromBackend();
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
@@ -584,6 +606,14 @@ class ClipboardStore {
     await this.reloadFromBackend();
   }
 
+  async openClipUrl(id: string) {
+    try {
+      await invoke('open_clip_url', { id });
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    }
+  }
+
   async openUrl(url: string) {
     try {
       await invoke('open_url', { url });
@@ -628,6 +658,23 @@ class ClipboardStore {
         'error'
       );
       return false;
+    } finally {
+      this.isUsing = false;
+    }
+  }
+
+  useDraft(text: string) {
+    return this.performUse('use_draft', { text }, 'default');
+  }
+
+  async startSequence() {
+    if (this.isUsing || this.isSearchPending || selectionStore.selectedIds.size < 2) return;
+    this.isUsing = true;
+    try {
+      await invoke('start_paste_sequence', { ids: [...selectionStore.selectedIds] });
+      selectionStore.clearSelection();
+    } catch (error) {
+      toastStore.add(userError(error, 'pasteFailed'), 'error');
     } finally {
       this.isUsing = false;
     }
@@ -801,6 +848,7 @@ class ClipboardStore {
     this.historyRequests.next();
     this.incomingEvents = null;
     this.pageRequests.next();
+    this.isLoadingMore = false;
     this.searchRequests.next();
     this.cacheRevision += 1;
     for (const id of ids) {

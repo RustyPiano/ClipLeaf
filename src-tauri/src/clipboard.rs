@@ -12,7 +12,8 @@ use crate::{paste::CopyWrite, settings::Settings, AppState};
 struct Handler {
     app_handle: AppHandle,
     last_copied_by_us: Arc<Mutex<Option<CopyWrite>>>,
-    last_marker: Option<CopyMarker>,
+    last_marker: Option<(CopyMarker, Option<u64>)>,
+    generation: u64,
 }
 
 struct ProcessedClipboardImage {
@@ -68,19 +69,23 @@ fn snapshot_marker(snapshot: &ClipboardSnapshot) -> CopyMarker {
 
 fn record_marker_and_decide_dispatch(
     marker: &CopyMarker,
-    last_marker: &mut Option<CopyMarker>,
+    last_marker: &mut Option<(CopyMarker, Option<u64>)>,
     needs_rewrite: bool,
     self_copied: bool,
     sequence: Option<u64>,
 ) -> bool {
     if self_copied {
-        *last_marker = sequence.is_none().then(|| marker.clone());
+        *last_marker = sequence.is_none().then(|| (marker.clone(), None));
         return false;
     }
-    if last_marker.as_ref() == Some(marker) && !needs_rewrite {
+    if last_marker
+        .as_ref()
+        .is_some_and(|(last, seq)| last == marker && *seq == sequence)
+        && !needs_rewrite
+    {
         return false;
     }
-    *last_marker = Some(marker.clone());
+    *last_marker = Some((marker.clone(), sequence));
     true
 }
 
@@ -91,7 +96,15 @@ impl ClipboardHandler for Handler {
 
     fn on_clipboard_change(&mut self) -> CallbackResult {
         let app_handle = &self.app_handle;
-        let settings = app_handle.state::<AppState>().settings.get();
+        let state = app_handle.state::<AppState>();
+        let generation = state
+            .capture_generation
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if self.generation != generation {
+            self.last_marker = None;
+            self.generation = generation;
+        }
+        let settings = state.settings.get();
         if settings.capture_paused {
             return CallbackResult::Next;
         }
@@ -170,20 +183,24 @@ impl ClipboardHandler for Handler {
 
         match snapshot {
             ClipboardSnapshot::Files(paths) => {
-                process_files_change(app_handle, paths, source_app, &settings)
+                process_files_change(app_handle, paths, source_app, &settings, generation)
             }
             ClipboardSnapshot::Text { text, html } => {
                 if let Some(rewrite) =
                     capture_text(&text, html, cleaned_text, source_app, &settings, |item| {
-                        save_to_storage(app_handle, item)
+                        save_to_storage(app_handle, item, generation)
                     })
                 {
                     rewrite_live_text(app_handle, &text, rewrite, sequence);
                 }
             }
-            ClipboardSnapshot::Image(image) => {
-                process_image_change(app_handle, image, source_app, settings.max_image_dimension)
-            }
+            ClipboardSnapshot::Image(image) => process_image_change(
+                app_handle,
+                image,
+                source_app,
+                settings.max_image_dimension,
+                generation,
+            ),
         }
 
         CallbackResult::Next
@@ -206,6 +223,7 @@ pub fn start_monitor(
             app_handle,
             last_copied_by_us,
             last_marker: None,
+            generation: 0,
         };
         let mut master = match Master::new(handler) {
             Ok(master) => master,
@@ -235,11 +253,14 @@ fn clean_captured_text(
     has_html: bool,
     settings: &Settings,
 ) -> Option<String> {
-    if !settings.clean_tracking_links || (has_html && !settings.strips_rich_text_at_capture()) {
+    if !settings.clean_tracking_links
+        || text.len() > settings.max_text_bytes
+        || (has_html && !settings.strips_rich_text_at_capture())
+    {
         return None;
     }
-    let cleaned =
-        crate::links::current(app_handle).clean_links(text, &settings.tracking_excluded_domains);
+    let cleaned = crate::links::current(app_handle)
+        .clean_copied_text(text, &settings.tracking_excluded_domains)?;
     (!cleaned.removed.is_empty()).then_some(cleaned.text)
 }
 
@@ -296,6 +317,7 @@ fn process_files_change(
     paths: Vec<String>,
     source_app: Option<String>,
     settings: &Settings,
+    generation: u64,
 ) {
     let content = encode_file_paths(&paths).into_bytes();
 
@@ -322,7 +344,7 @@ fn process_files_change(
         html: None,
         original_text: None,
     };
-    save_to_storage(app_handle, item);
+    save_to_storage(app_handle, item, generation);
 }
 
 fn process_image_change(
@@ -330,6 +352,7 @@ fn process_image_change(
     image: ImageData<'static>,
     source_app: Option<String>,
     max_image_dimension: u32,
+    generation: u64,
 ) {
     let captured_at = crate::storage::current_timestamp();
     let width = image.width;
@@ -359,7 +382,7 @@ fn process_image_change(
                     html: None,
                     original_text: None,
                 };
-                save_to_storage(&app_handle, item);
+                save_to_storage(&app_handle, item, generation);
             }
             Err(e) => log::error!("Failed to process clipboard image: {}", e),
         }
@@ -378,32 +401,45 @@ fn is_self_copied(
         .is_some_and(|write| write.matches(expected_marker, sequence))
 }
 
-fn save_to_storage(app_handle: &AppHandle, item: ClipItem) -> bool {
+fn save_to_storage(app_handle: &AppHandle, item: ClipItem, generation: u64) -> bool {
     use crate::storage::FrontendClipItem;
     use crate::tray::update_tray_menu;
 
     let state = app_handle.state::<AppState>();
-    let max_history_items = state.settings.get().max_history_items;
-
     let result = {
         let storage = state.storage.lock().unwrap();
+        if generation
+            != state
+                .capture_generation
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return false;
+        }
+        let max_history_items = state.settings.get().max_history_items;
 
         storage
             .insert(&item, max_history_items)
             .and_then(|existing_id| {
-                storage
-                    .get_preview_by_id(existing_id.as_deref().unwrap_or(&item.id))
-                    .map(|item| item.map(FrontendClipItem::from_preview))
+                storage.get_preview_by_id(existing_id.as_deref().unwrap_or(&item.id))
+            })
+            .map(|preview| {
+                if let Some(item) = preview {
+                    app_handle
+                        .emit("clipboard-changed", FrontendClipItem::from_preview(item))
+                        .ok();
+                    true
+                } else {
+                    false
+                }
             })
     };
 
     match result {
-        Ok(Some(item_for_emit)) => {
-            app_handle.emit("clipboard-changed", &item_for_emit).ok();
+        Ok(true) => {
             update_tray_menu(app_handle);
             true
         }
-        Ok(None) => {
+        Ok(false) => {
             log::debug!("Captured item was already outside the history limit");
             true
         }
@@ -519,7 +555,11 @@ fn capture_text(
         html: html.clone(),
         text: cleaned_text.clone().unwrap_or_else(|| text.to_string()),
     });
-    let html = if cleaned_text.is_some() { None } else { html };
+    let html = html.filter(|value| {
+        cleaned_text.is_none()
+            && value.len() <= settings.max_text_bytes
+            && (!settings.skip_secrets || crate::secrets::detect_secret(value).is_none())
+    });
     let item = ClipItem {
         id: Uuid::new_v4().to_string(),
         content: cleaned_text.as_deref().unwrap_or(text).as_bytes().to_vec(),
@@ -530,7 +570,7 @@ fn capture_text(
         pin_order: None,
         label: None,
         source_app,
-        html: html.filter(|html| html.len() <= settings.max_text_bytes),
+        html,
         original_text: cleaned_text.is_some().then(|| text.to_string()),
     };
     log::info!("Text clipboard changed: {} chars", text.len());
@@ -1130,9 +1170,33 @@ mod tests {
         assert!(!dispatch(false, true, Some(10)));
         assert!(dispatch(false, false, Some(11)));
         assert!(!dispatch(false, false, Some(11)));
+        assert!(dispatch(false, false, Some(12)));
         assert!(dispatch(true, false, Some(12)));
         assert!(!dispatch(true, true, None));
         assert!(!dispatch(false, false, None));
+    }
+
+    #[test]
+    fn secret_in_html_is_not_saved_with_safe_text() {
+        let html = format!(
+            "<a href=\"https://example.com/?id={}\">Open</a>",
+            ["AKIA", "IOSFODNN7EXAMPLE"].concat()
+        );
+        let mut saved = None;
+        capture_text(
+            "Open",
+            Some(html),
+            None,
+            None,
+            &Settings::default(),
+            |item| {
+                saved = Some(item);
+                true
+            },
+        );
+        let saved = saved.unwrap();
+        assert_eq!(saved.content, b"Open");
+        assert!(saved.html.is_none());
     }
 
     #[test]

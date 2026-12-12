@@ -12,3 +12,4 @@
   - Google API key（`AIza` 后正好 35 位）、GitLab personal access token（`glpat-`）、npm token（`npm_` 后正好 36 位）。
   - 带密码的连接串：postgres、postgresql、mysql、mongodb、redis、rediss、amqp、amqps，scheme 可带 `+驱动` 后缀（如 `mongodb+srv`、`mysql+pymysql`），形如 `scheme://user:password@host` 且密码非空，用户名可以为空（`redis://:password@host`）。密码以 `$`、`<`、`{`、`*` 开头时视为模板占位符（`${DB_PASSWORD}`、`<password>`、`{{password}}`、`****`），不拦截；文档示例里的字面量 `password` 仍会拦截。
 - 测试里外形接近真实 token 的样例在运行时拼接，避免触发 GitHub push protection。
+- 纯文本或链接清理结果命中时跳过整条记录。只有附带的 HTML 命中时丢弃该 HTML，保留纯文本。
