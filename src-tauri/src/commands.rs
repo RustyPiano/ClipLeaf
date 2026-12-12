@@ -233,7 +233,10 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<Settings, String
 }
 
 #[tauri::command]
-pub async fn check_clipboard_permission() -> Result<(), String> {
+pub async fn check_clipboard_permission(state: State<'_, AppState>) -> Result<(), String> {
+    if state.settings.get().capture_paused {
+        return Ok(());
+    }
     use arboard::{Clipboard, Error};
 
     let mut clipboard =
@@ -611,9 +614,13 @@ pub fn restart_app(app: AppHandle) {
 }
 
 #[tauri::command]
-pub async fn complete_onboarding(app: AppHandle) -> Result<(), String> {
+pub async fn complete_onboarding(app: AppHandle, auto_paste: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::settings_update::complete_onboarding(&app, app.state::<AppState>().inner())
+        crate::settings_update::complete_onboarding(
+            &app,
+            app.state::<AppState>().inner(),
+            auto_paste,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -623,16 +630,68 @@ pub async fn complete_onboarding(app: AppHandle) -> Result<(), String> {
 pub async fn update_settings(
     app: AppHandle,
     settings: Option<Settings>,
+    previous_ignored_apps: Option<Vec<String>>,
+    previous_auto_paste: Option<bool>,
 ) -> Result<crate::settings_update::SettingsUpdateResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::settings_update::update_settings_blocking(
             &app,
             app.state::<AppState>().inner(),
             settings,
+            previous_ignored_apps,
+            previous_auto_paste,
         )
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_capture_paused(app: AppHandle, paused: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::settings_update::set_capture_paused(&app, &app.state::<AppState>(), Some(paused))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn exclude_source(app: AppHandle, source_app: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _guard = state.settings_write_lock.lock().unwrap();
+        let mut settings = state.settings.get();
+        settings.ignored_apps.push(source_app);
+        let settings = settings.validate_and_normalize()?;
+        state.settings.save(&app, &settings)?;
+        state.settings.set(settings);
+        app.emit("settings-changed", ()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn missing_file_indices(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<usize>, String> {
+    let paths = with_storage(state.storage.clone(), move |storage| {
+        let item = storage
+            .get_by_id(&id)
+            .map_err(|e| e.to_string())?
+            .ok_or("Clip not found")?;
+        if item.content_type != ContentType::Files {
+            return Err("Expected files".into());
+        }
+        Ok(crate::storage::split_file_paths(&String::from_utf8_lossy(
+            &item.content,
+        )))
+    })
+    .await?;
+    tauri::async_runtime::spawn_blocking(move || crate::file_preview::missing_indices(&paths))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

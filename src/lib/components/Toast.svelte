@@ -1,6 +1,7 @@
 <script lang="ts">
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { fly } from 'svelte/transition';
   import { Check, AlertCircle, Info, Star } from 'lucide-svelte';
 </script>
@@ -14,8 +15,8 @@
   {#each toastStore.toasts as toast (toast.id)}
     <div
       class="qb-toast-pill flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg"
-      in:fly={{ y: 8, duration: 150 }}
-      out:fly={{ y: -6, duration: 130 }}
+      in:fly={{ y: 8, duration: prefersReducedMotion.current ? 0 : 150 }}
+      out:fly={{ y: -6, duration: prefersReducedMotion.current ? 0 : 130 }}
     >
       {#if toast.type === 'success'}
         <Check class="h-3.5 w-3.5 flex-none text-emerald-400" />

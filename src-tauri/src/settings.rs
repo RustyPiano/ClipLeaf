@@ -74,6 +74,8 @@ pub struct Settings {
     pub max_history_items: usize,
     pub history_retention_days: u8,
     pub tray_text_length: usize,
+    pub tray_labels_only: bool,
+    pub hide_tray_recent: bool,
     pub max_pinned_in_tray: usize,
     pub max_recent_in_tray: usize,
     pub custom_data_path: Option<String>,
@@ -101,6 +103,8 @@ impl Default for Settings {
             ignore_concealed: true,
             pinned_shortcut: None,
             max_history_items: 100,
+            tray_labels_only: false,
+            hide_tray_recent: false,
             history_retention_days: 0,
             tray_text_length: 70,
             max_pinned_in_tray: 5,
@@ -334,8 +338,13 @@ fn settings_from_store(
     match store.get(SETTINGS_KEY) {
         Some(value) => serde_json::from_value(value.clone())
             .map_err(|e| format!("Failed to parse settings store: {e}")),
+        None if store.is_empty() && !has_history_database => Ok(Settings {
+            onboarding_completed: false,
+            max_history_items: 500,
+            ..Settings::default()
+        }),
         None => Ok(Settings {
-            onboarding_completed: !store.is_empty() || has_history_database,
+            onboarding_completed: true,
             ..settings_from_legacy_store(|key| store.get(key).cloned())
         }),
     }
@@ -751,6 +760,18 @@ mod tests {
 
     #[test]
     fn only_a_fresh_install_starts_onboarding() {
+        assert_eq!(
+            settings_from_store(&HashMap::new(), false)
+                .unwrap()
+                .max_history_items,
+            500
+        );
+        assert_eq!(
+            settings_from_store(&HashMap::new(), true)
+                .unwrap()
+                .max_history_items,
+            100
+        );
         assert!(
             !settings_from_store(&HashMap::new(), false)
                 .unwrap()

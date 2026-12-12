@@ -11,6 +11,15 @@
 
   const t = $derived(i18n.t);
 
+  let slow = $state(false);
+  $effect(() => {
+    if (!clipboardStore.interactionPending) return;
+    const timer = setTimeout(() => (slow = true), 150);
+    return () => {
+      clearTimeout(timer);
+      slow = false;
+    };
+  });
   let debounceTimer: ReturnType<typeof setTimeout>;
   let isComposing = false;
   let discardComposition = false;
@@ -86,7 +95,7 @@
 
 <div class="relative flex w-full items-center">
   <div class="pointer-events-none flex flex-none items-center pl-1 pr-2.5 text-muted-foreground/70">
-    {#if clipboardStore.isSearchPending}
+    {#if slow}
       <Loader2 class="h-4 w-4 animate-spin" />
     {:else}
       <Search class="h-4 w-4" />

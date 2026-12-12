@@ -332,7 +332,7 @@ async fn finish_copy(
     }
     .await;
     let outcome = use_outcome(simulate, action);
-    if outcome == UseOutcome::CopiedOnly {
+    if outcome == UseOutcome::CopiedOnly && crate::accessibility::is_trusted() {
         use tauri_plugin_notification::NotificationExt;
         let chinese = state.settings.get().locale == "zh-CN";
         let _ = app
@@ -573,6 +573,14 @@ fn write_file_paths(
 
 #[cfg(target_os = "macos")]
 fn effective_file_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+    for path in &paths {
+        if !std::path::Path::new(path)
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            return Err("File or folder no longer exists".into());
+        }
+    }
     Ok(paths)
 }
 
@@ -583,7 +591,10 @@ fn effective_file_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
         .map(|path| {
             std::fs::canonicalize(path)
                 .map(|p| p.to_string_lossy().into_owned())
-                .map_err(|e| format!("Failed to resolve file path {path}: {e}"))
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => "File or folder no longer exists".to_string(),
+                    _ => format!("Failed to resolve file path {path}: {e}"),
+                })
         })
         .collect()
 }

@@ -1,11 +1,15 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { ClipItem, ClipDetail } from '$lib/types';
+  import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { selectionStore } from '$lib/stores/selection.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
+  import { previewLabels } from '$lib/i18n/preview';
+  import { getNow } from '$lib/utils/now.svelte';
   import { isMac } from '$lib/utils/platform';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { SEARCH_INPUT_ID } from '$lib/constants';
@@ -15,6 +19,7 @@
     fileBasename,
     fileDirname,
     formatBytes,
+    formatClipTime,
     firstTextMatch,
     isSingleUrl,
     looksLikeCode,
@@ -24,6 +29,7 @@
   import Button from './ui/Button.svelte';
   import { encode as encodeQrCode } from 'uqr';
   import {
+    ArrowLeft,
     Check,
     Copy,
     Eraser,
@@ -32,6 +38,7 @@
     Flag,
     Folder,
     FolderOpen,
+    Loader2,
     MapPinOff,
     Pencil,
     QrCode,
@@ -49,58 +56,97 @@
 
   let {
     item,
+    missingFiles,
     onFilterSource,
-  }: { item: ClipItem | undefined; onFilterSource: (app: string) => void } = $props();
+    multiCount,
+    mergeCount,
+    onUseSelection,
+    narrow,
+    onBack,
+    activeTip,
+    onTip,
+    onLearn,
+  }: {
+    item: ClipItem | undefined;
+    missingFiles: ReadonlySet<number>;
+    onFilterSource: (app: string) => void;
+    multiCount: number;
+    mergeCount: number;
+    onUseSelection: () => void;
+    narrow: boolean;
+    onBack: () => void;
+    activeTip: string | null;
+    onTip: (key: PreviewTip | null) => void;
+    onLearn: (key: PreviewTip) => void;
+  } = $props();
   const t = $derived(i18n.t);
+  const labels = $derived(previewLabels[i18n.locale]);
+  const multi = $derived(multiCount > 0);
+  const selectionAction = $derived.by(() => {
+    if (multiCount === 1)
+      return clipboardStore.autoPaste ? labels.pasteSelection : labels.copySelection;
+    const action = clipboardStore.autoPaste ? t.mergePaste : t.mergeCopy;
+    if (!mergeCount) return action;
+    return i18n.format(labels.merge, { action, n: mergeCount });
+  });
   let detail = $state.raw<ClipDetail | null>(null);
   let loading = $state(false);
+  let slowLoad = $state(false);
   let body: HTMLDivElement | undefined = $state();
   let imageDimensions = $state<{ width: number; height: number } | null>(null);
-  let editingContent = $state(false);
-  let contentDraft = $state('');
   let savingContent = $state(false);
-  let copiedFormat = $state<string | null>(null);
-  let copiedItem = $state(false);
+  let copied = $state<string | number | null>(null);
   let showQrCode = $state(false);
   let decodedQrCode = $state.raw<{ id: string; text: string } | null>(null);
   let copyTimer: ReturnType<typeof setTimeout>;
-  let formatTimer: ReturnType<typeof setTimeout>;
-  let generation = 0;
+  let autoLoadTimer: ReturnType<typeof setTimeout>;
+  let detailRequest: Promise<ClipDetail | null> | undefined;
 
   onDestroy(() => {
+    detailRequest = undefined;
     clearTimeout(copyTimer);
-    clearTimeout(formatTimer);
+    onTip(null);
   });
 
-  async function load(currentId: string, revision: number) {
+  function load(id: string): Promise<ClipDetail | null> {
+    clearTimeout(autoLoadTimer);
+    if (detailRequest) return detailRequest;
     loading = true;
-    const full = await clipboardStore.fetchFullClip(currentId);
-    if (revision === generation) {
-      detail = full;
+    const request = clipboardStore.fetchFullClip(id).then((loaded) => {
+      if (request !== detailRequest) return null;
+      detailRequest = undefined;
+      detail = loaded;
       loading = false;
-    }
+      return loaded;
+    });
+    detailRequest = request;
+    return request;
   }
 
   const itemId = $derived(item?.id ?? null);
   const itemType = $derived(item?.contentType ?? null);
   const itemBytes = $derived(item?.contentBytes ?? 0);
   const itemTimestamp = $derived(item?.timestamp ?? 0);
+  const editingContent = $derived(!multi && !!itemId && itemId === clipboardStore.editingClipId);
+  const contentDraft = $derived(itemId ? (clipboardStore.contentDrafts[itemId] ?? '') : '');
+  const fileMissing = $derived(itemId !== null && clipboardStore.fileMissing(itemId));
+  const canUseSelection = $derived.by(() => {
+    if (multiCount > 1) return mergeCount > 0;
+    if (multiCount === 1) {
+      const id = selectionStore.selectedIds.values().next().value;
+      return !!id && !clipboardStore.fileMissing(id);
+    }
+    return !fileMissing;
+  });
 
   $effect(() => {
     const id = itemId;
     const type = itemType;
     const bytes = itemBytes;
     void itemTimestamp;
-    const revision = ++generation;
-    const savedDraft = id ? clipboardStore.contentDrafts[id] : undefined;
-    if (id && clipboardStore.editingClipId === id && savedDraft !== undefined) {
-      editingContent = true;
-      contentDraft = savedDraft;
-    } else {
-      editingContent = false;
-    }
+    detailRequest = undefined;
     imageDimensions = null;
-    copiedItem = false;
+    copied = null;
     showQrCode = false;
     const cached = id ? (clipboardStore.getCachedFullClip(id) ?? null) : null;
     detail = cached;
@@ -113,13 +159,19 @@
       (type === 'image' && bytes <= AUTO_LOAD_IMAGE_BYTES);
     if (!shouldAutoLoad) return;
 
+    loading = true;
     const delay = type === 'image' ? 120 : 40;
-    const timer = setTimeout(() => {
-      void load(id, revision);
-    }, delay);
+    autoLoadTimer = setTimeout(() => void load(id), delay);
+    return () => clearTimeout(autoLoadTimer);
+  });
+
+  $effect(() => {
+    void itemId;
+    if (!loading) return;
+    const timer = setTimeout(() => (slowLoad = true), 150);
     return () => {
       clearTimeout(timer);
-      generation += 1;
+      slowLoad = false;
     };
   });
 
@@ -160,7 +212,8 @@
   const isCode = $derived(item?.contentType === 'text' && !color && looksLikeCode(text));
   const appIcon = $derived(item?.sourceApp ? appIconStore.get(item.sourceApp) : null);
   const canShowQrCode = $derived(
-    isUrl &&
+    !multi &&
+      isUrl &&
       !textIsPartial &&
       !editingContent &&
       new TextEncoder().encode(text.trim()).length <= MAX_QR_CODE_BYTES
@@ -181,9 +234,23 @@
   );
   const imageQrIsUrl = $derived(imageQrText !== null && isSingleUrl(imageQrText));
   const hasExtraActions = $derived(
-    !editingContent &&
+    !multi &&
+      !editingContent &&
       (canJoinLines || !!full?.cleanedText || !!full?.originalText || !!full?.hasPhotos)
   );
+
+  const tip = $derived.by((): PreviewTip | null => {
+    if (multi || clipboardStore.interactionPending) return null;
+    if (editingContent) return 'edit';
+    if (full?.cleanedText) return 'clean';
+    if (canShowQrCode && !showQrCode) return 'qr';
+    if (canJoinLines && !textIsPartial) return 'join';
+    return null;
+  });
+  $effect(() => {
+    const key = tip;
+    untrack(() => onTip(key));
+  });
 
   $effect(() => {
     const id = full?.contentType === 'image' ? full.id : null;
@@ -216,51 +283,62 @@
     item
       ? new Date(item.timestamp * 1000).toLocaleString(i18n.locale, {
           dateStyle: 'medium',
-          timeStyle: 'short',
+          timeStyle: 'medium',
         })
       : ''
   );
 
-  const lineCount = $derived(text ? text.split('\n').length : 0);
-  const charCount = $derived(full && !full.truncated ? [...full.text].length : [...text].length);
+  const shortDate = $derived(
+    formatClipTime(itemTimestamp * 1000, getNow(), i18n.locale, {
+      justNow: t.justNow,
+      minutesAgo: (n) => i18n.format(t.minutesAgo, { n }),
+      yesterday: t.yesterday,
+    })
+  );
+  const lineCount = $derived(text ? text.split(/\r\n|[\r\n\u2028\u2029]/).length : 0);
+  const charCount = $derived([...text].length);
   const canEdit = $derived(
     item?.contentType === 'text' && !full?.truncated && item.contentBytes <= MAX_EDITABLE_TEXT_BYTES
   );
 
-  async function startEditContent() {
-    if (!item || item.contentType !== 'text') return;
+  export async function expand(): Promise<void> {
+    if (item && !full) await load(item.id);
+  }
+
+  export async function showQr() {
+    if (!item || multi || clipboardStore.interactionPending) return;
+    const id = item.id;
+    if (!full && !(await load(id))) return;
+    if (item?.id !== id || !canShowQrCode || clipboardStore.interactionPending) return;
+    showQrCode = true;
+    onLearn('qr');
+  }
+
+  export async function startEditContent() {
+    if (!item || item.contentType !== 'text' || multi || clipboardStore.interactionPending) return;
     if (item.contentBytes > MAX_EDITABLE_TEXT_BYTES || full?.truncated) {
       toastStore.add(t.cannotEditTruncated, 'error');
       return;
     }
     const targetId = item.id;
-    let loaded = full;
-    if (!loaded) {
-      loading = true;
-      loaded = await clipboardStore.fetchFullClip(targetId);
-      if (item?.id === targetId) loading = false;
-    }
-    if (!item || item.id !== targetId) return;
+    const loaded = full ?? (await load(targetId));
+    if (!item || item.id !== targetId || multi || clipboardStore.interactionPending) return;
     if (!loaded) {
       toastStore.add(t.loadContentFailed, 'error');
       return;
     }
     if (loaded.truncated) {
-      detail = loaded;
       toastStore.add(t.cannotEditTruncated, 'error');
       return;
     }
-    detail = loaded;
-    contentDraft = clipboardStore.contentDrafts[targetId] ?? loaded.text;
-    clipboardStore.setContentDraft(targetId, contentDraft);
+    showQrCode = false;
+    clipboardStore.setContentDraft(targetId, clipboardStore.contentDrafts[targetId] ?? loaded.text);
     clipboardStore.editingClipId = targetId;
-    editingContent = true;
   }
 
   function cancelEditContent() {
     if (item) clipboardStore.clearContentDraft(item.id);
     clipboardStore.editingClipId = null;
-    editingContent = false;
     document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
   }
 
@@ -270,9 +348,9 @@
     savingContent = true;
     try {
       if (await clipboardStore.useDraft(contentDraft)) {
+        onLearn('edit');
         clipboardStore.clearContentDraft(id);
         if (clipboardStore.editingClipId === id) clipboardStore.editingClipId = null;
-        if (item?.id === id) editingContent = false;
       }
     } finally {
       savingContent = false;
@@ -305,8 +383,7 @@
           cleanedText: null,
           hasPhotos: false,
         };
-        editingContent = false;
-        void load(targetId, generation);
+        void load(targetId);
       }
       document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
     } catch (error) {
@@ -316,26 +393,36 @@
     }
   }
 
+  function markCopied(id: string, key: string | number) {
+    if (id !== itemId) return;
+    copied = key;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copied = null), 1500);
+  }
+
   async function handleCopy() {
     if (!item) return;
-    if (await clipboardStore.copyToClipboard(item)) {
-      copiedItem = true;
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => (copiedItem = false), 1500);
+    const id = item.id;
+    if (await clipboardStore.copyToClipboard(item)) markCopied(id, 'item');
+  }
+
+  async function copyTransformed(action: 'joinLines' | 'cleanLinks') {
+    if (item && (await clipboardStore.copyToClipboard(item, action))) {
+      onLearn(action === 'joinLines' ? 'join' : 'clean');
     }
   }
 
   async function copyFilePath(index: number) {
     if (!item) return;
     const id = item.id;
-    const loaded = full ?? (await clipboardStore.fetchFullClip(id));
-    if (item?.id !== id || !loaded) return;
-    if (await clipboardStore.copyPlainText(loaded.filePaths[index]))
-      toastStore.add(t.copied, 'success');
+    const loaded = full ?? (await load(id));
+    if (item?.id !== id || !loaded || multi || clipboardStore.interactionPending) return;
+    await copyText(loaded.filePaths[index], index);
   }
 
-  async function copyText(value: string) {
-    if (await clipboardStore.copyPlainText(value)) toastStore.add(t.copied, 'success');
+  async function copyText(value: string, key: string | number) {
+    const id = itemId;
+    if (id && (await clipboardStore.copyPlainText(value))) markCopied(id, key);
   }
 
   function reportCleaningIssue(cleaned: ClipDetail) {
@@ -351,91 +438,109 @@
       `${ISSUES_URL}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
     );
   }
-
-  async function copyColorFormat(key: string, value: string) {
-    if (await clipboardStore.copyPlainText(value)) {
-      copiedFormat = key;
-      toastStore.add(`${t.copied}: ${value}`, 'success');
-      clearTimeout(formatTimer);
-      formatTimer = setTimeout(() => {
-        if (copiedFormat === key) copiedFormat = null;
-      }, 1500);
-    }
-  }
 </script>
 
 {#if item}
-  <div class="flex h-full flex-col text-foreground">
+  <fieldset
+    class="flex h-full min-w-0 flex-col text-foreground"
+    disabled={clipboardStore.interactionPending}
+    aria-label={typeTitle}
+  >
+    <span class="sr-only" aria-live="polite">{copied !== null ? t.copied : ''}</span>
     <header
       class="flex flex-none items-center justify-between gap-2 border-b border-border px-4 py-2.5"
     >
       <div class="flex min-w-0 items-center gap-1.5">
+        {#if narrow}
+          <button
+            type="button"
+            class="preview-icon-btn flex-none"
+            title={labels.back}
+            aria-label={labels.back}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={onBack}
+          >
+            <ArrowLeft class="h-4 w-4" />
+          </button>
+        {/if}
         {#if item.isPinned}
           <Star class="qb-pin-text h-3 w-3 flex-none fill-current" aria-hidden="true" />
         {/if}
         <span class="truncate text-[12px] font-medium text-muted-foreground">{typeTitle}</span>
+        {#if slowLoad}
+          <Loader2
+            class="h-3.5 w-3.5 flex-none animate-spin text-muted-foreground"
+            aria-label={t.loading}
+          />
+        {/if}
       </div>
-      <div class="flex flex-none items-center gap-0.5">
-        {#if canShowQrCode}
+      {#if !multi && !editingContent}
+        <div class="flex flex-none items-center gap-0.5">
+          {#if canShowQrCode}
+            <button
+              type="button"
+              class="preview-icon-btn {showQrCode ? 'is-active' : ''}"
+              class:suggested={activeTip === 'qr'}
+              title={showQrCode ? t.hideQrCode : t.showQrCode}
+              aria-label={showQrCode ? t.hideQrCode : t.showQrCode}
+              aria-pressed={showQrCode}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => {
+                if (showQrCode) showQrCode = false;
+                else void showQr();
+              }}
+            >
+              <QrCode class="h-3.5 w-3.5" />
+            </button>
+          {/if}
+          {#if item.isLink}
+            <button
+              type="button"
+              class="preview-icon-btn"
+              title={t.openLink}
+              aria-label={t.openLink}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => void clipboardStore.openClipUrl(item.id)}
+            >
+              <ExternalLink class="h-3.5 w-3.5" />
+            </button>
+          {/if}
           <button
             type="button"
-            class="preview-icon-btn {showQrCode ? 'is-active' : ''}"
-            title={showQrCode ? t.hideQrCode : t.showQrCode}
-            aria-label={showQrCode ? t.hideQrCode : t.showQrCode}
-            aria-pressed={showQrCode}
+            class="preview-icon-btn {item.isPinned ? 'is-pinned animate-pin-pop' : ''}"
+            title={item.isPinned ? t.unpin : t.pin}
+            aria-label={item.isPinned ? t.unpin : t.pin}
+            aria-pressed={item.isPinned}
             onmousedown={(event) => event.preventDefault()}
-            onclick={() => (showQrCode = !showQrCode)}
+            onclick={() => void clipboardStore.togglePin(item.id, false)}
           >
-            <QrCode class="h-3.5 w-3.5" />
+            <Star class="h-3.5 w-3.5 {item.isPinned ? 'fill-current' : ''}" />
           </button>
-        {/if}
-        {#if item.isLink}
+          {#if item.contentType === 'text'}
+            <button
+              type="button"
+              class="preview-icon-btn"
+              title={canEdit ? t.editContent : t.cannotEditTruncated}
+              aria-label={t.editContent}
+              disabled={!canEdit}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => void startEditContent()}
+            >
+              <Pencil class="h-3.5 w-3.5" />
+            </button>
+          {/if}
           <button
             type="button"
-            class="preview-icon-btn"
-            title={t.openLink}
-            aria-label={t.openLink}
+            class="preview-icon-btn is-danger"
+            title={t.delete}
+            aria-label={t.delete}
             onmousedown={(event) => event.preventDefault()}
-            onclick={() => void clipboardStore.openClipUrl(item.id)}
+            onclick={() => void clipboardStore.deleteItem(item.id)}
           >
-            <ExternalLink class="h-3.5 w-3.5" />
+            <Trash2 class="h-3.5 w-3.5" />
           </button>
-        {/if}
-        <button
-          type="button"
-          class="preview-icon-btn {item.isPinned ? 'is-pinned' : ''}"
-          title={item.isPinned ? t.unpin : t.pin}
-          aria-label={item.isPinned ? t.unpin : t.pin}
-          aria-pressed={item.isPinned}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => void clipboardStore.togglePin(item.id)}
-        >
-          <Star class="h-3.5 w-3.5 {item.isPinned ? 'fill-current' : ''}" />
-        </button>
-        {#if item.contentType === 'text' && !editingContent}
-          <button
-            type="button"
-            class="preview-icon-btn"
-            title={canEdit ? t.editContent : t.cannotEditTruncated}
-            aria-label={t.editContent}
-            disabled={!canEdit}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => void startEditContent()}
-          >
-            <Pencil class="h-3.5 w-3.5" />
-          </button>
-        {/if}
-        <button
-          type="button"
-          class="preview-icon-btn is-danger"
-          title={t.delete}
-          aria-label={t.delete}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => void clipboardStore.deleteItem(item.id)}
-        >
-          <Trash2 class="h-3.5 w-3.5" />
-        </button>
-      </div>
+        </div>
+      {/if}
     </header>
 
     <div bind:this={body} class="min-h-0 flex-1 overflow-auto p-4" aria-busy={loading}>
@@ -444,10 +549,10 @@
           <textarea
             aria-label={t.editContent}
             class="min-h-[180px] flex-1 resize-none rounded-md border border-input bg-background p-3 font-mono text-xs leading-relaxed text-foreground focus-visible:outline-none"
-            bind:value={contentDraft}
+            value={contentDraft}
             disabled={savingContent}
-            oninput={() => {
-              if (item) clipboardStore.setContentDraft(item.id, contentDraft);
+            oninput={(event) => {
+              if (item) clipboardStore.setContentDraft(item.id, event.currentTarget.value);
             }}
             {@attach (el) => el.focus()}
             onkeydown={(event) => {
@@ -474,6 +579,9 @@
             </Button>
             <Button
               size="sm"
+              class={activeTip === 'edit'
+                ? 'ring-2 ring-primary/25 ring-offset-2 ring-offset-card'
+                : ''}
               disabled={savingContent || !contentDraft.trim()}
               onclick={() => void useDraftOnce()}
             >
@@ -496,12 +604,15 @@
         </div>
       {:else if item.contentType === 'image'}
         <div
-          class="img-checkerboard flex min-h-[160px] items-center justify-center overflow-hidden rounded-lg border border-border p-3"
+          class="img-checkerboard flex min-h-24 items-center justify-center overflow-hidden rounded-lg border border-border p-2"
+          style:height={imageQrText || (!loading && !full) || full?.truncated
+            ? 'calc(100% - 4.5rem)'
+            : '100%'}
         >
           <img
             src={imageUrl}
             alt={item.label || t.image}
-            class="max-h-[280px] max-w-full rounded object-contain"
+            class="max-h-full max-w-full rounded object-contain"
             onload={(event) => {
               const img = event.currentTarget as HTMLImageElement;
               if (img.naturalWidth && img.naturalHeight) {
@@ -525,27 +636,33 @@
             >
               {imageQrText}
             </span>
-            <button
-              type="button"
-              class="preview-icon-btn flex-none"
-              title={t.copyQrContent}
-              aria-label={t.copyQrContent}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => imageQrText && void copyText(imageQrText)}
-            >
-              <Copy class="h-3.5 w-3.5" />
-            </button>
-            {#if imageQrIsUrl}
+            {#if !multi}
               <button
                 type="button"
                 class="preview-icon-btn flex-none"
-                title={t.openLink}
-                aria-label={t.openLink}
+                title={t.copyQrContent}
+                aria-label={t.copyQrContent}
                 onmousedown={(event) => event.preventDefault()}
-                onclick={() => imageQrText && void clipboardStore.openUrl(imageQrText)}
+                onclick={() => imageQrText && void copyText(imageQrText, 'qr')}
               >
-                <ExternalLink class="h-3.5 w-3.5" />
+                {#if copied === 'qr'}
+                  <Check class="qb-success-text h-3.5 w-3.5" />
+                {:else}
+                  <Copy class="h-3.5 w-3.5" />
+                {/if}
               </button>
+              {#if imageQrIsUrl}
+                <button
+                  type="button"
+                  class="preview-icon-btn flex-none"
+                  title={t.openLink}
+                  aria-label={t.openLink}
+                  onmousedown={(event) => event.preventDefault()}
+                  onclick={() => imageQrText && void clipboardStore.openUrl(imageQrText)}
+                >
+                  <ExternalLink class="h-3.5 w-3.5" />
+                </button>
+              {/if}
             {/if}
           </div>
         {/if}
@@ -558,16 +675,17 @@
             {#each [['HEX', color.hex], ['RGB', color.rgb], ['HSL', color.hsl]] as [label, value] (label)}
               <button
                 type="button"
-                class="group flex w-full items-center justify-between py-2 text-left hover:text-foreground"
+                class="group flex w-full items-center justify-between py-2 text-left enabled:hover:text-foreground"
+                disabled={multi}
                 onmousedown={(event) => event.preventDefault()}
-                onclick={() => void copyColorFormat(label, value)}
+                onclick={() => void copyText(value, label)}
               >
                 <span class="text-[11px] text-muted-foreground">{label}</span>
                 <span class="flex items-center gap-2 font-mono text-xs text-foreground">
                   {value}
-                  {#if copiedFormat === label}
+                  {#if copied === label}
                     <Check class="qb-success-text h-3 w-3" />
-                  {:else}
+                  {:else if !multi}
                     <Copy
                       class="h-3 w-3 text-muted-foreground/40 transition-colors group-hover:text-foreground"
                     />
@@ -581,6 +699,7 @@
         <ul class="divide-y divide-border">
           {#each filePaths as path, index (`${path}-${index}`)}
             {@const isDir = looksLikeDirectory(path)}
+            {@const unavailable = missingFiles.has(index)}
             <li class="group flex items-center gap-2.5 py-2 first:pt-0">
               {#if isDir}
                 <Folder class="h-4 w-4 flex-none text-muted-foreground" />
@@ -591,32 +710,41 @@
                 <div class="truncate text-[13px] font-medium text-foreground">
                   {fileBasename(path) || path}
                 </div>
-                {#if fileDirname(path)}
+                {#if unavailable}
+                  <span class="text-xs text-destructive" title={path}>{labels.missing}</span>
+                {:else if fileDirname(path)}
                   <div class="truncate font-mono text-[11px] text-muted-foreground/80">
                     {fileDirname(path)}
                   </div>
                 {/if}
               </div>
-              <button
-                type="button"
-                class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
-                title={t.copyPath}
-                aria-label={t.copyPath}
-                onmousedown={(event) => event.preventDefault()}
-                onclick={() => void copyFilePath(index)}
-              >
-                <Copy class="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
-                title={isMac ? t.revealInFinder : t.revealInFolder}
-                aria-label={isMac ? t.revealInFinder : t.revealInFolder}
-                onmousedown={(event) => event.preventDefault()}
-                onclick={() => void clipboardStore.revealInFolder(path)}
-              >
-                <FolderOpen class="h-3.5 w-3.5" />
-              </button>
+              {#if !multi}
+                <button
+                  type="button"
+                  class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
+                  title={t.copyPath}
+                  aria-label={t.copyPath}
+                  onmousedown={(event) => event.preventDefault()}
+                  onclick={() => void copyFilePath(index)}
+                >
+                  {#if copied === index}
+                    <Check class="qb-success-text h-3.5 w-3.5" />
+                  {:else}
+                    <Copy class="h-3.5 w-3.5" />
+                  {/if}
+                </button>
+                <button
+                  type="button"
+                  class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
+                  title={isMac ? t.revealInFinder : t.revealInFolder}
+                  aria-label={isMac ? t.revealInFinder : t.revealInFolder}
+                  disabled={unavailable}
+                  onmousedown={(event) => event.preventDefault()}
+                  onclick={() => void clipboardStore.revealInFolder(path)}
+                >
+                  <FolderOpen class="h-3.5 w-3.5" />
+                </button>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -634,211 +762,232 @@
             )}{:else}{text}{/if}</pre>
       {/if}
 
-      {#if !editingContent && (!full || full.truncated)}
+      {#if !editingContent && !loading && (!full || full.truncated)}
         <div class="mt-3 flex flex-col gap-2 text-[11px] text-muted-foreground">
-          {#if !full && !loading}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={loading}
-              onclick={() => item && load(item.id, generation)}
-            >
+          {#if !full}
+            <Button variant="outline" size="sm" onclick={expand}>
               {t.fullPreview}
             </Button>
-          {/if}
-          {#if full?.truncated}
-            <span>{t.previewLimited}</span>
-          {:else if !full && !loading}
             <span>{t.previewTruncated}</span>
-          {/if}
-        </div>
-      {/if}
-    </div>
-
-    <div class="flex-none border-t border-border px-4 py-2.5 text-[11px]">
-      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-        {#if item.sourceApp}
-          <dt class="text-muted-foreground">{t.infoSource}</dt>
-          <dd class="min-w-0 justify-self-end max-w-full">
-            <button
-              type="button"
-              class="flex max-w-full items-center gap-1.5 text-foreground/90 hover:underline"
-              title={i18n.format(t.filterSource, { app: item.sourceApp })}
-              aria-label={i18n.format(t.filterSource, { app: item.sourceApp })}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => {
-                if (item.sourceApp) onFilterSource(item.sourceApp);
-              }}
-            >
-              {#if appIcon}<img
-                  src={appIcon}
-                  alt=""
-                  class="h-3.5 w-3.5 flex-none rounded-[3px]"
-                />{/if}
-              <span class="truncate">{item.sourceApp}</span>
-            </button>
-          </dd>
-        {/if}
-        <dt class="text-muted-foreground">{t.infoTime}</dt>
-        <dd class="truncate text-right tabular-nums text-foreground/90">{formattedDate}</dd>
-        {#if item.contentType === 'text'}
-          <dt class="text-muted-foreground">{t.infoChars}</dt>
-          <dd class="text-right tabular-nums text-foreground/90">
-            {i18n.format(t.characterCount, { n: charCount.toLocaleString() })} · {i18n.format(
-              t.infoLines,
-              { n: lineCount }
-            )}
-          </dd>
-          <dt class="text-muted-foreground">{t.infoFormat}</dt>
-          <dd class="text-right text-foreground/90">
-            {item.hasHtml ? t.richTextFormat : t.plainTextFormat}
-          </dd>
-          {#if full?.originalText}
-            <dt class="text-muted-foreground">{t.infoTracking}</dt>
-            <dd
-              class="min-w-0 truncate text-right text-foreground/90"
-              title={full.removedTracking.join(', ')}
-            >
-              {full.removedTracking.length ? full.removedTracking.join(', ') : t.trackingParams}
-            </dd>
-          {/if}
-        {:else if item.contentType === 'image'}
-          <dt class="text-muted-foreground">{t.infoSize}</dt>
-          <dd class="text-right tabular-nums text-foreground/90">
-            {#if imageDimensions}
-              {imageDimensions.width} × {imageDimensions.height} ·
-            {/if}
-            {formatBytes(item.contentBytes)}
-          </dd>
-        {:else}
-          <dt class="text-muted-foreground">{t.files}</dt>
-          <dd class="text-right tabular-nums text-foreground/90">
-            {i18n.format(t.fileCount, { n: item.fileCount })}
-          </dd>
-        {/if}
-      </dl>
-      {#if hasExtraActions}
-        <div class="mt-2 flex flex-wrap items-center gap-1">
-          {#if full?.cleanedText}
-            <button
-              type="button"
-              class="preview-ghost-btn gap-1"
-              title={full.cleanedText}
-              disabled={clipboardStore.isUsing}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => void clipboardStore.copyToClipboard(item, 'cleanLinks')}
-            >
-              <Eraser class="h-3.5 w-3.5" />{isSingleUrl(full.cleanedText)
-                ? t.copyCleanedLinks
-                : t.copyCleanedText}
-            </button>
-          {/if}
-          {#if full?.originalText}
-            {@const cleaned = full}
-            <button
-              type="button"
-              class="preview-ghost-btn gap-1"
-              title={full.originalText}
-              disabled={clipboardStore.isUsing}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => void clipboardStore.copyToClipboard(item, 'original')}
-            >
-              <Undo2 class="h-3.5 w-3.5" />{isSingleUrl(full.originalText)
-                ? t.copyOriginalLink
-                : t.copyOriginalText}
-            </button>
-            <button
-              type="button"
-              class="preview-icon-btn"
-              title={t.reportCleaningIssue}
-              aria-label={t.reportCleaningIssue}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => reportCleaningIssue(cleaned)}
-            >
-              <Flag class="h-3.5 w-3.5" />
-            </button>
-          {/if}
-          {#if canJoinLines}
-            <button
-              type="button"
-              class="preview-ghost-btn gap-1"
-              disabled={clipboardStore.isUsing}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => void clipboardStore.copyToClipboard(item, 'joinLines')}
-            >
-              <WrapText class="h-3.5 w-3.5" />{t.copyJoinedLines}
-            </button>
-          {/if}
-          {#if full?.hasPhotos}
-            <button
-              type="button"
-              class="preview-ghost-btn gap-1"
-              disabled={clipboardStore.isUsing}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => void clipboardStore.copyToClipboard(item, 'withoutLocation')}
-            >
-              <MapPinOff class="h-3.5 w-3.5" />{t.copyWithoutLocation}
-            </button>
+          {:else}
+            <span>{t.previewLimited}</span>
           {/if}
         </div>
       {/if}
     </div>
 
     {#if !editingContent}
-      <footer
-        class="flex flex-none items-center justify-between gap-1.5 border-t border-border px-3 py-2"
-      >
-        <div class="flex items-center gap-1">
-          <button
-            type="button"
-            class="preview-ghost-btn gap-1 {clipboardStore.autoPaste && copiedItem
-              ? 'qb-success-text'
-              : ''}"
-            disabled={clipboardStore.isUsing}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() =>
-              clipboardStore.autoPaste
-                ? void handleCopy()
-                : void clipboardStore.useClip(item, 'opposite')}
-          >
-            {#if clipboardStore.autoPaste && copiedItem}
-              <Check class="h-3.5 w-3.5" />
-              {t.copied}
-            {:else}
-              {clipboardStore.autoPaste ? t.copy : t.paste}
+      <div class="flex-none border-t border-border px-4 py-2 text-xs">
+        <dl class="space-y-1 text-muted-foreground">
+          <div class="flex min-w-0 items-center justify-between gap-2">
+            {#if item.sourceApp}
+              <dt class="sr-only">{t.infoSource}</dt>
+              <dd class="min-w-0">
+                <button
+                  type="button"
+                  class="flex max-w-full items-center gap-1.5 text-foreground/90 enabled:hover:underline"
+                  disabled={multi}
+                  title={multi
+                    ? item.sourceApp
+                    : i18n.format(t.filterSource, { app: item.sourceApp })}
+                  aria-label={multi
+                    ? item.sourceApp
+                    : i18n.format(t.filterSource, { app: item.sourceApp })}
+                  onmousedown={(event) => event.preventDefault()}
+                  onclick={() => {
+                    if (item.sourceApp) onFilterSource(item.sourceApp);
+                  }}
+                >
+                  {#if appIcon}<img
+                      src={appIcon}
+                      alt=""
+                      class="h-3.5 w-3.5 flex-none rounded-[3px]"
+                    />{/if}
+                  <span class="truncate">{item.sourceApp}</span>
+                </button>
+              </dd>
             {/if}
-          </button>
-          {#if item.hasHtml}
+            <dt class="sr-only">{t.infoTime}</dt>
+            <dd class="flex-none tabular-nums" title={formattedDate}>{shortDate}</dd>
+          </div>
+          {#if item.contentType === 'text'}
+            <div class="flex flex-wrap items-center justify-between gap-x-2 tabular-nums">
+              {#if !textIsPartial}
+                <dt class="sr-only">{t.infoChars}</dt>
+                <dd>
+                  {i18n.format(t.characterCount, { n: charCount.toLocaleString(i18n.locale) })} · {i18n.format(
+                    t.infoLines,
+                    { n: lineCount.toLocaleString(i18n.locale) }
+                  )}
+                </dd>
+              {/if}
+              <dt class="sr-only">{t.infoFormat}</dt>
+              <dd>
+                {item.hasHtml ? t.richTextFormat : t.plainTextFormat}
+              </dd>
+            </div>
+            {#if full?.originalText}
+              <div class="flex items-center justify-between gap-2">
+                <dt class="flex-none">{t.infoTracking}</dt>
+                <dd
+                  class="min-w-0 truncate text-right text-foreground/90"
+                  title={full.removedTracking.join(', ')}
+                >
+                  {full.removedTracking.length ? full.removedTracking.join(', ') : t.trackingParams}
+                </dd>
+              </div>
+            {/if}
+          {:else if item.contentType === 'image'}
+            <div>
+              <dt class="sr-only">{t.infoSize}</dt>
+              <dd class="tabular-nums">
+                {#if full?.imageUrl && imageDimensions}
+                  {imageDimensions.width} × {imageDimensions.height} ·
+                {/if}
+                {formatBytes(item.contentBytes)}
+              </dd>
+            </div>
+          {:else}
+            <div>
+              <dt class="sr-only">{t.files}</dt>
+              <dd class="tabular-nums">
+                {i18n.format(t.fileCount, { n: item.fileCount })}
+              </dd>
+            </div>
+          {/if}
+        </dl>
+        {#if hasExtraActions}
+          <div class="mt-2 flex flex-wrap items-center gap-1">
+            {#if full?.cleanedText}
+              <button
+                type="button"
+                class="preview-ghost-btn gap-1"
+                class:suggested={activeTip === 'clean'}
+                title={full.cleanedText}
+                disabled={clipboardStore.isUsing}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => void copyTransformed('cleanLinks')}
+              >
+                <Eraser class="h-3.5 w-3.5" />{isSingleUrl(full.cleanedText)
+                  ? t.copyCleanedLinks
+                  : t.copyCleanedText}
+              </button>
+            {/if}
+            {#if full?.originalText}
+              {@const cleaned = full}
+              <button
+                type="button"
+                class="preview-ghost-btn gap-1"
+                title={full.originalText}
+                disabled={clipboardStore.isUsing}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => void clipboardStore.copyToClipboard(item, 'original')}
+              >
+                <Undo2 class="h-3.5 w-3.5" />{isSingleUrl(full.originalText)
+                  ? t.copyOriginalLink
+                  : t.copyOriginalText}
+              </button>
+              <button
+                type="button"
+                class="preview-icon-btn"
+                title={t.reportCleaningIssue}
+                aria-label={t.reportCleaningIssue}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => reportCleaningIssue(cleaned)}
+              >
+                <Flag class="h-3.5 w-3.5" />
+              </button>
+            {/if}
+            {#if canJoinLines}
+              <button
+                type="button"
+                class="preview-ghost-btn gap-1"
+                class:suggested={activeTip === 'join'}
+                disabled={clipboardStore.isUsing}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => void copyTransformed('joinLines')}
+              >
+                <WrapText class="h-3.5 w-3.5" />{t.copyJoinedLines}
+              </button>
+            {/if}
+            {#if full?.hasPhotos}
+              <button
+                type="button"
+                class="preview-ghost-btn gap-1"
+                disabled={clipboardStore.isUsing || fileMissing}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => void clipboardStore.copyToClipboard(item, 'withoutLocation')}
+              >
+                <MapPinOff class="h-3.5 w-3.5" />{t.copyWithoutLocation}
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+
+      <footer
+        class="flex flex-none flex-wrap items-center justify-end gap-1.5 border-t border-border px-3 py-2"
+      >
+        {#if !multi}
+          <div class="mr-auto flex items-center gap-1">
             <button
               type="button"
-              class="preview-ghost-btn"
-              disabled={clipboardStore.isUsing}
+              class="preview-ghost-btn gap-1 {clipboardStore.autoPaste && copied === 'item'
+                ? 'qb-success-text'
+                : ''}"
+              disabled={clipboardStore.isUsing || fileMissing}
               onmousedown={(event) => event.preventDefault()}
               onclick={() =>
-                void clipboardStore.useClip(item, 'default', {
-                  plain: !clipboardStore.takesPlainText,
-                })}
+                clipboardStore.autoPaste
+                  ? void handleCopy()
+                  : void clipboardStore.useClip(item, 'opposite')}
             >
-              {clipboardStore.alternateFormatLabel}
+              {#if clipboardStore.autoPaste && copied === 'item'}
+                <Check class="h-3.5 w-3.5" />
+                {t.copied}
+              {:else}
+                {clipboardStore.autoPaste ? t.copy : t.paste}
+              {/if}
             </button>
-          {/if}
-        </div>
+            {#if item.hasHtml}
+              <button
+                type="button"
+                class="preview-ghost-btn"
+                disabled={clipboardStore.isUsing}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() =>
+                  void clipboardStore.useClip(item, 'default', {
+                    plain: !clipboardStore.takesPlainText,
+                  })}
+              >
+                {clipboardStore.alternateFormatLabel}
+              </button>
+            {/if}
+          </div>
+        {/if}
         <button
           type="button"
           class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
-          disabled={clipboardStore.isUsing}
+          disabled={clipboardStore.isUsing || !canUseSelection}
           onmousedown={(event) => event.preventDefault()}
-          onclick={() => void clipboardStore.useClip(item)}
+          onclick={() => onUseSelection()}
         >
-          {clipboardStore.autoPaste ? t.paste : t.copy}
+          {multi ? selectionAction : clipboardStore.autoPaste ? t.paste : t.copy}
           <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
         </button>
       </footer>
     {/if}
-  </div>
+  </fieldset>
 {/if}
 
 <style>
+  fieldset:disabled button {
+    pointer-events: none;
+  }
+  button.suggested {
+    color: var(--primary);
+    background: var(--qb-selection);
+  }
   .preview-icon-btn {
     display: inline-flex;
     align-items: center;

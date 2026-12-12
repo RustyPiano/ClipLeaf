@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { ClipItem } from '$lib/types';
   import { i18n } from '$lib/i18n';
   import {
@@ -28,7 +28,7 @@
     Star,
     Check,
     Copy,
-    Pencil,
+    Tag,
     Trash2,
     X,
   } from 'lucide-svelte';
@@ -54,7 +54,7 @@
     selected = false,
     multiSelected = false,
     multiSelecting = false,
-    mergePosition,
+    selectionPosition,
     showReorder = false,
     canMoveUp = false,
     canMoveDown = false,
@@ -62,7 +62,6 @@
     slotLabel = null,
     position,
     onSelect,
-    onHover,
     onToggleSelect,
     onExtendSelect,
     onUse,
@@ -72,7 +71,7 @@
     selected?: boolean;
     multiSelected?: boolean;
     multiSelecting?: boolean;
-    mergePosition?: number;
+    selectionPosition?: number;
     showReorder?: boolean;
     canMoveUp?: boolean;
     canMoveDown?: boolean;
@@ -80,7 +79,6 @@
     slotLabel?: string | null;
     position: number;
     onSelect: () => void;
-    onHover: () => void;
     onToggleSelect: () => void;
     onExtendSelect: () => void;
     onUse: () => void | Promise<void>;
@@ -134,19 +132,15 @@
     item.label ? highlightSegments(item.label, searchQuery, MATCH_LEADING_CHARS) : []
   );
 
-  let editing = $state(false);
-  let draft = $state('');
-  let saving = $state(false);
+  const editing = $derived(clipboardStore.editingLabelId === item.id);
+  const missing = $derived(clipboardStore.fileMissing(item.id));
+  const saving = $derived(clipboardStore.savingLabelIds.has(item.id));
   let isCopied = $state(false);
-  let pinAnimKey = $state(0);
   let copyTimeout: ReturnType<typeof setTimeout>;
-  const busy = $derived(clipboardStore.isUsing || clipboardStore.isSearchPending || saving);
+  const busy = $derived(clipboardStore.isUsing || clipboardStore.interactionPending || saving);
 
   onDestroy(() => {
     clearTimeout(copyTimeout);
-    if (clipboardStore.editingLabelId === item.id) {
-      clipboardStore.editingLabelId = null;
-    }
   });
 
   async function handleCopy() {
@@ -157,37 +151,37 @@
     }
   }
 
-  function handlePin() {
-    pinAnimKey += 1;
-    void clipboardStore.togglePin(item.id);
-  }
-
-  function closeLabelEditor() {
-    editing = false;
-    if (clipboardStore.editingLabelId === item.id) {
-      clipboardStore.editingLabelId = null;
+  function closeLabelEditor(id: string, restoreFocus = true) {
+    delete clipboardStore.labelDrafts[id];
+    if (clipboardStore.editingLabelId !== id) return;
+    clipboardStore.editingLabelId = null;
+    if (restoreFocus) {
+      document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
     }
-    document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
   }
 
   async function saveLabel(event: SubmitEvent) {
     event.preventDefault();
     if (busy) return;
-    saving = true;
+    const form = event.currentTarget as HTMLFormElement;
+    const id = item.id;
+    const draft = clipboardStore.labelDrafts[id];
     try {
-      await clipboardStore.setClipLabel(item.id, draft);
-      closeLabelEditor();
+      await clipboardStore.setClipLabel(id, draft);
+      if (clipboardStore.labelDrafts[id] !== draft) return;
+      const active = document.activeElement;
+      closeLabelEditor(id, form.isConnected && (active === document.body || form.contains(active)));
     } catch (error) {
       toastStore.add(userError(error), 'error');
-    } finally {
-      saving = false;
     }
   }
 
   function use(event: MouseEvent) {
     if (event.shiftKey) onExtendSelect();
-    else if (event.metaKey || event.ctrlKey) onToggleSelect();
-    else {
+    else if (event.metaKey || event.ctrlKey || multiSelecting) {
+      onSelect();
+      onToggleSelect();
+    } else {
       onSelect();
       void onUse();
     }
@@ -205,17 +199,14 @@
   data-pinned={item.isPinned}
   style:height={`${ROW_HEIGHT_REM}rem`}
   class="clip-row group relative flex w-full items-center gap-2.5 rounded-lg px-2.5"
-  onmouseenter={() => {
-    if (!editing) onHover();
-  }}
 >
   <div role="gridcell" class="flex flex-none items-center">
     <button
       type="button"
       class="clip-glyph flex h-6 w-6 items-center justify-center rounded-md"
       title={t.toggleSelection}
-      aria-label={mergePosition
-        ? `${t.toggleSelection} · ${i18n.format(t.mergePosition, { n: mergePosition })}`
+      aria-label={selectionPosition
+        ? `${t.toggleSelection} · ${i18n.format(t.selectionPosition, { n: selectionPosition })}`
         : t.toggleSelection}
       aria-pressed={multiSelected}
       tabindex={selected ? 0 : -1}
@@ -233,8 +224,8 @@
           : 'hidden group-hover:flex'}"
         aria-hidden="true"
       >
-        {#if mergePosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums">
-            {mergePosition}
+        {#if selectionPosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums">
+            {selectionPosition}
           </span>{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
       </span>
       <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover:hidden'}>
@@ -267,17 +258,18 @@
         <input
           aria-label={t.editLabel}
           class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
-          bind:value={draft}
+          bind:value={clipboardStore.labelDrafts[item.id]}
           disabled={saving}
           {@attach (element) => {
-            element.focus();
-            element.select();
+            element.focus({ preventScroll: true });
+            if (untrack(() => clipboardStore.labelDrafts[item.id] === (item.label ?? '')))
+              element.select();
           }}
           onkeydown={(event) => {
             if (event.isComposing || event.keyCode === 229) return;
             if (event.key === 'Escape') {
               event.preventDefault();
-              closeLabelEditor();
+              closeLabelEditor(item.id);
             }
           }}
         />
@@ -299,7 +291,7 @@
           title={t.cancel}
           aria-label={t.cancel}
           disabled={saving}
-          onclick={closeLabelEditor}
+          onclick={() => closeLabelEditor(item.id)}
         >
           <X class="h-3.5 w-3.5" />
         </Button>
@@ -311,7 +303,7 @@
         type="button"
         tabindex="-1"
         class="clip-hit flex h-full w-full min-w-0 flex-col justify-center pr-10 text-left"
-        disabled={busy}
+        disabled={busy || (missing && !multiSelecting)}
         onmousedown={(event) => event.preventDefault()}
         onclick={use}
       >
@@ -377,7 +369,7 @@
 
         <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
           {#if appIcon}<img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />{/if}
-          <span class="truncate text-[11px] leading-4 text-muted-foreground/85">{meta}</span>
+          <span class="truncate text-[12px] leading-4 text-muted-foreground">{meta}</span>
         </span>
       </button>
     </div>
@@ -386,20 +378,18 @@
       class="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
     >
       {#if item.isPinned}
-        {#key pinAnimKey}
-          <span
-            class="qb-pin-text animate-pin-pop inline-flex items-center"
-            data-pin-badge
-            title={t.pinnedBadge}
-            aria-label={t.pinnedBadge}
-          >
-            <Star class="h-3 w-3 fill-current" />
-          </span>
-        {/key}
+        <span
+          class="qb-pin-text animate-pin-pop inline-flex items-center"
+          data-pin-badge
+          title={t.pinnedBadge}
+          aria-label={t.pinnedBadge}
+        >
+          <Star class="h-3 w-3 fill-current" />
+        </span>
       {/if}
       {#if slotLabel}
         <span
-          class="slot-hint text-[10px] font-medium tabular-nums text-muted-foreground/45"
+          class="slot-hint text-[11px] font-medium tabular-nums text-muted-foreground"
           aria-hidden="true"
         >
           {slotLabel}
@@ -407,117 +397,114 @@
       {/if}
     </div>
 
-    <div
-      role="gridcell"
-      class="row-actions absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md pl-2"
-    >
-      {#if showReorder}
-        <button
-          type="button"
-          class="row-action-btn"
-          title={t.moveUp}
-          aria-label={t.moveUp}
-          tabindex={selected ? 0 : -1}
-          disabled={busy || !canMoveUp}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => onReorder?.('up')}
-        >
-          <ArrowUp class="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          class="row-action-btn"
-          title={t.moveDown}
-          aria-label={t.moveDown}
-          tabindex={selected ? 0 : -1}
-          disabled={busy || !canMoveDown}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => onReorder?.('down')}
-        >
-          <ArrowDown class="h-3.5 w-3.5" />
-        </button>
-      {/if}
-      <button
-        type="button"
-        class="row-action-btn {isCopied ? 'is-copied' : ''}"
-        title={t.copy}
-        aria-label={t.copy}
-        tabindex={selected ? 0 : -1}
-        disabled={busy}
-        onmousedown={(event) => event.preventDefault()}
-        onclick={() => {
-          onSelect();
-          void handleCopy();
-        }}
+    {#if !multiSelecting}<div
+        role="gridcell"
+        class="row-actions absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md pl-2"
       >
-        {#if isCopied}
-          <Check class="h-3.5 w-3.5" />
-        {:else}
-          <Copy class="h-3.5 w-3.5" />
+        {#if showReorder}
+          <button
+            type="button"
+            class="row-action-btn"
+            title={t.moveUp}
+            aria-label={t.moveUp}
+            tabindex={selected ? 0 : -1}
+            disabled={busy || !canMoveUp}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => onReorder?.('up')}
+          >
+            <ArrowUp class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            class="row-action-btn"
+            title={t.moveDown}
+            aria-label={t.moveDown}
+            tabindex={selected ? 0 : -1}
+            disabled={busy || !canMoveDown}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => onReorder?.('down')}
+          >
+            <ArrowDown class="h-3.5 w-3.5" />
+          </button>
         {/if}
-      </button>
-      <button
-        type="button"
-        class="row-action-btn {item.isPinned ? 'is-pinned' : ''}"
-        title={item.isPinned ? t.unpin : t.pin}
-        aria-label={item.isPinned ? t.unpin : t.pin}
-        aria-pressed={item.isPinned}
-        tabindex={selected ? 0 : -1}
-        disabled={busy}
-        onmousedown={(event) => event.preventDefault()}
-        onclick={() => {
-          onSelect();
-          handlePin();
-        }}
-      >
-        {#key pinAnimKey}
+        <button
+          type="button"
+          class="row-action-btn {isCopied ? 'is-copied' : ''}"
+          title={t.copy}
+          aria-label={t.copy}
+          tabindex={selected ? 0 : -1}
+          disabled={busy || missing}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => {
+            onSelect();
+            void handleCopy();
+          }}
+        >
+          {#if isCopied}
+            <Check class="h-3.5 w-3.5" />
+          {:else}
+            <Copy class="h-3.5 w-3.5" />
+          {/if}
+        </button>
+        <button
+          type="button"
+          class="row-action-btn {item.isPinned ? 'is-pinned' : ''}"
+          title={item.isPinned ? t.unpin : t.pin}
+          aria-label={item.isPinned ? t.unpin : t.pin}
+          aria-pressed={item.isPinned}
+          tabindex={selected ? 0 : -1}
+          disabled={busy}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => {
+            onSelect();
+            void clipboardStore.togglePin(item.id, false);
+          }}
+        >
           <Star class="h-3.5 w-3.5 {item.isPinned ? 'animate-pin-pop fill-current' : ''}" />
-        {/key}
-      </button>
-      <button
-        type="button"
-        class="row-action-btn"
-        title={t.editLabel}
-        aria-label={t.editLabel}
-        tabindex={selected ? 0 : -1}
-        disabled={busy}
-        onmousedown={(event) => event.preventDefault()}
-        onclick={() => {
-          onSelect();
-          draft = item.label ?? '';
-          clipboardStore.editingLabelId = item.id;
-          editing = true;
-        }}
-      >
-        <Pencil class="h-3.5 w-3.5" />
-      </button>
-      <button
-        type="button"
-        class="row-action-btn is-danger"
-        title={t.delete}
-        aria-label={t.delete}
-        tabindex={selected ? 0 : -1}
-        disabled={busy}
-        onmousedown={(event) => event.preventDefault()}
-        onclick={() => {
-          onSelect();
-          void clipboardStore.deleteItem(item.id);
-        }}
-      >
-        <Trash2 class="h-3.5 w-3.5" />
-      </button>
-    </div>
+        </button>
+        <button
+          type="button"
+          class="row-action-btn"
+          title={t.editLabel}
+          aria-label={t.editLabel}
+          tabindex={selected ? 0 : -1}
+          disabled={busy}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => {
+            onSelect();
+            clipboardStore.startLabelEdit(item);
+          }}
+        >
+          <Tag class="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          class="row-action-btn is-danger"
+          title={t.delete}
+          aria-label={t.delete}
+          tabindex={selected ? 0 : -1}
+          disabled={busy}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => {
+            onSelect();
+            void clipboardStore.deleteItem(item.id);
+          }}
+        >
+          <Trash2 class="h-3.5 w-3.5" />
+        </button>
+      </div>{/if}
   {/if}
 </div>
 
 <style>
   .clip-row {
     --row-surface: var(--qb-surface);
-    background: var(--row-surface);
+    background-color: var(--row-surface);
     border-block: 1px solid transparent;
     background-clip: padding-box;
   }
-  .clip-row:hover {
+  .clip-row:hover:not([data-active='true']) {
+    transition: background-color 70ms ease-out;
     --row-surface: var(--qb-hover);
   }
   .clip-row[data-multi='true'] {
@@ -525,6 +512,9 @@
   }
   .clip-row[data-active='true'] {
     --row-surface: var(--qb-selection);
+  }
+  .clip-row[data-active='true'][data-multi='true'] {
+    --row-surface: color-mix(in srgb, var(--primary) 16%, var(--qb-surface));
   }
   .clip-glyph {
     color: color-mix(in srgb, var(--muted-foreground) 80%, transparent);

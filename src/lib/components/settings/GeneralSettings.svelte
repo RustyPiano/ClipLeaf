@@ -8,6 +8,7 @@
   import { toastStore } from '$lib/stores/toast.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
+  import { settingsText } from '$lib/i18n/settings';
   import { isLinux, isMac } from '$lib/utils/platform';
   import { formatShortcut, formatShortcutKey } from '$lib/utils/shortcut';
   import type { Settings } from '$lib/types';
@@ -15,9 +16,11 @@
   let {
     settings = $bindable(),
     resetSettings,
+    saveShortcut,
   }: {
     settings: Settings;
     resetSettings: () => void;
+    saveShortcut: () => Promise<void>;
   } = $props();
 
   const traySliders = [
@@ -48,6 +51,7 @@
   ] as const;
 
   const t = $derived(i18n.t);
+  const labels = $derived(settingsText[i18n.locale]);
 
   const shortcutFields = ['globalShortcut', 'pinnedShortcut'] as const;
   type ShortcutField = (typeof shortcutFields)[number];
@@ -58,8 +62,9 @@
   let shortcutTask = Promise.resolve();
   let recordingRevision = 0;
 
-  function startRecording(field: ShortcutField) {
+  export function startRecording(field: ShortcutField) {
     if (recording) return shortcutTask;
+    document.getElementById(field + '-record')?.focus();
     const revision = ++recordingRevision;
     recording = field;
     recordedKeys = [];
@@ -75,13 +80,20 @@
     return shortcutTask;
   }
 
-  function stopRecording() {
+  function stopRecording(value?: string) {
     if (!recording) return shortcutTask;
+    const field = recording;
     recordingRevision++;
     recording = null;
     recordedKeys = [];
     shortcutTask = shortcutTask
-      .then(() => invoke<void>('enable_global_shortcut'))
+      .then(async () => {
+        if (value) {
+          settings[field] = value;
+          await saveShortcut();
+        }
+      })
+      .finally(() => invoke<void>('enable_global_shortcut'))
       .catch((error) => {
         toastStore.add(userError(error), 'error');
       });
@@ -141,8 +153,7 @@
       return;
     }
     keys.push(event.code.replace(/^(?:Key|Digit)([A-Z0-9])$/, '$1'));
-    settings[recording] = keys.join('+');
-    void stopRecording();
+    void stopRecording(keys.join('+'));
   }
 
   onDestroy(() => {
@@ -161,7 +172,7 @@
   <h2 class="text-lg font-semibold">{t.settingsGeneral}</h2>
 
   <Card class="p-6 space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between gap-3">
       <label for="enable-autostart" class="text-sm font-medium cursor-pointer">
         {t.autostart}
       </label>
@@ -192,6 +203,7 @@
               </Button>
             {/if}
             <Button
+              id={field + '-record'}
               variant="outline"
               size="sm"
               disabled={!!recording && !active}
@@ -222,7 +234,7 @@
     <h3 class="text-sm font-semibold">{t.settingsTray}</h3>
     <Card class="space-y-6 p-6">
       {#if !isLinux}
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-3">
           <div class="space-y-0.5">
             <label for="tray-click-opens-quickbar" class="text-sm font-medium cursor-pointer">
               {t.trayClickOpensQuickbar}
@@ -232,8 +244,23 @@
           <Switch id="tray-click-opens-quickbar" bind:checked={settings.trayClickOpensQuickbar} />
         </div>
       {/if}
+      <div class="flex items-center justify-between gap-3">
+        <label for="tray-labels-only" class="cursor-pointer text-sm font-medium">
+          {labels.trayLabelsOnly}
+        </label>
+        <Switch id="tray-labels-only" bind:checked={settings.trayLabelsOnly} />
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <label for="hide-tray-recent" class="cursor-pointer text-sm font-medium">
+          {labels.hideTrayRecent}
+        </label>
+        <Switch id="hide-tray-recent" bind:checked={settings.hideTrayRecent} />
+      </div>
       {#each traySliders as slider (slider.id)}
-        <div class="space-y-3">
+        <div
+          class="space-y-3"
+          hidden={slider.field === 'maxRecentInTray' && settings.hideTrayRecent}
+        >
           <div class="flex justify-between">
             <label for={slider.id} class="text-sm font-medium">{t[slider.labelKey]}</label>
             <span class="text-sm font-semibold tabular-nums">{settings[slider.field]}</span>

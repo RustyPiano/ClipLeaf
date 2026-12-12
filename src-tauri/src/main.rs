@@ -5,6 +5,7 @@ mod autostart;
 mod clipboard;
 mod commands;
 mod diagnostics;
+mod file_preview;
 mod identity;
 mod links;
 mod migration;
@@ -44,13 +45,17 @@ use std::sync::{Arc, Mutex};
 use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
+struct RecoveringStorage;
+
 pub struct AppState {
     pub capture_generation: Arc<std::sync::atomic::AtomicU64>,
     pub storage: Arc<Mutex<ClipStorage>>,
     pub clipboard_use_lock: tokio::sync::Mutex<()>,
     pub settings: Arc<SettingsManager>,
     pub settings_write_lock: Mutex<()>,
+    pub tray_menu_lock: Mutex<()>,
     pub(crate) last_copied_by_us: Arc<Mutex<Option<CopyWrite>>>,
+    pub sequence_progress: Mutex<Option<(usize, usize)>>,
     pub icon_cache: Arc<TrayIconCache>,
     pub quickbar_foreground_window: window::ForegroundWindowStore,
     pub quickbar_panel: window::QuickBarPanelStore,
@@ -62,6 +67,11 @@ fn initialize_storage_core(
     custom_data_path: Option<String>,
     mut on_database_reset: impl FnMut(&Path),
 ) -> Result<ClipStorage, String> {
+    if let Some(path) = &custom_data_path {
+        if !identity::has_history_database(Path::new(path)) {
+            return Err(format!("Clipboard database unavailable: {path}"));
+        }
+    }
     let dir = custom_data_path
         .map(PathBuf::from)
         .unwrap_or_else(|| default_dir.to_path_buf());
@@ -113,7 +123,7 @@ fn resolve_storage(
         .map_err(|e| format!("Failed to resolve the application data directory: {}", e))?;
 
     initialize_storage_core(&default_dir, custom_data_path, |backup_path| {
-        notify_storage_issue(
+        notify_issue(
             app,
             "历史记录已重置 / History reset",
             &format!(
@@ -127,7 +137,7 @@ fn resolve_storage(
     })
 }
 
-fn notify_storage_issue(app: &tauri::AppHandle, title: &str, message: &str) {
+fn notify_issue(app: &tauri::AppHandle, title: &str, message: &str) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
     let app_for_dialog = app.clone();
@@ -144,8 +154,78 @@ fn notify_storage_issue(app: &tauri::AppHandle, title: &str, message: &str) {
     });
 
     if let Err(e) = dispatch {
-        log::error!("Failed to show storage alert dialog: {}", e);
+        log::error!("Failed to show alert dialog: {}", e);
     }
+}
+
+fn select_existing_storage(app: &tauri::AppHandle, manager: Arc<SettingsManager>, error: String) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut settings = manager.get();
+        let zh = settings.locale == "zh-CN";
+        let (title, choose, quit, prompt, invalid) = if zh {
+            (
+                "无法访问剪贴板数据",
+                "选择数据目录",
+                "退出",
+                "请重新连接磁盘，或选择已有的 ClipLeaf 数据目录。",
+                "未找到可用的 clipleaf.db。请选择已有的 ClipLeaf 数据目录。",
+            )
+        } else {
+            (
+                "Clipboard data unavailable",
+                "Choose folder",
+                "Quit",
+                "Reconnect the drive or select an existing ClipLeaf data folder.",
+                "Could not open clipleaf.db. Choose an existing ClipLeaf data folder.",
+            )
+        };
+        let mut message = format!("{prompt}\n\n{error}");
+        while app
+            .dialog()
+            .message(&message)
+            .title(title)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                choose.into(),
+                quit.into(),
+            ))
+            .blocking_show()
+        {
+            let Some(folder) = app
+                .dialog()
+                .file()
+                .set_can_create_directories(false)
+                .blocking_pick_folder()
+            else {
+                break;
+            };
+            let path = folder.into_path();
+            let Ok(path) = path else {
+                message = invalid.into();
+                continue;
+            };
+            let Some(dir) = path.to_str() else {
+                message = invalid.into();
+                continue;
+            };
+            if !valid_storage_folder(&path) {
+                message = invalid.into();
+                continue;
+            }
+            settings.custom_data_path = Some(dir.to_string());
+            match manager.save(&app, &settings) {
+                Ok(()) => app.restart(),
+                Err(error) => message = error,
+            }
+        }
+        std::process::exit(1);
+    });
+}
+
+fn valid_storage_folder(folder: &Path) -> bool {
+    ClipStorage::validate_existing(&folder.join(identity::DATABASE_FILE)).is_ok()
 }
 
 fn spawn_fatal_alert(app: &tauri::AppHandle, message: String) {
@@ -236,7 +316,7 @@ fn main() {
             let settings_manager = Arc::new(SettingsManager::default());
             if let Err(e) = settings_manager.load(app.handle()) {
                 log::error!("Failed to load settings; capture paused: {e}");
-                notify_storage_issue(
+                notify_issue(
                     app.handle(),
                     "设置读取失败 / Settings could not be loaded",
                     "已暂停剪贴板记录，原设置文件仍然保留。请检查设置文件后重启，或在设置中确认隐私选项，保存后从托盘恢复记录。可在“关于”中打开错误日志。\n\n\
@@ -255,6 +335,11 @@ fn main() {
                                 "Failed to destroy window '{label}' during fatal startup: {e}"
                             );
                         }
+                    }
+                    if settings.custom_data_path.is_some() {
+                        app.manage(RecoveringStorage);
+                        select_existing_storage(app.handle(), settings_manager, fatal_error);
+                        return Ok(());
                     }
                     spawn_fatal_alert(
                         app.handle(),
@@ -277,7 +362,9 @@ fn main() {
                 clipboard_use_lock: tokio::sync::Mutex::new(()),
                 settings: settings_manager.clone(),
                 settings_write_lock: Mutex::new(()),
+                tray_menu_lock: Mutex::new(()),
                 last_copied_by_us: last_copied_by_us.clone(),
+                sequence_progress: Mutex::default(),
                 icon_cache: Arc::new(TrayIconCache::new()),
                 quickbar_foreground_window: quickbar_foreground_window.clone(),
                 quickbar_panel: quickbar_panel.clone(),
@@ -311,6 +398,7 @@ fn main() {
                 .on_tray_icon_event(tray::handle_tray_icon_event)
                 .build(app)?;
 
+            tray::update_indicator(app.handle());
             log::info!("System tray initialized");
 
             if let Err(e) = clipboard::start_monitor(app.handle().clone(), last_copied_by_us) {
@@ -352,7 +440,10 @@ fn main() {
                 }
             }
 
-            log::info!("Global shortcuts registered: {}", current_shortcut);
+            if !shortcuts::shortcut_failures_for(app.handle()).is_empty() {
+                use tauri::Emitter;
+                let _ = app.emit("shortcut-failed", ());
+            }
 
             settings_update::start_history_expiry(app.handle().clone());
             updates::spawn_periodic_checks(app.handle().clone());
@@ -360,6 +451,12 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::missing_file_indices,
+            commands::exclude_source,
+            commands::set_capture_paused,
+            clipboard::pick_ignored_app,
+            clipboard::copy_example,
+            shortcuts::shortcut_failures,
             get_recent_clips,
             get_pinned_clips,
             get_app_icon,
@@ -413,8 +510,15 @@ fn main() {
             migrate_data_location,
             get_current_data_path
         ])
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                if app.try_state::<RecoveringStorage>().is_some() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 #[cfg(test)]
@@ -446,6 +550,43 @@ mod storage_init_tests {
         assert!(result.is_err());
         assert!(!default_dir.join("clipleaf.db").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_custom_drive_never_creates_an_empty_database() {
+        let root = temp_root("offline");
+        let drive = root.join("missing");
+        assert!(initialize_storage_core(
+            &root,
+            Some(drive.to_string_lossy().into_owned()),
+            |_| panic!()
+        )
+        .is_err());
+        assert!(!drive.exists());
+        assert!(!valid_storage_folder(&drive));
+        fs::create_dir_all(&drive).unwrap();
+        let path = drive.join(identity::DATABASE_FILE);
+        fs::write(&path, b"unrelated").unwrap();
+        assert!(!valid_storage_folder(&drive));
+        fs::remove_file(&path).unwrap();
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE clips(id,content_type,content,content_hash,timestamp);")
+            .unwrap();
+        assert!(!valid_storage_folder(&drive));
+        db.execute_batch("DROP TABLE clips; CREATE TABLE clips(id,content_type,content,timestamp,is_pinned,pin_order);").unwrap();
+        assert!(valid_storage_folder(&drive));
+        db.pragma_update(
+            None,
+            "user_version",
+            crate::migration::CURRENT_DB_USER_VERSION + 1,
+        )
+        .unwrap();
+        assert!(!valid_storage_folder(&drive));
+        drop(db);
+        fs::remove_file(&path).unwrap();
+        drop(ClipStorage::new(&path).unwrap());
+        assert!(valid_storage_folder(&drive));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

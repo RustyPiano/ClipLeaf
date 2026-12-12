@@ -59,6 +59,8 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 winreg = "0.56"
 windows = { version = "0.58", features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_WindowsProgramming",
     "Win32_Globalization",
     "Win32_UI_Accessibility",
     "Win32_UI_WindowsAndMessaging",
@@ -103,6 +105,7 @@ opt-level = "z"
 strip = true
 
 [target.'cfg(not(windows))'.dependencies]
+libc = "0.2"
 tauri = { version = "2.13.0", features = ["macos-private-api", "compression"] }
 tauri-plugin-updater = "2.14.1"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
