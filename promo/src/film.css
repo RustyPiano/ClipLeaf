@@ -1,0 +1,532 @@
+.film {
+  --ink: #25231f;
+  --accent: #ae5718;
+  --title: 600 70px/1.42 'Noto Serif SC Promo', 'Songti SC', serif;
+  --float: 0 55px 95px -39px #58321342, 0 16px 36px -17px #53301226, 0 0 0 1px #4f362213;
+  position: relative;
+  overflow: hidden;
+  width: 100vw;
+  height: 100vh;
+  background: radial-gradient(ellipse at 38% 20%, #fffefb, #faf6ee 61%, #eee5d8);
+  color: var(--ink);
+  font:
+    400 32px/1.4 'Geist',
+    'PingFang SC',
+    sans-serif;
+}
+
+.film .sun,
+.film .leaves,
+.film .thread,
+.film .response,
+.film .palettes,
+.film .palette,
+.film .finish {
+  position: absolute;
+  inset: 0;
+}
+
+.film .sun {
+  inset: -120px;
+  background: linear-gradient(
+    124deg,
+    #ccab8040 5%,
+    transparent 21% 57%,
+    #ffeac380 79%,
+    transparent 93%
+  );
+}
+
+.film .leaves {
+  inset: -48px;
+  background: var(--grain);
+}
+
+.film .leaves::before,
+.film .leaves::after {
+  content: '';
+  position: absolute;
+  border-radius: 100% 0;
+  background: linear-gradient(144deg, #ddb98266, #fff9ed 61%, #f4dfbd);
+  box-shadow:
+    0 34px 65px #6a461616,
+    inset 1px -2px 3px #fffef7;
+  width: 990px;
+  height: 450px;
+  transform: rotate(-24deg);
+}
+
+.film .leaves::before {
+  left: -509px;
+  top: -83px;
+}
+
+.film .leaves::after {
+  right: -395px;
+  bottom: -93px;
+  transform: rotate(-18deg);
+  background: linear-gradient(155deg, #fff6db 7%, #f3ba64 46%, #df8a32);
+  box-shadow:
+    -52px -15px 72px #b7894d1a,
+    inset 0 2px 3px #fffef7;
+}
+
+.film .thread,
+.film .response {
+  transform-origin: center;
+}
+
+.film .person,
+.film .question,
+.film .write,
+.film .chord,
+.film .signature,
+.film .doc-header {
+  position: absolute;
+  display: flex;
+  align-items: center;
+}
+
+.film .person {
+  left: 291px;
+  top: 244px;
+  font-size: 27px;
+  font-weight: 500;
+  color: #675847;
+  gap: 14px;
+}
+
+.film .person b,
+.film .send {
+  border-radius: 50%;
+  color: white;
+  text-align: center;
+  font-weight: 500;
+  width: 59px;
+  line-height: 59px;
+  background: linear-gradient(145deg, #ffbd65, #cf651d);
+}
+.film .question {
+  left: 290px;
+  top: 328px;
+  padding: 33px 50px;
+  border-radius: 12px 60px 60px;
+  font-size: 55px;
+  font-weight: 500;
+  box-shadow: var(--float);
+  background: white;
+}
+.film .write {
+  left: 310px;
+  top: 546px;
+  width: 1010px;
+  border-radius: 51px;
+  background: #ffffffb5;
+  color: #a39e97;
+  box-sizing: border-box;
+  border: 2px solid #60452626;
+  padding: 0 43px;
+  font-size: 36px;
+}
+.film .send {
+  position: absolute;
+  right: 22px;
+  bottom: 20px;
+  background: #0c83fa;
+  font-size: 42px;
+}
+.film .blink {
+  width: 3px;
+  height: 45px;
+  background: #2386e8;
+  margin-right: 4px;
+}
+.film .blue {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background: linear-gradient(165deg, #1596ff, #096ce0);
+  box-shadow: 0 35px 55px -26px #0262c447;
+}
+.film .invoice {
+  position: absolute;
+  font:
+    400 35px/54px 'PingFang SC',
+    sans-serif;
+}
+.film .chord,
+.film .signature {
+  gap: 19px;
+  top: 691px;
+  width: 100%;
+  justify-content: center;
+}
+.film kbd {
+  display: inline-grid;
+  place-items: center;
+  width: 93px;
+  height: 85px;
+  border-radius: 20px;
+  font:
+    500 46px/1 'Geist',
+    -apple-system,
+    sans-serif;
+  color: #fcfaf6;
+  background: linear-gradient(170deg, #494845, #22211e);
+  box-shadow:
+    inset 1px 2px 2px #ffffff30,
+    0 calc(10px - var(--press, 0) * 7px) #100f0e,
+    0 17px 18px -4px #271d1638;
+}
+.film .signature {
+  top: 35px;
+  gap: 13px;
+  font:
+    620 36px/1 'Geist',
+    sans-serif;
+  letter-spacing: -1.4px;
+}
+.film .signature img {
+  width: 49px;
+}
+
+.film .lens {
+  position: absolute;
+  border-radius: 27px;
+  overflow: hidden;
+  background: white;
+  box-shadow: var(--float);
+}
+.film .magnify,
+.film iframe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  width: 820px;
+  height: 600px;
+  border: none;
+}
+.film .film-caption {
+  position: absolute;
+  top: 773px;
+  text-align: center;
+  width: 100%;
+  font: var(--title);
+  font-size: 47px;
+}
+.film .film-caption kbd {
+  position: absolute;
+  width: 86px;
+  height: 63px;
+  margin-left: 16px;
+  font-size: 39px;
+}
+.film .film-title {
+  position: absolute;
+  left: 110px;
+  top: 306px;
+  font: var(--title);
+  font-size: 66px;
+}
+.film em {
+  font-style: normal;
+  color: var(--accent);
+}
+.film .middle {
+  top: 345px;
+}
+.film .paper {
+  position: absolute;
+  left: 584px;
+  top: 155px;
+  width: 886px;
+  height: 590px;
+  padding: 0 70px;
+  box-sizing: border-box;
+  border-radius: 22px;
+  box-shadow: var(--float);
+  background: white;
+}
+.film .paper::before,
+.film .paper::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  background: #fffefa;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 3px 14px #74451819;
+  transform: rotate(3.7deg);
+}
+.film .paper::after {
+  background: white;
+  transform: none;
+}
+.film .doc-header {
+  position: relative;
+  font-size: 24px;
+  letter-spacing: 0.02em;
+  color: #716c62;
+  gap: 12px;
+  height: 109px;
+  border-bottom: 1px solid #e5e1d9;
+}
+.film .doc-header img {
+  width: 46px;
+}
+.film .paper h2 {
+  font: var(--title);
+  font-size: 48px;
+  margin: 45px 0 29px;
+}
+.film .copy,
+.film .paragraph {
+  position: relative;
+}
+.film .copy > div {
+  position: absolute;
+  width: 100%;
+  line-height: 1.68;
+}
+.film .formatted {
+  font-weight: 650;
+  font-size: 39px;
+}
+.film .formatted span {
+  background: #ffedab;
+}
+.film .formatted u {
+  color: #1265c9;
+}
+.film .clean {
+  font:
+    34px 'Songti SC',
+    serif;
+}
+.film .sweep {
+  top: -12px;
+  height: 210px;
+  width: 3px !important;
+  background: #ffcd79;
+  box-shadow: 0 0 28px 11px #ffcd7988;
+}
+.film .paragraph span {
+  position: absolute;
+  font:
+    36px/68px 'Songti SC',
+    serif;
+  white-space: nowrap;
+}
+.film .paragraph i {
+  position: absolute;
+  color: #c15f16;
+  font:
+    28px 'Geist',
+    sans-serif;
+  margin-left: 9px;
+}
+.film .saved,
+.film .address {
+  position: absolute;
+  width: 100%;
+  text-align: center;
+  top: 152px;
+  font: var(--title);
+  font-size: 60px;
+}
+.film .address {
+  top: 368px;
+  left: 297px;
+  width: 1006px;
+  padding: 46px 0;
+  background: white;
+  box-shadow: var(--float);
+  border-radius: 82px;
+  font:
+    46px/1.4 'PingFang SC',
+    sans-serif;
+}
+.film .address::after {
+  content: '';
+  margin-left: 5px;
+  border-right: 3px solid #2386e8;
+}
+.film .return {
+  position: absolute;
+  top: 649px;
+  left: 752px;
+}
+.film .palette {
+  background: var(--grain), linear-gradient(145deg, #fffefa, #ebe3d5);
+}
+.film .palette.dark {
+  background: var(--grain), linear-gradient(145deg, #303137, #141317);
+  color: #f8f3ea;
+}
+.film .palette.light-pink {
+  background: var(--grain), linear-gradient(145deg, #fffbf8, #f5cfdb);
+  color: #924363;
+}
+.film .palette h2 {
+  position: absolute;
+  left: 121px;
+  top: 379px;
+  margin: 0;
+  font: var(--title);
+  font-size: 88px;
+  letter-spacing: 0.08em;
+}
+.film .palette iframe {
+  transform: translate(440px, 87px) scale(1.21);
+  border-radius: 15px;
+  box-shadow:
+    0 35px 80px -16px #0003,
+    0 0 0 1px #8882;
+}
+.film .finish {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+}
+.film .finish img {
+  width: 174px;
+}
+.film .finish strong {
+  font:
+    630 82px/1.2 'Geist',
+    sans-serif;
+  letter-spacing: -4px;
+  margin: 10px 0 32px;
+}
+.film .promise {
+  font: var(--title);
+  font-size: 59px;
+  padding-left: 0.5em;
+}
+.film .privacy {
+  margin: 24px 0 64px;
+  font-size: 27px;
+  color: #656058;
+}
+.film .link {
+  color: #fff;
+  border-radius: 49px;
+  padding: 14px 34px 16px;
+  font-size: 32px;
+  font-weight: 530;
+  background: var(--ink);
+}
+
+.film.english .question {
+  font-size: 48px;
+}
+.film.english .film-title {
+  left: 80px;
+  font-size: 46px;
+}
+.film.english .formatted {
+  font-size: 35px;
+}
+.film.english .clean,
+.film.english .paragraph span {
+  font-family: Georgia, serif;
+}
+.film.english .invoice {
+  font-family: 'Geist', sans-serif;
+}
+.film.english .promise {
+  padding-left: 0;
+}
+.film.english .palette h2 {
+  left: 80px;
+  letter-spacing: 0;
+}
+
+.film.portrait .leaves::before {
+  left: -562px;
+}
+.film.portrait .leaves::after {
+  right: -482px;
+}
+.film.portrait .person {
+  left: 63px;
+  top: calc(50% - 306px);
+}
+.film.portrait .question {
+  top: calc(50% - 214px);
+  left: 63px;
+  font-size: 44px;
+  padding: 34px 38px;
+}
+.film.portrait.english .question {
+  font-size: 39px;
+}
+.film.portrait .write {
+  top: calc(50% + 30px);
+  left: 68px;
+}
+.film.portrait .invoice {
+  font-size: 29px;
+  white-space: nowrap;
+}
+.film.portrait .chord {
+  top: calc(50% + 248px);
+}
+.film.portrait .signature {
+  top: calc(50% - 454px);
+  font-size: 50px;
+}
+.film.portrait .signature img {
+  width: 68px;
+}
+.film.portrait .film-caption {
+  top: calc(50% + 354px);
+  font-size: 53px;
+}
+.film.portrait.english .film-caption {
+  font-size: 43px;
+}
+.film.portrait .film-title {
+  left: 0;
+  top: calc(50vh - 465px);
+  width: 100%;
+  text-align: center;
+  font-size: 70px;
+}
+.film.portrait .paper {
+  left: 7px;
+  top: calc(50vh - 252px);
+  scale: 0.88;
+}
+.film.portrait .saved {
+  top: calc(50% - 340px);
+}
+.film.portrait .address {
+  top: calc(50% - 75px);
+  left: 55px;
+  width: 790px;
+  font-size: 40px;
+}
+.film.portrait .return {
+  top: calc(50% + 246px);
+  left: 404px;
+}
+.film.portrait .palette h2 {
+  top: calc(50% - 473px);
+  left: 0;
+  width: 100%;
+  text-align: center;
+}
+.film.portrait .palette iframe {
+  top: calc(50% - 223px);
+  left: 48px;
+  transform: scale(0.98);
+}
+.film.portrait .privacy {
+  font-size: 29px;
+}
+.film.portrait .link {
+  font-size: 40px;
+}

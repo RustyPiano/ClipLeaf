@@ -50,6 +50,8 @@
   const brewCommand = 'brew install --cask rustypiano/tap/clipleaf';
   let brewStatus = $state('');
   let sandbox = $state<ReturnType<typeof QuickBarSandbox> | null>(null);
+  let fullDemo = $state(false);
+  const videoPath = $derived(`/demo/clipleaf-${fullDemo ? 'full-' : ''}${locale}`);
 
   let copy = $derived(COPY[locale]);
   let primaryDownload = $derived(detectedOs ? DOWNLOADS[detectedOs] : null);
@@ -574,22 +576,41 @@
       aria-labelledby="demo-title"
       class="mx-auto max-w-5xl scroll-mt-20 px-4 sm:px-6"
     >
-      <h2 id="demo-title" class="mb-5 text-2xl font-semibold text-[var(--ink)]">
-        {copy.demoTitle}
-      </h2>
-      <video
-        aria-labelledby="demo-title"
-        src={`/demo/clipleaf-${locale}.mp4`}
-        poster={`/demo/clipleaf-${locale}.webp`}
-        width="1920"
-        height="1080"
-        class="aspect-video w-full rounded-2xl bg-[var(--stage-bg)]"
-        preload="none"
-        controls
-        playsinline
-      >
-        <track kind="captions" srclang={locale} src={`/demo/clipleaf-${locale}.vtt`} />
-      </video>
+      <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <h2 id="demo-title" class="text-2xl font-semibold text-[var(--ink)]">{copy.demoTitle}</h2>
+        <div class="flex gap-1 rounded-full bg-[var(--stage-bg)] p-1 text-sm">
+          {#each [false, true] as full (full)}
+            <button
+              type="button"
+              aria-pressed={fullDemo === full}
+              onclick={() => (fullDemo = full)}
+              class={[
+                'rounded-full px-3 py-1.5 transition',
+                fullDemo === full
+                  ? 'bg-[var(--surface)] font-medium text-[var(--ink)] shadow-2xs'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]',
+              ]}
+            >
+              {full ? copy.fullDemo : copy.film}
+            </button>
+          {/each}
+        </div>
+      </div>
+      {#key videoPath}
+        <video
+          aria-label={fullDemo ? copy.fullDemo : copy.film}
+          src="{videoPath}.mp4"
+          poster="{videoPath}.webp"
+          width="1920"
+          height="1080"
+          class="aspect-video w-full rounded-2xl bg-[var(--stage-bg)]"
+          preload="none"
+          controls
+          playsinline
+        >
+          <track kind="captions" srclang={locale} src="{videoPath}.vtt" />
+        </video>
+      {/key}
     </section>
 
     <section id="download" class="mx-auto max-w-5xl px-4 pt-20 pb-28 sm:px-6 sm:pt-28 sm:pb-32">

@@ -3,7 +3,9 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createServer } from 'vite';
 import { DEVICE_SCALE, DOCK_BUNDLES, FORMATS, FORMAT_IDS, type FormatId } from './src/layout';
-import { DURATION, FPS, LOOPS, LOOP_CROSSFADE, MUSIC } from './src/schedule';
+import { DURATION as DEMO_DURATION, FPS, LOOPS, LOOP_CROSSFADE, MUSIC } from './src/schedule';
+import { FILM_DURATION } from './src/film';
+import { filmSound } from './sound';
 import { APP_BUNDLES, LANGS, NOW, STORIES, type Lang } from './src/story';
 import { SYMBOLS } from './src/system';
 import type { Action } from './src/timeline';
@@ -14,8 +16,9 @@ const CHUNK_FRAMES = 300;
 
 const { values } = parseArgs({
   options: {
-    lang: { type: 'string', default: LANGS.join(',') },
-    format: { type: 'string', default: FORMAT_IDS.join(',') },
+    lang: { type: 'string' },
+    format: { type: 'string' },
+    film: { type: 'boolean', default: false },
     stills: { type: 'string' },
     loops: { type: 'boolean', default: false },
     draft: { type: 'boolean', default: false },
@@ -31,14 +34,22 @@ function pickList<T extends string>(raw: string, allowed: T[], name: string): T[
 }
 
 const OUT_DIR = 'promo/out';
-const langs = pickList(values.lang!, LANGS, 'lang');
-const formats = pickList(values.format!, FORMAT_IDS, 'format');
+if (values.film && values.loops) {
+  throw new Error('--loops uses the full-length demos');
+}
+const DURATION = values.film ? FILM_DURATION : DEMO_DURATION;
+const langs = pickList(values.lang ?? (values.film ? 'zh' : LANGS.join(',')), LANGS, 'lang');
+const formats = pickList(
+  values.format ?? (values.film ? '16x9' : FORMAT_IDS.join(',')),
+  FORMAT_IDS,
+  'format'
+);
 const stillTimes = values.stills?.split(',').map(Number) ?? [];
 const fps = values.draft ? DRAFT_FPS : FPS;
-const SEGMENT_DIR = `${OUT_DIR}/segments`;
+const SEGMENT_DIR = `${OUT_DIR}/${values.film ? 'film-' : ''}segments`;
 
 const masterPath = (lang: Lang, format: FormatId, draft = false) =>
-  `${OUT_DIR}/clipleaf-${lang}-${format}${draft ? '-draft' : ''}.mp4`;
+  `${OUT_DIR}/clipleaf-${values.film ? 'film-' : ''}${lang}-${format}${draft ? '-draft' : ''}.mp4`;
 
 function run(command: string[]): void {
   const result = Bun.spawnSync(command, { stderr: 'pipe' });
@@ -102,8 +113,10 @@ async function renderMasters(): Promise<void> {
       };
     });
   });
-  await rm(SEGMENT_DIR, { recursive: true, force: true });
-  await mkdir(SEGMENT_DIR, { recursive: true });
+  if (!stillTimes.length) {
+    await rm(SEGMENT_DIR, { recursive: true, force: true });
+    await mkdir(SEGMENT_DIR, { recursive: true });
+  }
 
   const started = performance.now();
   let done = 0;
@@ -127,6 +140,9 @@ async function renderMasters(): Promise<void> {
   }
 
   if (!stillTimes.length) {
+    const sound = values.film
+      ? await filmSound(SEGMENT_DIR)
+      : { inputs: [], filter: musicFilter() };
     for (const variant of variants) {
       const segments = jobs
         .filter((job) => job.lang === variant.lang && job.format === variant.format)
@@ -147,8 +163,9 @@ async function renderMasters(): Promise<void> {
         listPath,
         '-i',
         MUSIC.path,
+        ...sound.inputs,
         '-filter_complex',
-        musicFilter(),
+        sound.filter,
         '-map',
         '0:v',
         '-map',
@@ -181,7 +198,7 @@ interface Job {
 
 async function renderJob(browser: Browser, baseUrl: string, job: Job): Promise<void> {
   const format = FORMATS[job.format];
-  const label = `${job.lang}-${job.format}`;
+  const label = `${values.film ? 'film-' : ''}${job.lang}-${job.format}`;
   const context = await browser.newContext({
     viewport: { width: format.width, height: format.height },
     deviceScaleFactor: DEVICE_SCALE,
@@ -193,7 +210,9 @@ async function renderJob(browser: Browser, baseUrl: string, job: Job): Promise<v
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.clock.install({ time: NOW });
-  await page.goto(`${baseUrl}/promo/index.html?lang=${job.lang}&format=${job.format}`);
+  await page.goto(
+    `${baseUrl}/promo/index.html?lang=${job.lang}&format=${job.format}${values.film ? '&film' : ''}`
+  );
 
   const quickbar = await waitForQuickbar(page);
   const cdp = await context.newCDPSession(page);

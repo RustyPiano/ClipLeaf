@@ -179,7 +179,7 @@ export function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-function minJerk(x: number): number {
+export function minJerk(x: number): number {
   const u = clamp01(x);
   return u * u * u * (10 - 15 * u + 6 * u * u);
 }

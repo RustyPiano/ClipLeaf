@@ -7,7 +7,11 @@ import {
   type AppId,
   type StoryClip,
 } from './story';
-import { story } from './variant';
+import { story as demoStory } from './variant';
+import { FILM_STORY } from './film-story';
+
+const film = new URLSearchParams(location.search).has('film');
+const story = film ? FILM_STORY : demoStory;
 
 interface MockClip {
   id: string;
@@ -190,7 +194,7 @@ function handleCommand(cmd: string, args: Record<string, unknown>): unknown {
       return {
         globalShortcut: 'CommandOrControl+Shift+V',
         autoPaste: true,
-        pasteFormat: 'takePlain',
+        pasteFormat: film ? 'original' : 'takePlain',
         ignoreConcealed: true,
         pinnedShortcut: null,
         maxHistoryItems: 20000,
