@@ -137,6 +137,7 @@
     const query = clipboardStore.activeSearchQuery;
     if (query !== lastQuery) {
       lastQuery = query;
+      disarmHover();
       scrollTop = 0;
       if (resultsScroller) resultsScroller.scrollTop = 0;
     }
