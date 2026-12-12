@@ -11,7 +11,9 @@ ClipLeaf 是免费开源（MIT）的剪贴板管理工具，支持 macOS、Windo
 - Plain-text paste: strip formatting from every copy, only when pasting from QuickBar, or for a single paste with Option+Enter.
 - Previews: copy colors as HEX, RGB or HSL; preview images; open links; reveal files in Finder or Explorer. macOS shows the source app icon of each clip.
 - Favorites: star snippets such as prompts, commands and replies, create snippets directly, add labels, edit text inline, and export or import favorites.
-- Batch actions: select several clips to favorite, delete or merge-paste them at once.
+- Choose Paste once to use an edited draft while preserving the original clip.
+- Select several clips to favorite, delete, merge, or paste in order with F8. Esc ends the sequence.
+- Undo a single deletion within five seconds. Set non-favorites to expire after 24 hours, 7 days, or 30 days. Time-based expiry is off by default.
 - Tray menu: copy recent clips and favorites from the menu bar or system tray.
 - Themes: light, dark and pink themes, or follow the system.
 - Languages: English and Simplified Chinese.

@@ -25,7 +25,8 @@
 
 - **粘进 Word / PPT，不再带一堆乱格式** — 三种粘贴格式随你选：保留原格式、从悬浮窗取用时自动去格式、或复制富文本时全局直接转为纯文本；平时保留格式时，按 `⌥Enter` 即可临时去格式粘贴一次；PDF、网页里被折断的段落可以合并换行后再复制。
 - **万条历史秒搜，中文输入法不误触** — 输入关键词即时高亮匹配，支持按文本、图片、文件、链接分类筛选。在 macOS 上用拼音输入法按回车选词，绝不会误触发粘贴。
-- **常用片段收藏、粘贴前改字与合并粘贴** — 一键收藏高频 Prompt、终端命令或常用回复，也支持在收藏夹直接新建模板；粘贴前可在预览栏直接修改文字，支持 `⇧↑/↓`、`⇧`+点击、`⌘`+点击多选后批量收藏、删除或回车合并粘贴。
+- **收藏模板，临时改字** — 在收藏夹里保存常用提示词、命令和回复。在预览栏改好文字后，选「粘贴一次」即可保留模板原文。
+- **合并或连续粘贴** — 多选后可批量收藏、删除或合并粘贴。填写表单时选「连续粘贴」，每到一个输入框按一次 `F8`，按 `Esc` 结束。
 - **色值、图片、文件，预览即所得** — 复制色号自动识别并提供 `HEX` / `RGB` / `HSL` 一键复制；透明 PNG 棋盘格清晰预览；链接一键打开或显示成二维码，图片里的二维码直接识别成文字；本地文件直达访达/文件夹；macOS 上自动显示来源应用图标，点一下只看这个应用复制的内容。
 - **三套冷暖主题与托盘速取** — 内置「素纸」「墨夜」「落樱」三套主题，支持跟随系统，单栏紧凑与双栏预览随时切换；菜单栏/系统托盘点开即可快速复制最近记录与常用收藏，也可以设置成点击图标直接打开 QuickBar。
 - **离线使用，历史只留本机** — 免登录、无统计，复制、搜索和粘贴都在本机完成。默认跳过标记为敏感的内容，自动过滤常见私钥和 API 令牌。复制照片时可以去掉位置信息，开启后复制的链接会自动去掉跟踪参数。
@@ -35,6 +36,7 @@
 
 - 首次启动引导：一步完成快捷键、辅助功能授权与使用说明
 - 后台自动检查更新并显示下载进度，装完由你决定何时重启
+- 单条删除后 5 秒内可撤销。未收藏记录默认不限保留时间，也可选 24 小时、7 天或 30 天。
 - 自定义存储位置、查看占用空间、导出/导入收藏、清理旧备份
 - 开机自启动，设置修改后即时自动保存
 - 支持简体中文与英文界面，自动跟随系统语言
@@ -52,7 +54,7 @@
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.8.0_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.8.0_x64.dmg`（Intel）。
+也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.9.0_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.9.0_x64.dmg`（Intel）。
 
 > **macOS 首次打开与自动粘贴权限说明**
 > - **首次打开：** Mac 版使用自签名证书，尚未通过 Apple 公证。若系统拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」。
@@ -60,12 +62,12 @@ brew install --cask rustypiano/tap/clipleaf
 
 ### Windows（Windows 10 / 11，64 位）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.8.0_x64_en-US.msi`。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.9.0_x64_en-US.msi`。
 - **WinGet：** [软件包正在审核中](https://github.com/microsoft/winget-pkgs/pull/495870)。
 
 ### Linux（x86_64，X11 / XWayland）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.8.0_amd64.AppImage` 运行。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.9.0_amd64.AppImage` 运行。
 
 > *从旧版 ClipMan 升级？* ClipLeaf 会自动迁移你的历史记录、收藏和设置，中断后下次启动也会继续完成。
 
@@ -77,6 +79,7 @@ brew install --cask rustypiano/tap/clipleaf
 | 粘贴选中条目 | `Enter` 或鼠标点击（关闭自动粘贴时为仅复制） |
 | 单次临时切换纯文本 / 原格式 | Mac 按 `⌥Enter`，Windows / Linux 按 `Alt+Enter` |
 | 多选并合并粘贴 | `⇧↑/↓`、`⇧`+点击或 `⌘`/`Ctrl`+点击，按 `Enter` 一次合并粘贴 |
+| 连续粘贴 | 多选后点击「连续粘贴」，按 `F8` 粘贴下一条，按 `Esc` 结束 |
 | 托盘速取（始终仅复制） | 在菜单栏或系统托盘中选择一条记录 |
 
 ## 常见问题

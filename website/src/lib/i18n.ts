@@ -358,7 +358,7 @@ export const COPY = {
       },
       {
         title: '收藏、编辑与合并粘贴',
-        body: '把高频 Prompt、终端命令或常用回复加入收藏；粘贴前可在预览栏直接修改文字，或按 ⇧↑↓ 多选后一次合并粘贴。',
+        body: '把常用提示词、命令和回复存为收藏。在预览栏改好文字后选「粘贴一次」，原文保持不变。多选后按回车可合并粘贴。',
       },
     ],
     detailGridItems: [
@@ -376,7 +376,7 @@ export const COPY = {
       },
       {
         title: '批量多选与面板伸缩',
-        body: '支持 ⇧+点击 连续多选、⌘+点击 跳选，一键批量收藏、批量删除或合并粘贴；悬浮窗可在单栏紧凑与双栏预览间随时切换。',
+        body: '按住 ⇧ 点击可连续多选，按住 ⌘ 点击可跳选。填写表单时选「连续粘贴」，每按一次 F8 粘贴一条，按 Esc 结束。',
       },
       {
         title: '从菜单栏快速复制',
@@ -393,7 +393,7 @@ export const COPY = {
     privacyFacts: [
       {
         title: '自定义存储位置',
-        body: '你可以选择保存历史的文件夹，也可以导出收藏，带到另一台电脑上用。',
+        body: '可更改存储目录、导出收藏，让未收藏记录在 24 小时、7 天或 30 天后自动清理。单条删除后 5 秒内可撤销。',
       },
       {
         title: '敏感内容与指定应用过滤',
@@ -545,7 +545,7 @@ export const COPY = {
       },
       {
         title: 'Save favorites, edit text, and paste multiple clips',
-        body: 'Star frequent prompts, commands, and replies into Favorites. Edit text inline right inside the preview pane, or select multiple items with ⇧↑↓ to merge-paste in one stroke.',
+        body: 'Save prompts and replies as favorites. Edit a draft and choose “Paste once” to keep the original. Select multiple clips and press Enter to merge them.',
       },
     ],
     detailGridItems: [
@@ -563,7 +563,7 @@ export const COPY = {
       },
       {
         title: 'Batch selection & flexible layout',
-        body: 'Use ⇧+Click or ⌘+Click to batch-star, batch-delete, or merge-paste multiple clips. Switch QuickBar between compact single-column and wide split-preview modes.',
+        body: 'Shift-click a range or Cmd-click individual clips. Choose “Paste in order” and press F8 for each field. Press Esc to stop.',
       },
       {
         title: 'Copy from the menu bar or system tray',
@@ -580,7 +580,7 @@ export const COPY = {
     privacyFacts: [
       {
         title: 'Choose your storage folder',
-        body: 'Choose where to save your history. Export your favorites when you move to a new computer.',
+        body: 'Choose a folder, export favorites, or expire other clips after 24 hours, 7 days, or 30 days. Undo a single deletion within five seconds.',
       },
       {
         title: 'Password manager & app filtering',
