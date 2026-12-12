@@ -176,6 +176,7 @@ jobs:
           releaseName: '${{ github.ref_name }}'
           releaseBody: ${{ steps.release_notes.outputs.notes }}
           releaseDraft: true
+          uploadUpdaterJson: false
           prerelease: false
           args: ${{ matrix.args }}
 
@@ -196,5 +197,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 scripts/verify-release.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --generate-manifest
           python3 scripts/verify-release.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME"
           echo '版本、平台、附件及更新签名验证通过；草稿可以进入人工发布检查。' >> "$GITHUB_STEP_SUMMARY"

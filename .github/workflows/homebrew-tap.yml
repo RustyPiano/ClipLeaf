@@ -14,8 +14,44 @@ concurrency:
   group: homebrew-tap
   cancel-in-progress: false
 jobs:
-  update:
+  verify-public:
     if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require latest stable release
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Verify public links and signatures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+          python3 -B scripts/verify-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --public
+
+  website:
+    needs: verify-public
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refresh download links
+        env:
+          DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [[ -z "$DEPLOY_HOOK" ]]; then
+            echo "::warning::未配置 VERCEL_DEPLOY_HOOK，请在 Vercel 重新部署官网。"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 --request POST "$DEPLOY_HOOK" --output /dev/null
+
+  update:
+    needs: verify-public
     runs-on: macos-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}

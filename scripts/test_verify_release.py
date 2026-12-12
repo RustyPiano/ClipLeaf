@@ -54,6 +54,26 @@ def release_fixture():
 
 
 class ReleaseVerificationTests(unittest.TestCase):
+    def test_build_manifest_from_all_signed_artifacts(self):
+        config, _, assets = release_fixture()
+        assets = [asset for asset in assets if asset["name"] != "latest.json"]
+        release = {"draft": True, "created_at": "2026-12-12T01:00:00Z", "body": "notes"}
+        def signature(asset):
+            return base64.b64encode(asset["name"].encode()).decode()
+        manifest = VERIFY.build_manifest(config, release, assets, signature)
+        self.assertEqual(len(manifest["platforms"]), 11)
+        self.assertEqual(manifest["platforms"]["windows-x86_64"], manifest["platforms"]["windows-x86_64-msi"])
+        VERIFY.plan_assets(config, "v2.3.0", manifest, assets)
+        with patch.object(VERIFY.subprocess, "run") as run:
+            VERIFY.check_public_urls("owner/repo", "v2.3.0", manifest, assets)
+            self.assertEqual(run.call_count, 7)
+        with self.assertRaisesRegex(ValueError, "草稿"):
+            VERIFY.build_manifest(config, {**release, "draft": False}, assets, signature)
+        with self.assertRaisesRegex(ValueError, "缺少或重复"):
+            VERIFY.build_manifest(config, release, assets[1:], signature)
+        with self.assertRaisesRegex(ValueError, "缺少附件签名"):
+            VERIFY.build_manifest(config, release, [item for item in assets if item["name"] != assets[0]["name"] + ".sig"], signature)
+
     def test_complete_release_and_missing_platform(self):
         config, manifest, assets = release_fixture()
         signed, installers = VERIFY.plan_assets(config, "v2.3.0", manifest, assets)

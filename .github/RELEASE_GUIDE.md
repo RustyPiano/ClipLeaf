@@ -46,7 +46,7 @@ git push --atomic origin HEAD:main "refs/tags/v${VERSION}"
 2. 查看 "Release" workflow 运行状态
 3. `preflight` 核对版本、发布说明和上一公开版本的更新公钥；`draft-release` 为该标签创建（或复用）唯一的草稿 Release。
 4. `quality` 调用 CI，与四个打包任务同时运行。打包只上传到草稿；`verify-release` 要等 `quality` 和打包都通过才运行。
-5. 等待 `verify-release` 通过。该作业核对 `latest.json` 的版本、平台、附件归属和更新签名。失败时保持草稿，处理原因后重新运行 Release。
+5. 等待 `verify-release` 通过。该作业用 `--generate-manifest` 生成带公开直链的 `latest.json`，验签后上传到草稿并重新下载核验。失败时保留草稿，排除原因后重新运行 Release。
 
 构建产物（具体的 updater 压缩包/签名后缀随 Tauri 版本变化，以 Draft Release 为准）：
 
@@ -66,8 +66,8 @@ git push --atomic origin HEAD:main "refs/tags/v${VERSION}"
 5. 可选: 添加截图或演示 GIF
 6. 取消勾选 "Set as a pre-release" (如果这是正式版本)
 7. 点击 "Publish release"（或执行 `gh release edit vX.Y.Z --draft=false --prerelease=false`）。公开草稿会让已安装的客户端自动更新：由 AI 代理操作时，每个版本都要先取得维护者的明确同意，上一个版本的同意不延续。
-8. **重写 `latest.json` 为公开直链并复验**：`tauri-action` 在草稿阶段生成的 `latest.json` 使用 `api.github.com/repos/.../releases/assets/<id>`，匿名客户端会受 60 次/小时限流导致 403。公开后把 `latest.json` 中的平台 `url` 替换为对应附件的 `browser_download_url`（`https://github.com/RustyPiano/ClipLeaf/releases/download/vX.Y.Z/...`），用 `gh release upload vX.Y.Z latest.json --clobber` 覆盖，再运行 `python3 scripts/verify-release.py --repo RustyPiano/ClipLeaf --tag vX.Y.Z` 复验签名。
-9. **重新部署产品页**：产品页（`website/`，Vercel 项目 `clipleaf-page`）在构建时读取最新公开的 `latest.json` 生成下载链接。用 `vercel ls clipleaf-page` 取最新生产部署的 URL，执行 `vercel redeploy <URL> --target production`。
+8. **检查公开下载**。Homebrew tap 工作流的 `verify-public` 作业自动核对最新正式版、公开直链和签名。也可在相应标签下运行 `python3 -B scripts/verify-release.py --repo RustyPiano/ClipLeaf --tag vX.Y.Z --public`。
+9. **检查官网下载版本**。在仓库 Actions secrets 中配置 `VERCEL_DEPLOY_HOOK`，值为 Vercel 项目 `clipleaf-page` 指向 `main` 的 Deploy Hook。公开检查通过后 `website` 作业请求重建。未配置时工作流会发出警告，可用 `vercel redeploy <URL> --target production` 重建官网。部署完成后核对中英文下载区的版本和四个链接。
 10. **Homebrew tap 自动同步**：Release 公开后，`homebrew-tap.yml` 从 GitHub API 读取两个 DMG 的 sha256，更新 `RustyPiano/homebrew-tap` 的 `Casks/clipleaf.rb` 并推送。推送使用 secret `HOMEBREW_TAP_TOKEN`（只授权 `homebrew-tap` 仓库 Contents 读写的 fine-grained token）。预发布版本跳过；标签不是最新正式版时作业失败，避免降级。失败后在 Actions → **Homebrew tap** → Run workflow 填入标签重跑。
 
 `verify-release` 的通过记录是公开草稿前的必要检查。GitHub 的手动发布按钮不会自动受到工作流结果限制。

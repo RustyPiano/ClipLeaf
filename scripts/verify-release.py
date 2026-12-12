@@ -42,6 +42,12 @@ def previous_release(releases, tag):
             candidates.append((version, release))
     return max(candidates, key=lambda item: item[0])[1] if candidates else None
 
+def release_config(repo, tag):
+    source = gh_json(
+        f"repos/{repo}/contents/src-tauri/tauri.conf.json?ref={quote(tag, safe='')}"
+    )
+    return json.loads(base64.b64decode(source["content"]))
+
 def check_public_key(repo, tag, public_key):
     pages = gh_json(f"repos/{repo}/releases?per_page=100", "--paginate", "--slurp")
     releases = [release for page in pages for release in page]
@@ -50,10 +56,7 @@ def check_public_key(repo, tag, public_key):
         print("没有更早的公开正式版本，首次发布无需比较公钥。", flush=True)
         return releases
     previous_tag = previous["tag_name"]
-    source = gh_json(
-        f"repos/{repo}/contents/src-tauri/tauri.conf.json?ref={quote(previous_tag, safe='')}"
-    )
-    config = json.loads(base64.b64decode(source["content"]))
+    config = release_config(repo, previous_tag)
     require(
         decode_tauri(config["plugins"]["updater"]["pubkey"]) == decode_tauri(public_key),
         f"updater 公钥与 {previous_tag} 不同，已阻止常规发布；换钥需要独立迁移安排。",
@@ -85,11 +88,8 @@ def resolve_asset(url, by_url):
     require(url in by_url, f"更新地址不属于当前 Release：{url}")
     return by_url[url]
 
-def plan_assets(config, tag, manifest, assets):
+def platform_formats(config):
     version = config["version"]
-    require(tag == f"v{version}", "标签与本地 tauri.conf.json 版本不一致")
-    require(manifest["version"].removeprefix("v") == version, "latest.json 版本与标签不一致")
-    by_name, by_url = asset_index(assets)
     product = re.escape(config["productName"])
     prefix = rf"{product}_{re.escape(version)}_"
     patterns = {
@@ -107,6 +107,47 @@ def plan_assets(config, tag, manifest, assets):
         "windows-x86_64": ("windows-x86_64-msi", "windows-x86_64-nsis"),
         "linux-x86_64": ("linux-x86_64-appimage",),
     }
+    return prefix, patterns, defaults
+
+def build_manifest(config, release, assets, read_signature):
+    require(release["draft"], "只能为草稿生成更新清单")
+    by_name, _ = asset_index(assets)
+    _, patterns, defaults = platform_formats(config)
+    platforms = {}
+    for platform, pattern in patterns.items():
+        matches = [name for name in by_name if re.fullmatch(pattern, name)]
+        require(len(matches) == 1, f"缺少或重复的更新附件：{platform}")
+        name = matches[0]
+        require(name + ".sig" in by_name, f"缺少附件签名：{name}.sig")
+        platforms[platform] = {
+            "url": by_name[name]["browser_download_url"],
+            "signature": read_signature(by_name[name + ".sig"]).strip(),
+        }
+    for platform, choices in defaults.items():
+        platforms[platform] = platforms[choices[0]]
+    return {
+        "version": config["version"],
+        "notes": release["body"] or "",
+        "pub_date": release["created_at"],
+        "platforms": platforms,
+    }
+
+def check_public_urls(repo, tag, manifest, assets):
+    urls = {entry["url"] for entry in manifest["platforms"].values()}
+    direct = {asset["browser_download_url"] for asset in assets}
+    prefix = f"https://github.com/{repo}/releases/download/{tag}/"
+    require(all(url in direct and url.startswith(prefix) for url in urls), "更新清单必须使用当前版本的公开直链")
+    for url in sorted(urls):
+        subprocess.run(["curl", "--head", "--fail", "--silent", "--show-error", "--location",
+                        "--retry", "3", "--max-time", "60", "--output", "/dev/null", url],
+                       check=True)
+
+def plan_assets(config, tag, manifest, assets):
+    version = config["version"]
+    require(tag == f"v{version}", "标签与 tauri.conf.json 版本不一致")
+    require(manifest["version"].removeprefix("v") == version, "latest.json 版本与标签不一致")
+    by_name, by_url = asset_index(assets)
+    prefix, patterns, defaults = platform_formats(config)
     platforms = manifest["platforms"]
     require(isinstance(platforms, dict), "latest.json platforms 必须为对象")
     missing = (patterns.keys() | defaults.keys()) - platforms.keys()
@@ -167,14 +208,20 @@ def main():
     parser = argparse.ArgumentParser(description="校验 ClipLeaf Release 产物及 updater 公钥")
     parser.add_argument("--repo", required=True)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--check-key-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-key-only", action="store_true")
+    mode.add_argument("--generate-manifest", action="store_true")
+    mode.add_argument("--public", action="store_true")
     parser.add_argument("--minisign", default="minisign")
     args = parser.parse_args()
     require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo), "仓库名称应为 owner/repo")
     require(all(part not in (".", "..") for part in args.repo.split("/")), "仓库名称不合法")
     require(VERSION.fullmatch(args.tag), "标签必须为 vX.Y.Z")
-    config = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text())
-    require(args.tag == f"v{config['version']}", "标签与本地 tauri.conf.json 版本不一致")
+    if args.public:
+        config = release_config(args.repo, args.tag)
+    else:
+        config = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text())
+    require(args.tag == f"v{config['version']}", "标签与 tauri.conf.json 版本不一致")
     public_key = config["plugins"]["updater"]["pubkey"]
     decode_tauri(public_key)
     releases = check_public_key(args.repo, args.tag, public_key)
@@ -189,11 +236,23 @@ def main():
         "--paginate", "--slurp",
     ) for asset in page]
     by_name, _ = asset_index(assets)
-    require("latest.json" in by_name, "Release 缺少 latest.json")
     directory = OUTPUT / str(release["id"])
     directory.mkdir(parents=True, exist_ok=True)
-    manifest = json.loads(download_asset(args.repo, by_name["latest.json"], directory).read_text())
+    if release["draft"]:
+        for asset in assets:
+            name = quote(asset["name"], safe="")
+            asset["browser_download_url"] = f"https://github.com/{args.repo}/releases/download/{args.tag}/{name}"
+    if args.generate_manifest:
+        manifest = build_manifest(
+            config, release, assets, lambda asset: download_asset(args.repo, asset, directory).read_text()
+        )
+    else:
+        require("latest.json" in by_name, "Release 缺少 latest.json")
+        manifest = json.loads(download_asset(args.repo, by_name["latest.json"], directory).read_text())
     signed_assets, installers = plan_assets(config, args.tag, manifest, assets)
+    if args.public:
+        require(not release["draft"], "目标 Release 尚未公开")
+        check_public_urls(args.repo, args.tag, manifest, assets)
     public_key_file = directory / "updater.pub"
     public_key_file.write_bytes(decode_tauri(public_key))
     verified = 0
@@ -212,6 +271,10 @@ def main():
         verified += 1
     for installer in installers:
         download_asset(args.repo, installer, directory)
+    if args.generate_manifest:
+        output = directory / "latest.json"
+        output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+        subprocess.run(["gh", "release", "upload", args.tag, str(output), "--repo", args.repo, "--clobber"], check=True)
     print(f"{args.tag} 校验通过：四个平台，{verified} 份 updater 签名，macOS 双架构安装包。")
 
 if __name__ == "__main__":
