@@ -34,9 +34,11 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 <details>
 <summary>More built-in conveniences</summary>
 
-- First-launch guide for shortcut setup and Accessibility permission
+- Copy sample text on first launch. On macOS, choose Copy only if you prefer to enable auto-paste later.
+- Right-click a clip to edit its label or text. Depending on the clip, you can also copy paths, show a QR code, or clean links.
+- Hide recent clips in the tray. The labels-only option hides unlabeled favorites and image thumbnails.
 - Background update checks with download progress (you decide when to restart)
-- Undo the last deletion within five seconds. Optionally expire non-favorites after 24 hours, 7 days, or 30 days.
+- Undo a single deletion within five seconds. New installations keep 500 non-favorites by default. Upgrades preserve your limit. Optionally expire non-favorites after 24 hours, 7 days, or 30 days.
 - Custom storage directory, disk usage view, favorites export/import, and old backup cleanup
 - Launch at startup and instant auto-saved settings
 - English and Chinese UI (auto-detects system language)
@@ -54,7 +56,7 @@ Install via Homebrew:
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-Or download `ClipLeaf_2.9.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.9.0_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+Or download `ClipLeaf_2.10.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.0_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > **macOS first launch & Accessibility permission**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
@@ -62,12 +64,12 @@ Or download `ClipLeaf_2.9.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.9.0_x64.
 
 ### Windows (Windows 10 / 11, 64-bit)
 
-- Download `ClipLeaf_2.9.0_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download `ClipLeaf_2.10.0_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 - **WinGet:** [Submission under review](https://github.com/microsoft/winget-pkgs/pull/495870).
 
 ### Linux (x86_64, X11 / XWayland)
 
-- Download the `ClipLeaf_2.9.0_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the `ClipLeaf_2.10.0_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > *Upgrading from ClipMan?* ClipLeaf automatically migrates your history, favorites, and settings (and resumes if interrupted).
 
@@ -80,6 +82,9 @@ Or download `ClipLeaf_2.9.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.9.0_x64.
 | Flip plain-text paste once | `Option+Enter` on Mac / `Alt+Enter` on Windows & Linux |
 | Multi-select & merge paste | `⇧↑/↓`, `⇧`-click, or Cmd/Ctrl-click, then `Enter` |
 | Paste in order | Select multiple clips, choose **Paste in order**, then press `F8` for each clip. `Esc` ends the sequence. |
+| Open the clip menu | Right-click a clip or press `Shift+F10` in QuickBar |
+| Pause or resume recording | In QuickBar, press `Cmd+Shift+P` (Mac) or `Ctrl+Shift+P` (Windows & Linux) |
+| Show or hide the preview | In QuickBar, press `Cmd+Shift+I` (Mac) or `Ctrl+Shift+I` (Windows & Linux) |
 | Copy-only quick access | Choose a clip from the menu bar or system tray |
 
 ## FAQ
@@ -95,7 +100,7 @@ ClipLeaf uses the system webview. The Mac installer is about 6 MB, the Windows M
 <details>
 <summary>Tech stack & build from source</summary>
 
-- **Stack:** Rust, Tauri 2.11, SQLite (FTS5), Svelte 5, Tailwind CSS 4, Vite 8
+- **Stack:** Rust, Tauri 2.13, SQLite (FTS5), Svelte 5, Tailwind CSS 4, Vite 8
 - **Requirements:** Bun 1.3+, Rust 1.96.0 (pinned in `rust-toolchain.toml`), Windows 10+ (WebView2 111+) / macOS 13.3+ / Linux (WebKitGTK 4.1)
 
 ```bash
