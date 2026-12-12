@@ -6,8 +6,8 @@
 
 ## 当前状态
 
-- v2.9.0 发布候选包含单条删除后撤销、取消收藏回到历史顶部、编辑后仅粘贴一次、F8 连续粘贴、按时间清理未收藏记录。恢复默认设置保留历史上限。搜索、导入收藏、链接清理、HTML 密钥过滤和全文索引删除已补充回归检查。
-- 发布草稿由单个作业生成并校验公开直链清单。正式发布后检查公开链接和签名，再更新 Homebrew 并请求官网重建。仓库尚未配置 `VERCEL_DEPLOY_HOOK`，详见[发布指南](../../.github/RELEASE_GUIDE.md)。
+- v2.9.0 支持单条删除后撤销、取消收藏回到历史顶部、编辑后仅粘贴一次、F8 连续粘贴、按时间清理未收藏记录。恢复默认设置保留历史上限。搜索、导入收藏、链接清理、HTML 密钥过滤和全文索引删除已补充回归检查。
+- 发布草稿由单个作业生成并校验公开直链清单。正式发布后检查公开链接和签名，再更新 Homebrew。仓库尚未配置 `VERCEL_DEPLOY_HOOK`，需在正式版公开后通过 `main` 推送或手动重建官网刷新下载链接，详见[发布指南](../../.github/RELEASE_GUIDE.md)。
 
 - v2.8.0：托盘清除未收藏记录会打开确认框，删除操作默认选中取消。QuickBar 会按自动粘贴设置显示复制或粘贴，全选图片时禁用合并。两个全局快捷键均可直接录入，应用排除仅在 macOS 显示。操作错误提供中英文提示，日志只记错误类别。快捷键录入拒绝未加修饰键的普通按键。富文本预览可临时切换复制或粘贴格式。图片尺寸上限接受 0 或 512～16384 的整数，数值错误提示跟随应用语言。
 
@@ -16,9 +16,9 @@
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
 - QuickBar 支持搜索命中定位、单个文件路径复制、合并粘贴顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
 - v2.8.0 新增：清理链接跟踪参数（设置项默认关闭，规则库每天随更新检查刷新，ADR 0027）、链接转二维码、识别图片里的二维码、仅含支持格式的照片时可去掉位置信息后复制（ADR 0028）。规则库 v2 保留 YouTube 评论与时间参数，分享文案保留正文排版。规则文件随官网部署远程更新。
-- 最新正式版为 [v2.8.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.8.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
+- 最新正式版为 [v2.9.0](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.9.0)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 支持从[项目维护的 Homebrew tap](https://github.com/RustyPiano/homebrew-tap) 安装：`brew install --cask rustypiano/tap/clipleaf`，Release 公开后由 `homebrew-tap.yml` 自动更新 cask，需 secret `HOMEBREW_TAP_TOKEN`。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
-- v2.8.0 的更新清单使用公开直链，11 个平台条目在草稿阶段通过验签。
+- [v2.9.0 发布构建](https://github.com/RustyPiano/ClipLeaf/actions/runs/48927864861)已通过。公开更新清单有 11 个平台条目，7 份更新包签名均已验证。
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
 - **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
 - 产品页使用本地字体。中英文标题共用 15.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。网页演示中的粘贴和定位文件标为模拟操作。
@@ -32,7 +32,7 @@
 2. Windows 代码签名：申请 SignPath Foundation 开源项目免费证书，通过后在 `release.yml` 接入签名步骤。
 3. 用 `v2.5.3` 正式包实机核对：macOS 从 ClipMan 2.5.x 自动更新后的数据迁移、`ClipLeaf.app` 改名、开机自启与辅助功能重新授权；Windows（MSI 与 NSIS 旧安装）和 Linux deb/rpm 的替换升级与自启迁移。
 4. 实机核对 Windows 旧版卸载失败时安装中止、Linux X11（无剪贴板管理器）取用历史后粘贴。
-5. 在隔离测试环境执行[桌面回归检查](NATIVE_QA.md)，核对 F8、Esc、文件连续取用、升级和历史清理。新发布流程尚未在 GitHub Actions 执行。
+5. 在隔离测试环境执行[桌面回归检查](NATIVE_QA.md)，核对 F8、Esc、文件连续取用、升级和历史清理。
 6. 实机核对“点击图标打开 QuickBar”：Windows 10/11 上从托盘图标和溢出区打开后自动粘贴回原窗口、再点图标能关闭；macOS 上再点图标能关闭、右键仍弹出菜单。
 7. 实机核对链接清理：浏览器、微信、小红书、B 站等 App 复制的链接在采集后被改写；“始终纯文本”以外的模式下富文本复制保持原样；Finder 粘贴“去掉位置信息”的 HEIC 副本。
 8. 产品页收录：在 Google Search Console、Bing Webmaster Tools 和百度搜索资源平台验证 clipleaf.app 并提交 `https://clipleaf.app/sitemap.xml`。
