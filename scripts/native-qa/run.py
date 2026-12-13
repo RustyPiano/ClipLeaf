@@ -139,10 +139,16 @@ def main():
             wait(lambda: ctl('press', QA, label).strip() == 'true', 'Sequence action missing')
             wait(lambda: front(TARGET), 'Sequence did not restore TextEdit')
             for value in series:
-                ctl('key', TARGET, 100)
+                ctl('key', TARGET, 9, 'cmd')
                 wait(lambda: ctl('read-receiver', receiver.name) == value, 'Sequence order mismatch')
                 ctl('key', TARGET, 0, 'cmd')
-            results.append({'pasteSequence': True})
+            ordinary = f'{marker}_ordinary_paste'
+            ctl('copy', ordinary)
+            wait(lambda: captured(ordinary), 'Ordinary clip missing')
+            ctl('key', TARGET, 9, 'cmd')
+            wait(lambda: ctl('read-receiver', receiver.name) == ordinary,
+                 'Ordinary paste did not resume after the sequence')
+            results.append({'pasteSequence': True, 'ordinaryPasteRestored': True})
 
         for index in range(0 if storage_only else 4):
             paths = [work / f'文件 {index}.txt', work / f'item-{index}.txt']

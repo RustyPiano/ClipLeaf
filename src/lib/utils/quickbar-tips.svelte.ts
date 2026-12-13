@@ -1,11 +1,22 @@
 export type PreviewTip = 'edit' | 'join' | 'qr' | 'clean';
-type Tip = PreviewTip | 'sequence' | 'favorite' | 'firstUse';
+type Tip = PreviewTip | 'sequence' | 'favorite' | 'firstUse' | 'format';
 
 interface TipContext {
   enabled: boolean;
   multiCount: number;
   firstUse: boolean;
   favorite: boolean;
+  richText: boolean;
+}
+
+const MAX_VIEWS = 3;
+
+function views(key: Tip) {
+  return Number(localStorage.getItem('learned-' + key));
+}
+
+export function finishTip(key: Tip) {
+  localStorage.setItem('learned-' + key, String(MAX_VIEWS));
 }
 
 export function createQuickbarTips(context: () => TipContext) {
@@ -14,30 +25,38 @@ export function createQuickbarTips(context: () => TipContext) {
   let shown = false;
 
   const suggested = $derived.by((): Tip | null => {
-    const { enabled, multiCount, firstUse, favorite } = context();
+    const { enabled, multiCount, firstUse, favorite, richText } = context();
     if (!enabled) return null;
     if (multiCount) return multiCount >= 2 ? 'sequence' : null;
-    if (firstUse) return 'firstUse';
-    if (favorite && !localStorage.getItem('learned-favorite')) return 'favorite';
-    return preview;
+    if (firstUse && views('firstUse') < MAX_VIEWS) return 'firstUse';
+    if (preview && views(preview) < MAX_VIEWS) return preview;
+    if (richText && views('format') < MAX_VIEWS) return 'format';
+    if (favorite && views('favorite') < MAX_VIEWS) return 'favorite';
+    return null;
   });
 
   $effect(() => {
     const key = suggested;
-    if (!key || shown || localStorage.getItem('learned-' + key)) return;
+    if (!key || shown || views(key) >= MAX_VIEWS) return;
+    let count: ReturnType<typeof setTimeout>;
     let hide: ReturnType<typeof setTimeout>;
     const timer = setTimeout(
       () => {
-        if (localStorage.getItem('learned-' + key)) return;
+        if (views(key) >= MAX_VIEWS) return;
         shown = true;
         active = key;
-        localStorage.setItem('learned-' + key, '1');
-        hide = setTimeout(() => (active = null), 4500);
+        count = setTimeout(() => {
+          if (active === key && views(key) < MAX_VIEWS) {
+            localStorage.setItem('learned-' + key, String(views(key) + 1));
+          }
+        }, 2000);
+        hide = setTimeout(() => (active = null), 8000);
       },
       key === 'firstUse' ? 100 : 650
     );
     return () => {
       clearTimeout(timer);
+      clearTimeout(count);
       clearTimeout(hide);
       active = null;
     };
@@ -51,7 +70,7 @@ export function createQuickbarTips(context: () => TipContext) {
       preview = key;
     },
     learn(key: Tip) {
-      localStorage.setItem('learned-' + key, '1');
+      finishTip(key);
       if (active === key) active = null;
     },
     reset() {

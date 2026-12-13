@@ -16,7 +16,8 @@
   import { i18n } from '$lib/i18n';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { handleMenuKey } from '$lib/utils/menu-keyboard';
-  import { createQuickbarTips } from '$lib/utils/quickbar-tips.svelte';
+  import { createQuickbarTips, finishTip } from '$lib/utils/quickbar-tips.svelte';
+  import { acknowledgeFeatures, recordLaunch } from '$lib/utils/feature-history';
   import { SEARCH_INPUT_ID, ONBOARDING_START_ID, ROW_HEIGHT_REM } from '$lib/constants';
   import type { ClipFilter, PasteMode } from '$lib/types';
   import SearchBar from '$lib/components/SearchBar.svelte';
@@ -28,6 +29,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import {
     ClipboardList,
+    Lightbulb,
     Loader2,
     MoreHorizontal,
     PanelRight,
@@ -243,7 +245,6 @@
   let preview = $state<ClipPreview>();
   let menu = $state<{ id: string; x: number; y: number } | null>(null);
   let quickbar: HTMLDivElement;
-  const featureEdition = 'quickbar-polish';
   let newsOpen = $state(false);
   let showNews = $state(false);
   let shortcutFailures = $state.raw<string[]>([]);
@@ -257,16 +258,34 @@
       quickbarOpen &&
       clipboardStore.settingsLoaded &&
       !onboardingOpen &&
+      !confirmStore.open &&
+      !clipboardStore.isUsing &&
       !clipboardStore.interactionPending &&
       !!selectedItem &&
       !menu &&
       !actionsOpen &&
       !newsOpen,
     multiCount,
-    firstUse: clipboardStore.firstLaunch && !clipboardStore.used && !editing,
+    firstUse:
+      !clipboardStore.used &&
+      !editing &&
+      (clipboardStore.firstLaunch || localStorage.getItem('learned-firstUse') !== null),
     favorite: !!selectedItem?.isPinned && !editing,
+    richText: !!selectedItem?.hasHtml && !editing,
   }));
   const activeTip = $derived(tips.active);
+  const tipText = $derived.by(() => {
+    if (activeTip === 'firstUse')
+      return clipboardStore.autoPaste ? labels.firstPaste : labels.firstCopy;
+    if (activeTip === 'format')
+      return shortcutLabel('Alt+Enter') + ' ' + clipboardStore.alternateFormatLabel;
+    if (activeTip === 'sequence')
+      return i18n.format(labels.sequence, { key: shortcutLabel('CommandOrControl+V') });
+    return activeTip ? labels[activeTip] : '';
+  });
+  $effect(() => {
+    if (clipboardStore.used) finishTip('firstUse');
+  });
 
   let fileRefresh = $state(0);
   const fileItem = $derived(
@@ -288,7 +307,7 @@
   });
 
   function acknowledgeNews() {
-    localStorage.setItem('seen-features', featureEdition);
+    acknowledgeFeatures();
     showNews = false;
     newsOpen = false;
     focusSearch();
@@ -650,10 +669,9 @@
   onMount(() => {
     document.documentElement.classList.add('quickbar-window');
     void clipboardStore.initialize().then(() => {
-      if (clipboardStore.firstLaunch) localStorage.setItem('seen-features', featureEdition);
-      else
-        showNews =
-          clipboardStore.settingsLoaded && localStorage.getItem('seen-features') !== featureEdition;
+      if (clipboardStore.firstLaunch && localStorage.getItem('learned-firstUse') === null)
+        localStorage.setItem('learned-firstUse', '0');
+      if (clipboardStore.settingsLoaded) showNews = recordLaunch(clipboardStore.firstLaunch);
       void checkShortcuts(true);
     });
     focusSearch();
@@ -818,7 +836,7 @@
             class="rounded-md px-2 py-0.5 text-[11px] font-medium hover:bg-accent disabled:opacity-45"
             disabled={clipboardStore.interactionPending || clipboardStore.isUsing}
             aria-label={t.sequence}
-            title={t.sequenceHint}
+            title={i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => {
               void clipboardStore.startSequence().then((started) => {
@@ -1107,15 +1125,28 @@
     class="qb-footer relative flex flex-none items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-muted-foreground"
     inert={onboardingOpen}
   >
-    <div class="min-w-0 truncate" aria-live="polite">
+    <div class="min-w-0" class:truncate={!activeTip} aria-live="polite">
       {#if clipboardStore.isUsing}
         {t.loading}
-      {:else if activeTip && activeTip !== 'sequence'}
-        {activeTip === 'firstUse'
-          ? clipboardStore.autoPaste
-            ? labels.firstPaste
-            : labels.firstCopy
-          : labels[activeTip]}
+      {:else if activeTip}
+        {@const tip = activeTip}
+        <div class="flex items-center gap-2 text-xs text-foreground">
+          <Lightbulb class="h-4 w-4 shrink-0 text-[var(--pin-accent)]" />
+          <span>
+            {tipText}
+            {#if tip === 'sequence' && selectedImageCount}
+              · {i18n.format(t.mergeImagesSkipped, { n: selectedImageCount })}
+            {/if}
+          </span>
+          <button
+            type="button"
+            class="shrink-0 rounded px-1.5 py-1 font-medium text-primary hover:bg-accent"
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => tips.learn(tip)}
+          >
+            {guideText.gotIt}
+          </button>
+        </div>
       {:else if editing}
         {#if !labelEditorVisible}<kbd class="kbd-keycap">
             {shortcutLabel('CommandOrControl+Enter')}
@@ -1133,9 +1164,7 @@
         {#if selectedImageCount}
           · {i18n.format(t.mergeImagesSkipped, { n: selectedImageCount })}
         {/if}
-        {#if activeTip === 'sequence'}
-          · {labels.sequence}{:else}
-          · Esc {t.cancel}{/if}
+        · Esc {narrow && showPreview ? labels.backToList : t.cancel}
       {:else}
         <span class="inline-flex items-center gap-3">
           {#if clipboardStore.searchQuery || clipboardStore.hasFilter}<span>

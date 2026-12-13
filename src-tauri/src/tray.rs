@@ -381,20 +381,15 @@ fn notify_copied(app: &AppHandle) {
 #[cfg(target_os = "linux")]
 fn notify_copied(_app: &AppHandle) {}
 
-pub fn show_progress(app: &AppHandle, progress: Option<(usize, usize)>) {
-    *app.state::<AppState>().sequence_progress.lock().unwrap() = progress;
-    update_indicator(app);
-}
-
 pub fn update_indicator(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
     let state = app.state::<AppState>();
     let paused = state.settings.get().capture_paused;
-    let progress = *state.sequence_progress.lock().unwrap();
+    let progress = state.sequence.counts();
     let title = match progress {
-        Some((n, total)) => format!("{n}/{total} · F8 / Esc"),
+        Some((n, total)) => format!("{n}/{total}"),
         None if paused => "Ⅱ".to_owned(),
         None => String::new(),
     };

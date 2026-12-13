@@ -63,6 +63,7 @@ windows = { version = "0.58", features = [
     "Win32_System_WindowsProgramming",
     "Win32_Globalization",
     "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
@@ -73,6 +74,7 @@ windows = { version = "0.58", features = [
 x11rb = { version = "0.13", features = ["xfixes"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = { version = "0.25", features = ["elcapitan"] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", features = [
     "libc",

@@ -328,6 +328,20 @@ export function decodeFilePaths(item: ClipItem): string[] {
   return JSON.parse(decodeBase64Text(item.content)) as string[];
 }
 
+export function describeClip(item: ClipItem, emptyContent: string) {
+  const text = decodeClipText(item, emptyContent);
+  const paths = decodeFilePaths(item);
+  const color = item.contentType === 'text' ? parseColorValue(text) : null;
+  let kind: 'text' | 'link' | 'code' | 'image' | 'files' | 'file' | 'folder' = item.contentType;
+  if (kind === 'files' && item.fileCount === 1) {
+    kind = looksLikeDirectory(paths[0] ?? '') ? 'folder' : 'file';
+  } else if (kind === 'text' && !color) {
+    if (isSingleUrl(text)) kind = 'link';
+    else if (looksLikeCode(text)) kind = 'code';
+  }
+  return { text, paths, color, kind };
+}
+
 function decodeBase64Text(content: string) {
   return new TextDecoder().decode(Uint8Array.from(atob(content), (char) => char.charCodeAt(0)));
 }

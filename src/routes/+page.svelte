@@ -3,11 +3,12 @@
   import { themeStore } from '$lib/stores/theme.svelte';
   import { i18n } from '$lib/i18n';
   import QuickBar from '$lib/components/QuickBar.svelte';
+  import SequencePanel from '$lib/components/SequencePanel.svelte';
   import SettingsPage from './settings/+page.svelte';
   import Toast from '$lib/components/Toast.svelte';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
 
-  const isSettingsWindow = getCurrentWindow().label === 'settings';
+  const windowLabel = getCurrentWindow().label;
 
   $effect(() => {
     document.documentElement.lang = i18n.locale;
@@ -38,10 +39,14 @@
   });
 </script>
 
-<Toast />
-<ConfirmDialog />
-{#if isSettingsWindow}
-  <SettingsPage />
+{#if windowLabel === 'sequence'}
+  <SequencePanel />
 {:else}
-  <QuickBar />
+  <Toast />
+  <ConfirmDialog />
+  {#if windowLabel === 'settings'}
+    <SettingsPage />
+  {:else}
+    <QuickBar />
+  {/if}
 {/if}

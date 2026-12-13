@@ -3,51 +3,23 @@
   import type { ClipItem } from '$lib/types';
   import { i18n } from '$lib/i18n';
   import {
-    decodeClipText,
-    decodeFilePaths,
+    describeClip,
     fileBasename,
     fileDirname,
     formatClipTime,
     highlightSegments,
-    isSingleUrl,
-    looksLikeCode,
-    looksLikeDirectory,
-    parseColorValue,
   } from '$lib/utils/clip-items';
   import { ROW_HEIGHT_REM, SEARCH_INPUT_ID } from '$lib/constants';
   import { getNow } from '$lib/utils/now.svelte';
-  import {
-    ArrowDown,
-    ArrowUp,
-    CodeXml,
-    Link2,
-    Files,
-    File as FileIcon,
-    Folder,
-    Image as ImageIcon,
-    Star,
-    Check,
-    Copy,
-    Tag,
-    Trash2,
-    X,
-  } from 'lucide-svelte';
+  import { ArrowDown, ArrowUp, Star, Check, Copy, Tag, Trash2, X } from 'lucide-svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import Button from './ui/Button.svelte';
+  import ClipGlyph from './ClipGlyph.svelte';
 
   const MATCH_LEADING_CHARS = 12;
-
-  const GLYPHS = {
-    image: ImageIcon,
-    files: Files,
-    folder: Folder,
-    file: FileIcon,
-    link: Link2,
-    code: CodeXml,
-  };
 
   let {
     item,
@@ -86,27 +58,9 @@
   } = $props();
 
   const t = $derived(i18n.t);
-  const paths = $derived(decodeFilePaths(item));
-  const text = $derived(decodeClipText(item, t.emptyContent));
+  const clip = $derived(describeClip(item, t.emptyContent));
+  const { paths, text } = $derived(clip);
   const visiblePaths = $derived(item.label ? paths.slice(0, 1) : paths.slice(0, 2));
-  const isUrl = $derived(item.contentType === 'text' && isSingleUrl(text));
-  const color = $derived(item.contentType === 'text' ? parseColorValue(text) : null);
-  const code = $derived(item.contentType === 'text' && !color && looksLikeCode(text));
-  const kind = $derived(
-    item.contentType === 'image'
-      ? 'image'
-      : item.contentType === 'files'
-        ? item.fileCount > 1
-          ? 'files'
-          : looksLikeDirectory(paths[0] ?? '')
-            ? 'folder'
-            : 'file'
-        : isUrl
-          ? 'link'
-          : code
-            ? 'code'
-            : 'text'
-  );
   const time = $derived(
     formatClipTime(item.timestamp * 1000, getNow(), i18n.locale, {
       justNow: t.justNow,
@@ -229,25 +183,7 @@
           </span>{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
       </span>
       <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover:hidden'}>
-        {#if color}
-          <span
-            class="block h-3.5 w-3.5 rounded-[4px] border border-black/15 dark:border-white/20"
-            style:background-color={color.css}
-            aria-hidden="true"
-          ></span>
-        {:else if kind === 'text'}
-          <svg class="h-[15px] w-[15px]" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="M3 4.5h10M3 8h10M3 11.5h6"
-              stroke="currentColor"
-              stroke-width="1.35"
-              stroke-linecap="round"
-            />
-          </svg>
-        {:else}
-          {@const Glyph = GLYPHS[kind]}
-          <Glyph class="h-[15px] w-[15px]" strokeWidth={1.5} />
-        {/if}
+        <ClipGlyph {clip} />
       </span>
     </button>
   </div>
@@ -319,9 +255,9 @@
             <span
               class="{item.label
                 ? 'truncate text-[12px] text-muted-foreground'
-                : 'truncate text-[13px] text-foreground'} leading-[1.35] {code
+                : 'truncate text-[13px] text-foreground'} leading-[1.35] {clip.kind === 'code'
                 ? 'font-mono text-[12px]'
-                : isUrl
+                : clip.kind === 'link'
                   ? 'qb-link-text'
                   : ''}"
             >

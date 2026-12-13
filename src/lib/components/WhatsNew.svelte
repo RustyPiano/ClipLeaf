@@ -3,19 +3,20 @@
   import { i18n } from '$lib/i18n';
   import { guide } from '$lib/i18n/guide';
   import { userError } from '$lib/utils/user-error';
-  import { version } from '../../../package.json';
+  import { featuresSince } from '$lib/utils/feature-history';
+  import { shortcutLabel } from '$lib/utils/shortcut';
   import Button from './ui/Button.svelte';
 
   let { onClose }: { onClose?: () => void } = $props();
 
-  const t = $derived(i18n.t);
   const labels = $derived(guide[i18n.locale]);
-  const features = $derived([
-    { title: t.sequence, description: labels.sequence },
-    { title: t.editContent, description: labels.edit },
-    { title: labels.undoTitle, description: labels.undo },
-    { title: labels.retentionTitle, description: labels.retention },
-  ]);
+  const updates = featuresSince(localStorage.getItem('upgrade-from'));
+  const releases = updates.length ? updates : featuresSince(null);
+  const shortcuts = {
+    key: shortcutLabel('CommandOrControl+V'),
+    pause: shortcutLabel('CommandOrControl+Shift+P'),
+    preview: shortcutLabel('CommandOrControl+Shift+I'),
+  };
   let errorMessage = $state('');
   let dialog: HTMLDialogElement;
 
@@ -41,25 +42,31 @@
 </script>
 
 {#snippet content()}
-  <dl class="my-4 space-y-3">
-    {#each features as feature (feature.title)}
-      <div>
-        <dt class="text-sm font-medium">{feature.title}</dt>
-        <dd class="mt-0.5 text-xs leading-relaxed text-muted-foreground">{feature.description}</dd>
-      </div>
+  <div class="my-4 space-y-4">
+    {#each releases as release (release.version)}
+      <section>
+        <h3 class="mb-1.5 text-sm font-semibold">ClipLeaf {release.version}</h3>
+        <ul class="list-disc space-y-1.5 pl-4 text-[13px] leading-relaxed text-muted-foreground">
+          {#each release.features as key (key)}
+            <li>{i18n.format(labels[key], shortcuts)}</li>
+          {/each}
+        </ul>
+      </section>
     {/each}
-  </dl>
+  </div>
   {#if errorMessage}
     <p class="mb-3 text-xs text-destructive" role="alert">{errorMessage}</p>
   {/if}
   <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-    <button
-      type="button"
-      class="text-xs text-primary hover:underline"
-      onclick={() => open('clipboard')}
-    >
-      {labels.configureRetention}
-    </button>
+    {#if releases.some((entry) => entry.version === '2.9.0')}
+      <button
+        type="button"
+        class="text-xs text-primary hover:underline"
+        onclick={() => open('clipboard')}
+      >
+        {labels.configureRetention}
+      </button>
+    {/if}
     <button
       type="button"
       class="text-xs text-muted-foreground hover:underline"
@@ -83,14 +90,14 @@
     {@attach showDialog}
   >
     <h2 id="whats-new-title" class="text-base font-semibold">
-      {labels.whatsNew} · ClipLeaf {version}
+      {labels.whatsNew}
     </h2>
     {@render content()}
   </dialog>
 {:else}
   <details class="rounded-lg border border-border bg-card px-6 py-4 text-card-foreground">
     <summary class="cursor-pointer text-sm font-medium">
-      {labels.whatsNew} · ClipLeaf {version}
+      {labels.whatsNew}
     </summary>
     {@render content()}
   </details>

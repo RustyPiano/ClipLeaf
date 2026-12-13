@@ -4,6 +4,7 @@ export type { BackupFile } from './bindings/BackupFile';
 export type { ClipDetail } from './bindings/ClipDetail';
 export type { ClipItem } from './bindings/ClipItem';
 export type { ImportResult } from './bindings/ImportResult';
+export type { PasteProgress } from './bindings/PasteProgress';
 export type { Settings } from './bindings/Settings';
 export type { SettingsUpdateResult } from './bindings/SettingsUpdateResult';
 export type { StorageUsage } from './bindings/StorageUsage';
