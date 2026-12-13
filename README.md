@@ -35,6 +35,7 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 <summary>More built-in conveniences</summary>
 
 - Copy sample text on first launch. On macOS, choose Copy only if you prefer to enable auto-paste later.
+- Missed tips can appear again until you use the feature or choose **Got it**, up to three times each. After an upgrade, open **What’s new** in QuickBar or About to see what changed since your previous version.
 - Right-click a clip to edit its label or text. Depending on the clip, you can also copy paths, show a QR code, or clean links.
 - Hide recent clips in the tray. The labels-only option hides unlabeled favorites and image thumbnails.
 - Background update checks with download progress (you decide when to restart)
@@ -56,7 +57,7 @@ Install via Homebrew:
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-Or download `ClipLeaf_2.10.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.0_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+Or download `ClipLeaf_2.10.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.1_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > **macOS first launch & Accessibility permission**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
@@ -64,12 +65,12 @@ Or download `ClipLeaf_2.10.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.0_x6
 
 ### Windows (Windows 10 / 11, 64-bit)
 
-- Download `ClipLeaf_2.10.0_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download `ClipLeaf_2.10.1_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 - **WinGet:** [Submission under review](https://github.com/microsoft/winget-pkgs/pull/495870).
 
 ### Linux (x86_64, X11 / XWayland)
 
-- Download the `ClipLeaf_2.10.0_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the `ClipLeaf_2.10.1_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > *Upgrading from ClipMan?* ClipLeaf automatically migrates your history, favorites, and settings (and resumes if interrupted).
 
