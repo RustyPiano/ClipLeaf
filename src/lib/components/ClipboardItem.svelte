@@ -13,6 +13,8 @@
   import { getNow } from '$lib/utils/now.svelte';
   import { ArrowDown, ArrowUp, Star, Check, Copy, Tag, Trash2, X } from 'lucide-svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
@@ -87,18 +89,18 @@
   );
 
   const editing = $derived(clipboardStore.editingLabelId === item.id);
-  const missing = $derived(clipboardStore.fileMissing(item.id));
+  const missing = $derived(clipDetails.fileMissing(item.id));
   const saving = $derived(clipboardStore.savingLabelIds.has(item.id));
   let isCopied = $state(false);
   let copyTimeout: ReturnType<typeof setTimeout>;
-  const busy = $derived(clipboardStore.isUsing || clipboardStore.interactionPending || saving);
+  const busy = $derived(clipActions.isUsing || clipboardStore.interactionPending || saving);
 
   onDestroy(() => {
     clearTimeout(copyTimeout);
   });
 
   async function handleCopy() {
-    if (await clipboardStore.copyToClipboard(item)) {
+    if (await clipActions.copyToClipboard(item)) {
       isCopied = true;
       clearTimeout(copyTimeout);
       copyTimeout = setTimeout(() => (isCopied = false), 1500);

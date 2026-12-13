@@ -23,6 +23,8 @@ Object.defineProperty(globalThis, 'window', {
 });
 
 const { clipboardStore } = await import('../../src/lib/stores/clipboard.svelte');
+const { clipActions } = await import('../../src/lib/stores/clip-actions.svelte');
+const { clipDetails } = await import('../../src/lib/stores/clip-details.svelte');
 const { selectionStore } = await import('../../src/lib/stores/selection.svelte');
 const { toastStore } = await import('../../src/lib/stores/toast.svelte');
 const { i18n } = await import('../../src/lib/i18n');
@@ -67,7 +69,6 @@ function resetStore() {
   clipboardStore.searchError = null;
   clipboardStore.hasMoreRecent = false;
   clipboardStore.isLoadingMore = false;
-  clipboardStore.maxHistoryItems = 100;
   clipboardStore.autoPaste = true;
   clipboardStore.pasteFormat = 'original';
   clipboardStore.newFavoriteOpen = false;
@@ -116,13 +117,13 @@ describe('clipboard store races', () => {
       return null;
     });
 
-    const first = await clipboardStore.fetchFullClip('x');
-    const second = await clipboardStore.fetchFullClip('x');
+    const first = await clipDetails.fetchFullClip('x');
+    const second = await clipDetails.fetchFullClip('x');
     expect(getClipCalls).toBe(1);
     expect(second).toEqual(first);
 
     await clipboardStore.deleteItem('x');
-    await clipboardStore.fetchFullClip('x');
+    await clipDetails.fetchFullClip('x');
     expect(getClipCalls).toBe(2);
   });
 
@@ -200,15 +201,15 @@ describe('clipboard store races', () => {
       if (cmd === 'copy_plain_text') writes.push(args?.text);
       return null;
     });
-    const first = clipboardStore.copyQrContent('image');
-    await clipboardStore.copyPlainText('newer');
+    const first = clipActions.copyQrContent('image');
+    await clipActions.copyPlainText('newer');
     finish('old');
     await first;
-    const second = clipboardStore.copyQrContent('image');
+    const second = clipActions.copyQrContent('image');
     await clipboardStore.hideQuickbar();
     finish('closed');
     await second;
-    const third = clipboardStore.copyQrContent('image');
+    const third = clipActions.copyQrContent('image');
     finish('current');
     await third;
     expect(writes).toEqual(['newer', 'current']);
@@ -284,12 +285,12 @@ describe('clipboard store races', () => {
     });
 
     const item = clip({ id: 'c1' });
-    await clipboardStore.useClip(item, 'default', { plain: true });
-    await clipboardStore.useClip(item, 'default');
+    await clipActions.useClip(item, 'default', { plain: true });
+    await clipActions.useClip(item, 'default');
     clipboardStore.pasteFormat = 'takePlain';
-    await clipboardStore.useClip(item, 'default');
+    await clipActions.useClip(item, 'default');
     clipboardStore.pasteFormat = 'globalPlain';
-    await clipboardStore.useClip(item, 'default');
+    await clipActions.useClip(item, 'default');
 
     const pastes = calls.filter((entry) => entry.cmd === 'paste_clip');
     expect(pastes[0].args).toEqual({ id: 'c1', mode: 'default', plain: true });
@@ -305,18 +306,18 @@ describe('clipboard store races', () => {
     const item = clip({ id: 'c1' });
 
     clipboardStore.autoPaste = true;
-    await clipboardStore.useClip(item, 'default');
+    await clipActions.useClip(item, 'default');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
     expect(toastStore.toasts.at(-1)?.type).toBe('error');
 
-    await clipboardStore.useClip(item, 'opposite');
+    await clipActions.useClip(item, 'opposite');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.copyFailed);
 
     clipboardStore.autoPaste = false;
-    await clipboardStore.useClip(item, 'default');
+    await clipActions.useClip(item, 'default');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.copyFailed);
 
-    await clipboardStore.useClip(item, 'opposite');
+    await clipActions.useClip(item, 'opposite');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
   });
 
@@ -330,7 +331,7 @@ describe('clipboard store races', () => {
     });
     selectionStore.toggleSelected('first');
     selectionStore.toggleSelected('second');
-    await clipboardStore.useSelectedClips();
+    await clipActions.useSelectedClips();
     expect(toastStore.toasts.at(-1)?.message).toBe(i18n.t.mergeTooLarge);
     expect(logged).toEqual(['mergeTooLarge']);
   });
@@ -346,7 +347,7 @@ describe('clipboard store races', () => {
       if (cmd === 'plugin:log|log') logged.push(args?.message);
       return null;
     });
-    await clipboardStore.copyToClipboard(clip({ id: 'photo' }), 'withoutLocation');
+    await clipActions.copyToClipboard(clip({ id: 'photo' }), 'withoutLocation');
     expect(toastStore.toasts.at(-1)?.message).toBe(i18n.t.photoCopyFailed);
     expect(logged).toEqual(['photoCopyFailed']);
   });
@@ -400,13 +401,13 @@ describe('clipboard store races', () => {
       return null;
     });
 
-    await clipboardStore.useSelectedClips();
+    await clipActions.useSelectedClips();
     expect(calls).toHaveLength(0);
 
     selectionStore.toggleSelected('first');
     selectionStore.toggleSelected('second');
     selectionStore.toggleSelected('third');
-    await clipboardStore.useSelectedClips('opposite');
+    await clipActions.useSelectedClips('opposite');
     expect(calls).toEqual([{ ids: ['first', 'second', 'third'], mode: 'opposite' }]);
     expect(selectionStore.selectedIds.size).toBe(0);
 
@@ -414,7 +415,7 @@ describe('clipboard store races', () => {
     clipboardStore.autoPaste = true;
     selectionStore.toggleSelected('a');
     selectionStore.toggleSelected('b');
-    await clipboardStore.useSelectedClips('default');
+    await clipActions.useSelectedClips('default');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
     expect(toastStore.toasts.at(-1)?.type).toBe('error');
     expect([...selectionStore.selectedIds]).toEqual(['a', 'b']);
@@ -611,14 +612,14 @@ describe('clipboard store races', () => {
         finish = resolve;
       });
     });
-    const first = clipboardStore.useClip(clip({ id: 'first' }));
-    await clipboardStore.useClip(clip({ id: 'second' }));
-    await clipboardStore.copyToClipboard(clip({ id: 'third' }));
+    const first = clipActions.useClip(clip({ id: 'first' }));
+    await clipActions.useClip(clip({ id: 'second' }));
+    await clipActions.copyToClipboard(clip({ id: 'third' }));
     finish('copiedOnly');
     await first;
     expect(calls).toBe(1);
-    expect(clipboardStore.isUsing).toBe(false);
-    expect(clipboardStore.useNotice).toBe(i18n.t.copiedOnly);
+    expect(clipActions.isUsing).toBe(false);
+    expect(clipActions.useNotice).toBe(i18n.t.copiedOnly);
   });
 
   test('search exposes the sentinel without rendering it', async () => {
@@ -630,25 +631,31 @@ describe('clipboard store races', () => {
     await clipboardStore.clearSearch({ reload: false });
     expect(clipboardStore.searchHasMore).toBe(false);
   });
-  test('a late detail response cannot resurrect a deleted item in the cache', async () => {
-    let finish!: (value: unknown) => void;
-    installTauriInvoke((cmd) =>
-      cmd === 'get_clip'
-        ? new Promise((resolve) => {
-            finish = resolve;
-          })
-        : null
-    );
-    const detail = clipboardStore.fetchFullClip('deleted-while-loading');
+  test('shared detail requests cannot resurrect a deleted item or invalidate another item', async () => {
+    const reads = new Map<string, (value: unknown) => void>();
+    installTauriInvoke((cmd, args) => {
+      if (cmd !== 'get_clip') return null;
+      const id = String(args?.id);
+      expect(reads.has(id)).toBe(false);
+      return new Promise((resolve) => {
+        reads.set(id, resolve);
+      });
+    });
+    const detail = clipDetails.fetchFullClip('deleted-while-loading');
+    const menu = clipDetails.fetchFullClip('deleted-while-loading');
+    const kept = clipDetails.fetchFullClip('kept');
     await clipboardStore.deleteItem('deleted-while-loading');
-    finish({
+    reads.get('kept')!({ id: 'kept', contentType: 'text', text: 'kept' });
+    reads.get('deleted-while-loading')!({
       id: 'deleted-while-loading',
       contentType: 'text',
       text: 'private text',
       imageUrl: null,
     });
     expect(await detail).toBe(null);
-    expect(clipboardStore.getCachedFullClip('deleted-while-loading')).toBe(undefined);
+    expect(await menu).toBe(null);
+    expect((await kept)?.text).toBe('kept');
+    expect(clipDetails.getCachedFullClip('deleted-while-loading')).toBe(undefined);
   });
   test('detail cache bounds text at sixteen, skips large text, and bounds images at four', async () => {
     installTauriInvoke((_cmd, args) =>
@@ -668,20 +675,18 @@ describe('clipboard store races', () => {
             truncated: false,
           }
     );
-    for (let i = 0; i < 17; i++) await clipboardStore.fetchFullClip(`bounded-${i}`);
-    expect(clipboardStore.getCachedFullClip('bounded-0')).toBeUndefined();
-    expect(clipboardStore.getCachedFullClip('bounded-16')).toBeDefined();
-    await clipboardStore.fetchFullClip('large');
-    expect(clipboardStore.getCachedFullClip('large')).toBeUndefined();
+    for (let i = 0; i < 17; i++) await clipDetails.fetchFullClip(`bounded-${i}`);
+    expect(clipDetails.getCachedFullClip('bounded-0')).toBeUndefined();
+    expect(clipDetails.getCachedFullClip('bounded-16')).toBeDefined();
+    await clipDetails.fetchFullClip('large');
+    expect(clipDetails.getCachedFullClip('large')).toBeUndefined();
     for (let i = 0; i < 5; i++) {
-      expect((await clipboardStore.fetchFullClip(`image-${i}`))?.imageUrl).toBe(
+      expect((await clipDetails.fetchFullClip(`image-${i}`))?.imageUrl).toBe(
         'data:image/png;base64,eA=='
       );
     }
-    expect(clipboardStore.getCachedFullClip('image-0')).toBeUndefined();
-    expect(clipboardStore.getCachedFullClip('image-4')?.imageUrl).toBe(
-      'data:image/png;base64,eA=='
-    );
+    expect(clipDetails.getCachedFullClip('image-0')).toBeUndefined();
+    expect(clipDetails.getCachedFullClip('image-4')?.imageUrl).toBe('data:image/png;base64,eA==');
   });
 
   test('a burst during history and search refreshes is coalesced without losing the last update', async () => {

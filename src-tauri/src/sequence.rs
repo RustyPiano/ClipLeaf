@@ -212,6 +212,7 @@ pub async fn start_paste_sequence(
     }
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
+        let mut used = false;
         for (index, id) in ids.iter().enumerate() {
             let Ok(Some(target)) =
                 tokio::time::timeout(Duration::from_secs(120), events.recv()).await
@@ -229,8 +230,13 @@ pub async fn start_paste_sequence(
                 hide: false,
             };
             match crate::paste::use_clips(&app, &state, request).await {
-                Ok(UseOutcome::PasteRequested) => progress.completed = index + 1,
-                Ok(_) => break,
+                Ok(outcome) => {
+                    used = true;
+                    if outcome != UseOutcome::PasteRequested {
+                        break;
+                    }
+                    progress.completed = index + 1;
+                }
                 Err(_) => {
                     notify_stopped(&app);
                     break;
@@ -251,6 +257,9 @@ pub async fn start_paste_sequence(
         }
         state.sequence.cancel();
         release_keys(&app);
+        if used {
+            let _ = app.emit("clips-used", ());
+        }
         if progress.completed == total {
             progress.next = None;
             state.sequence.update(&panel, Some(progress));

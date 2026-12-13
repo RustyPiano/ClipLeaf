@@ -165,16 +165,9 @@ pub async fn toggle_pin(
     id: String,
     is_pinned: bool,
 ) -> Result<(), String> {
-    let settings = state.settings.clone();
-    with_storage(state.storage.clone(), move |storage| {
-        storage
-            .update_pin(&id, is_pinned, settings.get().max_history_items)
-            .map_err(|e| e.to_string())
-    })
-    .await?;
-
-    update_tray_menu(&app);
-    Ok(())
+    batch_toggle_pin(app, state, vec![id], is_pinned)
+        .await
+        .map(|_| ())
 }
 
 #[tauri::command]
@@ -457,13 +450,14 @@ pub async fn batch_toggle_pin(
         ));
     }
     let settings = state.settings.clone();
-    let changed = with_storage(state.storage.clone(), move |storage| {
+    let (changed, removed) = with_storage(state.storage.clone(), move |storage| {
         storage
             .batch_update_pin(&ids, is_pinned, settings.get().max_history_items)
             .map_err(|e| e.to_string())
     })
     .await?;
 
+    crate::clipboard::emit_history_trimmed(&app, removed);
     update_tray_menu(&app);
     Ok(changed)
 }

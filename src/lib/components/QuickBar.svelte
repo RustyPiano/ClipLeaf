@@ -8,6 +8,8 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { selectionStore, type QuickBarPanel } from '$lib/stores/selection.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
@@ -18,32 +20,22 @@
   import { handleMenuKey } from '$lib/utils/menu-keyboard';
   import { createQuickbarTips, finishTip } from '$lib/utils/quickbar-tips.svelte';
   import { acknowledgeFeatures, recordLaunch } from '$lib/utils/feature-history';
-  import { SEARCH_INPUT_ID, ONBOARDING_START_ID, ROW_HEIGHT_REM } from '$lib/constants';
-  import type { ClipFilter, PasteMode } from '$lib/types';
+  import { SEARCH_INPUT_ID, ONBOARDING_START_ID } from '$lib/constants';
+  import type { PasteMode } from '$lib/types';
+  import { createQuickbarHover } from '$lib/utils/quickbar-hover';
+  import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
+  import QuickBarHints from './quickbar/QuickBarHints.svelte';
+  import QuickBarMenu from './quickbar/QuickBarMenu.svelte';
+  import ClipList from './quickbar/ClipList.svelte';
   import SearchBar from '$lib/components/SearchBar.svelte';
-  import ClipboardItem from '$lib/components/ClipboardItem.svelte';
   import ClipPreview from '$lib/components/ClipPreview.svelte';
-  import NewFavoriteForm from '$lib/components/NewFavoriteForm.svelte';
   import PermissionCheck from '$lib/components/PermissionCheck.svelte';
   import Onboarding from '$lib/components/Onboarding.svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import {
-    ClipboardList,
-    Lightbulb,
-    Loader2,
-    MoreHorizontal,
-    PanelRight,
-    Star,
-    Plus,
-    Search,
-    Settings,
-    Trash2,
-    X,
-  } from 'lucide-svelte';
+  import { MoreHorizontal, PanelRight, Settings } from 'lucide-svelte';
 
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted);
-  const enterKey = shortcutLabel('Enter');
   const displayItems = $derived(
     selectionStore.panel === 'pinned'
       ? clipboardStore.pinnedDisplayItems
@@ -51,35 +43,10 @@
   );
   const selectedIndex = $derived(selectionStore.index(displayItems));
   const selectedItem = $derived(displayItems[selectedIndex]);
-  const displayError = $derived(
-    clipboardStore.activeSearchQuery.trim()
-      ? clipboardStore.searchError
-      : clipboardStore.historyError
-  );
-
-  const filterOptions = $derived<{ id: ClipFilter; label: string }[]>([
-    { id: 'all', label: t.filterAll },
-    { id: 'text', label: t.filterText },
-    { id: 'image', label: t.filterImage },
-    { id: 'files', label: t.filterFiles },
-    { id: 'link', label: t.filterLink },
-  ]);
-
-  let resultsScroller: HTMLDivElement | undefined = $state();
+  let list: ClipList | undefined = $state();
   let actionsOpen = $state(false);
   let actionsContainer: HTMLDivElement | undefined = $state();
 
-  let hoverSelectArmed = false;
-  let directionX = 0;
-  let directionY = 0;
-  let lastMove = 0;
-  let pointerX = 0;
-  let pointerY = 0;
-  let disarmedX = 0;
-  let disarmedY = 0;
-
-  let scrollTop = $state(0);
-  let viewportHeight = $state(440);
   let viewportWidth = $state(window.innerWidth);
   let resizing = $state(false);
   let previewTimer: ReturnType<typeof setTimeout>;
@@ -87,41 +54,27 @@
   let narrowOpen = $state(false);
   const narrow = $derived(viewportWidth < 620);
   const showPreview = $derived(!!selectedItem && (narrow ? narrowOpen : previewEnabled));
-  let rowHeight = $state(ROW_HEIGHT_REM * 16);
-  const OVERSCAN = 5;
-  const startIndex = $derived(
-    Math.max(0, Math.min(displayItems.length - 1, Math.floor(scrollTop / rowHeight) - OVERSCAN))
-  );
-  const endIndex = $derived(
-    Math.min(displayItems.length, Math.ceil((scrollTop + viewportHeight) / rowHeight) + OVERSCAN)
-  );
-  const visibleItems = $derived(displayItems.slice(startIndex, endIndex));
-  const labelEditorVisible = $derived(
-    !!clipboardStore.editingLabelId &&
-      visibleItems.some((item) => item.id === clipboardStore.editingLabelId)
-  );
+  const labelEditorVisible = $derived(list?.isVisible(clipboardStore.editingLabelId) ?? false);
   const editing = $derived(
     labelEditorVisible ||
       clipboardStore.newFavoriteOpen ||
       (showPreview && selectedItem?.id === clipboardStore.editingClipId)
   );
-  const selectedVisible = $derived(selectedIndex >= startIndex && selectedIndex < endIndex);
+  const selectedVisible = $derived(list?.isVisible(selectedItem?.id));
   const multiCount = $derived(selectionStore.selectedIds.size);
+  const canReorder = $derived(
+    selectionStore.panel === 'pinned' &&
+      !clipboardStore.hasFilter &&
+      !clipboardStore.searchQuery &&
+      !clipboardStore.interactionPending &&
+      !multiCount
+  );
   const selectedImageCount = $derived(
     displayItems.filter(
       (item) => item.contentType === 'image' && selectionStore.selectedIds.has(item.id)
     ).length
   );
   const mergeCount = $derived(multiCount - selectedImageCount);
-  const selectionOrder = $derived.by(() => {
-    const positions = new Map<string, number>();
-    if (multiCount > 1) {
-      for (const id of selectionStore.selectedIds) {
-        positions.set(id, positions.size + 1);
-      }
-    }
-    return positions;
-  });
   $effect(() => {
     if (clipboardStore.interactionPending || !multiCount) return;
     const available = new Set(displayItems.map((item) => item.id));
@@ -129,45 +82,15 @@
       if (!available.has(id)) selectionStore.selectedIds.delete(id);
     }
   });
-  const selectedAllPinned = $derived(
-    multiCount > 0 &&
-      displayItems.every((item) => item.isPinned || !selectionStore.selectedIds.has(item.id))
-  );
 
   let lastQuery = clipboardStore.activeSearchQuery;
   $effect(() => {
     const query = clipboardStore.activeSearchQuery;
     if (query !== lastQuery) {
       lastQuery = query;
-      disarmHover();
-      scrollTop = 0;
-      if (resultsScroller) resultsScroller.scrollTop = 0;
+      hover.disarm();
+      list?.scrollToTop();
     }
-  });
-
-  $effect.pre(() => {
-    const removed = clipboardStore.lastDeleted;
-    if (!removed || prefersReducedMotion.current || !resultsScroller) return;
-    const row = document.getElementById('clip-item-' + removed.id);
-    if (!row) return;
-    const following: Element[] = [];
-    for (
-      let node = row.nextElementSibling;
-      node?.matches('.clip-row');
-      node = node.nextElementSibling
-    )
-      following.push(node);
-    const height = row.offsetHeight;
-    void tick().then(() => {
-      for (const node of following) {
-        if (!node.isConnected) continue;
-        node.getAnimations().forEach((animation) => animation.cancel());
-        node.animate([{ transform: `translateY(${height}px)` }, { transform: 'translateY(0)' }], {
-          duration: 130,
-          easing: 'ease-out',
-        });
-      }
-    });
   });
 
   let lastSelectedIndex = 0;
@@ -177,7 +100,7 @@
   $effect(() => {
     if (selectionStore.selectedId && selectedItem?.id !== selectionStore.selectedId) {
       selectionStore.setSelectedIndex(lastSelectedIndex, displayItems);
-      revealSelection();
+      list?.revealSelection();
     }
   });
 
@@ -193,7 +116,7 @@
   }
 
   function resetPanel(panel: QuickBarPanel) {
-    disarmHover();
+    hover.disarm();
     narrowOpen = false;
     const changed = selectionStore.panel !== panel;
     selectionStore.reset(panel);
@@ -201,43 +124,8 @@
     clipboardStore.setFilter('all', null, changed);
     actionsOpen = false;
     if (panel === 'recent') clipboardStore.resetRecentPagination();
-    if (resultsScroller) resultsScroller.scrollTop = 0;
-    scrollTop = 0;
+    list?.scrollToTop();
     focusSearch();
-  }
-
-  function revealSelection() {
-    if (!resultsScroller) return;
-    const top = selectionStore.index(displayItems) * rowHeight;
-    const next = Math.max(top + rowHeight - viewportHeight, Math.min(scrollTop, top));
-    resultsScroller.scrollTop = next;
-    scrollTop = next;
-  }
-
-  function select(index: number) {
-    selectionStore.setSelectedIndex(index, displayItems);
-  }
-
-  function observeScroller(element: HTMLDivElement) {
-    const observer = new ResizeObserver(() => {
-      viewportHeight = element.clientHeight;
-      rowHeight = parseFloat(getComputedStyle(document.documentElement).fontSize) * ROW_HEIGHT_REM;
-    });
-    observer.observe(element);
-    observer.observe(document.documentElement);
-    return () => observer.disconnect();
-  }
-
-  function handleScroll() {
-    clearTimeout(hoverTimer);
-    if (!resultsScroller) return;
-    scrollTop = resultsScroller.scrollTop;
-    if (
-      selectionStore.panel === 'recent' &&
-      resultsScroller.scrollHeight - scrollTop < viewportHeight * 3
-    ) {
-      void clipboardStore.loadMoreRecent();
-    }
   }
 
   const labels = $derived(quickbarLabels[i18n.locale]);
@@ -251,7 +139,6 @@
   const shortcutFailed = $derived(shortcutFailures.includes('globalShortcut'));
   let recordingBusy = $state(false);
   let quickbarOpen = $state(false);
-  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   let openAnimation: Animation | undefined;
   const tips = createQuickbarTips(() => ({
     enabled:
@@ -259,7 +146,7 @@
       clipboardStore.settingsLoaded &&
       !onboardingOpen &&
       !confirmStore.open &&
-      !clipboardStore.isUsing &&
+      !clipActions.isUsing &&
       !clipboardStore.interactionPending &&
       !!selectedItem &&
       !menu &&
@@ -267,24 +154,15 @@
       !newsOpen,
     multiCount,
     firstUse:
-      !clipboardStore.used &&
+      !clipActions.used &&
       !editing &&
       (clipboardStore.firstLaunch || localStorage.getItem('learned-firstUse') !== null),
     favorite: !!selectedItem?.isPinned && !editing,
     richText: !!selectedItem?.hasHtml && !editing,
   }));
   const activeTip = $derived(tips.active);
-  const tipText = $derived.by(() => {
-    if (activeTip === 'firstUse')
-      return clipboardStore.autoPaste ? labels.firstPaste : labels.firstCopy;
-    if (activeTip === 'format')
-      return shortcutLabel('Alt+Enter') + ' ' + clipboardStore.alternateFormatLabel;
-    if (activeTip === 'sequence')
-      return i18n.format(labels.sequence, { key: shortcutLabel('CommandOrControl+V') });
-    return activeTip ? labels[activeTip] : '';
-  });
   $effect(() => {
-    if (clipboardStore.used) finishTip('firstUse');
+    if (clipActions.used) finishTip('firstUse');
   });
 
   let fileRefresh = $state(0);
@@ -297,12 +175,12 @@
       : null
   );
   $effect(() => {
-    if (!showPreview && !menu) clipboardStore.clearFileStatus();
+    if (!showPreview && !menu) clipDetails.clearFileStatus();
     if (!fileItem) return;
     const id = fileItem.id;
     void fileRefresh;
     const signal = getAbortSignal();
-    const timer = setTimeout(() => void clipboardStore.checkFiles(id, signal), 80);
+    const timer = setTimeout(() => void clipDetails.checkFiles(id, signal), 80);
     return () => clearTimeout(timer);
   });
 
@@ -337,15 +215,6 @@
     }
   }
 
-  async function copyExample() {
-    try {
-      await invoke('copy_example');
-      focusSearch();
-    } catch (error) {
-      toastStore.add(userError(error, 'copyFailed'), 'error');
-    }
-  }
-
   $effect(() => {
     if (menu && (clipboardStore.interactionPending || selectedItem?.id !== menu.id)) menu = null;
   });
@@ -374,15 +243,15 @@
     const item = displayItems[index];
     if (!item) return;
     actionsOpen = false;
-    disarmHover();
-    select(index);
+    hover.disarm();
+    selectionStore.setSelectedIndex(index, displayItems);
     menu = { id: item.id, x, y };
     fileRefresh++;
   }
 
   function editLabel() {
     narrowOpen = false;
-    revealSelection();
+    list?.revealSelection();
     clipboardStore.startLabelEdit(selectedItem);
   }
 
@@ -401,7 +270,7 @@
   }
 
   function togglePreview() {
-    disarmHover();
+    hover.disarm();
     if (narrow) narrowOpen = !narrowOpen;
     else {
       resizing = true;
@@ -413,54 +282,16 @@
     focusSearch();
   }
 
-  function handlePointerMove(event: PointerEvent) {
-    if (event.timeStamp - lastMove > 90) {
-      directionX = 0;
-      directionY = 0;
-    }
-    lastMove = event.timeStamp;
-    directionX = directionX * 0.6 + event.clientX - pointerX;
-    directionY = directionY * 0.6 + event.clientY - pointerY;
-    pointerX = event.clientX;
-    pointerY = event.clientY;
-    clearTimeout(hoverTimer);
-    if (
-      event.pointerType !== 'mouse' ||
-      actionsOpen ||
-      menu ||
-      clipboardStore.interactionPending ||
-      editing
-    )
-      return;
-    if (!hoverSelectArmed) {
-      if (Math.hypot(pointerX - disarmedX, pointerY - disarmedY) <= 6) return;
-      hoverSelectArmed = true;
-    }
-    const row = (event.target as HTMLElement).closest<HTMLElement>('.clip-row');
-    if (!row) return;
-    const index = Number(row.getAttribute('aria-rowindex')) - 1;
-    if (index === selectedIndex) return;
-    if (showPreview && directionX > 0 && directionX >= Math.abs(directionY) * 0.3) {
-      const id = displayItems[index]?.id;
-      hoverTimer = setTimeout(() => {
-        if (
-          row.matches(':hover') &&
-          id === displayItems[index]?.id &&
-          !clipboardStore.interactionPending &&
-          !editing
-        )
-          select(index);
-      }, 140);
-    } else select(index);
-  }
-
-  function disarmHover() {
-    clearTimeout(hoverTimer);
-    lastMove = 0;
-    hoverSelectArmed = false;
-    disarmedX = pointerX;
-    disarmedY = pointerY;
-  }
+  const hover = createQuickbarHover(
+    () => ({
+      displayItems,
+      selectedIndex,
+      showPreview,
+      menuOpen: actionsOpen || !!menu,
+      blocked: clipboardStore.interactionPending || editing,
+    }),
+    (index) => selectionStore.setSelectedIndex(index, displayItems)
+  );
 
   async function waitForResults() {
     if (clipboardStore.isSearchPending) {
@@ -477,8 +308,8 @@
   }
 
   async function useSelection(mode: PasteMode = 'default', plain?: boolean, slot?: number) {
-    if (clipboardStore.isUsing) return;
-    disarmHover();
+    if (clipActions.isUsing) return;
+    hover.disarm();
     if (clipboardStore.interactionPending) {
       const revision = selectionStore.beginUse();
       let timer: ReturnType<typeof setTimeout>;
@@ -494,14 +325,14 @@
     }
     const selected = [...selectionStore.selectedIds];
     if (slot === undefined && selected.length >= 2) {
-      if (mergeCount) await clipboardStore.useSelectedClips(mode);
+      if (mergeCount) await clipActions.useSelectedClips(mode);
     } else {
       const item =
         slot === undefined && selected.length === 1
           ? displayItems.find((clip) => clip.id === selected[0])
           : displayItems[slot ?? selectionStore.index(displayItems)];
-      if (item && !clipboardStore.fileMissing(item.id))
-        await clipboardStore.useClip(item, mode, { plain });
+      if (item && !clipDetails.fileMissing(item.id))
+        await clipActions.useClip(item, mode, { plain });
     }
   }
 
@@ -519,9 +350,7 @@
   }
 
   function handleWindowPointerDown(event: PointerEvent) {
-    clearTimeout(hoverTimer);
-    pointerX = event.clientX;
-    pointerY = event.clientY;
+    hover.pointerDown(event);
     if (actionsOpen && actionsContainer && !actionsContainer.contains(event.target as Node)) {
       actionsOpen = false;
     }
@@ -581,7 +410,7 @@
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      disarmHover();
+      hover.disarm();
       selectionStore.cancelUse();
       if (narrow && narrowOpen) togglePreview();
       else if (clipboardStore.newFavoriteOpen) {
@@ -613,17 +442,18 @@
       resetPanel(selectionStore.panel === 'recent' ? 'pinned' : 'recent');
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      disarmHover();
+      hover.disarm();
       if (mod && event.shiftKey && selectionStore.panel === 'pinned' && selectedItem) {
+        if (!canReorder) return;
         void clipboardStore
           .reorderPinned(selectedItem.id, event.key === 'ArrowUp' ? 'up' : 'down')
-          .then(revealSelection)
+          .then(() => list?.revealSelection())
           .catch((error) => toastStore.add(userError(error), 'error'));
       } else {
         const delta = event.key === 'ArrowDown' ? 1 : -1;
         if (event.shiftKey && !mod) selectionStore.extendSelection(delta, displayItems);
         else selectionStore.move(delta, displayItems);
-        revealSelection();
+        list?.revealSelection();
         if (selectionStore.panel === 'recent' && selectedIndex >= displayItems.length - 10) {
           void clipboardStore.loadMoreRecent();
         }
@@ -633,7 +463,7 @@
       if (!event.repeat)
         void useSelection(
           mod ? 'opposite' : 'default',
-          event.altKey ? !clipboardStore.takesPlainText : undefined
+          event.altKey ? !clipActions.takesPlainText : undefined
         );
     } else if (mod && !multiCount && /^[1-9]$/.test(event.key)) {
       event.preventDefault();
@@ -683,7 +513,7 @@
         quickbarOpen = true;
         menu = null;
         void checkShortcuts();
-        disarmHover();
+        hover.disarm();
         if (!prefersReducedMotion.current) {
           openAnimation?.cancel();
           openAnimation = quickbar.animate([{ opacity: 0.82 }, { opacity: 1 }], {
@@ -701,6 +531,7 @@
             selectionStore.panel = panel;
             if (narrow) narrowOpen = true;
             selectionStore.selectedId = targetId;
+            list?.revealSelection();
             clipboardStore.syncQuickbarPanel(panel);
             actionsOpen = false;
             return;
@@ -718,19 +549,19 @@
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-hidden', () => {
         confirmStore.cancel();
-        disarmHover();
+        hover.disarm();
         quickbarOpen = false;
         tips.reset();
         menu = null;
         newsOpen = false;
         narrowOpen = false;
-        scrollTop = 0;
+        list?.scrollToTop();
         actionsOpen = false;
       }),
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
     return () => {
-      clearTimeout(hoverTimer);
+      hover.cancel();
       clearTimeout(previewTimer);
       disposed = true;
       unlisteners.forEach((stop) => stop());
@@ -743,7 +574,7 @@
   oncontextmenu={contextMenu}
   onkeydowncapture={handleKey}
   onresize={() => (viewportWidth = window.innerWidth)}
-  onpointermove={handlePointerMove}
+  onpointermove={hover.pointerMove}
   onpointerdown={handleWindowPointerDown}
   onfocus={() => fileRefresh++}
   onfocusin={handleWindowFocusIn}
@@ -812,111 +643,16 @@
     </div>
   </header>
 
-  <div
-    class="qb-filter-bar flex flex-none items-center justify-between gap-2 px-3 py-1.5"
-    inert={onboardingOpen}
-  >
-    {#if multiCount}
-      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-xs">
-        <span class="font-medium text-foreground">
-          {i18n.format(t.selectedCount, { n: multiCount })}
-        </span>
-        {#if multiCount >= 2}
-          <button
-            type="button"
-            class="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
-            disabled={!mergeCount || clipboardStore.interactionPending || clipboardStore.isUsing}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => void clipboardStore.useSelectedClips('default')}
-          >
-            {clipboardStore.autoPaste ? t.mergePaste : t.mergeCopy}
-          </button>
-          <button
-            type="button"
-            class="rounded-md px-2 py-0.5 text-[11px] font-medium hover:bg-accent disabled:opacity-45"
-            disabled={clipboardStore.interactionPending || clipboardStore.isUsing}
-            aria-label={t.sequence}
-            title={i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => {
-              void clipboardStore.startSequence().then((started) => {
-                if (started) tips.learn('sequence');
-              });
-            }}
-          >
-            {t.sequence}
-          </button>
-        {/if}
-        <button
-          type="button"
-          class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => void clipboardStore.batchTogglePin([...selectionStore.selectedIds])}
-        >
-          <Star class="h-3 w-3 {selectedAllPinned ? 'qb-pin-text fill-current' : ''}" />
-          {selectedAllPinned ? t.batchUnpin : t.batchPin}
-        </button>
-        <button
-          type="button"
-          class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-destructive hover:bg-destructive/10"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => void clipboardStore.batchDeleteItems([...selectionStore.selectedIds])}
-        >
-          <Trash2 class="h-3 w-3" />
-          {t.deleteSelected}
-        </button>
-      </div>
-      <button
-        type="button"
-        class="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={() => selectionStore.clearSelection()}
-      >
-        {t.cancel}
-      </button>
-    {:else}
-      <div class="flex min-w-0 items-center gap-2" role="group" aria-label={t.filterByType}>
-        {#each filterOptions as opt (opt.id)}
-          <button
-            type="button"
-            class="qb-filter-pill px-1.5 py-0.5 text-[11px] font-medium"
-            aria-pressed={clipboardStore.filter === opt.id}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => {
-              clipboardStore.setFilter(opt.id);
-              scrollTop = 0;
-              if (resultsScroller) resultsScroller.scrollTop = 0;
-            }}
-          >
-            {opt.label}
-          </button>
-        {/each}
-        {#if clipboardStore.sourceApp}
-          <button
-            type="button"
-            class="qb-filter-pill inline-flex min-w-0 items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium"
-            aria-label={i18n.format(t.clearSourceFilter, { app: clipboardStore.sourceApp })}
-            title={i18n.format(t.clearSourceFilter, { app: clipboardStore.sourceApp })}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => clipboardStore.setFilter(clipboardStore.filter, null)}
-          >
-            <span class="truncate">{clipboardStore.sourceApp}</span><X class="h-3 w-3 flex-none" />
-          </button>
-        {/if}
-      </div>
-      {#if selectionStore.panel === 'pinned' && !clipboardStore.newFavoriteOpen && (displayItems.length || clipboardStore.hasFilter)}
-        <button
-          type="button"
-          class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={openNewPinned}
-        >
-          <Plus class="h-3 w-3" />
-          {t.newPinned}
-        </button>
-      {/if}
-    {/if}
-  </div>
+  <QuickBarToolbar
+    {displayItems}
+    {mergeCount}
+    {openNewPinned}
+    onLearn={tips.learn}
+    onFilter={(filter) => {
+      clipboardStore.setFilter(filter);
+      list?.scrollToTop();
+    }}
+  />
 
   {#if clipboardStore.capturePaused}
     <div
@@ -935,13 +671,13 @@
       </button>
     </div>
   {/if}
-  {#if clipboardStore.useNotice}
+  {#if clipActions.useNotice}
     <p
       class="border-b border-border px-4 py-1.5 text-xs text-muted-foreground"
       role="status"
       inert={onboardingOpen}
     >
-      {clipboardStore.useNotice}
+      {clipActions.useNotice}
     </p>
   {/if}
 
@@ -952,129 +688,17 @@
     inert={onboardingOpen}
   >
     <main inert={narrow && showPreview} class="flex min-w-0 flex-1 flex-col py-1.5">
-      {#if clipboardStore.newFavoriteOpen}
-        <NewFavoriteForm
-          onCreated={(id) => {
-            selectionStore.selectedId = id;
-            focusSearch();
-          }}
-          onCancel={focusSearch}
-        />
-      {/if}
-
-      {#if (clipboardStore.isLoading || clipboardStore.interactionPending) && !displayItems.length}
-        <div class="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-          <span class="qb-wait inline-flex items-center gap-2">
-            <Loader2 class="h-4 w-4 animate-spin" />{t.loading}
-          </span>
-        </div>
-      {:else if !displayItems.length && !clipboardStore.newFavoriteOpen}
-        <div
-          class="flex flex-1 flex-col items-center justify-center gap-2.5 p-5 text-center text-sm text-muted-foreground"
-        >
-          {#if !displayError && !clipboardStore.hasFilter && !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
-            <ClipboardList class="h-7 w-7 opacity-60" />
-          {:else}
-            <Search class="h-7 w-7 opacity-60" />
-          {/if}
-          {#if displayError}
-            <p role="alert" class="cursor-text select-text">{displayError}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              onclick={() =>
-                clipboardStore.activeSearchQuery
-                  ? clipboardStore.search(clipboardStore.activeSearchQuery)
-                  : clipboardStore.loadHistory()}
-            >
-              {t.recheck}
-            </Button>
-          {:else if clipboardStore.hasFilter}
-            <p>{t.noFilterResults}</p>
-            <Button variant="ghost" size="sm" onclick={() => clipboardStore.setFilter('all', null)}>
-              {t.showAll}
-            </Button>
-          {:else if !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
-            <p class="font-medium text-foreground">{t.noClipboardHistory}</p>
-            {#if clipboardStore.firstLaunch && !clipboardStore.used && !clipboardStore.capturePaused}
-              <p>{labels.first}</p>
-              {#if !shortcutFailed}<p class="-mt-1 text-xs">
-                  {i18n.format(labels.back, {
-                    shortcut: shortcutLabel(clipboardStore.globalShortcut),
-                  })}
-                </p>{/if}
-              <Button variant="outline" size="sm" onclick={copyExample}>{labels.sample}</Button>
-            {:else if !clipboardStore.capturePaused}
-              <p class="-mt-1 text-xs">{t.emptyHistoryHint}</p>
-            {/if}
-          {:else}
-            <p>
-              {clipboardStore.activeSearchQuery ? t.noSearchResults : t.noPinnedItems}
-            </p>
-            {#if selectionStore.panel === 'pinned'}
-              <div class="flex items-center gap-2">
-                <Button variant="outline" size="sm" onclick={openNewPinned}>
-                  <Plus class="mr-1 h-3.5 w-3.5" />{t.newPinned}
-                </Button>
-                {#if clipboardStore.recentDisplayItems.length}
-                  <Button variant="ghost" size="sm" onclick={() => resetPanel('recent')}>
-                    {t.history}
-                  </Button>
-                {/if}
-              </div>
-            {/if}
-          {/if}
-        </div>
-      {:else if displayItems.length}
-        <div
-          id="clipboard-results"
-          role="grid"
-          aria-rowcount={displayItems.length}
-          aria-colcount={multiCount ? 2 : 3}
-          aria-label={selectionStore.panel === 'pinned' ? t.pinned : t.history}
-          aria-multiselectable="true"
-          aria-busy={clipboardStore.interactionPending}
-          bind:this={resultsScroller}
-          {@attach observeScroller}
-          class="min-h-0 flex-1 overflow-y-auto px-2"
-          onscroll={handleScroll}
-        >
-          <div style:height={`${startIndex * rowHeight}px`} aria-hidden="true"></div>
-          {#each visibleItems as item, index (item.id)}
-            {@const position = startIndex + index}
-            <ClipboardItem
-              {item}
-              selected={position === selectedIndex}
-              multiSelected={selectionStore.selectedIds.has(item.id)}
-              multiSelecting={multiCount > 0}
-              selectionPosition={selectionOrder.get(item.id)}
-              showReorder={selectionStore.panel === 'pinned' && !clipboardStore.activeSearchQuery}
-              canMoveUp={position > 0}
-              canMoveDown={position < displayItems.length - 1}
-              searchQuery={clipboardStore.activeSearchQuery}
-              slotLabel={!multiCount && position < 9
-                ? shortcutLabel(`CommandOrControl+${position + 1}`)
-                : null}
-              {position}
-              onSelect={() => select(position)}
-              onToggleSelect={() => selectionStore.toggleSelected(item.id)}
-              onExtendSelect={() => selectionStore.extendTo(item.id, displayItems)}
-              onUse={() => clipboardStore.useClip(item)}
-              onReorder={(direction) =>
-                void clipboardStore
-                  .reorderPinned(item.id, direction)
-                  .catch((error) => toastStore.add(userError(error), 'error'))}
-            />
-          {/each}
-          <div
-            style:height={`${(displayItems.length - endIndex) * rowHeight}px`}
-            aria-hidden="true"
-          ></div>
-        </div>
-      {/if}
-      {#if clipboardStore.searchHasMore}
-        <p class="px-3 py-1 text-xs text-muted-foreground" role="status">{t.searchLimit}</p>
-      {/if}
+      <ClipList
+        bind:this={list}
+        {displayItems}
+        {selectedIndex}
+        {canReorder}
+        {shortcutFailed}
+        {focusSearch}
+        {openNewPinned}
+        onShowRecent={() => resetPanel('recent')}
+        onScroll={hover.cancel}
+      />
     </main>
 
     {#if showPreview}
@@ -1085,7 +709,6 @@
           {multiCount}
           {mergeCount}
           {activeTip}
-          missingFiles={clipboardStore.missingIndices(selectedItem.id)}
           onLearn={tips.learn}
           onTip={tips.suggestPreview}
           onBack={togglePreview}
@@ -1093,7 +716,7 @@
           item={selectedItem}
           onFilterSource={(app) => {
             clipboardStore.setFilter(clipboardStore.filter, app);
-            if (resultsScroller) resultsScroller.scrollTop = 0;
+            list?.scrollToTop();
             focusSearch();
           }}
         />
@@ -1125,97 +748,29 @@
     class="qb-footer relative flex flex-none items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-muted-foreground"
     inert={onboardingOpen}
   >
-    <div class="min-w-0" class:truncate={!activeTip} aria-live="polite">
-      {#if clipboardStore.isUsing}
-        {t.loading}
-      {:else if activeTip}
-        {@const tip = activeTip}
-        <div class="flex items-center gap-2 text-xs text-foreground">
-          <Lightbulb class="h-4 w-4 shrink-0 text-[var(--pin-accent)]" />
-          <span>
-            {tipText}
-            {#if tip === 'sequence' && selectedImageCount}
-              · {i18n.format(t.mergeImagesSkipped, { n: selectedImageCount })}
-            {/if}
-          </span>
-          <button
-            type="button"
-            class="shrink-0 rounded px-1.5 py-1 font-medium text-primary hover:bg-accent"
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => tips.learn(tip)}
-          >
-            {guideText.gotIt}
-          </button>
-        </div>
-      {:else if editing}
-        {#if !labelEditorVisible}<kbd class="kbd-keycap">
-            {shortcutLabel('CommandOrControl+Enter')}
-          </kbd>{:else}<kbd class="kbd-keycap">{enterKey}</kbd>{/if}
-        {t.save} <kbd class="kbd-keycap">Esc</kbd>
-        {t.cancel}
-      {:else if multiCount === 1}
-        {i18n.format(t.selectedCount, { n: 1 })} · {enterKey}
-        {clipboardStore.autoPaste ? t.paste : t.copy}
-      {:else if multiCount >= 2}
-        {i18n.format(t.selectedCount, { n: multiCount })}
-        {#if mergeCount}
-          · {enterKey} {clipboardStore.autoPaste ? t.mergePasteHint : t.mergeCopyHint}
-        {/if}
-        {#if selectedImageCount}
-          · {i18n.format(t.mergeImagesSkipped, { n: selectedImageCount })}
-        {/if}
-        · Esc {narrow && showPreview ? labels.backToList : t.cancel}
-      {:else}
-        <span class="inline-flex items-center gap-3">
-          {#if clipboardStore.searchQuery || clipboardStore.hasFilter}<span>
-              ↑↓ {labels.select}
-            </span>{/if}
-          {#if selectedItem}
-            <span>
-              <kbd class="kbd-keycap">{enterKey}</kbd>
-              {clipboardStore.autoPaste ? t.paste : t.copy}
-            </span>
-            {#if selectedItem.hasHtml}
-              <span>
-                <kbd class="kbd-keycap">{shortcutLabel('Alt+Enter')}</kbd>
-                {clipboardStore.alternateFormatLabel}
-              </span>
-            {:else}
-              <span>
-                <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+Enter')}</kbd>
-                {clipboardStore.autoPaste ? t.copy : t.paste}
-              </span>
-            {/if}
-            {#if !clipboardStore.searchQuery && !clipboardStore.hasFilter}<span>
-                <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+P')}</kbd>
-                {selectedItem.isPinned ? t.unpin : t.pin}
-              </span>{/if}
-          {/if}
-          <span>
-            <kbd class="kbd-keycap">Esc</kbd>
-            {narrow && showPreview
-              ? labels.backToList
-              : clipboardStore.searchQuery || clipboardStore.hasFilter
-                ? labels.clearSearch
-                : t.close}
-          </span>
-        </span>
-      {/if}
-    </div>
+    <QuickBarHints
+      {activeTip}
+      onLearn={tips.learn}
+      {editing}
+      {labelEditorVisible}
+      {selectedItem}
+      counts={{ selected: multiCount, mergeable: mergeCount, images: selectedImageCount }}
+      backToList={narrow && showPreview}
+    />
 
     <div class="flex flex-none items-center gap-1">
-      {#if clipboardStore.updateVersion}
+      {#if clipboardStore.update?.latestVersion}
         <button
           type="button"
           class="rounded-md px-1.5 py-0.5 font-medium text-primary hover:bg-accent"
           onmousedown={(event) => event.preventDefault()}
           onclick={() => openSettings('about')}
         >
-          {clipboardStore.updateReady
+          {clipboardStore.update.readyToRestart
             ? labels.restart
-            : clipboardStore.installing
+            : clipboardStore.update.progress != null
               ? t.installing
-              : i18n.format(t.newVersionBadge, { version: clipboardStore.updateVersion })}
+              : i18n.format(t.newVersionBadge, { version: clipboardStore.update.latestVersion })}
         </button>
       {:else if showNews}
         <button
@@ -1267,76 +822,7 @@
         </button>
 
         {#if actionsOpen}
-          <div
-            role="menu"
-            class="qb-popover-panel absolute max-h-[calc(100vh-4rem)] overflow-auto bottom-9 right-0 z-30 flex w-64 flex-col gap-1 rounded-xl border border-border bg-card p-2 text-card-foreground shadow-xl"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              onclick={openNewPinned}
-            >
-              <Plus class="h-3.5 w-3.5 text-primary" />
-              {t.newPinnedTitle}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-accent"
-              disabled={recordingBusy}
-              onclick={() => changeRecording(!clipboardStore.capturePaused)}
-            >
-              {clipboardStore.capturePaused ? labels.resume : labels.pause}
-              <span class="text-muted-foreground">{shortcutLabel('CommandOrControl+Shift+P')}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-destructive transition-colors hover:bg-destructive/10"
-              disabled={clipboardStore.isUsing || clipboardStore.isSearchPending}
-              onclick={clearHistory}
-            >
-              <Trash2 class="h-3.5 w-3.5" />
-              {t.clearNonPinned}
-            </button>
-            <div
-              class="mt-1 border-t border-border px-2 pt-2 text-[11px] leading-relaxed text-muted-foreground"
-            >
-              <div
-                class="mb-1 text-[10px] font-semibold uppercase tracking-wide text-foreground/70"
-              >
-                {t.shortcutsTitle}
-              </div>
-              <div class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
-                <span class="font-mono text-foreground/80">
-                  {shortcutLabel('CommandOrControl+1–9')}
-                </span><span>{t.slot}</span>
-                <span class="font-mono text-foreground/80">
-                  {shortcutLabel('CommandOrControl+Shift+I')}
-                </span><span>{labels.previewShortcut}</span>
-                <span class="font-mono text-foreground/80">{shortcutLabel('Alt+Enter')}</span><span>
-                  {clipboardStore.alternateFormatLabel}
-                </span>
-                <span class="font-mono text-foreground/80">
-                  {shortcutLabel('CommandOrControl+[ / ]')}
-                </span><span>
-                  {t.switchPanel}
-                </span>
-                <span class="font-mono text-foreground/80">{shortcutLabel('Shift+↑↓')}</span><span>
-                  {t.multiSelectHint}
-                </span>
-                <span class="font-mono text-foreground/80">
-                  {shortcutLabel('CommandOrControl+Shift+↑↓')}
-                </span><span>
-                  {t.reorder}
-                </span>
-                <span class="font-mono text-foreground/80">
-                  {shortcutLabel('CommandOrControl+Backspace')}
-                </span><span>{t.delete}</span>
-              </div>
-            </div>
-          </div>
+          <QuickBarMenu {openNewPinned} {changeRecording} {clearHistory} {recordingBusy} />
         {/if}
       </div>
 

@@ -1,5 +1,5 @@
 export type PreviewTip = 'edit' | 'join' | 'qr' | 'clean';
-type Tip = PreviewTip | 'sequence' | 'favorite' | 'firstUse' | 'format';
+export type Tip = PreviewTip | 'sequence' | 'favorite' | 'firstUse' | 'format';
 
 interface TipContext {
   enabled: boolean;
