@@ -1072,9 +1072,14 @@ test('context menu opens the selected link in a narrow preview and restores the 
 test('release highlights can be dismissed and restart supersedes the available badge', async ({
   page,
 }) => {
+  await page.evaluate(() => localStorage.setItem('last-run-version', '2.9.0'));
+  await page.reload();
   const news = page.getByRole('button', { name: 'What’s new' });
   await news.click();
-  await expect(page.getByRole('dialog')).toContainText('Paste in order');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Right-click a clip');
+  await expect(dialog).not.toContainText('ClipLeaf 2.9.0');
+  await expect(dialog).not.toContainText('Set retention period');
   await page.keyboard.press('Escape');
   await expect(news).toHaveCount(0);
   await page.reload();
@@ -1085,6 +1090,60 @@ test('release highlights can be dismissed and restart supersedes the available b
   );
   await page.getByRole('button', { name: 'Restart to finish update' }).click();
   expect((await calls(page, 'open_settings_window'))[0].args.tab).toBe('about');
+});
+
+test('skipping versions includes only features added since the previous launch', async ({
+  page,
+}) => {
+  await page.evaluate(() => localStorage.setItem('last-run-version', '2.8.0'));
+  await page.reload();
+  await page.getByRole('button', { name: 'What’s new' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('ClipLeaf 2.10.0');
+  await expect(dialog).toContainText('ClipLeaf 2.9.0');
+  await expect(dialog).toContainText('Paste in order');
+  await expect(dialog).not.toContainText('ClipLeaf 2.8.0');
+});
+
+test('tips count only sustained views and stop after three views or dismissal', async ({
+  page,
+}) => {
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 1000);
+  const show = async () => {
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+    await page.getByRole('combobox').press('Shift+ArrowDown');
+    await page.clock.runFor(750);
+  };
+  const hide = () => page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+  const tip = page.locator('.qb-footer').getByRole('button', { name: 'Got it' });
+  await hide();
+  await show();
+  await expect(tip).toBeVisible();
+  await hide();
+  await page.clock.runFor(2500);
+  expect(await page.evaluate(() => localStorage.getItem('learned-sequence'))).toBeNull();
+  for (let i = 0; i < 3; i++) {
+    await show();
+    await expect(tip).toBeVisible();
+    await page.clock.runFor(2200);
+    await hide();
+  }
+  await show();
+  await expect(tip).toHaveCount(0);
+  await page.getByRole('combobox').press('Escape');
+  await hide();
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  await page.getByRole('combobox').press('ArrowDown');
+  await page.clock.runFor(800);
+  await expect(page.locator('.qb-footer')).toContainText('QR');
+  await tip.press('Enter');
+  await hide();
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  await page.getByRole('combobox').press('ArrowDown');
+  await page.clock.runFor(800);
+  await expect(tip).toHaveCount(0);
 });
 
 test('recording can resume in place and preview privacy follows the shortcut', async ({ page }) => {

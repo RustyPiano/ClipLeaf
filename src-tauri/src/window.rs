@@ -100,6 +100,7 @@ pub fn show_quickbar_with_panel(
     panel_store: &QuickBarPanelStore,
     panel: QuickBarPanel,
 ) -> Result<(), String> {
+    app.state::<crate::AppState>().sequence.cancel();
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
     remember_foreground_window(foreground_store);
@@ -111,7 +112,7 @@ pub fn show_quickbar_with_panel(
     quickbar.show().map_err(to_string)?;
     focus_quickbar(&quickbar)?;
     if geometry_changed {
-        invalidate_quickbar_shadow(&quickbar);
+        invalidate_panel_shadow(&quickbar);
     }
     *panel_store.lock().unwrap() = panel;
     app.emit("quickbar-opened", serde_json::json!({ "panel": panel }))
@@ -148,6 +149,7 @@ pub fn hide_quickbar_and_restore(
 }
 
 pub fn open_settings_window(app: &AppHandle, tab: Option<&str>) -> Result<(), String> {
+    app.state::<crate::AppState>().sequence.cancel();
     let settings = get_window(app, SETTINGS_WINDOW_LABEL)?;
 
     if let Some(tab) = tab {
@@ -207,15 +209,15 @@ fn register_quickbar_events(window: &WebviewWindow) {
 }
 
 #[cfg(target_os = "macos")]
-fn invalidate_quickbar_shadow(window: &WebviewWindow) {
+pub(crate) fn invalidate_panel_shadow(window: &WebviewWindow) {
     match ns_window(window) {
         Ok(ns_window) => ns_window.invalidateShadow(),
-        Err(e) => log::warn!("Failed to invalidate QuickBar shadow: {e}"),
+        Err(e) => log::warn!("Failed to refresh panel shadow: {e}"),
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn invalidate_quickbar_shadow(_window: &WebviewWindow) {}
+fn invalidate_panel_shadow(_window: &WebviewWindow) {}
 
 fn hide_quickbar_window(window: &WebviewWindow) -> Result<(), String> {
     window.hide().map_err(to_string)?;
@@ -296,6 +298,93 @@ fn quickbar_monitor(window: &WebviewWindow) -> Option<tauri::Monitor> {
         .ok()
         .flatten()
         .or_else(|| window.primary_monitor().ok().flatten())
+}
+
+pub fn sequence_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    const WIDTH: f64 = 328.0;
+    const HEIGHT: f64 = 100.0;
+    const MARGIN: f64 = 18.0;
+    let bar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
+    let window = match app.get_webview_window("sequence") {
+        Some(window) => window,
+        None => tauri::WebviewWindowBuilder::new(app, "sequence", tauri::WebviewUrl::default())
+            .title("ClipLeaf")
+            .inner_size(WIDTH, HEIGHT)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .visible_on_all_workspaces(true)
+            .visible(false)
+            .focused(false)
+            .focusable(false)
+            .build()
+            .map_err(to_string)?,
+    };
+    window.set_ignore_cursor_events(true).map_err(to_string)?;
+    if !bar.is_visible().map_err(to_string)? {
+        return Err("QuickBar closed before starting the sequence".into());
+    }
+    let monitor = quickbar_monitor(&bar).ok_or("No monitor for paste progress")?;
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let x = area.position.x
+        + (area.size.width as i32 - ((WIDTH + MARGIN) * scale).round() as i32).max(0);
+    let y = area.position.y
+        + (area.size.height as i32 - ((HEIGHT + MARGIN) * scale).round() as i32).max(0);
+    window
+        .set_position(PhysicalPosition::new(x, y))
+        .map_err(to_string)?;
+    Ok(window)
+}
+
+#[tauri::command]
+pub fn sequence_pointer_inside(window: WebviewWindow) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    let (x, y, width, height) = {
+        let panel = ns_window(&window)?;
+        let point = panel.mouseLocationOutsideOfEventStream();
+        let size = panel.frame().size;
+        (point.x, point.y, size.width, size.height)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (x, y, width, height) = {
+        let cursor = window.cursor_position().map_err(to_string)?;
+        let origin = window.inner_position().map_err(to_string)?;
+        let size = window.inner_size().map_err(to_string)?;
+        (
+            cursor.x - f64::from(origin.x),
+            cursor.y - f64::from(origin.y),
+            f64::from(size.width),
+            f64::from(size.height),
+        )
+    };
+    Ok((0.0..width).contains(&x) && (0.0..height).contains(&y))
+}
+
+pub fn show_sequence_window(window: &WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let handle = window.clone();
+        run_action_on_main_thread(window.app_handle(), "show_sequence_window", move || {
+            use objc2_app_kit::NSWindowCollectionBehavior;
+            let panel = ns_window(&handle)?;
+            panel.setHasShadow(true);
+            panel.setHidesOnDeactivate(false);
+            panel.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            panel.orderFrontRegardless();
+            panel.invalidateShadow();
+            Ok(())
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    window.show().map_err(to_string)
 }
 
 #[cfg(target_os = "macos")]

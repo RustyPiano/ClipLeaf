@@ -128,7 +128,7 @@ pub async fn use_clips(
         .map_err(|_| "A clipboard operation is already running".to_string())?;
     let mode = PasteMode::try_from(mode.as_str())?;
     let (simulate, foreground) = if let ClipAction::Next(target) = action {
-        if crate::window::active_paste_target(app)? != target {
+        if !state.sequence.active() || crate::window::active_paste_target(app)? != target {
             return Err("Paste target changed".into());
         }
         (true, target)
@@ -303,8 +303,13 @@ async fn finish_copy(
             .map_err(|e| format!("Failed to hide QuickBar before paste: {e}"))?;
         }
         if simulate {
-            if !hide && crate::window::active_paste_target(app)? != foreground {
-                return Err("Paste target changed".into());
+            if !hide {
+                if !state.sequence.active()
+                    || crate::window::active_paste_target(app)? != foreground
+                {
+                    return Err("Paste target changed".into());
+                }
+                return paste_sequence_step(app, foreground);
             }
             let result = simulate_paste(app, foreground).await;
             if result.is_err() && hide && crate::accessibility::is_trusted() {
@@ -739,6 +744,66 @@ fn write_with_marker(
 }
 
 #[cfg(target_os = "macos")]
+fn paste_sequence_step(_app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+    use core_graphics::event::{CGEvent, CGEventFlags, KeyCode};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    let pid = foreground.ok_or("No external paste target")? as i32;
+    if !crate::accessibility::is_trusted() {
+        return Err("Accessibility permission missing".into());
+    }
+    let source = CGEventSource::new(CGEventSourceStateID::Private)
+        .map_err(|_| "Could not create paste event source")?;
+    let down = CGEvent::new_keyboard_event(source.clone(), KeyCode::ANSI_V, true)
+        .map_err(|_| "Could not create paste key press")?;
+    let up = CGEvent::new_keyboard_event(source, KeyCode::ANSI_V, false)
+        .map_err(|_| "Could not create paste key release")?;
+    for event in [down, up] {
+        event.set_flags(CGEventFlags::CGEventFlagCommand);
+        event.post_to_pid(pid);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn paste_sequence_step(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+    let mut keyboard = Enigo::new(&EnigoSettings::default())
+        .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
+    crate::sequence::forward_paste(app, || {
+        if !app.state::<AppState>().sequence.active()
+            || crate::window::active_paste_target(app)? != foreground
+        {
+            return Err("Paste target changed".into());
+        }
+        if control_held()? {
+            keyboard.key(paste_key(), Click).map_err(|e| e.to_string())
+        } else {
+            press_paste(&mut keyboard, Key::Control)
+        }
+    })
+}
+
+#[cfg(windows)]
+fn control_held() -> Result<bool, String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
+    Ok(unsafe { GetAsyncKeyState(i32::from(VK_CONTROL.0)) } < 0)
+}
+
+#[cfg(target_os = "linux")]
+fn control_held() -> Result<bool, String> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt, KeyButMask};
+    let (connection, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
+    let root = connection.setup().roots[screen].root;
+    let pointer = connection
+        .query_pointer(root)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?;
+    Ok(pointer.mask.contains(KeyButMask::CONTROL))
+}
+
+#[cfg(target_os = "macos")]
 async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || simulate_paste_blocking(&app, foreground))
@@ -806,7 +871,10 @@ async fn simulate_paste(_app: &AppHandle, _foreground: Option<isize>) -> Result<
 fn send_paste_shortcut(modifier: Key) -> Result<(), String> {
     let mut enigo = Enigo::new(&EnigoSettings::default())
         .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
+    press_paste(&mut enigo, modifier)
+}
 
+fn press_paste(enigo: &mut Enigo, modifier: Key) -> Result<(), String> {
     enigo
         .key(modifier, Press)
         .map_err(|e| format!("Failed to press paste modifier: {e}"))?;

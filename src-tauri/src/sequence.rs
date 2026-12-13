@@ -1,0 +1,300 @@
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
+use tokio::sync::mpsc;
+
+use crate::paste::{ClipAction, UseOutcome, UseRequest};
+use crate::storage::FrontendClipItem;
+use crate::{tray, window, AppState};
+
+const PASTE: &str = "CommandOrControl+V";
+const UNAVAILABLE: &str = "Paste sequence shortcut unavailable";
+
+#[derive(Clone, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PasteProgress {
+    completed: usize,
+    total: usize,
+    next: Option<FrontendClipItem>,
+    #[ts(type = "\"zh-CN\" | \"en\"")]
+    locale: String,
+}
+
+#[derive(Default)]
+pub struct PasteSequence {
+    sender: Mutex<Option<mpsc::Sender<Option<isize>>>>,
+    progress: Mutex<Option<PasteProgress>>,
+}
+
+impl PasteSequence {
+    fn start(&self, count: usize) -> Result<mpsc::Receiver<Option<isize>>, String> {
+        let mut active = self.sender.lock().unwrap();
+        if active.is_some() {
+            return Err(UNAVAILABLE.into());
+        }
+        let (sender, receiver) = mpsc::channel(count);
+        *active = Some(sender);
+        Ok(receiver)
+    }
+
+    fn push(&self, target: Option<isize>) {
+        if let Some(sender) = self.sender.lock().unwrap().as_ref() {
+            let _ = sender.try_send(target);
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.sender.lock().unwrap().take();
+    }
+
+    pub fn active(&self) -> bool {
+        self.sender.lock().unwrap().is_some()
+    }
+
+    pub fn counts(&self) -> Option<(usize, usize)> {
+        let progress = self.progress.lock().unwrap();
+        progress.as_ref().map(|p| (p.completed, p.total))
+    }
+
+    fn update(&self, panel: &WebviewWindow, progress: Option<PasteProgress>) {
+        *self.progress.lock().unwrap() = progress.clone();
+        if let Err(error) = panel.emit_to("sequence", "paste-progress", progress) {
+            log::error!("Could not update paste progress: {error}");
+        }
+        tray::update_indicator(panel.app_handle());
+    }
+}
+
+#[tauri::command]
+pub fn get_paste_progress(state: State<'_, AppState>) -> Result<Option<PasteProgress>, String> {
+    Ok(state.sequence.progress.lock().unwrap().clone())
+}
+
+fn register_paste(app: &AppHandle) -> Result<(), String> {
+    app.global_shortcut()
+        .on_shortcut(PASTE, |app, _, event| {
+            if event.state == ShortcutState::Released {
+                let state = app.state::<AppState>();
+                match window::active_paste_target(app) {
+                    Ok(target) => state.sequence.push(target),
+                    Err(_) => state.sequence.cancel(),
+                }
+            }
+        })
+        .map_err(|_| UNAVAILABLE.to_owned())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn forward_paste(
+    app: &AppHandle,
+    send: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    app.global_shortcut()
+        .unregister(PASTE)
+        .map_err(|e| e.to_string())?;
+    send()?;
+    if state.sequence.active()
+        && state
+            .sequence
+            .counts()
+            .is_some_and(|(n, total)| n + 1 < total)
+        && register_paste(app).is_err()
+    {
+        state.sequence.cancel();
+        notify_stopped(app);
+    }
+    Ok(())
+}
+
+fn notify_stopped(app: &AppHandle) {
+    let chinese = app.state::<AppState>().settings.get().locale == "zh-CN";
+    if let Err(error) = app
+        .notification()
+        .builder()
+        .title("ClipLeaf")
+        .body(if chinese {
+            "连续粘贴已停止，未能粘贴下一条。"
+        } else {
+            "Could not paste the next item. Sequence stopped."
+        })
+        .show()
+    {
+        log::warn!("Could not report paste sequence failure: {error}");
+    }
+}
+
+async fn preview(state: &AppState, id: &str) -> Result<FrontendClipItem, String> {
+    let storage = state.storage.clone();
+    let id = id.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        storage
+            .lock()
+            .unwrap()
+            .get_preview_by_id(&id)
+            .map_err(|e| e.to_string())?
+            .map(FrontendClipItem::from_preview)
+            .ok_or_else(|| "Clip not found".to_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn release_keys(app: &AppHandle) {
+    let keys = app.global_shortcut();
+    for key in [PASTE, "Escape"] {
+        if keys.is_registered(key) {
+            if let Err(error) = keys.unregister(key) {
+                log::error!("Failed to release sequence shortcut {key}: {error}");
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn start_paste_sequence(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    let total = ids.len();
+    if !(2..=10_000).contains(&total) {
+        return Err("Select between 2 and 10000 clips".into());
+    }
+    if !crate::accessibility::is_trusted()
+        || (cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some())
+    {
+        return Err("Paste simulation unavailable".into());
+    }
+    let mut progress = PasteProgress {
+        completed: 0,
+        total,
+        next: Some(preview(&state, &ids[0]).await?),
+        locale: state.settings.get().locale,
+    };
+    let keys = app.global_shortcut();
+    if keys.is_registered(PASTE) || keys.is_registered("Escape") {
+        return Err(UNAVAILABLE.into());
+    }
+    let panel = window::sequence_window(&app)?;
+    let mut events = state.sequence.start(total)?;
+    if let Err(error) = register_paste(&app) {
+        state.sequence.cancel();
+        return Err(error);
+    }
+    if keys
+        .on_shortcut("Escape", |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                app.state::<AppState>().sequence.cancel();
+            }
+        })
+        .is_err()
+    {
+        state.sequence.cancel();
+        keys.unregister(PASTE).map_err(|e| e.to_string())?;
+        return Err(UNAVAILABLE.into());
+    }
+    state.sequence.update(&panel, Some(progress.clone()));
+    let result = match window::show_sequence_window(&panel) {
+        Ok(()) => crate::commands::hide_quickbar(app.clone(), state.clone()).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = result {
+        state.sequence.cancel();
+        release_keys(&app);
+        state.sequence.update(&panel, None);
+        panel.hide().map_err(|e| e.to_string())?;
+        return Err(error);
+    }
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        for (index, id) in ids.iter().enumerate() {
+            let Ok(Some(target)) =
+                tokio::time::timeout(Duration::from_secs(120), events.recv()).await
+            else {
+                break;
+            };
+            if events.is_closed() {
+                break;
+            }
+            let request = UseRequest {
+                ids: vec![id.clone()],
+                mode: "default".into(),
+                plain: state.settings.get().takes_plain_text(),
+                action: ClipAction::Next(target),
+                hide: false,
+            };
+            match crate::paste::use_clips(&app, &state, request).await {
+                Ok(UseOutcome::PasteRequested) => progress.completed = index + 1,
+                Ok(_) => break,
+                Err(_) => {
+                    notify_stopped(&app);
+                    break;
+                }
+            }
+            if events.is_closed() {
+                break;
+            }
+            let Some(next_id) = ids.get(index + 1) else {
+                break;
+            };
+            let Ok(next) = preview(&state, next_id).await else {
+                notify_stopped(&app);
+                break;
+            };
+            progress.next = Some(next);
+            state.sequence.update(&panel, Some(progress.clone()));
+        }
+        state.sequence.cancel();
+        release_keys(&app);
+        if progress.completed == total {
+            progress.next = None;
+            state.sequence.update(&panel, Some(progress));
+            tokio::time::sleep(Duration::from_millis(180)).await;
+            #[cfg(target_os = "macos")]
+            {
+                let window = panel.clone();
+                if let Err(error) =
+                    panel.run_on_main_thread(move || window::invalidate_panel_shadow(&window))
+                {
+                    log::warn!("Could not refresh completion shadow: {error}");
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(1050)).await;
+            if state.sequence.active() || state.sequence.counts() != Some((total, total)) {
+                return;
+            }
+        }
+        if let Err(error) = panel.hide() {
+            log::error!("Could not hide paste progress: {error}");
+        }
+        state.sequence.update(&panel, None);
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_steps_queue_each_release_and_discard_pending_work_on_cancel() {
+        let steps = PasteSequence::default();
+        let mut events = steps.start(4).unwrap();
+        assert!(steps.start(4).is_err());
+        steps.push(Some(1));
+        assert_eq!(events.try_recv().unwrap(), Some(1));
+        steps.push(Some(2));
+        steps.push(Some(2));
+        steps.push(Some(3));
+        assert_eq!(events.try_recv().unwrap(), Some(2));
+        assert_eq!(events.try_recv().unwrap(), Some(2));
+        steps.cancel();
+        assert!(events.is_closed());
+        assert!(!steps.active());
+    }
+}

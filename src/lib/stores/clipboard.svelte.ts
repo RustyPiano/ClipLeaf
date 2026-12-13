@@ -28,6 +28,7 @@ import {
   matchesClipFilter,
 } from '$lib/utils/clip-items';
 import { RequestSequencer } from '$lib/utils/request-sequencer';
+import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 
 class ClipboardStore {
   recentItems = $state.raw<ClipItem[]>([]);
@@ -725,11 +726,13 @@ class ClipboardStore {
   }
 
   async useClip(item: ClipItem, mode: PasteMode = 'default', options: { plain?: boolean } = {}) {
-    await this.performUse(
+    const used = await this.performUse(
       'paste_clip',
       { id: item.id, mode, plain: options.plain ?? this.takesPlainText },
       mode
     );
+    if (used && item.isPinned) finishTip('favorite');
+    if (used && item.hasHtml && options.plain !== undefined) finishTip('format');
   }
 
   private async performUse(command: string, args: Record<string, unknown>, mode: PasteMode) {

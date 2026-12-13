@@ -134,7 +134,7 @@
           ? t.getStarted
           : labels.enablePaste}
     </Button>
-    {#if hasAccessibility === false}
+    {#if isMac && hasAccessibility !== null}
       <Button class="mt-1.5 w-full" variant="ghost" disabled={saving} onclick={() => finish(false)}>
         {labels.copyOnly}
       </Button>

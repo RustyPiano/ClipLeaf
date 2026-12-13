@@ -13,6 +13,7 @@ mod paste;
 mod photos;
 mod qr;
 mod secrets;
+mod sequence;
 mod settings;
 mod settings_update;
 mod shortcuts;
@@ -55,7 +56,7 @@ pub struct AppState {
     pub settings_write_lock: Mutex<()>,
     pub tray_menu_lock: Mutex<()>,
     pub(crate) last_copied_by_us: Arc<Mutex<Option<CopyWrite>>>,
-    pub sequence_progress: Mutex<Option<(usize, usize)>>,
+    pub(crate) sequence: sequence::PasteSequence,
     pub icon_cache: Arc<TrayIconCache>,
     pub quickbar_foreground_window: window::ForegroundWindowStore,
     pub quickbar_panel: window::QuickBarPanelStore,
@@ -364,7 +365,7 @@ fn main() {
                 settings_write_lock: Mutex::new(()),
                 tray_menu_lock: Mutex::new(()),
                 last_copied_by_us: last_copied_by_us.clone(),
-                sequence_progress: Mutex::default(),
+                sequence: sequence::PasteSequence::default(),
                 icon_cache: Arc::new(TrayIconCache::new()),
                 quickbar_foreground_window: quickbar_foreground_window.clone(),
                 quickbar_panel: quickbar_panel.clone(),
@@ -477,7 +478,9 @@ fn main() {
             copy_to_system_clipboard,
             decode_qr_code,
             commands::use_draft,
-            shortcuts::start_paste_sequence,
+            sequence::start_paste_sequence,
+            sequence::get_paste_progress,
+            window::sequence_pointer_inside,
             paste_clip,
             paste_clips,
             set_clip_label,

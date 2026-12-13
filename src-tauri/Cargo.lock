@@ -574,6 +574,7 @@ dependencies = [
  "auto-launch",
  "chrono",
  "clipboard-master",
+ "core-graphics 0.25.0",
  "data-encoding",
  "dirs 7.0.0",
  "enigo",
