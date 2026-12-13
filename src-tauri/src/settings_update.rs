@@ -192,7 +192,7 @@ fn prune_history(app: &AppHandle, state: &AppState) -> rusqlite::Result<()> {
     };
     if !removed.is_empty() {
         update_tray_menu(app);
-        let _ = app.emit("history-trimmed", removed);
+        crate::clipboard::emit_history_trimmed(app, removed);
     }
     Ok(())
 }

@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { clipboardStore as store } from '$lib/stores/clipboard.svelte';
+  import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { userError } from '$lib/utils/user-error';
   import { shortcutLabel } from '$lib/utils/shortcut';
@@ -28,7 +30,7 @@
   } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
-  const missing = $derived(store.fileMissing(item.id));
+  const missing = $derived(clipDetails.fileMissing(item.id));
   let full = $state.raw<ClipDetail | null>(null);
   let menu: HTMLDivElement;
   let height = $state(0);
@@ -38,7 +40,7 @@
     menu.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
     let active = true;
     if (item.contentType !== 'image')
-      void store.fetchFullClip(item.id).then((value) => {
+      void clipDetails.fetchFullClip(item.id).then((value) => {
         if (active) full = value;
       });
     return () => {
@@ -46,10 +48,11 @@
     };
   });
   async function copy(text: string) {
-    if (await store.copyPlainText(text)) toastStore.add(t.copied, 'success');
+    if (await clipActions.copyPlainText(text)) toastStore.add(t.copied, 'success');
   }
   async function copyTransformed(action: 'joinLines' | 'cleanLinks') {
-    if (await store.copyToClipboard(item, action)) learn(action === 'joinLines' ? 'join' : 'clean');
+    if (await clipActions.copyToClipboard(item, action))
+      learn(action === 'joinLines' ? 'join' : 'clean');
   }
   async function exclude(sourceApp: string) {
     try {
@@ -60,7 +63,7 @@
     }
   }
   function choose(action: () => unknown) {
-    if (store.interactionPending || store.isUsing) return;
+    if (store.interactionPending || clipActions.isUsing) return;
     close();
     action();
   }
@@ -95,22 +98,27 @@
   style:left={`min(${x}px,100vw - min(16rem,95vw) - 5px)`}
   style:top={`${top}px`}
 >
-  {@render option(store.autoPaste ? t.paste : t.copy, () => store.useClip(item), 'Enter', missing)}
+  {@render option(
+    store.autoPaste ? t.paste : t.copy,
+    () => clipActions.useClip(item),
+    'Enter',
+    missing
+  )}
   {@render option(
     store.autoPaste ? t.copy : t.paste,
-    () => store.useClip(item, 'opposite'),
+    () => clipActions.useClip(item, 'opposite'),
     'CommandOrControl+Enter',
     missing
   )}
   {#if item.hasHtml}
     {@render option(
-      store.alternateFormatLabel,
-      () => store.useClip(item, 'default', { plain: !store.takesPlainText }),
+      clipActions.alternateFormatLabel,
+      () => clipActions.useClip(item, 'default', { plain: !clipActions.takesPlainText }),
       'Alt+Enter'
     )}
   {/if}
   {#if item.isLink}
-    {@render option(t.openLink, () => store.openClipUrl(item.id))}
+    {@render option(t.openLink, () => clipActions.openClipUrl(item.id))}
     {#if item.contentBytes <= 2000}{@render option(t.showQrCode, () => preview('qr'))}{/if}
   {/if}
   {#if full?.cleanedText}
@@ -120,14 +128,14 @@
   {/if}
   {#if full?.originalText}
     {@render option(item.isLink ? t.copyOriginalLink : t.copyOriginalText, () =>
-      store.copyToClipboard(item, 'original')
+      clipActions.copyToClipboard(item, 'original')
     )}
   {/if}
   {#if full?.contentType === 'text' && /\S[ \t]*(?:\r\n|[\r\n\u2028])[ \t]*\S/.test(full.text)}
     {@render option(t.copyJoinedLines, () => copyTransformed('joinLines'))}
   {/if}
   {#if item.contentType === 'image'}
-    {@render option(labels.scan, () => store.copyQrContent(item.id))}
+    {@render option(labels.scan, () => clipActions.copyQrContent(item.id))}
   {:else if full?.filePaths.length}
     {@const paths = full.filePaths}
     {#if !full.truncated}
@@ -135,13 +143,13 @@
     {/if}
     {#if paths.length === 1}{@render option(
         isMac ? t.revealInFinder : t.revealInFolder,
-        () => store.revealInFolder(paths[0]),
+        () => clipActions.revealInFolder(paths[0]),
         '',
         missing
       )}{/if}
     {#if full.hasPhotos}{@render option(
         t.copyWithoutLocation,
-        () => store.copyToClipboard(item, 'withoutLocation'),
+        () => clipActions.copyToClipboard(item, 'withoutLocation'),
         '',
         missing
       )}{/if}

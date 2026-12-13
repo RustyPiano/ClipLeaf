@@ -4,6 +4,7 @@ import {
   comparePinOrder,
   decodeClipText,
   decodeFilePaths,
+  describeClip,
   encodeClipTextPreview,
   fileBasename,
   fileDirname,
@@ -56,7 +57,6 @@ describe('clip item helpers', () => {
       recentItems: [existing],
       pinnedItems: [],
       incoming,
-      maxHistoryItems: 10,
     });
 
     expect(next.recentItems.map((item) => item.id)).toEqual(['new', 'old']);
@@ -76,7 +76,6 @@ describe('clip item helpers', () => {
       recentItems: [],
       pinnedItems: [existing],
       incoming: clip({ id: 'pinned', isPinned: true, pinOrder: 1, timestamp: 20 }),
-      maxHistoryItems: 10,
     });
     expect(repinned.pinnedItems).toHaveLength(1);
     expect(repinned.pinnedItems[0].timestamp).toBe(20);
@@ -94,7 +93,6 @@ describe('clip item helpers', () => {
       recentItems: [],
       pinnedItems: [existing],
       incoming,
-      maxHistoryItems: 10,
     });
 
     expect(next.pinnedItems).toEqual([]);
@@ -242,6 +240,7 @@ describe('row display helpers', () => {
     const textItem = clip({ content: encodeText('plain note') });
     const imgItem = clip({ contentType: 'image', content: 'data:image/png;base64,AA==' });
     expect(matchesClipFilter(urlItem, 'link')).toBe(true);
+    expect(describeClip(urlItem, '').kind).toBe('link');
     expect(matchesClipFilter(textItem, 'link')).toBe(false);
     expect(matchesClipFilter(imgItem, 'image')).toBe(true);
     expect(formatBytes(512)).toBe('512 B');

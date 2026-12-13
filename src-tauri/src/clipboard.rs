@@ -401,6 +401,15 @@ fn is_self_copied(
         .is_some_and(|write| write.matches(expected_marker, sequence))
 }
 
+pub(crate) fn emit_history_trimmed(app: &AppHandle, removed: Vec<String>) {
+    if removed.is_empty() {
+        return;
+    }
+    if let Err(error) = app.emit("history-trimmed", removed) {
+        log::error!("Failed to report trimmed history: {error}");
+    }
+}
+
 fn save_to_storage(app_handle: &AppHandle, item: ClipItem, generation: u64) -> bool {
     use crate::storage::FrontendClipItem;
     use crate::tray::update_tray_menu;
@@ -419,7 +428,8 @@ fn save_to_storage(app_handle: &AppHandle, item: ClipItem, generation: u64) -> b
 
         storage
             .insert(&item, max_history_items)
-            .and_then(|existing_id| {
+            .and_then(|(existing_id, removed)| {
+                emit_history_trimmed(app_handle, removed);
                 storage.get_preview_by_id(existing_id.as_deref().unwrap_or(&item.id))
             })
             .map(|preview| {

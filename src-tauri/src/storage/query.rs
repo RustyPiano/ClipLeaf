@@ -21,7 +21,7 @@ fn preview_columns(text_preview: &str) -> String {
      thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app,
      (html IS NOT NULL) AS has_html, length(content) AS content_bytes,
      CASE WHEN content_type='files' THEN json_array_length(CAST(content AS TEXT)) ELSE 0 END AS file_count,
-     ({}) AS is_link",
+     CASE WHEN {} THEN 1 ELSE 0 END AS is_link",
         ClipFilter::Link.sql_clause()
     )
 }
@@ -999,7 +999,7 @@ mod tests {
             .find(|item| item.id == "url-multi" || item.id == "t1")
             .is_some_and(|item| item.is_link));
 
-        storage.update_pin("t1", true, 100).unwrap();
+        storage.batch_update_pin(&["t1".into()], true, 100).unwrap();
         for query in ["al", "alpha"] {
             let matches = storage
                 .search_clip_previews_filtered(query, ClipFilter::All, None, true)

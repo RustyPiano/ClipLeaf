@@ -1,4 +1,4 @@
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { selectionStore, type QuickBarPanel } from './selection.svelte';
@@ -6,18 +6,14 @@ import { userError } from '$lib/utils/user-error';
 import { toastStore } from './toast.svelte';
 import { confirmStore } from './confirm.svelte';
 import { i18n } from '$lib/i18n';
-import { quickbarLabels } from '$lib/i18n/quickbar';
+import { clipDetails } from './clip-details.svelte';
 import type {
   ClipFilter,
   ClipItem,
-  ClipDetail,
-  CopyAction,
   PasteFormat,
-  PasteMode,
   ReorderDirection,
   Settings,
   UpdateInfo,
-  UseOutcome,
 } from '$lib/types';
 import {
   applyClipboardChanged,
@@ -28,32 +24,37 @@ import {
   matchesClipFilter,
 } from '$lib/utils/clip-items';
 import { RequestSequencer } from '$lib/utils/request-sequencer';
-import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 
 class ClipboardStore {
   recentItems = $state.raw<ClipItem[]>([]);
   pinnedItems = $state.raw<ClipItem[]>([]);
+  isLoading = $state(false);
+  historyError = $state<string | null>(null);
+  hasMoreRecent = $state(false);
+  isLoadingMore = $state(false);
+  lastDeleted = $state.raw<{ id: string } | null>(null);
+  private static readonly PAGE_SIZE = 100;
+  private pageRequests = new RequestSequencer();
+  private historyRead: { incoming: ClipItem[]; removed: Set<string> } | null = null;
+  private pendingReload: Promise<void> | null = null;
+  private reloadNeeded = false;
+  private pendingPinIds = new Set<string>();
+
   searchResults = $state.raw<ClipItem[]>([]);
   searchQuery = $state('');
   activeSearchQuery = $state('');
   filter = $state<ClipFilter>('all');
   sourceApp = $state<string | null>(null);
-  isLoading = $state(false);
   isSearchPending = $state(false);
-  historyError = $state<string | null>(null);
   searchError = $state<string | null>(null);
-  hasMoreRecent = $state(false);
-  isLoadingMore = $state(false);
-  maxHistoryItems = $state(100);
-  autoPaste = $state(true);
-  pasteFormat = $state<PasteFormat>('original');
-  isUsing = $state(false);
-  useNotice = $state('');
-  capturePaused = $state(false);
-  onboardingCompleted = $state(true);
-  globalShortcut = $state('');
-  updateVersion = $state<string | null>(null);
   searchHasMore = $state(false);
+  private pendingFilterItems = $state.raw<ClipItem[] | null>(null);
+  private pendingFilter: Promise<void> | null = null;
+  private filterChangedDuringSearch = false;
+  private pendingSearch: Promise<void> | null = null;
+  private pendingSearchQuery = '';
+  private searchRead: { removed: Set<string> } | null = null;
+
   newFavoriteOpen = $state(false);
   newFavoriteLabel = $state('');
   newFavoriteContent = $state('');
@@ -61,70 +62,25 @@ class ClipboardStore {
   editingClipId = $state<string | null>(null);
   editingLabelId = $state<string | null>(null);
   labelDrafts = $state<Record<string, string>>({});
-  updateReady = $state(false);
-  installing = $state(false);
+  readonly savingLabelIds = new SvelteSet<string>();
+
+  autoPaste = $state(true);
+  pasteFormat = $state<PasteFormat>('original');
+  capturePaused = $state(false);
+  onboardingCompleted = $state(true);
+  globalShortcut = $state('');
   pinnedShortcut = $state<string | null>(null);
   ignoredApps = $state.raw<string[]>([]);
-  lastDeleted = $state.raw<{ id: string } | null>(null);
-  used = $state(false);
   firstLaunch = $state(false);
   settingsLoaded = $state(false);
-  private pendingFilterItems = $state.raw<ClipItem[] | null>(null);
-  readonly savingLabelIds = new SvelteSet<string>();
-  private missingFiles = new SvelteMap<string, ReadonlySet<number>>();
-  private pendingFilter: Promise<void> | null = null;
-  private noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  private pageRequests = new RequestSequencer();
-  private pendingSearch: Promise<void> | null = null;
-  private pendingSearchQuery = '';
-  private static readonly PAGE_SIZE = 100;
-  private historyRead: { incoming: ClipItem[]; removed: Set<string> } | null = null;
-  private searchRead: { removed: Set<string> } | null = null;
-  private pendingReload: Promise<void> | null = null;
-  private reloadNeeded = false;
-  private cacheRevision = 0;
-  private fullClipCache = new Map<string, ClipDetail>();
-  private imageDetailCache = new Map<string, ClipDetail>();
-  private pendingPinIds = new Set<string>();
-  private static readonly FULL_CLIP_CACHE_LIMIT = 16;
-  private static readonly IMAGE_DETAIL_CACHE_LIMIT = 4;
-  private static readonly MAX_CACHEABLE_CONTENT_LENGTH = 256 * 1024;
+  update = $state.raw<UpdateInfo | null>(null);
 
   get interactionPending() {
     return this.isSearchPending || this.pendingFilterItems !== null;
   }
 
-  fileMissing(id: string) {
-    return this.missingFiles.has(id);
-  }
-
-  missingIndices(id: string) {
-    return this.missingFiles.get(id) ?? new Set<number>();
-  }
-
-  clearFileStatus() {
-    this.missingFiles.clear();
-  }
-
-  async checkFiles(id: string, signal: AbortSignal) {
-    try {
-      const indices = await invoke<number[]>('missing_file_indices', { id });
-      if (signal.aborted) return;
-      if (indices.length) this.missingFiles.set(id, new Set(indices));
-      else this.missingFiles.delete(id);
-    } catch (error) {
-      if (!signal.aborted) toastStore.add(userError(error), 'error');
-    }
-  }
-
   get hasFilter() {
     return this.filter !== 'all' || this.sourceApp !== null;
-  }
-
-  get alternateFormatLabel(): string {
-    const t = i18n.t;
-    if (this.autoPaste) return this.takesPlainText ? t.pasteRich : t.pastePlain;
-    return this.takesPlainText ? t.copyRich : t.copyPlain;
   }
 
   private get filterArgs() {
@@ -162,7 +118,7 @@ class ClipboardStore {
     });
     await listen<ClipItem>('clipboard-changed', async (event) => {
       selectionStore.cancelUse();
-      this.fullClipCache.delete(event.payload.id);
+      clipDetails.invalidate(event.payload.id);
       if (this.searchQuery.trim()) {
         await this.reloadFromBackend();
         return;
@@ -173,15 +129,12 @@ class ClipboardStore {
 
     await listen<string[]>('history-trimmed', async ({ payload }) => {
       this.removeClipsLocally(payload);
-      await this.reloadFromBackend();
+      if (this.searchHasMore) await this.reloadFromBackend();
     });
 
     await listen('history-cleared', async () => {
-      this.cacheRevision += 1;
-      this.fullClipCache.clear();
-      this.imageDetailCache.clear();
+      clipDetails.clear();
       toastStore.clearUndo();
-      this.clearFileStatus();
       this.clearUnpinnedDrafts();
       selectionStore.clearSelection();
       await this.reloadFromBackend();
@@ -189,13 +142,13 @@ class ClipboardStore {
 
     await listen('quickbar-hidden', () => {
       selectionStore.reset();
-      this.clearFileStatus();
+      clipDetails.clearFileStatus();
       void this.clearSearch({ resetFilter: true, reload: this.hasFilter });
       this.resetRecentPagination();
     });
 
     await listen<UpdateInfo>('update-status', (event) => {
-      this.applyUpdate(event.payload);
+      this.update = event.payload;
     });
 
     await this.refreshSettings();
@@ -203,16 +156,9 @@ class ClipboardStore {
     await this.loadHistory();
   }
 
-  private applyUpdate(status: UpdateInfo) {
-    this.updateVersion = status.latestVersion;
-    this.updateReady = status.readyToRestart;
-    this.installing = status.progress != null;
-  }
-
-  async refreshUpdateStatus() {
+  private async refreshUpdateStatus() {
     try {
-      const status = await invoke<UpdateInfo>('get_update_status');
-      this.applyUpdate(status);
+      this.update = await invoke<UpdateInfo>('get_update_status');
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
@@ -261,7 +207,6 @@ class ClipboardStore {
             ...nextItems,
             incoming,
             includeRecent: matchesClipFilter(incoming, this.filter, this.sourceApp),
-            maxHistoryItems: this.maxHistoryItems,
           });
         }
 
@@ -359,7 +304,6 @@ class ClipboardStore {
       this.capturePaused = settings.capturePaused;
       this.onboardingCompleted = settings.onboardingCompleted;
       this.globalShortcut = settings.globalShortcut;
-      this.maxHistoryItems = settings.maxHistoryItems;
       this.pasteFormat = settings.pasteFormat;
       i18n.setLocale(settings.locale);
     } catch (error) {
@@ -368,19 +312,17 @@ class ClipboardStore {
   }
 
   setFilter(next: ClipFilter, sourceApp: string | null = this.sourceApp, panelChanged = false) {
-    if (
-      this.filter === next &&
-      this.sourceApp === sourceApp &&
-      !(panelChanged && this.searchQuery.trim())
-    )
-      return;
+    const changed = this.filter !== next || this.sourceApp !== sourceApp;
+    const searching = !!this.searchQuery.trim();
+    if (!changed && !(panelChanged && searching)) return;
     selectionStore.cancelUse();
-    if (!this.searchQuery.trim()) this.pendingFilterItems = this.recentDisplayItems;
+    if (!searching) this.pendingFilterItems = this.recentDisplayItems;
     this.filter = next;
     this.sourceApp = sourceApp;
     this.pendingSearch = null;
     selectionStore.resetSelection();
-    if (this.searchQuery.trim()) {
+    if (searching) {
+      if (changed) this.filterChangedDuringSearch = true;
       void this.search(this.searchQuery);
     } else {
       this.recentItems = [];
@@ -494,8 +436,10 @@ class ClipboardStore {
 
   async clearSearch(options: { reload?: boolean; resetFilter?: boolean } = {}) {
     const resetFilter = options.resetFilter && this.hasFilter;
+    const refreshFilter = resetFilter || this.filterChangedDuringSearch;
+    this.filterChangedDuringSearch = false;
+    if (refreshFilter) this.pendingFilterItems = this.recentDisplayItems;
     if (resetFilter) {
-      this.pendingFilterItems = this.recentDisplayItems;
       this.filter = 'all';
       this.sourceApp = null;
     }
@@ -510,10 +454,9 @@ class ClipboardStore {
     this.isSearchPending = false;
     this.searchError = null;
     this.isLoading = false;
-    if (options.reload ?? true) {
-      const read = this.loadHistory({ showLoading: false });
-      if (this.pendingFilterItems) this.pendingFilter = read;
-      await read;
+    if (refreshFilter || options.reload !== false) {
+      this.pendingFilter = this.loadHistory({ showLoading: false });
+      await this.pendingFilter;
     }
   }
 
@@ -671,8 +614,7 @@ class ClipboardStore {
     this.recentItems = this.recentItems.map(patch);
     this.pinnedItems = this.pinnedItems.map(patch);
     this.searchResults = this.searchResults.map(patch);
-    this.cacheRevision += 1;
-    this.fullClipCache.delete(id);
+    clipDetails.invalidate(id);
     toastStore.add(i18n.t.contentSavedToast, 'success');
     await this.reloadFromBackend();
   }
@@ -697,180 +639,12 @@ class ClipboardStore {
     await this.reloadFromBackend();
   }
 
-  async openClipUrl(id: string) {
-    try {
-      await invoke('open_clip_url', { id });
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-    }
-  }
-
-  async openUrl(url: string) {
-    try {
-      await invoke('open_url', { url });
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-    }
-  }
-
-  async revealInFolder(path: string) {
-    try {
-      await invoke('reveal_in_folder', { path });
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-    }
-  }
-
-  get takesPlainText(): boolean {
-    return this.pasteFormat !== 'original';
-  }
-
-  async useClip(item: ClipItem, mode: PasteMode = 'default', options: { plain?: boolean } = {}) {
-    const used = await this.performUse(
-      'paste_clip',
-      { id: item.id, mode, plain: options.plain ?? this.takesPlainText },
-      mode
-    );
-    if (used && item.isPinned) finishTip('favorite');
-    if (used && item.hasHtml && options.plain !== undefined) finishTip('format');
-  }
-
-  private async performUse(command: string, args: Record<string, unknown>, mode: PasteMode) {
-    if (this.isUsing || this.interactionPending) return false;
-    selectionStore.cancelUse();
-    this.isUsing = true;
-    this.useNotice = '';
-    try {
-      const result = await invoke<UseOutcome>(command, args);
-      this.used = true;
-      clearTimeout(this.noticeTimer);
-      if (result === 'copiedOnly') {
-        this.useNotice = i18n.t.copiedOnly;
-        this.noticeTimer = setTimeout(() => (this.useNotice = ''), 5000);
-      }
-      return true;
-    } catch (error) {
-      const isPaste = (mode === 'default') === this.autoPaste;
-      const failure = isPaste ? 'pasteFailed' : 'copyFailed';
-      toastStore.add(
-        userError(error, args.action === 'withoutLocation' ? 'photoCopyFailed' : failure),
-        'error'
-      );
-      return false;
-    } finally {
-      this.isUsing = false;
-    }
-  }
-
-  useDraft(text: string) {
-    return this.performUse('use_draft', { text }, 'default');
-  }
-
-  async startSequence() {
-    if (this.isUsing || this.interactionPending || selectionStore.selectedIds.size < 2) return;
-    selectionStore.cancelUse();
-    this.isUsing = true;
-    try {
-      await invoke('start_paste_sequence', { ids: [...selectionStore.selectedIds] });
-      selectionStore.clearSelection();
-      return true;
-    } catch (error) {
-      toastStore.add(userError(error, 'pasteFailed'), 'error');
-    } finally {
-      this.isUsing = false;
-    }
-  }
-
-  async useSelectedClips(mode: PasteMode = 'default') {
-    const ids = [...selectionStore.selectedIds];
-    if (!ids.length || this.interactionPending) return;
-    if (await this.performUse('paste_clips', { ids, mode }, mode)) {
-      selectionStore.clearSelection();
-    }
-  }
-
   async hideQuickbar() {
     selectionStore.cancelUse();
     try {
       await invoke('hide_quickbar');
     } catch (error) {
       toastStore.add(userError(error), 'error');
-    }
-  }
-
-  async copyToClipboard(item: ClipItem, action: CopyAction = 'copy'): Promise<boolean> {
-    const succeeded = await this.performUse(
-      'copy_to_system_clipboard',
-      { clipId: item.id, action },
-      this.autoPaste ? 'opposite' : 'default'
-    );
-    if (succeeded && action !== 'copy') {
-      toastStore.add(i18n.t.copied, 'success');
-    }
-    return succeeded;
-  }
-
-  async decodeQrCode(id: string): Promise<string | null> {
-    try {
-      return (await invoke<string | null>('decode_qr_code', { id })) ?? '';
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-      return null;
-    }
-  }
-
-  async copyQrContent(id: string) {
-    const request = selectionStore.beginUse();
-    const value = await this.decodeQrCode(id);
-    if (!selectionStore.isCurrentUse(request) || value === null) return;
-    if (!value) toastStore.add(quickbarLabels[i18n.locale].noQr);
-    else if (await this.copyPlainText(value)) toastStore.add(i18n.t.copied, 'success');
-  }
-
-  async copyPlainText(text: string): Promise<boolean> {
-    selectionStore.cancelUse();
-    try {
-      await invoke('copy_plain_text', { text });
-      return true;
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-      return false;
-    }
-  }
-
-  getCachedFullClip(id: string): ClipDetail | undefined {
-    return this.fullClipCache.get(id) ?? this.imageDetailCache.get(id);
-  }
-
-  async fetchFullClip(id: string): Promise<ClipDetail | null> {
-    const cached = this.getCachedFullClip(id);
-    if (cached) return cached;
-
-    const revision = this.cacheRevision;
-    try {
-      const full = await invoke<ClipDetail | null>('get_clip', { id });
-      if (revision !== this.cacheRevision) return null;
-      if (full) {
-        if (full.contentType === 'image' && full.imageUrl) {
-          this.imageDetailCache.delete(id);
-          this.imageDetailCache.set(id, full);
-          while (this.imageDetailCache.size > ClipboardStore.IMAGE_DETAIL_CACHE_LIMIT) {
-            this.imageDetailCache.delete(this.imageDetailCache.keys().next().value!);
-          }
-        } else if (
-          full.contentType !== 'image' &&
-          full.text.length <= ClipboardStore.MAX_CACHEABLE_CONTENT_LENGTH
-        ) {
-          this.fullClipCache.set(id, full);
-          while (this.fullClipCache.size > ClipboardStore.FULL_CLIP_CACHE_LIMIT) {
-            this.fullClipCache.delete(this.fullClipCache.keys().next().value!);
-          }
-        }
-      }
-      return full;
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-      return null;
     }
   }
 
@@ -904,7 +678,6 @@ class ClipboardStore {
       pinnedItems: this.pinnedItems,
       incoming,
       includeRecent: matchesClipFilter(incoming, this.filter, this.sourceApp),
-      maxHistoryItems: this.maxHistoryItems,
     });
 
     this.recentItems = nextItems.recentItems;
@@ -957,13 +730,10 @@ class ClipboardStore {
     if (!this.interactionPending) selectionStore.cancelUse();
     this.pageRequests.next();
     this.isLoadingMore = false;
-    this.cacheRevision += 1;
     for (const id of ids) {
+      clipDetails.remove(id);
       this.historyRead?.removed.add(id);
       this.searchRead?.removed.add(id);
-      this.fullClipCache.delete(id);
-      this.imageDetailCache.delete(id);
-      this.missingFiles.delete(id);
       delete this.labelDrafts[id];
       this.clearContentDraft(id);
       if (this.editingClipId === id) this.editingClipId = null;
