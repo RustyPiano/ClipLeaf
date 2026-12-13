@@ -1,0 +1,121 @@
+<script lang="ts">
+  import { quickbarLabels } from '$lib/i18n/quickbar';
+  import { guide } from '$lib/i18n/guide';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { i18n } from '$lib/i18n';
+  import { shortcutLabel } from '$lib/utils/shortcut';
+  import { Lightbulb } from 'lucide-svelte';
+  import type { ClipItem } from '$lib/types';
+  import type { Tip } from '$lib/utils/quickbar-tips.svelte';
+
+  let {
+    activeTip,
+    onLearn,
+    editing,
+    labelEditorVisible,
+    selectedItem,
+    counts,
+    backToList,
+  }: {
+    activeTip: Tip | null;
+    onLearn: (tip: Tip) => void;
+    editing: boolean;
+    labelEditorVisible: boolean;
+    selectedItem: ClipItem | undefined;
+    counts: { selected: number; mergeable: number; images: number };
+    backToList: boolean;
+  } = $props();
+
+  const t = $derived(i18n.t);
+  const enterKey = shortcutLabel('Enter');
+  const labels = $derived(quickbarLabels[i18n.locale]);
+  const guideText = $derived(guide[i18n.locale]);
+  const tipText = $derived.by(() => {
+    if (activeTip === 'firstUse')
+      return clipboardStore.autoPaste ? labels.firstPaste : labels.firstCopy;
+    if (activeTip === 'format')
+      return shortcutLabel('Alt+Enter') + ' ' + clipActions.alternateFormatLabel;
+    if (activeTip === 'sequence')
+      return i18n.format(labels.sequence, { key: shortcutLabel('CommandOrControl+V') });
+    return activeTip ? labels[activeTip] : '';
+  });
+</script>
+
+<div class="min-w-0" class:truncate={!activeTip} aria-live="polite">
+  {#if clipActions.isUsing}
+    {t.loading}
+  {:else if activeTip}
+    {@const tip = activeTip}
+    <div class="flex items-center gap-2 text-xs text-foreground">
+      <Lightbulb class="h-4 w-4 shrink-0 text-[var(--pin-accent)]" />
+      <span>
+        {tipText}
+        {#if tip === 'sequence' && counts.images}
+          · {i18n.format(t.mergeImagesSkipped, { n: counts.images })}
+        {/if}
+      </span>
+      <button
+        type="button"
+        class="shrink-0 rounded px-1.5 py-1 font-medium text-primary hover:bg-accent"
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => onLearn(tip)}
+      >
+        {guideText.gotIt}
+      </button>
+    </div>
+  {:else if editing}
+    {#if !labelEditorVisible}<kbd class="kbd-keycap">
+        {shortcutLabel('CommandOrControl+Enter')}
+      </kbd>{:else}<kbd class="kbd-keycap">{enterKey}</kbd>{/if}
+    {t.save} <kbd class="kbd-keycap">Esc</kbd>
+    {t.cancel}
+  {:else if counts.selected === 1}
+    {i18n.format(t.selectedCount, { n: 1 })} · {enterKey}
+    {clipboardStore.autoPaste ? t.paste : t.copy}
+  {:else if counts.selected >= 2}
+    {i18n.format(t.selectedCount, { n: counts.selected })}
+    {#if counts.mergeable}
+      · {enterKey} {clipboardStore.autoPaste ? t.mergePasteHint : t.mergeCopyHint}
+    {/if}
+    {#if counts.images}
+      · {i18n.format(t.mergeImagesSkipped, { n: counts.images })}
+    {/if}
+    · Esc {backToList ? labels.backToList : t.cancel}
+  {:else}
+    <span class="inline-flex items-center gap-3">
+      {#if clipboardStore.searchQuery || clipboardStore.hasFilter}<span>
+          ↑↓ {labels.select}
+        </span>{/if}
+      {#if selectedItem}
+        <span>
+          <kbd class="kbd-keycap">{enterKey}</kbd>
+          {clipboardStore.autoPaste ? t.paste : t.copy}
+        </span>
+        {#if selectedItem.hasHtml}
+          <span>
+            <kbd class="kbd-keycap">{shortcutLabel('Alt+Enter')}</kbd>
+            {clipActions.alternateFormatLabel}
+          </span>
+        {:else}
+          <span>
+            <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+Enter')}</kbd>
+            {clipboardStore.autoPaste ? t.copy : t.paste}
+          </span>
+        {/if}
+        {#if !clipboardStore.searchQuery && !clipboardStore.hasFilter}<span>
+            <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+P')}</kbd>
+            {selectedItem.isPinned ? t.unpin : t.pin}
+          </span>{/if}
+      {/if}
+      <span>
+        <kbd class="kbd-keycap">Esc</kbd>
+        {backToList
+          ? labels.backToList
+          : clipboardStore.searchQuery || clipboardStore.hasFilter
+            ? labels.clearSearch
+            : t.close}
+      </span>
+    </span>
+  {/if}
+</div>

@@ -6,7 +6,11 @@ use super::{
 };
 
 impl ClipStorage {
-    pub fn insert(&self, item: &ClipItem, max_history_items: usize) -> Result<Option<String>> {
+    pub fn insert(
+        &self,
+        item: &ClipItem,
+        max_history_items: usize,
+    ) -> Result<(Option<String>, Vec<String>)> {
         let tx = self.conn.unchecked_transaction()?;
         let result = Self::insert_with_conn(&tx, item, max_history_items)?;
         tx.commit()?;
@@ -18,7 +22,7 @@ impl ClipStorage {
         conn: &Connection,
         item: &ClipItem,
         max_history_items: usize,
-    ) -> Result<Option<String>> {
+    ) -> Result<(Option<String>, Vec<String>)> {
         let content_hash = hash_bytes(&item.content);
 
         let existing_id: Option<String> = conn
@@ -32,7 +36,7 @@ impl ClipStorage {
             )
             .optional()?;
 
-        if let Some(id) = existing_id {
+        if let Some(id) = &existing_id {
             log::debug!(
                 "Duplicate content detected (hash: {}), updating timestamp",
                 &content_hash[..8]
@@ -52,13 +56,11 @@ impl ClipStorage {
                     id
                 ],
             )?;
-            Self::prune_history_with_conn(conn, max_history_items)?;
-            return Ok(Some(id));
+        } else {
+            Self::insert_row(conn, item, &content_hash)?;
         }
-
-        Self::insert_row(conn, item, &content_hash)?;
-        Self::prune_history_with_conn(conn, max_history_items)?;
-        Ok(None)
+        let removed = Self::prune_history_with_conn(conn, max_history_items, None)?;
+        Ok((existing_id, removed))
     }
 
     fn insert_row(conn: &Connection, item: &ClipItem, content_hash: &str) -> Result<()> {
@@ -85,11 +87,6 @@ impl ClipStorage {
         )?;
 
         Self::sync_fts_for_clip_id_with_conn(conn, &item.id)
-    }
-
-    pub fn update_pin(&self, id: &str, is_pinned: bool, limit: usize) -> Result<()> {
-        self.batch_update_pin(&[id.to_owned()], is_pinned, limit)
-            .map(|_| ())
     }
 
     pub fn set_clip_label(&self, id: &str, label: Option<String>) -> Result<()> {
@@ -166,9 +163,14 @@ impl ClipStorage {
             .ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
 
-    pub fn batch_update_pin(&self, ids: &[String], is_pinned: bool, limit: usize) -> Result<usize> {
+    pub fn batch_update_pin(
+        &self,
+        ids: &[String],
+        is_pinned: bool,
+        limit: usize,
+    ) -> Result<(usize, Vec<String>)> {
         if ids.is_empty() {
-            return Ok(0);
+            return Ok((0, Vec::new()));
         }
         let tx = self.conn.unchecked_transaction()?;
         let changed_total = if is_pinned {
@@ -211,9 +213,9 @@ impl ClipStorage {
             }
             changed
         };
-        Self::prune_history_with_conn(&tx, limit)?;
+        let removed = Self::prune_history_with_conn(&tx, limit, None)?;
         tx.commit()?;
-        Ok(changed_total)
+        Ok((changed_total, removed))
     }
 
     pub fn batch_delete(&self, ids: &[String]) -> Result<()> {
@@ -405,8 +407,21 @@ impl ClipStorage {
     pub fn trim_history(&self, limit: usize, days: u8) -> Result<Vec<String>> {
         let cutoff = (days != 0).then(|| current_timestamp() - f64::from(days) * 86400.0);
         let tx = self.conn.unchecked_transaction()?;
+        let removed = Self::prune_history_with_conn(&tx, limit, cutoff)?;
+        tx.commit()?;
+        if !removed.is_empty() {
+            self.reclaim_space();
+        }
+        Ok(removed)
+    }
+
+    fn prune_history_with_conn(
+        conn: &Connection,
+        limit: usize,
+        cutoff: Option<f64>,
+    ) -> Result<Vec<String>> {
         let removed = {
-            let mut stmt = tx.prepare(
+            let mut stmt = conn.prepare(
                 "SELECT id FROM clips WHERE is_pinned = 0 AND timestamp < ?1
                  UNION SELECT id FROM (
                     SELECT id FROM clips WHERE is_pinned = 0
@@ -417,37 +432,9 @@ impl ClipStorage {
             rows.collect::<Result<Vec<String>>>()?
         };
         if !removed.is_empty() {
-            Self::delete_rows(&tx, &removed)?;
-        }
-        tx.commit()?;
-        if !removed.is_empty() {
-            self.reclaim_space();
+            Self::delete_rows(conn, &removed)?;
         }
         Ok(removed)
-    }
-
-    fn prune_history_with_conn(conn: &Connection, max_history_items: usize) -> Result<usize> {
-        conn.execute(
-            "DELETE FROM clips_fts
-             WHERE rowid IN (
-                SELECT rowid FROM clips
-                WHERE is_pinned = 0
-                ORDER BY timestamp DESC, id DESC
-                LIMIT -1 OFFSET ?1
-             )",
-            params![max_history_items],
-        )?;
-        let deleted = conn.execute(
-            "DELETE FROM clips
-             WHERE id IN (
-                SELECT id FROM clips
-                WHERE is_pinned = 0
-                ORDER BY timestamp DESC, id DESC
-                LIMIT -1 OFFSET ?1
-             )",
-            params![max_history_items],
-        )?;
-        Ok(deleted)
     }
 }
 
@@ -504,7 +491,8 @@ mod tests {
         storage
             .insert(&test_item("pin", b"pin", 1, true, Some(1)), 1)
             .unwrap();
-        storage.update_pin("pin", false, 1).unwrap();
+        let (_, removed) = storage.batch_update_pin(&["pin".into()], false, 1).unwrap();
+        assert_eq!(removed, ["2"]);
         assert!(storage.get_by_id("pin").unwrap().is_some());
         assert!(storage.get_by_id("2").unwrap().is_none());
         let old_image = ClipItem {
@@ -595,9 +583,10 @@ mod tests {
         assert_eq!(Some("Browser".to_string()), stored.source_app);
         assert!(storage.get_preview_by_id("rich").unwrap().unwrap().has_html);
 
-        let dup_id = storage
+        let (dup_id, removed) = storage
             .insert(&test_item("plain-dup", b"hello", 2, false, None), 100)
             .unwrap();
+        assert!(removed.is_empty());
         assert_eq!(Some("rich".to_string()), dup_id);
         assert!(storage.get_by_id("plain-dup").unwrap().is_none());
         let after_plain = storage.get_by_id("rich").unwrap().unwrap();
@@ -818,7 +807,12 @@ mod tests {
                 false,
                 None,
             );
-            storage.insert(&item, 3).unwrap();
+            let (_, removed) = storage.insert(&item, 3).unwrap();
+            if index < 3 {
+                assert!(removed.is_empty());
+            } else {
+                assert_eq!(removed, [format!("clip-{}", index - 3)]);
+            }
         }
 
         let clip_count: i64 = storage
@@ -1019,10 +1013,11 @@ mod tests {
             .insert(&test_item("r2", b"four", 4, false, None), 100)
             .unwrap();
 
-        let changed = storage
+        let (changed, removed) = storage
             .batch_update_pin(&["p1".into(), "r1".into()], true, 100)
             .unwrap();
         assert_eq!(changed, 1);
+        assert!(removed.is_empty());
         let pinned_ids: Vec<_> = storage
             .get_pinned_clip_previews(-1)
             .unwrap()
@@ -1034,8 +1029,9 @@ mod tests {
         let ids = ["p2".into(), "p1".into(), "r1".into()];
         assert!(storage.batch_update_pin(&ids, false, 2).is_err());
         assert_eq!(storage.get_pinned_clip_previews(-1).unwrap().len(), 3);
-        let unpinned = storage.batch_update_pin(&ids, false, 3).unwrap();
+        let (unpinned, removed) = storage.batch_update_pin(&ids, false, 3).unwrap();
         assert_eq!(unpinned, 3);
+        assert_eq!(removed, ["r2"]);
         let recent_ids: Vec<_> = storage
             .get_recent_clip_previews(10)
             .unwrap()

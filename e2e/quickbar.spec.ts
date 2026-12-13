@@ -280,6 +280,31 @@ test('renders a bounded list and keyboard navigation reveals the selected row', 
   expect(await page.getByRole('row').count()).toBeLessThan(20);
 });
 
+for (const index of [10, 25]) {
+  test(`reopening a draft reveals the edited row at index ${index}`, async ({ page }) => {
+    const input = page.getByRole('combobox');
+    const row = page.locator(`#clip-item-clip-${index}`);
+    const draft = page.locator('aside textarea');
+    await input.focus();
+    for (let i = 0; i < index; i++) await page.keyboard.press('ArrowDown');
+    await expect(row).toBeInViewport();
+    await page.locator('aside').getByRole('button', { name: 'Edit content' }).click();
+    await draft.fill('Unsaved draft');
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+    await expect(page.locator('#clip-item-clip-0')).toBeInViewport();
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+    await expect(draft).toHaveValue('Unsaved draft');
+    await expect(row).toBeInViewport();
+    await expect(row).toHaveAttribute('data-active', 'true');
+    await draft.press('Escape');
+    await expect(input).toBeFocused();
+    await input.press('Enter');
+    await expect
+      .poll(async () => (await calls(page, 'paste_clip')).map((c) => c.args.id))
+      .toEqual([`clip-${index}`]);
+  });
+}
+
 test('Enter submits the current query once without waiting for debounce', async ({ page }) => {
   await page.getByRole('combobox').fill('needle');
   await page.keyboard.press('Enter');
@@ -1203,6 +1228,81 @@ test('filter waits for Enter, and Escape clears a filter with a single history l
   await page.keyboard.press('Escape');
   await expect(page.locator('#clip-item-clip-0')).toBeVisible();
   expect(await calls(page, 'get_recent_clips', 'get_pinned_clips')).toHaveLength(before.length + 2);
+});
+
+test('clearing a search waits for history under the current filter before pasting', async ({
+  page,
+}) => {
+  const input = page.getByRole('combobox');
+  await page.getByRole('button', { name: 'Links', exact: true }).click();
+  await expect(page.getByRole('row')).toHaveCount(1);
+  await input.fill('many');
+  await expect.poll(async () => (await calls(page, 'search_clips')).length).toBe(1);
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(page.locator('#clip-item-clip-0')).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      if (cmd === 'get_recent_clips') await new Promise<void>((resolve) => (w.release = resolve));
+      return invoke(cmd, args);
+    };
+  });
+  await input.fill('');
+  await page.waitForFunction(() => !!(window as any).release);
+  await input.press('Enter');
+  expect(await calls(page, 'paste_clip')).toHaveLength(0);
+  await page.evaluate(() => (window as any).release());
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip')).map((c) => c.args.id))
+    .toEqual(['clip-0']);
+});
+
+test('filtered favorites cannot reorder hidden neighbors by button or shortcut', async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    await clipboardStore.batchTogglePin(['clip-1', 'clip-2', 'clip-3']);
+  });
+  await page
+    .getByRole('button', { name: /Favorites/ })
+    .first()
+    .click();
+  await expect(page.getByRole('row')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Text', exact: true }).click();
+  await expect(page.getByRole('row')).toHaveCount(2);
+  const row = page.locator('#clip-item-clip-3');
+  const up = row.getByRole('button', { name: 'Move up' });
+  await row.hover();
+  await expect(up).toHaveCount(0);
+  await page.getByRole('combobox').press('Control+Shift+ArrowUp');
+  expect(await calls(page, 'reorder_pinned')).toHaveLength(0);
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(page.getByRole('row')).toHaveCount(3);
+  await row.hover();
+  await up.click();
+  expect(await calls(page, 'reorder_pinned')).toHaveLength(1);
+});
+
+test('a nonmatching capture removes an evicted link from the filtered view', async ({ page }) => {
+  await page.getByRole('button', { name: 'Links', exact: true }).click();
+  await expect(page.getByRole('row')).toHaveCount(1);
+  await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    const link = clipboardStore.recentItems[0];
+    const w = window as any;
+    w.emitTestEvent('history-trimmed', [link.id]);
+    w.emitTestEvent('clipboard-changed', {
+      ...link,
+      id: 'new',
+      content: btoa('text'),
+      isLink: false,
+    });
+  });
+  await expect(page.getByRole('row')).toHaveCount(0);
 });
 
 test('label save stays pending across a virtual row remount without stealing focus', async ({

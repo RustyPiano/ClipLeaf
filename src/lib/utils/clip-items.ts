@@ -331,12 +331,12 @@ export function decodeFilePaths(item: ClipItem): string[] {
 export function describeClip(item: ClipItem, emptyContent: string) {
   const text = decodeClipText(item, emptyContent);
   const paths = decodeFilePaths(item);
-  const color = item.contentType === 'text' ? parseColorValue(text) : null;
+  const color = item.contentType === 'text' && !item.isLink ? parseColorValue(text) : null;
   let kind: 'text' | 'link' | 'code' | 'image' | 'files' | 'file' | 'folder' = item.contentType;
   if (kind === 'files' && item.fileCount === 1) {
     kind = looksLikeDirectory(paths[0] ?? '') ? 'folder' : 'file';
   } else if (kind === 'text' && !color) {
-    if (isSingleUrl(text)) kind = 'link';
+    if (item.isLink) kind = 'link';
     else if (looksLikeCode(text)) kind = 'code';
   }
   return { text, paths, color, kind };
@@ -351,7 +351,6 @@ interface ApplyClipboardChangedOptions {
   pinnedItems: readonly ClipItem[];
   incoming: ClipItem;
   includeRecent?: boolean;
-  maxHistoryItems: number;
 }
 
 export function applyClipboardChanged({
@@ -359,7 +358,6 @@ export function applyClipboardChanged({
   pinnedItems,
   incoming,
   includeRecent = true,
-  maxHistoryItems,
 }: ApplyClipboardChangedOptions) {
   const recentWithoutIncoming = recentItems.filter((item) => item.id !== incoming.id);
   const pinnedWithoutIncoming = pinnedItems.filter((item) => item.id !== incoming.id);
@@ -375,9 +373,7 @@ export function applyClipboardChanged({
     return { recentItems: recentWithoutIncoming, pinnedItems: pinnedWithoutIncoming };
 
   return {
-    recentItems: [incoming, ...recentWithoutIncoming]
-      .sort(compareTimestampDesc)
-      .slice(0, maxHistoryItems),
+    recentItems: [incoming, ...recentWithoutIncoming].sort(compareTimestampDesc),
     pinnedItems: pinnedWithoutIncoming,
   };
 }

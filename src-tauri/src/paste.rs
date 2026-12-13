@@ -246,7 +246,9 @@ pub async fn use_clips(
     .await
     {
         Ok(Ok(())) => {
-            let _ = app.emit("clips-used", ());
+            if !matches!(action, ClipAction::Next(_)) {
+                let _ = app.emit("clips-used", ());
+            }
         }
         result => log::warn!("Copied content, but failed to update recent history: {result:?}"),
     }

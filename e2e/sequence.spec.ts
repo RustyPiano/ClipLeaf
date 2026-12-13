@@ -87,6 +87,7 @@ test('pointer dimming keeps the panel in place, and a label retains its link pre
       next: {
         contentType: 'text',
         label: '项目主页',
+        isLink: true,
         content: btoa('https://clipleaf.app/' + 'a'.repeat(150)),
       },
     });
