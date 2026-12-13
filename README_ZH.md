@@ -35,6 +35,7 @@
 <summary>更多贴心细节（自动更新、备份管理、首次引导、多语言）</summary>
 
 - 第一次使用时可复制示例文字。macOS 用户可选择「仅使用复制」，以后再开启自动粘贴
+- 操作提示最多出现三次，使用该功能或点「知道了」后停止提醒。升级后可在 QuickBar 或「关于」中查看自上次使用的版本以来新增的功能
 - 右键点击记录即可编辑标签和内容，也可以根据记录类型复制路径、显示二维码或清理链接
 - 托盘可隐藏最近记录。开启「收藏只显示标签」后，未命名的收藏和图片缩略图都会隐藏
 - 后台自动检查更新并显示下载进度，装完由你决定何时重启
@@ -56,7 +57,7 @@
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.10.0_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.10.0_x64.dmg`（Intel）。
+也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.10.1_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.10.1_x64.dmg`（Intel）。
 
 > **macOS 首次打开与自动粘贴权限说明**
 > - **首次打开：** Mac 版使用自签名证书，尚未通过 Apple 公证。若系统拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」。
@@ -64,12 +65,12 @@ brew install --cask rustypiano/tap/clipleaf
 
 ### Windows（Windows 10 / 11，64 位）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.0_x64_en-US.msi`。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.1_x64_en-US.msi`。
 - **WinGet：** [软件包正在审核中](https://github.com/microsoft/winget-pkgs/pull/495870)。
 
 ### Linux（x86_64，X11 / XWayland）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.0_amd64.AppImage` 运行。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.1_amd64.AppImage` 运行。
 
 > *从旧版 ClipMan 升级？* ClipLeaf 会自动迁移你的历史记录、收藏和设置，中断后下次启动也会继续完成。
 
