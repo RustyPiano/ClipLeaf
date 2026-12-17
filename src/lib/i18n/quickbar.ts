@@ -1,4 +1,7 @@
 const zh = {
+  keepOpen: '钉住窗口',
+  unpinWindow: '取消钉住',
+  pasteTo: '粘贴到 {app}',
   sample: '复制示例文字',
   first: '复制一段文字试试',
   back: '按 {shortcut} 回到这里',
@@ -25,6 +28,9 @@ const zh = {
   restart: '重启以完成更新',
 };
 const en: typeof zh = {
+  keepOpen: 'Keep open',
+  unpinWindow: 'Unpin window',
+  pasteTo: 'Paste to {app}',
   sample: 'Copy sample text',
   first: 'Copy some text to get started',
   back: 'Press {shortcut} to return here',

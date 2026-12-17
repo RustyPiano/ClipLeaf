@@ -4,20 +4,24 @@
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { i18n } from '$lib/i18n';
   import { shortcutLabel } from '$lib/utils/shortcut';
-  import { Plus, Trash2 } from 'lucide-svelte';
+  import { keepOpenAction } from '$lib/actions';
+  import { Pin, Plus, Trash2 } from 'lucide-svelte';
 
   let {
+    close,
     openNewPinned,
     changeRecording,
     clearHistory,
     recordingBusy,
   }: {
+    close: () => void;
     openNewPinned: () => void;
     changeRecording: (paused: boolean) => void;
     clearHistory: () => void;
     recordingBusy: boolean;
   } = $props();
 
+  const keepOpen = $derived(keepOpenAction());
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
 </script>
@@ -35,6 +39,20 @@
     <Plus class="h-3.5 w-3.5 text-primary" />
     {t.newPinnedTitle}
   </button>
+  {#if keepOpen}
+    <button
+      type="button"
+      role="menuitem"
+      class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
+      onclick={() => {
+        close();
+        void keepOpen?.run();
+      }}
+    >
+      <Pin class="h-3.5 w-3.5 text-primary" />
+      {keepOpen.label}
+    </button>
+  {/if}
   <button
     type="button"
     role="menuitem"

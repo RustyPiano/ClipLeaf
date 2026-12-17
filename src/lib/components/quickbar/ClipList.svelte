@@ -246,7 +246,7 @@
       </Button>
     {:else if !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
       <p class="font-medium text-foreground">{t.noClipboardHistory}</p>
-      {#if clipboardStore.firstLaunch && !clipActions.used && !clipboardStore.capturePaused}
+      {#if clipboardStore.firstLaunch && !clipActions.useCount && !clipboardStore.capturePaused}
         <p>{labels.first}</p>
         {#if !shortcutFailed}<p class="-mt-1 text-xs">
             {i18n.format(labels.back, {

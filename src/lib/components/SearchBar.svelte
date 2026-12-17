@@ -129,7 +129,7 @@
     class="qb-header flex flex-none items-center gap-2 px-3 py-1.5"
     inert={!clipboardStore.onboardingCompleted}
   >
-    <div class="min-w-0 flex-1">
+    <div class="min-w-0 flex-1" class:mr-12={clipboardStore.keepOpen}>
       <div class="relative flex w-full items-center">
         <div
           class="pointer-events-none flex flex-none items-center pl-1 pr-2.5 text-muted-foreground/70"

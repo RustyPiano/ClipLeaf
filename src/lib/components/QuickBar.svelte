@@ -8,6 +8,7 @@
   import AnnotationEditor from '$lib/annotation/AnnotationEditor.svelte';
   import { getAbortSignal, onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { listen } from '@tauri-apps/api/event';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -36,7 +37,7 @@
   import PermissionCheck from '$lib/components/PermissionCheck.svelte';
   import Onboarding from '$lib/components/Onboarding.svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import { MoreHorizontal, PanelRight, Settings } from 'lucide-svelte';
+  import { MoreHorizontal, PanelRight, Pin, Settings } from 'lucide-svelte';
 
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted);
@@ -167,10 +168,30 @@
   const shortcutFailed = $derived(shortcutFailures.includes('globalShortcut'));
   let recordingBusy = $state(false);
   let quickbarOpen = $state(false);
+  let targetRevision = $state(0);
+  let pasteTarget = $state<string | null>(null);
+
+  $effect(() => {
+    if (!clipboardStore.keepOpen || !clipboardStore.autoPaste) {
+      pasteTarget = null;
+      return;
+    }
+    void targetRevision;
+    const signal = getAbortSignal();
+    void invoke<string | null>('quickbar_target_name')
+      .then((name) => {
+        if (!signal.aborted) pasteTarget = name;
+      })
+      .catch((error) => {
+        if (!signal.aborted) toastStore.add(userError(error), 'error');
+      });
+  });
+
   let openAnimation: Animation | undefined;
   const tips = createQuickbarTips(() => ({
     enabled:
       quickbarOpen &&
+      !clipboardStore.keepOpen &&
       !history &&
       !form &&
       clipboardStore.settingsLoaded &&
@@ -185,15 +206,26 @@
       !newsOpen,
     multiCount,
     firstUse:
-      !clipActions.used &&
+      !clipActions.useCount &&
       !editing &&
       (clipboardStore.firstLaunch || localStorage.getItem('learned-firstUse') !== null),
     favorite: !!selectedItem?.isPinned && !editing,
     richText: !!selectedItem?.hasHtml && !editing && !preview?.isTemplate(),
   }));
   const activeTip = $derived(tips.active);
+  let completedUses = clipActions.useCount;
   $effect(() => {
-    if (clipActions.used) finishTip('firstUse');
+    if (completedUses === clipActions.useCount) return;
+    completedUses = clipActions.useCount;
+    if (completedUses === 1) finishTip('firstUse');
+    if (!clipboardStore.keepOpen) return;
+    hover.disarm();
+    if (actionTarget || splitting) {
+      narrowOpen = false;
+      splitting = undefined;
+      closeActions();
+    }
+    if (form) closeTemplate();
   });
 
   let fileRefresh = $state(0);
@@ -466,6 +498,18 @@
 
   function handleWindowPointerDown(event: PointerEvent) {
     hover.pointerDown(event);
+    const target = event.target as Element;
+    if (
+      clipboardStore.keepOpen &&
+      event.button === 0 &&
+      target.closest('.qb-header, .qb-footer') &&
+      !target.closest('button, input, [role=menu], kbd, span')
+    ) {
+      event.preventDefault();
+      void getCurrentWindow()
+        .startDragging()
+        .catch((error) => toastStore.add(userError(error), 'error'));
+    }
     if (actionsOpen && actionsContainer && !actionsContainer.contains(event.target as Node)) {
       actionsOpen = false;
     }
@@ -735,7 +779,10 @@
       }),
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
+      listen('quickbar-focus-search', focusSearch),
+      listen('quickbar-target-changed', () => targetRevision++, { target: 'main' }),
       listen('quickbar-hidden', () => {
+        if (clipboardStore.keepOpen) clipActions.useNotice = '';
         clipActions.form = null;
         splitting = undefined;
         editor?.hide();
@@ -770,8 +817,13 @@
   onresize={() => (viewportWidth = window.innerWidth)}
   onpointermove={hover.pointerMove}
   onpointerdown={handleWindowPointerDown}
-  onfocus={() => fileRefresh++}
-  onblur={() => selectionStore.cancelUse()}
+  onfocus={() => {
+    fileRefresh++;
+    targetRevision++;
+  }}
+  onblur={() => {
+    if (!clipboardStore.keepOpen) selectionStore.cancelUse();
+  }}
   onfocusin={handleWindowFocusIn}
 />
 
@@ -852,7 +904,7 @@
         </button>
       </div>
     {/if}
-    {#if clipActions.useNotice}
+    {#if clipActions.useNotice && !clipboardStore.keepOpen}
       <p
         class="border-b border-border px-4 py-1.5 text-xs text-muted-foreground"
         role="status"
@@ -927,6 +979,7 @@
     inert={onboardingOpen || !!form}
   >
     <QuickBarHints
+      {pasteTarget}
       template={!!preview?.isTemplate()}
       inActions={!!actionTarget}
       action={actionList?.highlighted()}
@@ -954,7 +1007,7 @@
               ? t.installing
               : i18n.format(t.newVersionBadge, { version: clipboardStore.update.latestVersion })}
         </button>
-      {:else if showNews}
+      {:else if showNews && !clipboardStore.keepOpen}
         <button
           type="button"
           class="px-1.5 py-1 font-medium text-primary hover:underline"
@@ -966,6 +1019,19 @@
       {#if !actionTarget}<span class="px-1.5 tabular-nums">
           {displayItems.length}{clipboardStore.hasMoreDisplayItems ? '+' : ''}
         </span>{/if}
+      {#if clipboardStore.keepOpen}
+        <button
+          type="button"
+          class="qb-footer-icon flex h-7 w-7 items-center justify-center rounded-md"
+          title={labels.unpinWindow}
+          aria-label={labels.unpinWindow}
+          aria-pressed="true"
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => clipboardStore.setKeepOpen(false)}
+        >
+          <Pin class="h-4 w-4" />
+        </button>
+      {/if}
       <button
         type="button"
         class="qb-footer-icon flex h-7 w-7 items-center justify-center rounded-md"
@@ -999,7 +1065,16 @@
         </button>
 
         {#if actionsOpen}
-          <QuickBarMenu {openNewPinned} {changeRecording} {clearHistory} {recordingBusy} />
+          <QuickBarMenu
+            close={() => {
+              actionsOpen = false;
+              focusSearch();
+            }}
+            {openNewPinned}
+            {changeRecording}
+            {clearHistory}
+            {recordingBusy}
+          />
         {/if}
       </div>
 

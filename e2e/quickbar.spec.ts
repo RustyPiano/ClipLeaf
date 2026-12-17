@@ -6,6 +6,8 @@ import { calls, useTauriMock } from './tauri-mock';
 useTauriMock('main', () => {
   const w = window as any;
   let initialHistory = true;
+  let keepOpen = false;
+  w.pasteTarget = 'PowerPoint';
   let imageToken = 0;
   const clips = Array.from({ length: 1001 }, (_, index) => ({
     id: `clip-${index}`,
@@ -203,6 +205,11 @@ useTauriMock('main', () => {
     pasteFormat = value;
   };
   return async (cmd: string, args: any) => {
+    if (cmd === 'set_quickbar_keep_open') {
+      keepOpen = args.enabled;
+      return null;
+    }
+    if (cmd === 'quickbar_target_name') return w.pasteTarget;
     if (cmd === 'read_clipboard_text') return w.clipboardText;
     if (cmd === 'shortcut_failures') return [];
     if (cmd === 'missing_file_indices') return w.missingFiles ?? [];
@@ -541,6 +548,22 @@ useTauriMock('main', () => {
         'use_clip_file',
       ].includes(cmd)
     ) {
+      if (keepOpen && cmd !== 'hide_quickbar' && !cmd.startsWith('start_')) {
+        if (cmd === 'paste_clip' || cmd === 'paste_clips') {
+          const index = clips.findIndex((entry) => entry.id === (args.id ?? args.ids[0]));
+          if (index >= 0) {
+            const [entry] = clips.splice(index, 1);
+            entry.timestamp = Math.max(Date.now() / 1000, clips[0].timestamp) + 1;
+            clips.unshift(entry);
+          }
+          w.emitTestEvent('clips-used', null);
+        }
+        const paste = (args.mode === 'default') === (w.autoPaste ?? true);
+        if (!paste) return 'copied';
+        window.dispatchEvent(new Event('blur'));
+        return w.pasteTarget ? 'pasteRequested' : 'copiedOnly';
+      }
+      keepOpen = false;
       w.emitTestEvent('quickbar-hidden');
       return 'pasteRequested';
     }
@@ -1633,7 +1656,7 @@ test('category filters, creating pinned snippets, and editing preview content wo
   await expect(page.locator('#clip-item-clip-1')).toBeVisible();
   await page.getByRole('button', { name: 'All', exact: true }).click();
 
-  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
+  await page.getByRole('button', { name: /^Favorites/ }).click();
   const create = page.getByRole('button', { name: 'New', exact: true });
   await expect(create).toHaveCount(1);
   await create.click();
@@ -2331,7 +2354,8 @@ test('multi-selection actions preview in selection order and preserve selection 
   const input = page.getByRole('combobox');
   await input.press('Shift+ArrowDown');
   await input.press('Control+k');
-  await expect(page.getByRole('row')).toHaveCount(6);
+  const linux = await page.evaluate(() => /linux/i.test(navigator.userAgent));
+  await expect(page.getByRole('row')).toHaveCount(linux ? 6 : 7);
   await expect(page.locator('#action-sequence')).toBeVisible();
   await expect(page.locator('aside pre')).toContainText('developer.apple.com');
   await input.press('Escape');
@@ -2822,6 +2846,22 @@ test.describe('image annotation', () => {
     await input.press('ArrowDown');
   });
 
+  test.describe('kept open', () => {
+    test.use({ userAgent: 'Macintosh' });
+    test('annotation survives blur until hidden', async ({ page }) => {
+      await keepQuickBarOpen(page);
+      await page.locator('#quickbar-search').press('Control+e');
+      await ready(page);
+      await drag(page);
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      await expect(editor(page)).toBeVisible();
+      expect(await calls(page, 'save_annotation')).toHaveLength(0);
+      await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+      await expect(editor(page)).toHaveCount(0);
+      expect((await calls(page, 'save_annotation'))[0].args.document.shapes).toHaveLength(1);
+    });
+  });
+
   test('rectangle saves before Enter takes the image', async ({ page }) => {
     await page.keyboard.press('Control+e');
     await ready(page);
@@ -3168,10 +3208,203 @@ async function showTemplate(page: Page, text: string, clipboard = '') {
     ([text, clipboard]) => (window as any).loadTemplate(text, clipboard),
     [text, clipboard]
   );
-  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
+  await page.getByRole('button', { name: /^Favorites/ }).click();
   await expect(page.locator('#clip-item-template')).toBeVisible();
   await page.locator('#quickbar-search').focus();
 }
+
+async function keepQuickBarOpen(page: Page) {
+  await page.locator('[data-actions] > button').click();
+  await page.getByRole('menuitem', { name: 'Keep open' }).click();
+  await expect(page.getByRole('button', { name: 'Unpin window' })).toBeVisible();
+}
+
+test.describe('Keep open', () => {
+  test.use({ userAgent: 'Windows NT 10.0' });
+
+  test('menu, drag regions, unpin and action search', async ({ page }) => {
+    const header = page.locator('.qb-header');
+    const footer = page.locator('.qb-footer');
+    const drag = 'plugin:window|start_dragging';
+    await header.click({ position: { x: 24, y: 3 } });
+    expect(await calls(page, drag)).toHaveLength(0);
+    await keepQuickBarOpen(page);
+    await header.click({ position: { x: 24, y: 3 } });
+    await footer.click({ position: { x: 24, y: 3 } });
+    expect(await calls(page, drag)).toHaveLength(2);
+    const unpin = page.getByRole('button', { name: 'Unpin window' });
+    await unpin.click();
+    await expect(unpin).toHaveCount(0);
+    await expect(footer).not.toContainText('PowerPoint');
+    expect(await calls(page, 'hide_quickbar')).toHaveLength(0);
+    const search = page.getByRole('combobox');
+    await search.press('Control+k');
+    await search.fill('dingzhuchuangkou');
+    await expect(page.locator('#action-keepOpen')).toContainText('Keep open');
+    await search.press('Enter');
+    await expect(unpin).toBeVisible();
+    await search.press('Escape');
+    await expect(unpin).toHaveCount(0);
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+    await expect(footer).not.toContainText('PowerPoint');
+    await search.press('Enter');
+    await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
+    expect((await calls(page, 'set_quickbar_keep_open')).map((c) => c.args.enabled)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  test('screenshots cover dark and narrow target labels, exit and copy mode', async ({
+    page,
+  }, info) => {
+    await keepQuickBarOpen(page);
+    const footer = page.locator('.qb-footer');
+    await expect(footer).toContainText('Paste to PowerPoint');
+    await page.evaluate(() =>
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }))
+    );
+    await expect(page.locator('html')).toHaveClass(/dark/);
+    await page.screenshot({ path: info.outputPath('keep-open-dark.png') });
+    const change = (target: string | null) =>
+      page.evaluate((name) => {
+        const w = window as any;
+        w.pasteTarget = name;
+        w.emitTestEvent('quickbar-target-changed');
+      }, target);
+    const long = 'Very long application name '.repeat(5).trim();
+    await change(long);
+    await page.setViewportSize({ width: 390, height: 480 });
+    const label = footer.getByTitle('Paste to ' + long);
+    await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    expect(await footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath('keep-open-narrow.png') });
+    await change(null);
+    await expect(label).toHaveCount(0);
+    await page.locator('#quickbar-search').press('Enter');
+    await expect(footer).toContainText('Copied. Automatic paste was unavailable');
+    await page.evaluate(() => {
+      const w = window as any;
+      w.autoPaste = false;
+      w.emitTestEvent('settings-changed');
+    });
+    await change('Notes');
+    await page.locator('#quickbar-search').press('Enter');
+    await expect(footer.locator('[aria-live]')).toHaveText('Copied');
+    await expect(footer).not.toContainText('Notes');
+    await expect(footer).not.toContainText('Copied');
+  });
+
+  test('take preserves selection, order, scroll and search through blur and refocus', async ({
+    page,
+  }) => {
+    await keepQuickBarOpen(page);
+    const search = page.getByRole('combobox');
+    const grid = page.locator('#clipboard-results');
+    const reads = await calls(page, 'get_recent_clips');
+    for (let i = 0; i < 20; i++) await search.press('ArrowDown');
+    const scroll = await grid.evaluate((el) => el.scrollTop);
+    expect(scroll).toBeGreaterThan(0);
+    const order = () => grid.getByRole('row').evaluateAll((rows) => rows.map((row) => row.id));
+    const before = await order();
+    await search.press('Enter');
+    await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
+    await expect(search).toHaveAttribute('aria-activedescendant', 'clip-item-clip-20');
+    expect(await order()).toEqual(before);
+    expect(await grid.evaluate((el) => el.scrollTop)).toBe(scroll);
+    expect(await calls(page, 'get_recent_clips')).toHaveLength(reads.length);
+    await search.fill('many');
+    await expect(grid).toHaveAttribute('aria-rowcount', '1000');
+    await search.press('ArrowDown');
+    const selected = await search.getAttribute('aria-activedescendant');
+    await page.locator('[data-actions] > button').focus();
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      (window as any).emitTestEvent('quickbar-focus-search');
+    });
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('many');
+    await expect(search).toHaveAttribute('aria-activedescendant', selected!);
+    await search.press('Control+k');
+    await search.fill('uppercase');
+    await page.locator('#action-upper button').click();
+    await expect(page.locator('#action-results')).toHaveCount(0);
+    await expect(search).toHaveValue('many');
+    await expect(search).toHaveAttribute('aria-activedescendant', selected!);
+  });
+
+  test('text and label drafts survive blur and opening settings', async ({ page }) => {
+    await keepQuickBarOpen(page);
+    await page.getByRole('combobox').press('Control+e');
+    const text = page.locator('aside textarea');
+    await text.fill('Still editing');
+    await page.locator('.qb-footer').getByRole('button', { name: 'Settings' }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(text).toHaveValue('Still editing');
+    await text.press('Escape');
+    const row = page.locator('#clip-item-clip-0');
+    await row.hover();
+    await row.getByRole('button', { name: 'Edit label' }).click();
+    const label = row.getByRole('textbox');
+    await label.fill('Label in progress');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(label).toHaveValue('Label in progress');
+    expect(await calls(page, 'hide_quickbar', 'update_clip_content', 'set_clip_label')).toEqual([]);
+  });
+
+  test('mouse takes preserve rows until reopening, and a sequence dismisses the window', async ({
+    page,
+  }) => {
+    await keepQuickBarOpen(page);
+    for (const id of ['clip-1', 'clip-2']) {
+      await page.locator('#clip-item-' + id + ' .clip-hit').click();
+      await expect(page.locator('[data-active=true]')).toHaveId('clip-item-' + id);
+      await expect(page.getByRole('row').first()).toHaveId('clip-item-clip-0');
+    }
+    expect((await calls(page, 'paste_clip')).map((call) => call.args.id)).toEqual([
+      'clip-1',
+      'clip-2',
+    ]);
+    const search = page.getByRole('combobox');
+    await search.press('Escape');
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+    await expect(page.getByRole('row').first()).toHaveId('clip-item-clip-2');
+    await keepQuickBarOpen(page);
+    await search.press('Shift+ArrowDown');
+    await page.getByRole('button', { name: /Paste in order/ }).click();
+    await expect.poll(() => calls(page, 'start_paste_sequence')).toHaveLength(1);
+    await expect(page.getByRole('button', { name: 'Unpin window' })).toHaveCount(0);
+  });
+
+  test('template fields survive blur and close after use', async ({ page }) => {
+    await showTemplate(page, 'Hi {{Name}}');
+    await keepQuickBarOpen(page);
+    await page.locator('#quickbar-search').press('Enter');
+    const field = page.getByRole('textbox', { name: 'Name' });
+    await field.fill('Lee');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(field).toHaveValue('Lee');
+    await field.press('Enter');
+    await expect(field).toHaveCount(0);
+    expect((await calls(page, 'paste_clip'))[0].args.templateText).toBe('Hi Lee');
+    await expect(page.getByRole('button', { name: 'Unpin window' })).toBeVisible();
+  });
+});
+
+test.describe('Linux', () => {
+  test.use({ userAgent: 'Linux' });
+  test('does not offer Keep open', async ({ page }) => {
+    await page.locator('[data-actions] > button').click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Keep open' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('combobox').press('Control+k');
+    await expect(page.locator('#action-delete')).toBeVisible();
+    await expect(page.locator('#action-keepOpen')).toHaveCount(0);
+  });
+});
 
 test('favorite template fields, composition, multiline, escape and dark preview', async ({
   page,

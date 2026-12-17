@@ -15,7 +15,7 @@ import type {
   PasteMode,
   TableLayout,
 } from '$lib/types';
-import { isMac } from '$lib/utils/platform';
+import { isLinux, isMac } from '$lib/utils/platform';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 import { isSingleUrl, looksLikeCode, parseColorValue } from '$lib/utils/clip-items';
 import { imageTextBody } from '$lib/utils/image-text';
@@ -55,6 +55,16 @@ export interface ActionHost {
   editLabel: () => void;
   more: () => void;
   filter: (app: string) => void;
+}
+
+export function keepOpenAction() {
+  if (isLinux || store.keepOpen) return;
+  return {
+    id: 'keepOpen',
+    label: quickbarLabels[i18n.locale].keepOpen,
+    pinyin: 'ding zhu chuang kou',
+    run: () => store.setKeepOpen(true),
+  } satisfies Action;
 }
 
 export function matchesAction(action: Action, query: string) {

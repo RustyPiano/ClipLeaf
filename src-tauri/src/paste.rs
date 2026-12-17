@@ -491,7 +491,6 @@ async fn finish_copy(
     foreground: Option<isize>,
     source: PasteSource,
 ) -> UseOutcome {
-    let foreground_store = state.quickbar_foreground_window.clone();
     let mut released = None;
     let action = async {
         let ready = if source == PasteSource::Previous {
@@ -506,12 +505,7 @@ async fn finish_copy(
             Ok(())
         };
         if hide && (!simulate || ready.is_err()) {
-            let app_for_hide = app.clone();
-            let store_for_hide = foreground_store.clone();
-            crate::window::run_action_on_main_thread(app, "hide_quickbar_and_restore", move || {
-                crate::window::hide_quickbar_and_restore(&app_for_hide, &store_for_hide)
-            })
-            .map_err(|e| format!("Failed to hide QuickBar after copy: {e}"))?;
+            crate::window::finish_quickbar_use(app, true)?;
             return ready;
         }
         ready?;
@@ -519,11 +513,7 @@ async fn finish_copy(
             released = crate::shortcuts::release_paste_key(app, &state.settings.get())?;
         }
         if hide {
-            let app_for_hide = app.clone();
-            crate::window::run_action_on_main_thread(app, "hide_quickbar", move || {
-                crate::window::hide_quickbar(&app_for_hide)
-            })
-            .map_err(|e| format!("Failed to hide QuickBar before paste: {e}"))?;
+            crate::window::finish_quickbar_use(app, false)?;
         }
         if simulate {
             if !hide {
@@ -532,18 +522,7 @@ async fn finish_copy(
             }
             let result = simulate_paste(app, foreground).await;
             if result.is_err() && crate::accessibility::is_trusted() {
-                let app_for_restore = app.clone();
-                let store_for_restore = foreground_store.clone();
-                if let Err(restore_error) = crate::window::run_action_on_main_thread(
-                    app,
-                    "restore_after_paste_failure",
-                    move || {
-                        crate::window::hide_quickbar_and_restore(
-                            &app_for_restore,
-                            &store_for_restore,
-                        )
-                    },
-                ) {
+                if let Err(restore_error) = crate::window::finish_quickbar_use(app, true) {
                     log::debug!(
                         "Could not restore previous app after paste failure: {restore_error}"
                     );
@@ -1100,7 +1079,7 @@ fn paste_to_foreground(
 ) -> Result<(), String> {
     let mut keyboard = Enigo::new(&EnigoSettings::default())
         .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
-    if source == PasteSource::Previous {
+    if source != PasteSource::Sequence {
         check_target(app, source, foreground)?;
         return press_paste(&mut keyboard, Key::Control);
     }
@@ -1172,8 +1151,6 @@ async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<()
 
 #[cfg(target_os = "macos")]
 fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
-    use tauri::Manager;
-
     if !crate::accessibility::is_trusted() {
         if let Err(e) = app.emit("accessibility-permission-required", ()) {
             log::error!("Failed to emit accessibility-permission-required event: {e}");
@@ -1182,6 +1159,7 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
         return Err("Accessibility permission missing; cannot auto-paste".into());
     }
 
+    crate::window::check_recorded_target(app, foreground)?;
     crate::window::run_action_on_main_thread(app, "foreground restore", move || {
         crate::window::restore_recorded_foreground_window(foreground)
     })
@@ -1203,6 +1181,10 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
     }
     thread::sleep(Duration::from_millis(20));
 
+    if crate::window::window_pinned() {
+        check_target(app, PasteSource::Regular, foreground)?;
+        return paste_to_foreground(app, foreground, PasteSource::Regular);
+    }
     if app
         .get_webview_window(crate::window::QUICKBAR_WINDOW_LABEL)
         .is_some_and(|window| window.is_visible().unwrap_or(true))
@@ -1214,8 +1196,19 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
 }
 
 #[cfg(target_os = "windows")]
-async fn simulate_paste(_app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+    crate::window::check_recorded_target(app, foreground)?;
     crate::window::restore_recorded_foreground_window(foreground)?;
+    if crate::window::window_pinned() {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while crate::window::external_foreground() != foreground {
+            if Instant::now() >= deadline {
+                return Err("Timed out waiting for paste target".into());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        return paste_to_foreground(app, foreground, PasteSource::Regular);
+    }
     send_paste_shortcut(Key::Control)
 }
 
