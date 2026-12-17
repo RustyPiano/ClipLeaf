@@ -3,6 +3,8 @@ mod fts;
 mod maintenance;
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) mod ocr;
+mod outputs;
+pub(crate) use outputs::output_extension;
 mod query;
 pub(crate) mod received;
 mod schema;
@@ -128,6 +130,9 @@ pub struct SearchHighlights {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image_excerpt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_ranges: Option<Vec<(usize, usize)>>,
     pub title: Vec<(usize, usize)>,
     pub label: Vec<(usize, usize)>,
     pub source_app: Vec<(usize, usize)>,
@@ -320,6 +325,7 @@ pub struct ClipStorage {
     paired: bool,
     conn: Connection,
     data_dir: PathBuf,
+    output_root: Option<PathBuf>,
 }
 
 impl ClipStorage {
@@ -374,7 +380,7 @@ pub fn split_file_paths(content: &str) -> Vec<String> {
     )
 }
 
-fn png_data_url(bytes: &[u8]) -> String {
+pub(crate) fn png_data_url(bytes: &[u8]) -> String {
     format!(
         "data:image/png;base64,{}",
         data_encoding::BASE64.encode(bytes)

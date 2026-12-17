@@ -95,6 +95,10 @@ fn image_search_returns_one_line_and_never_indexes_pinyin_or_exports_text() {
     let marks = found[0].highlights.as_ref().unwrap();
     assert_eq!(marks.image_excerpt.as_deref(), Some("报价 Ｄenied"));
     assert_eq!(marks.title, [(3, 9)]);
+    assert_eq!(marks.image_ranges.as_deref(), Some(&[(0, 1), (7, 13)][..]));
+    let mixed = storage.search_clip_previews("报价denied").unwrap();
+    let marks = mixed[0].highlights.as_ref().unwrap();
+    assert_eq!(marks.image_ranges.as_deref(), Some(&[(4, 13)][..]));
     assert_eq!(storage.search_clip_previews("报价").unwrap().len(), 1);
     assert!(storage.search_clip_previews("baojia").unwrap().is_empty());
     assert!(storage.search_clip_previews("camera").unwrap()[0]

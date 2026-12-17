@@ -11,7 +11,6 @@ use enigo::{
     Direction::{Click, Press, Release},
     Enigo, Key, Keyboard, Settings as EnigoSettings,
 };
-use image::GenericImageView;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -326,6 +325,18 @@ pub async fn use_draft(
     if text.trim().is_empty() {
         return Err("Content cannot be empty".into());
     }
+    use_output(app, state, mode, move |marker| {
+        write_plain_text_to_system_clipboard(&text, marker)
+    })
+    .await
+}
+
+pub(crate) async fn use_output(
+    app: &AppHandle,
+    state: &AppState,
+    mode: &str,
+    write: impl FnOnce(&Mutex<Option<CopyWrite>>) -> Result<(), String> + Send + 'static,
+) -> Result<UseOutcome, String> {
     let _operation = state
         .clipboard_use_lock
         .try_lock()
@@ -334,11 +345,9 @@ pub async fn use_draft(
     let simulate =
         should_simulate_paste(PasteMode::try_from(mode)?, state.settings.get().auto_paste);
     let marker = state.last_copied_by_us.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        write_plain_text_to_system_clipboard(&text, &marker)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || write(&marker))
+        .await
+        .map_err(|e| e.to_string())??;
     Ok(finish_copy(app, state, simulate, true, foreground).await)
 }
 
@@ -576,20 +585,22 @@ impl<'a> PreparedClip<'a> {
                 CopyMarker::from_payload(ContentType::Text, &item.content),
             )),
             ContentType::Image => {
-                let image = image::load_from_memory(&item.content)
+                let image = image::load_from_memory(&crate::output::png(item)?)
                     .map_err(|e| format!("Failed to decode image clip {}: {e}", item.id))?;
-                let (width, height) = image.dimensions();
-                let data = ImageData {
-                    width: width as usize,
-                    height: height as usize,
-                    bytes: Cow::Owned(image.into_rgba8().into_raw()),
-                };
-                let marker =
-                    CopyMarker::from_normalized_image_parts(data.width, data.height, &data.bytes);
-                Ok(Self::Image(data, marker))
+                Ok(Self::image(image.into_rgba8()))
             }
             ContentType::Files => Err("Expected text or image".into()),
         }
+    }
+
+    pub(crate) fn image(image: image::RgbaImage) -> Self {
+        let data = ImageData {
+            width: image.width() as usize,
+            height: image.height() as usize,
+            bytes: Cow::Owned(image.into_raw()),
+        };
+        let marker = CopyMarker::from_normalized_image_parts(data.width, data.height, &data.bytes);
+        Self::Image(data, marker)
     }
 
     pub(crate) fn write(
@@ -627,6 +638,10 @@ fn clip_text(item: &ClipItem) -> Result<&str, String> {
 
 fn download_still_current(expected: Option<u64>, current: Option<u64>) -> bool {
     expected.is_some() && expected == current
+}
+
+pub(crate) fn write_file(path: String, marker: &Mutex<Option<CopyWrite>>) -> Result<(), String> {
+    with_write_clipboard(|cb| write_file_paths(cb, vec![path], marker, None)).map(|_| ())
 }
 
 fn write_file_paths(

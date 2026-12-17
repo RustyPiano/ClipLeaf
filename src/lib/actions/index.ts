@@ -6,14 +6,16 @@ import { clipActions } from '$lib/stores/clip-actions.svelte';
 import { clipboardStore as store } from '$lib/stores/clipboard.svelte';
 import { clipDetails } from '$lib/stores/clip-details.svelte';
 import { toastStore } from '$lib/stores/toast.svelte';
-import type { ClipDetail, ClipItem, CopyAction, PasteMode } from '$lib/types';
+import type { ClipDetail, ClipItem, CopyAction, ImagePreview, PasteMode } from '$lib/types';
 import { isMac } from '$lib/utils/platform';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 import { isSingleUrl, parseColorValue } from '$lib/utils/clip-items';
+import { imageTextBody } from '$lib/utils/image-text';
 import {
   canJoin,
   capitalizeWords,
   fileName,
+  outputName,
   formatJson,
   hasLatin,
   hasLines,
@@ -26,7 +28,9 @@ export interface Action {
   id: string;
   label: string;
   pinyin: string;
-  run: (mode: PasteMode, result: string) => unknown;
+  run: (mode: PasteMode, result: string, image?: ImagePreview) => unknown;
+  imagePreview?: (option: number) => Promise<ImagePreview>;
+  keepOpen?: boolean;
   preview?: () => string | Promise<string | null>;
   compareOriginal?: boolean;
   options?: string[];
@@ -255,7 +259,23 @@ function reportCleaningIssue(cleaned: ClipDetail) {
   );
 }
 
-export function listActions(item: ClipItem, full: ClipDetail | null, host: ActionHost) {
+function pathsAction(preview: NonNullable<Action['preview']>): Action {
+  return textResult(
+    'paths',
+    store.autoPaste
+      ? name('粘贴文件路径', 'Paste file paths')
+      : name('复制文件路径', 'Copy file paths'),
+    store.autoPaste ? 'zhan tie wen jian lu jing' : 'fu zhi wen jian lu jing',
+    preview
+  );
+}
+
+export function listActions(
+  item: ClipItem,
+  full: ClipDetail | null,
+  host: ActionHost,
+  imageText = full?.imageText
+) {
   const t = i18n.t;
   const labels = quickbarLabels[i18n.locale];
   const actions: Action[] = [];
@@ -384,10 +404,66 @@ export function listActions(item: ClipItem, full: ClipDetail | null, host: Actio
           store.annotationChanged(item.id, patch);
         },
       });
+    if (imageText?.some((line) => line.text.trim()))
+      actions.push(
+        textResult(
+          'imageText',
+          store.autoPaste
+            ? name('粘贴图中文字', 'Paste text in image')
+            : name('复制图中文字', 'Copy text in image'),
+          store.autoPaste ? 'zhan tie tu zhong wen zi' : 'fu zhi tu zhong wen zi',
+          () => imageTextBody(imageText)
+        )
+      );
     actions.push(
+      {
+        ...pathsAction(() => invoke<string>('image_path', { id: item.id })),
+        run: (mode) => clipActions.useFile(item.id, mode),
+      },
+      {
+        id: 'compress',
+        label: name('压缩图片', 'Compress image'),
+        pinyin: 'ya suo tu pian',
+        take: 'default',
+        options: ['200 KB', '500 KB', '1 MB'],
+        imagePreview: (option) =>
+          clipActions.prepareImage([item.id], false, [200, 500, 1024][option]),
+        run: (mode, _, image) =>
+          clipActions.useImage(
+            image!.token,
+            mode,
+            outputName(item, i18n.locale === 'zh-CN', image!.jpeg)
+          ),
+      },
       textResult('scan', name('识别二维码', 'Read QR code'), 'shi bie er wei ma', () =>
         clipActions.decodeQrCode(item.id)
       )
+    );
+  }
+  if (item.contentType === 'image' || item.contentType === 'text') {
+    const preview = () => outputName(item, i18n.locale === 'zh-CN');
+    actions.push(
+      {
+        id: 'copyFile',
+        label: name('复制为文件', 'Copy as file'),
+        pinyin: 'fu zhi wei wen jian',
+        take: 'copy',
+        preview,
+        run: (mode, filename) =>
+          clipActions.useFile(
+            item.id,
+            (mode === 'default') === store.autoPaste ? 'opposite' : 'default',
+            filename
+          ),
+      },
+      {
+        id: 'saveFile',
+        label: name('存储为文件', 'Save as file'),
+        pinyin: 'cun chu wei wen jian',
+        preview,
+        keepOpen: true,
+        run: (_, filename) => clipActions.saveFile(item.id, filename),
+      }
     );
   }
   if (
@@ -407,14 +483,7 @@ export function listActions(item: ClipItem, full: ClipDetail | null, host: Actio
         run: (_, path) => clipActions.revealInFolder(path),
       });
     actions.push(
-      textResult(
-        'paths',
-        store.autoPaste
-          ? name('粘贴文件路径', 'Paste file paths')
-          : name('复制文件路径', 'Copy file paths'),
-        store.autoPaste ? 'zhan tie wen jian lu jing' : 'fu zhi wen jian lu jing',
-        () => full.filePaths.join('\n')
-      ),
+      pathsAction(() => full.filePaths.join('\n')),
       ...contextualActions(item, full)
     );
   }
@@ -466,7 +535,17 @@ export function selectionActions(items: ClipItem[]) {
   if (items.length === 1)
     actions.push(...standardActions(items[0]).filter((action) => !action.disabled));
   if (items.length >= 2) {
-    if (items.some((item) => item.contentType !== 'image'))
+    if (items.every((item) => item.contentType === 'image'))
+      actions.push({
+        id: 'stitch',
+        label: name('拼接图片', 'Stitch images'),
+        pinyin: 'pin jie tu pian',
+        take: 'default',
+        options: [name('竖排', 'Vertical'), name('横排', 'Horizontal')],
+        imagePreview: (option) => clipActions.prepareImage(ids, option === 1),
+        run: (mode, _, image) => clipActions.useImage(image!.token, mode),
+      });
+    else
       actions.push({
         id: 'merge',
         label: name('合并', 'Merge'),

@@ -2,9 +2,16 @@ import { SvelteMap } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from './toast.svelte';
 import { userError } from '$lib/utils/user-error';
+import { RequestSequencer } from '$lib/utils/request-sequencer';
 import { i18n } from '$lib/i18n';
 import { previewLabels } from '$lib/i18n/preview';
-import type { ClipDetail, ClipItem, RemoteFileStatus, RemoteFilesProgress } from '$lib/types';
+import type {
+  ClipDetail,
+  ClipItem,
+  ImageTextLine,
+  RemoteFileStatus,
+  RemoteFilesProgress,
+} from '$lib/types';
 
 const FULL_CLIP_CACHE_LIMIT = 16;
 const IMAGE_DETAIL_CACHE_LIMIT = 4;
@@ -28,6 +35,7 @@ class ClipDetails {
   private pendingDetails = new Map<string, Promise<ClipDetail | null>>();
   private fullClipCache = new Map<string, ClipDetail>();
   private imageDetailCache = new Map<string, ClipDetail>();
+  private imageTextListeners = new Set<(id: string) => void>();
 
   fileMissing(id: string) {
     const status = this.remote.get(id);
@@ -251,9 +259,40 @@ class ClipDetails {
     return complete;
   }
 
+  watchImageText(
+    id: string,
+    loadNow: boolean,
+    update: (lines: ImageTextLine[]) => void,
+    failed = (error: unknown) => {
+      toastStore.add(userError(error), 'error');
+    }
+  ) {
+    const requests = new RequestSequencer();
+    const load = async (readyId: string) => {
+      if (id !== readyId) return;
+      const request = requests.next();
+      try {
+        const detail = await (this.imageDetailCache.get(id) ?? this.pendingDetails.get(id));
+        if (!requests.isCurrent(request)) return;
+        const lines =
+          detail?.imageText ?? (await invoke<ImageTextLine[]>('get_image_text', { id }));
+        if (requests.isCurrent(request)) update(lines);
+      } catch (error) {
+        if (requests.isCurrent(request)) failed(error);
+      }
+    };
+    this.imageTextListeners.add(load);
+    if (loadNow) void load(id);
+    return () => {
+      requests.next();
+      this.imageTextListeners.delete(load);
+    };
+  }
+
   async imageTextReady(id: string) {
     await this.pendingDetails.get(id);
     if (!this.imageDetailCache.get(id)?.imageText.length) this.imageDetailCache.delete(id);
+    for (const listener of this.imageTextListeners) listener(id);
   }
 
   invalidate(id: string) {

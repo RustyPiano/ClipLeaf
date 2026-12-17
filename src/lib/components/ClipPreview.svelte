@@ -53,6 +53,7 @@
     onFilterSource,
     multiCount,
     mergeCount,
+    mergeLabel,
     previewTransfer,
     onUseSelection,
     narrow,
@@ -66,6 +67,7 @@
     onFilterSource: (app: string) => void;
     multiCount: number;
     mergeCount: number;
+    mergeLabel: string;
     previewTransfer?: RemoteFilesProgress;
     onUseSelection: () => void;
     narrow: boolean;
@@ -80,15 +82,14 @@
   const selectionAction = $derived.by(() => {
     if (multiCount === 1)
       return clipboardStore.autoPaste ? labels.pasteSelection : labels.copySelection;
-    const action = clipboardStore.autoPaste ? t.mergePaste : t.mergeCopy;
-    if (!mergeCount) return action;
-    return i18n.format(labels.merge, { action, n: mergeCount });
+    return i18n.format(labels.merge, { action: mergeLabel, n: mergeCount });
   });
   let detail = $state.raw<ClipDetail | null>(null);
   let loading = $state(false);
   let slowLoad = $state(false);
   let body: HTMLDivElement | undefined = $state();
   let imageDimensions = $state<{ width: number; height: number } | null>(null);
+  let imagePreview = $state<ImagePreview>();
   let savingContent = $state(false);
   let copied = $state<string | number | null>(null);
   let showQrCode = $state(false);
@@ -192,12 +193,17 @@
     }
   });
   const canUseSelection = $derived.by(() => {
-    if (multiCount > 1) return mergeCount > 0;
+    if (multiCount > 1) return true;
     if (multiCount === 1) {
       const id = selectionStore.selectedIds.values().next().value;
       return !!id && !clipDetails.fileMissing(id);
     }
     return !fileMissing;
+  });
+
+  $effect(() => {
+    void itemId;
+    imageDimensions = null;
   });
 
   $effect(() => {
@@ -208,7 +214,6 @@
     if (type === 'image') void item?.content;
     void ready;
     detailRequest = undefined;
-    imageDimensions = null;
     copied = null;
     showQrCode = false;
     const cached = id ? (clipDetails.getCachedFullClip(id) ?? null) : null;
@@ -393,6 +398,27 @@
     if (await clipActions.copyToClipboard(item)) markCopied(id, 'item');
   }
 
+  export function clearImageSelection() {
+    return imagePreview?.clearSelection();
+  }
+
+  export function copyImage() {
+    const text = imagePreview?.selectedText();
+    if (text) {
+      void copyText(text, 'item');
+    } else {
+      const input = document.activeElement;
+      if (
+        multi ||
+        !window.getSelection()?.isCollapsed ||
+        (input instanceof HTMLInputElement && input.selectionStart !== input.selectionEnd)
+      )
+        return false;
+      void handleCopy();
+    }
+    return true;
+  }
+
   async function copyFilePath(index: number) {
     if (!item) return;
     const id = item.id;
@@ -502,16 +528,20 @@
       {:else if showQrCode && canShowQrCode}
         <QrCodePreview {text} />
       {:else if item.contentType === 'image'}
-        <ImagePreview
-          {item}
-          {full}
-          {loading}
-          {multi}
-          copied={copied === 'qr'}
-          {imageQrText}
-          bind:imageDimensions
-          onCopy={(value) => void copyText(value, 'qr')}
-        />
+        {#key item.id}
+          <ImagePreview
+            bind:this={imagePreview}
+            loadTextOnly={itemBytes > AUTO_LOAD_IMAGE_BYTES}
+            {item}
+            {full}
+            {loading}
+            {multi}
+            copied={copied === 'qr'}
+            {imageQrText}
+            bind:imageDimensions
+            onCopy={(value) => void copyText(value, 'qr')}
+          />
+        {/key}
       {:else if color}
         <ColorPreview {color} {multi} {copied} onCopy={copyText} />
       {:else if item.contentType === 'files'}
@@ -700,13 +730,15 @@
               onmousedown={(event) => event.preventDefault()}
               onclick={() => onUseSelection()}
             >
-              {multi
-                ? selectionAction
-                : remote && remoteResumable
-                  ? labels.resume
-                  : clipboardStore.autoPaste
-                    ? t.paste
-                    : t.copy}
+              {copied === 'item' && (!clipboardStore.autoPaste || multi)
+                ? t.copied
+                : multi
+                  ? selectionAction
+                  : remote && remoteResumable
+                    ? labels.resume
+                    : clipboardStore.autoPaste
+                      ? t.paste
+                      : t.copy}
               <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
             </button>
           </div>

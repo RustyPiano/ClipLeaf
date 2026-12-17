@@ -177,6 +177,7 @@ impl ClipStorage {
     }
 
     pub fn discard_files(&self) -> Result<()> {
+        self.discard_outputs()?;
         let keep = self
             .deleted
             .as_ref()

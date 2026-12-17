@@ -112,6 +112,31 @@ describe('clipboard store races', () => {
     selectionStore.resetSelection();
   });
 
+  test('image recognition overtakes an old detail response without reading the image again', async () => {
+    const id = 'in-flight-photo';
+    let finish!: (detail: unknown) => void;
+    const calls: string[] = [];
+    const lines = [{ text: 'Ready', segments: [] }];
+    installTauriInvoke((cmd) => {
+      calls.push(cmd);
+      if (cmd === 'get_clip') return new Promise((resolve) => (finish = resolve));
+      if (cmd === 'get_image_text') return lines;
+      throw new Error(cmd);
+    });
+    const pending = clipDetails.fetchFullClip(id);
+    let received!: (value: unknown) => void;
+    const result = new Promise((resolve) => (received = resolve));
+    const stop = clipDetails.watchImageText(id, false, received);
+    await clipDetails.imageTextReady('unrelated');
+    const ready = clipDetails.imageTextReady(id);
+    finish({ id, contentType: 'image', imageUrl: 'data:image/png;base64,eA==', imageText: [] });
+    await Promise.all([pending, ready]);
+    expect(await result).toEqual(lines);
+    stop();
+    await clipDetails.imageTextReady(id);
+    expect(calls).toEqual(['get_clip', 'get_image_text']);
+  });
+
   test('ignores a stale debounced search after the query was externally cleared', async () => {
     const invoked: string[] = [];
     installTauriInvoke((cmd) => {
@@ -363,6 +388,46 @@ describe('clipboard store races', () => {
 
     await clipActions.useClip(item, 'opposite');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
+  });
+
+  test('stitching follows the last direction and drops the image after selection changes', async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: { getItem: (key: string) => (key === 'action-option-stitch' ? '1' : null) },
+    });
+    selectionStore.reset();
+    const panel = clipboardStore.panelItems;
+    panel.push(...['a', 'b'].map((id) => clip({ id, contentType: 'image' })));
+    try {
+      const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+      selectionStore.toggleSelected('b');
+      selectionStore.toggleSelected('a');
+      installTauriInvoke((cmd, args) => {
+        calls.push([cmd, args]);
+        if (cmd === 'prepare_image') return { token: 7 };
+        return 'copied';
+      });
+      const pending = clipActions.useSelectedClips();
+      selectionStore.toggleSelected('b');
+      await pending;
+      expect(calls).toEqual([
+        ['prepare_image', { ids: ['b', 'a'], horizontal: true, targetKb: undefined }],
+        ['discard_image', { token: 7 }],
+      ]);
+      expect([...selectionStore.selectedIds]).toEqual(['a']);
+      selectionStore.toggleSelected('b');
+      await clipActions.useSelectedClips('opposite');
+      expect(calls.slice(2)).toEqual([
+        ['prepare_image', { ids: ['a', 'b'], horizontal: true, targetKb: undefined }],
+        ['use_image_result', { token: 7, mode: 'opposite', name: undefined }],
+      ]);
+      expect(selectionStore.selectedIds.size).toBe(0);
+    } finally {
+      panel.splice(-2);
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
   });
 
   test('merge size errors log only their category even when the error includes private text', async () => {

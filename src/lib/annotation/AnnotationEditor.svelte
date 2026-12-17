@@ -42,8 +42,8 @@
 
   let { item, close }: { item: ClipItem; close: () => void } = $props();
   let image = $state.raw<HTMLImageElement>();
-  let timeline = $state.raw(history({ shapes: [], crop: null }));
-  let saved = timeline.current;
+  let saved: AnnotationDocument = { shapes: [], crop: null };
+  let timeline = $state.raw(history(saved));
   let draft = $state.raw<AnnotationDocument>();
   const doc = $derived(draft ?? timeline.current);
   let tool = $state<Tool>('rect');
@@ -97,8 +97,8 @@
     void loadAnnotation(item.id)
       .then((result) => {
         if (disposed) return;
-        timeline = history(result.document ?? { shapes: [], crop: null });
-        saved = timeline.current;
+        saved = result.document ?? saved;
+        timeline = history(saved);
         image = result.image;
       })
       .catch((reason) => {
