@@ -191,6 +191,12 @@ pub fn held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key.0 as i32) < 0 }
 }
 
+fn shift_held() -> bool {
+    [VK_LSHIFT, VK_RSHIFT]
+        .into_iter()
+        .any(|key| DOWN[key.0 as usize].load(SeqCst))
+}
+
 fn win_held() -> bool {
     held(VK_LWIN) || held(VK_RWIN)
 }
@@ -390,7 +396,7 @@ fn route(key: VIRTUAL_KEY, event: &KBDLLHOOKSTRUCT) -> bool {
         key,
         scan: event.scanCode as u16,
         extended: event.flags.contains(LLKHF_EXTENDED),
-        shift: held(VK_SHIFT),
+        shift: shift_held(),
         caps: CAPS.load(SeqCst),
         time: Instant::now(),
     };
@@ -488,14 +494,14 @@ fn inject(id: u32, tag: usize, events: &[INPUT]) -> Result<()> {
 
 pub fn replay(id: u32, strokes: &[Stroke]) -> Result<()> {
     let tag = input_tag(REPLAY, id);
-    while shortcut_held() || (held(VK_SHIFT) && strokes.iter().any(|s| !s.shift)) {
+    while shortcut_held() || (shift_held() && strokes.iter().any(|s| !s.shift)) {
         ensure!(
             active(id) && strokes[0].time.elapsed() < TIMEOUT,
             "等待修饰键松开超时或操作已取消"
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-    let physical_shift = held(VK_SHIFT);
+    let physical_shift = shift_held();
     let mut events = Vec::with_capacity(strokes.len() * 2);
     for stroke in strokes {
         ensure!(
