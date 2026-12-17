@@ -78,7 +78,7 @@ export function isSingleUrl(text: string): boolean {
 export function looksLikeCode(text: string): boolean {
   if (isSingleUrl(text)) return false;
   return (
-    /^\s*([{[<$]|\/\/|#!|import\s|export\s|const\s|let\s|fn\s|def\s|class\s|SELECT\s)/i.test(
+    /^\s*(?!\{\{[\p{L}\p{M}\p{N} _-]+\}\})([{[<$]|\/\/|#!|import\s|export\s|const\s|let\s|fn\s|def\s|class\s|SELECT\s)/iu.test(
       text
     ) || /(&&|\|\||=>|::|;\s*$|^(\t| {2,})\S)/m.test(text)
   );

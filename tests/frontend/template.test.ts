@@ -22,23 +22,12 @@ test('empty, malformed and code expressions stay literal', () => {
   expect(fillTemplate(parseTemplate(literal + '{{valid}}')!, ['yes'])).toBe(literal + 'yes');
 });
 
-test('both languages recognize automatic fields, with local dates and empty clipboard', () => {
+test('automatic fields follow the placeholder language, with local dates and empty clipboard', () => {
   const template = parseTemplate(
     '{{日期}} {{dAtE}} {{剪贴板}} {{CLIPBOARD}} {{clipboard}} {{date}} {{name}}'
   )!;
   const today = new Date(2026, 11, 17);
-  expect(templateValues(template, 'abc', 'zh-CN', today)).toEqual([
-    '2026年12月17日',
-    '2026年12月17日',
-    'abc',
-    'abc',
-    '',
-  ]);
-  expect(templateValues(template, '', 'en', today)).toEqual([
-    'December 17, 2026',
-    'December 17, 2026',
-    '',
-    '',
-    '',
-  ]);
+  const dates = ['2026年12月17日', 'December 17, 2026'];
+  expect(templateValues(template, 'abc', today)).toEqual([...dates, 'abc', 'abc', '']);
+  expect(templateValues(template, '', today)).toEqual([...dates, '', '', '']);
 });
