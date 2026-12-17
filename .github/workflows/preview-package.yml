@@ -51,6 +51,18 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun tauri build --ci --bundles ${{ matrix.bundles }} --config src-tauri/tauri.preview.conf.json -- --locked
+      - name: Launch the built app
+        shell: bash
+        run: |
+          data="$HOME/Library/Application Support"
+          if [ "$RUNNER_OS" = Windows ]; then data="$(cygpath "$APPDATA")"; fi
+          src-tauri/target/release/clipleaf > "$RUNNER_TEMP/launch.log" 2>&1 &
+          app=$!
+          sleep 20
+          cat "$RUNNER_TEMP/launch.log"
+          kill -0 "$app"
+          ls -l "$data/app.clipleaf.preview/clipleaf.db"
+          kill "$app"
       - uses: actions/upload-artifact@v4
         with:
           name: clipleaf-preview-${{ matrix.name }}
