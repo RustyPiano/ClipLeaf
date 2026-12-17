@@ -505,15 +505,7 @@ pub async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
 
     let trimmed = url.trim();
-    if trimmed.chars().any(char::is_whitespace)
-        || !url::Url::parse(trimmed).is_ok_and(|parsed| {
-            matches!(parsed.scheme(), "http" | "https")
-                && parsed.host_str().is_some()
-                && trimmed
-                    .split_once(':')
-                    .is_some_and(|(_, rest)| rest.starts_with("//"))
-        })
-    {
+    if !crate::links::is_web_url(trimmed) {
         return Err("Only http:// and https:// URLs can be opened".to_string());
     }
     app.opener()

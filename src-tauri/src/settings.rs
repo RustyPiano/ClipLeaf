@@ -340,7 +340,7 @@ fn settings_from_store(
             .map_err(|e| format!("Failed to parse settings store: {e}")),
         None if store.is_empty() && !has_history_database => Ok(Settings {
             onboarding_completed: false,
-            max_history_items: 500,
+            max_history_items: 5000,
             ..Settings::default()
         }),
         None => Ok(Settings {
@@ -764,7 +764,7 @@ mod tests {
             settings_from_store(&HashMap::new(), false)
                 .unwrap()
                 .max_history_items,
-            500
+            5000
         );
         assert_eq!(
             settings_from_store(&HashMap::new(), true)

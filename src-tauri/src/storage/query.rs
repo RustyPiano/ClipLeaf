@@ -7,7 +7,7 @@ use super::{
 };
 
 const CLIP_COLUMNS: &str =
-    "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text";
+    "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only";
 pub(super) const TEXT_HEAD_PREVIEW: &str = "substr(content, 1, 4096)";
 const TEXT_MATCH_EXCERPT: &str = "CAST(substr(CAST(content AS TEXT), max(1, instr(lower(CAST(content AS TEXT)), lower(?2)) - 64), 512) AS BLOB)";
 
@@ -21,7 +21,7 @@ fn preview_columns(text_preview: &str) -> String {
      thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app,
      (html IS NOT NULL) AS has_html, length(content) AS content_bytes,
      CASE WHEN content_type='files' THEN json_array_length(CAST(content AS TEXT)) ELSE 0 END AS file_count,
-     CASE WHEN {} THEN 1 ELSE 0 END AS is_link",
+     CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url",
         ClipFilter::Link.sql_clause()
     )
 }
@@ -176,7 +176,7 @@ impl ClipStorage {
                 "SELECT content_type, length(content), CASE
                    WHEN content_type='image' THEN CASE WHEN length(content)<=?3 THEN content ELSE x'' END
                    WHEN content_type='files' THEN content
-                   ELSE substr(content,1,?2) END, substr(original_text,1,?2)
+                   ELSE substr(content,1,?2) END, substr(original_text,1,?2), copied_at, source_url
                  FROM clips WHERE id=?1",
                 params![id, MAX_TEXT_DETAIL_BYTES, IMAGE_LIMIT],
                 |row| {
@@ -185,12 +185,14 @@ impl ClipStorage {
                         row.get::<_, usize>(1)?,
                         row.get::<_, Vec<u8>>(2)?,
                         row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<f64>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        let Some((content_type, size, bytes, original_text)) = result else {
+        let Some((content_type, size, bytes, original_text, copied_at, source_url)) = result else {
             return Ok(None);
         };
         let detail = match content_type {
@@ -201,6 +203,8 @@ impl ClipStorage {
                 FrontendClipDetail {
                     id: id.into(),
                     content_type,
+                    copied_at,
+                    source_url,
                     text: String::new(),
                     file_paths: Vec::new(),
                     image_url: Some(png_data_url(&bytes)),
@@ -231,6 +235,8 @@ impl ClipStorage {
                 FrontendClipDetail {
                     id: id.into(),
                     content_type,
+                    copied_at,
+                    source_url,
                     text: join_file_paths(&file_paths),
                     truncated: file_paths.len() < total,
                     file_paths,
@@ -253,6 +259,8 @@ impl ClipStorage {
                 FrontendClipDetail {
                     id: id.into(),
                     content_type,
+                    copied_at,
+                    source_url,
                     text: String::from_utf8_lossy(&bytes[..end]).into_owned(),
                     file_paths: Vec::new(),
                     image_url: None,
@@ -281,7 +289,7 @@ impl ClipStorage {
         self.conn
             .prepare(
                 "SELECT id, CASE WHEN content_type = 'image' THEN x'' ELSE content END, NULL,
-                        content_type, timestamp, is_pinned, pin_order, NULL, NULL, NULL, NULL
+                        content_type, timestamp, is_pinned, pin_order, NULL, NULL, NULL, NULL, copied_at, source_url, local_only
                  FROM clips WHERE id = ?1",
             )?
             .query_row([id], Self::clip_from_row)
@@ -323,6 +331,9 @@ impl ClipStorage {
             source_app: row.get(8)?,
             html: row.get(9)?,
             original_text: row.get(10)?,
+            copied_at: row.get(11)?,
+            source_url: row.get(12)?,
+            local_only: row.get(13)?,
         })
     }
 
@@ -341,6 +352,8 @@ impl ClipStorage {
             content_bytes: row.get(10)?,
             file_count: row.get(11)?,
             is_link: row.get(12)?,
+            copied_at: row.get(13)?,
+            source_url: row.get(14)?,
         })
     }
 
@@ -655,17 +668,9 @@ mod tests {
         storage
             .insert(
                 &ClipItem {
-                    id: "image".to_string(),
-                    content: b"full image payload".to_vec(),
                     thumbnail: Some(b"thumbnail".to_vec()),
                     content_type: ContentType::Image,
-                    timestamp: 2.0,
-                    is_pinned: false,
-                    pin_order: None,
-                    label: None,
-                    source_app: None,
-                    html: None,
-                    original_text: None,
+                    ..test_item("image", b"full image payload", 2, false, None)
                 },
                 100,
             )

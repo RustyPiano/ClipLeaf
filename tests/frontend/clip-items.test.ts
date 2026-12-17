@@ -34,6 +34,8 @@ function clip(overrides: Partial<ClipItem>): ClipItem {
     pinOrder: null,
     label: null,
     sourceApp: null,
+    sourceUrl: null,
+    copiedAt: null,
     hasHtml: false,
     contentBytes: 5,
     fileCount: 0,

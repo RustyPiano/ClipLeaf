@@ -45,11 +45,10 @@ impl ClipStorage {
         )
     }
 
-    pub(super) fn rebuild_fts_index(&self) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+    pub(super) fn rebuild_fts_index(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         tx.execute("DELETE FROM clips_fts", [])?;
         tx.execute(&fts_insert_sql(""), [])?;
-        tx.commit()
+        Ok(())
     }
 
     pub(super) fn delete_fts_entry(conn: &Connection, id: &str) -> Result<()> {

@@ -43,9 +43,12 @@ impl ClipStorage {
             );
             conn.execute(
                 "UPDATE clips
-                 SET timestamp = ?1,
+                 SET timestamp = max(timestamp, ?1),
+                     copied_at = CASE WHEN copied_at > ?6 THEN copied_at ELSE ?6 END,
+                     source_url = CASE WHEN copied_at > ?6 THEN source_url ELSE ?7 END,
+                     local_only = local_only IS 1 OR ?8,
                      html = CASE WHEN ?4 IS NULL THEN COALESCE(?2, html) END,
-                     source_app = COALESCE(?3, source_app),
+                     source_app = CASE WHEN copied_at > ?6 THEN source_app ELSE COALESCE(?3, source_app) END,
                      original_text = ?4
                  WHERE id = ?5",
                 params![
@@ -53,7 +56,10 @@ impl ClipStorage {
                     item.html,
                     item.source_app,
                     item.original_text,
-                    id
+                    id,
+                    item.copied_at,
+                    item.source_url,
+                    item.local_only
                 ],
             )?;
         } else {
@@ -63,13 +69,13 @@ impl ClipStorage {
         Ok((existing_id, removed))
     }
 
-    fn insert_row(conn: &Connection, item: &ClipItem, content_hash: &str) -> Result<()> {
+    pub(super) fn insert_row(conn: &Connection, item: &ClipItem, content_hash: &str) -> Result<()> {
         conn.execute(
             "INSERT INTO clips (
                 id, content, thumbnail, content_hash, content_type, timestamp,
-                is_pinned, pin_order, label, source_app, html, original_text
+                is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 item.id,
                 item.content,
@@ -83,6 +89,9 @@ impl ClipStorage {
                 item.source_app,
                 item.html,
                 item.original_text,
+                item.copied_at,
+                item.source_url,
+                item.local_only,
             ],
         )?;
 
@@ -123,10 +132,11 @@ impl ClipStorage {
         if existing_bytes > MAX_TEXT_DETAIL_BYTES || bytes.len() > MAX_TEXT_DETAIL_BYTES {
             return Err("Clip exceeds the 1 MiB safe editing limit".to_string());
         }
+        let local_only = crate::secrets::detect_secret(text).is_some();
         let updated = tx
             .execute(
-                "UPDATE clips SET content = ?1, content_hash = ?2, html = NULL, original_text = NULL WHERE id = ?3 AND content_type = 'text'",
-                params![bytes, content_hash, id],
+                "UPDATE clips SET content = ?1, content_hash = ?2, html = NULL, original_text = NULL, local_only = ?4 WHERE id = ?3 AND content_type = 'text'",
+                params![bytes, content_hash, id, local_only],
             )
             .map_err(|e| e.to_string())?;
         if updated > 0 {
@@ -152,10 +162,18 @@ impl ClipStorage {
         tx.execute(
             "INSERT INTO clips (
                 id, content, thumbnail, content_hash, content_type, timestamp,
-                is_pinned, pin_order, label, source_app, html
+                is_pinned, pin_order, label, source_app, html, copied_at, local_only
              )
-             VALUES (?1, ?2, NULL, ?3, 'text', ?4, 1, ?5, ?6, 'ClipLeaf', NULL)",
-            params![id, bytes, content_hash, timestamp, pin_order, label],
+             VALUES (?1, ?2, NULL, ?3, 'text', ?4, 1, ?5, ?6, 'ClipLeaf', NULL, ?4, ?7)",
+            params![
+                id,
+                bytes,
+                content_hash,
+                timestamp,
+                pin_order,
+                label,
+                crate::secrets::detect_secret(text).is_some()
+            ],
         )?;
         Self::sync_fts_for_clip_id_with_conn(&tx, &id)?;
         tx.commit()?;
@@ -493,7 +511,9 @@ mod tests {
             .unwrap();
         let (_, removed) = storage.batch_update_pin(&["pin".into()], false, 1).unwrap();
         assert_eq!(removed, ["2"]);
-        assert!(storage.get_by_id("pin").unwrap().is_some());
+        let unpinned = storage.get_by_id("pin").unwrap().unwrap();
+        assert_eq!(unpinned.copied_at, Some(1.0));
+        assert!(unpinned.timestamp > 4.0);
         assert!(storage.get_by_id("2").unwrap().is_none());
         let old_image = ClipItem {
             content_type: ContentType::Image,
@@ -563,6 +583,29 @@ mod tests {
     }
 
     #[test]
+    fn recopy_and_edit_ignore_secrets_in_retained_metadata() {
+        let path = temp_db_path("recopy_privacy");
+        let storage = ClipStorage::new(&path).unwrap();
+        let secret = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+        let mut old = test_item("old", b"hello", 1, false, None);
+        old.local_only = None;
+        old.html = Some(format!("<b>{secret}</b>"));
+        storage.insert(&old, 100).unwrap();
+        let mut recopy = test_item("new", b"hello", 2, false, None);
+        recopy.source_url = Some(format!("https://example.org/?id={secret}"));
+        storage.insert(&recopy, 100).unwrap();
+        let saved = storage.get_by_id("old").unwrap().unwrap();
+        assert_eq!(saved.html, old.html);
+        assert_eq!(saved.local_only, Some(false));
+        assert!(storage.update_text_content("old", "edited").unwrap());
+        let edited = storage.get_by_id("old").unwrap().unwrap();
+        assert_eq!(edited.source_url, recopy.source_url);
+        assert_eq!(edited.local_only, Some(false));
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    #[test]
     fn duplicate_insert_preserves_metadata_and_coalesces_html() {
         let db_path = temp_db_path("duplicate_metadata");
         let storage = ClipStorage::new(&db_path).unwrap();
@@ -573,6 +616,8 @@ mod tests {
                     html: Some("<b>hello</b>".to_string()),
                     source_app: Some("Browser".to_string()),
                     label: Some("favorite".to_string()),
+                    source_url: Some("https://example.org/".into()),
+                    local_only: Some(true),
                     ..test_item("rich", b"hello", 1, true, Some(2))
                 },
                 100,
@@ -593,6 +638,9 @@ mod tests {
         assert_eq!(Some("<b>hello</b>".to_string()), after_plain.html);
         assert_eq!(Some("Browser".to_string()), after_plain.source_app);
         assert_eq!(2.0, after_plain.timestamp);
+        assert_eq!(after_plain.copied_at, Some(2.0));
+        assert_eq!(after_plain.source_url, None);
+        assert_eq!(after_plain.local_only, Some(true));
         assert!(after_plain.is_pinned);
         assert_eq!(Some(2), after_plain.pin_order);
         assert_eq!(Some("favorite".to_string()), after_plain.label);
@@ -638,6 +686,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(storage.get_by_id("a").unwrap().unwrap().timestamp, 99.0);
+        assert_eq!(
+            storage.get_preview_by_id("a").unwrap().unwrap().copied_at,
+            Some(10.0)
+        );
         assert_eq!(storage.get_by_id("b").unwrap().unwrap().timestamp, 99.0);
         assert_eq!(storage.get_by_id("c").unwrap().unwrap().timestamp, 30.0);
 
@@ -692,16 +744,42 @@ mod tests {
         let mut clip = test_item("id", b"hello", 12, true, Some(3));
         clip.html = Some("<b>hello</b>".into());
         clip.label = Some("greeting".into());
+        clip.copied_at = Some(10.25);
+        clip.source_url = Some("https://example.org/".into());
+        clip.local_only = Some(true);
         storage.insert(&clip, 10).unwrap();
         storage.delete("id").unwrap();
         assert!(storage.undo_delete("other", 10).is_err());
         storage.undo_delete("id", 10).unwrap();
-        assert_eq!(storage.get_by_id("id").unwrap().unwrap().html, clip.html);
+        let restored = storage.get_by_id("id").unwrap().unwrap();
+        assert_eq!(restored.html, clip.html);
+        assert_eq!(restored.local_only, clip.local_only);
+        let detail = storage.get_detail("id").unwrap().unwrap();
+        assert_eq!(detail.copied_at, clip.copied_at);
+        assert_eq!(detail.source_url, clip.source_url);
         assert_eq!(
             storage.search_clip_previews("greeting").unwrap()[0].pin_order,
             Some(3)
         );
         assert!(storage.undo_delete("id", 10).is_err());
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    #[test]
+    fn create_and_edit_favorites_check_secrets_without_changing_copy_time() {
+        let path = temp_db_path("favorite_privacy");
+        let storage = ClipStorage::new(&path).unwrap();
+        let secret = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+        let item = storage.create_pinned_text(&secret, None).unwrap();
+        assert_eq!(item.copied_at, Some(item.timestamp));
+        let stored = || storage.get_by_id(&item.id).unwrap().unwrap();
+        assert_eq!(stored().local_only, Some(true));
+        storage.update_text_content(&item.id, "hello").unwrap();
+        assert_eq!(stored().local_only, Some(false));
+        storage.update_text_content(&item.id, &secret).unwrap();
+        assert_eq!(stored().local_only, Some(true));
+        assert_eq!(stored().copied_at, item.copied_at);
         drop(storage);
         cleanup_db(&path);
     }

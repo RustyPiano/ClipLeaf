@@ -4,8 +4,8 @@ use std::path::Path;
 use rusqlite::{params, OptionalExtension, Result};
 
 use super::{
-    current_timestamp, hash_bytes, normalize_label, ClipStorage, ContentType, ExportedClip,
-    FavoritesFile, FAVORITES_FILE_VERSION,
+    current_timestamp, hash_bytes, normalize_label, ClipItem, ClipStorage, ContentType,
+    ExportedClip, FavoritesFile, FAVORITES_FILE_VERSION,
 };
 
 impl ClipStorage {
@@ -40,7 +40,7 @@ impl ClipStorage {
         use data_encoding::BASE64;
 
         let mut stmt = self.conn.prepare(
-            "SELECT content_type, content, thumbnail, label, html, original_text
+            "SELECT content_type, content, thumbnail, label, html, original_text, copied_at, source_url
              FROM clips WHERE is_pinned = 1
              ORDER BY pin_order IS NULL, pin_order, timestamp DESC",
         )?;
@@ -68,6 +68,8 @@ impl ClipStorage {
                     label: row.get(3)?,
                     html: row.get(4)?,
                     original_text: row.get(5)?,
+                    copied_at: row.get(6)?,
+                    source_url: row.get(7)?,
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
@@ -95,6 +97,18 @@ impl ClipStorage {
             .enumerate()
             .map(|(index, item)| {
                 let invalid = |reason: String| format!("Item {}: {reason}", index + 1);
+                if item
+                    .source_url
+                    .as_deref()
+                    .is_some_and(|url| !crate::links::is_source_url(url))
+                {
+                    return Err(invalid("invalid source URL".into()));
+                }
+                let local_only = item.content_type != "image"
+                    && crate::secrets::contains_secret(
+                        &item.content,
+                        item.original_text.as_deref(),
+                    );
                 let (content_type, content) = match item.content_type.as_str() {
                     "text" => (ContentType::Text, item.content.into_bytes()),
                     "files" => {
@@ -129,14 +143,22 @@ impl ClipStorage {
                         "only cleaned plain text can have an original".into(),
                     ));
                 }
-                Ok((
+                Ok(ClipItem {
+                    id: uuid::Uuid::new_v4().to_string(),
                     content_type,
                     content,
                     thumbnail,
-                    normalize_label(item.label),
-                    item.html,
-                    item.original_text,
-                ))
+                    timestamp: current_timestamp(),
+                    copied_at: item.copied_at,
+                    source_url: item.source_url,
+                    local_only: Some(local_only),
+                    is_pinned: true,
+                    pin_order: None,
+                    label: normalize_label(item.label),
+                    source_app: Some("ClipLeaf".into()),
+                    html: item.html,
+                    original_text: item.original_text,
+                })
             })
             .collect::<std::result::Result<Vec<_>, String>>()?;
 
@@ -146,8 +168,8 @@ impl ClipStorage {
             .map_err(|e| e.to_string())?;
         let mut imported = 0;
         let mut skipped = 0;
-        for (content_type, content, thumbnail, label, html, original_text) in decoded {
-            let content_hash = hash_bytes(&content);
+        for mut item in decoded {
+            let content_hash = hash_bytes(&item.content);
             let existing: Option<(String, bool)> = tx
                 .query_row(
                     "SELECT id, is_pinned FROM clips
@@ -158,10 +180,10 @@ impl ClipStorage {
                      ORDER BY is_pinned DESC, timestamp DESC LIMIT 1",
                     params![
                         content_hash,
-                        content_type.as_db_value(),
-                        label,
-                        html,
-                        original_text
+                        item.content_type.as_db_value(),
+                        item.label,
+                        item.html,
+                        item.original_text
                     ],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -178,45 +200,37 @@ impl ClipStorage {
                     |row| row.get(0),
                 )
                 .map_err(|e| e.to_string())?;
-            let id = match existing {
+            match existing {
                 Some((id, _)) => {
                     tx.execute(
                         "UPDATE clips SET is_pinned = 1, pin_order = ?1, label = COALESCE(label, ?2),
                                 original_text = COALESCE(original_text, ?5),
                                 html = CASE WHEN COALESCE(original_text, ?5) IS NULL THEN COALESCE(html, ?3) END,
-                                thumbnail = COALESCE(thumbnail, ?4)
+                                thumbnail = COALESCE(thumbnail, ?4),
+                                copied_at = COALESCE(?7, copied_at),
+                                source_url = COALESCE(?8, source_url),
+                                local_only = local_only IS 1 OR ?9
                          WHERE id = ?6",
-                        params![pin_order, label, html, thumbnail, original_text, id],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    id
-                }
-                None => {
-                    let id = uuid::Uuid::new_v4().to_string();
-                    tx.execute(
-                        "INSERT INTO clips (
-                            id, content, thumbnail, content_hash, content_type, timestamp,
-                            is_pinned, pin_order, label, source_app, html, original_text
-                         )
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, 'ClipLeaf', ?9, ?10)",
                         params![
-                            id,
-                            content,
-                            thumbnail,
-                            content_hash,
-                            content_type.as_db_value(),
-                            current_timestamp(),
                             pin_order,
-                            label,
-                            html,
-                            original_text
+                            item.label,
+                            item.html,
+                            item.thumbnail,
+                            item.original_text,
+                            id,
+                            item.copied_at,
+                            item.source_url,
+                            item.local_only,
                         ],
                     )
                     .map_err(|e| e.to_string())?;
-                    id
+                    Self::sync_fts_for_clip_id_with_conn(&tx, &id).map_err(|e| e.to_string())?;
                 }
-            };
-            Self::sync_fts_for_clip_id_with_conn(&tx, &id).map_err(|e| e.to_string())?;
+                None => {
+                    item.pin_order = Some(pin_order);
+                    Self::insert_row(&tx, &item, &content_hash).map_err(|e| e.to_string())?;
+                }
+            }
             imported += 1;
         }
         tx.commit().map_err(|e| e.to_string())?;
@@ -249,6 +263,8 @@ mod tests {
         let mut first = test_item("saved", b"https://example.org/article", 1, true, Some(1));
         first.original_text = Some("https://example.org/article?utm_source=mail".into());
         first.label = Some("label".into());
+        first.copied_at = Some(0.375);
+        first.source_url = Some("https://example.org/posts".into());
         source.insert(&first, 10).unwrap();
         let mut files = test_item("files", br#"["/a.txt","/b c.txt"]"#, 2, true, Some(5));
         files.content_type = ContentType::Files;
@@ -256,6 +272,8 @@ mod tests {
         let mut image = test_item("image", &tiny_png(), 3, true, Some(6));
         image.content_type = ContentType::Image;
         image.thumbnail = Some(tiny_png());
+        image.copied_at = Some(2.625);
+        image.source_url = first.source_url.clone();
         source.insert(&image, 10).unwrap();
         let mut rich = test_item("rich", b"rich favorite", 4, true, Some(7));
         rich.html = Some("<b>rich favorite</b>".into());
@@ -303,6 +321,11 @@ mod tests {
             .find(|item| item.content_type == ContentType::Image)
             .unwrap();
         assert_eq!(Some(tiny_png()), restored_image.thumbnail);
+        assert_eq!(restored_image.copied_at, image.copied_at);
+        assert_eq!(restored_image.source_url, image.source_url);
+        let merged = target.get_by_id("existing").unwrap().unwrap();
+        assert_eq!(merged.copied_at, first.copied_at);
+        assert_eq!(merged.source_url, first.source_url);
         let merged_html: Option<String> = target
             .conn
             .query_row("SELECT html FROM clips WHERE id = 'plain'", [], |row| {
@@ -321,6 +344,34 @@ mod tests {
         drop(target);
         fs::remove_dir_all(&source_root).unwrap();
         fs::remove_dir_all(&target_root).unwrap();
+    }
+
+    #[test]
+    fn imported_favorites_without_copy_time_check_only_body_and_original_text() {
+        let path = temp_db_path("old_favorites");
+        let storage = ClipStorage::new(&path).unwrap();
+        let secret = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+        let signed_url = format!("https://example.org/?id={secret}");
+        let file = serde_json::json!({"version": 1, "items": [
+            {"contentType": "text", "content": "old", "html": secret},
+            {"contentType": "text", "content": "page", "sourceUrl": signed_url},
+            {"contentType": "text", "content": "cleaned", "originalText": secret},
+            {"contentType": "text", "content": secret}
+        ]});
+        storage
+            .import_pinned(serde_json::from_value(file).unwrap())
+            .unwrap();
+        let pinned = storage.get_pinned_clip_previews(-1).unwrap();
+        assert_eq!(pinned.len(), 4);
+        for (preview, local_only) in pinned.iter().zip([false, false, true, true]) {
+            let item = storage.get_by_id(&preview.id).unwrap().unwrap();
+            assert_eq!(item.copied_at, None);
+            assert_eq!(item.local_only, Some(local_only));
+        }
+        assert!(pinned[0].has_html);
+        assert_eq!(pinned[1].source_url.as_deref(), Some(signed_url.as_str()));
+        drop(storage);
+        cleanup_db(&path);
     }
 
     #[test]
@@ -370,6 +421,8 @@ mod tests {
                     label: None,
                     html: None,
                     original_text: None,
+                    copied_at: None,
+                    source_url: None,
                 },
                 ExportedClip {
                     content_type: content_type.into(),
@@ -378,6 +431,8 @@ mod tests {
                     label: None,
                     html: None,
                     original_text: None,
+                    copied_at: None,
+                    source_url: None,
                 },
             ],
         };
