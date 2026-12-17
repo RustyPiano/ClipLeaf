@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { contextualActions, canShowQr } from '$lib/actions';
+  import { contextualActions, canShowQr, editAction, type ActionHost } from '$lib/actions';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
   import { onDestroy, untrack } from 'svelte';
   import type { ClipItem, ClipDetail, RemoteFilesProgress } from '$lib/types';
@@ -49,6 +49,7 @@
   const MAX_EDITABLE_TEXT_BYTES = 1024 * 1024;
   let {
     item,
+    onDetail,
     onFilterSource,
     multiCount,
     mergeCount,
@@ -61,6 +62,7 @@
     onLearn,
   }: {
     item: ClipItem | undefined;
+    onDetail: ActionHost['detail'];
     onFilterSource: (app: string) => void;
     multiCount: number;
     mergeCount: number;
@@ -203,6 +205,7 @@
     const type = itemType;
     const bytes = itemBytes;
     void itemTimestamp;
+    if (type === 'image') void item?.content;
     void ready;
     detailRequest = undefined;
     imageDimensions = null;
@@ -456,15 +459,19 @@
           >
             <Star class="h-3.5 w-3.5 {item.isPinned ? 'fill-current' : ''}" />
           </button>
-          {#if item.contentType === 'text'}
+          {#if item.contentType === 'text' || item.contentType === 'image'}
+            {@const action = editAction(item, onDetail)}
+            {@const disabled = item.contentType === 'text' && !canEdit}
             <button
               type="button"
               class="preview-icon-btn"
-              title={canEdit ? t.editContent : t.cannotEditTruncated}
-              aria-label={t.editContent}
-              disabled={!canEdit}
+              title={disabled
+                ? t.cannotEditTruncated
+                : action.label + ' · ' + shortcutLabel(action.shortcut!)}
+              aria-label={action.label}
+              {disabled}
               onmousedown={(event) => event.preventDefault()}
-              onclick={() => void startEditContent()}
+              onclick={() => action.run('default', '')}
             >
               <Pencil class="h-3.5 w-3.5" />
             </button>

@@ -95,6 +95,8 @@
     copy: Copy,
     paste: ClipboardPaste,
     edit: Pencil,
+    annotate: Pencil,
+    restoreImage: Undo2,
     pin: Star,
     label: Tag,
     delete: Trash2,

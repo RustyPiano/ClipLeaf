@@ -56,7 +56,16 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
       return nextId;
     },
     unregisterCallback: (id: number) => callbacks.delete(id),
-    invoke: async (cmd: string, args: any = {}) => {
+    invoke: async (cmd: string, args: any = {}, options?: { headers: Record<string, string> }) => {
+      if (cmd === 'save_annotation') {
+        const id = new Headers(options?.headers).get('clip-id');
+        if (!id || !(args instanceof Uint8Array)) throw new Error('Invalid annotation request');
+        const length = new DataView(args.buffer, args.byteOffset).getUint32(0);
+        const document = JSON.parse(new TextDecoder().decode(args.subarray(4, 4 + length)));
+        const png = new Blob([args.slice(4 + length)], { type: 'image/png' });
+        w.calls.push({ cmd, args: { id, document } });
+        return handleCommand(cmd, { id, document, png });
+      }
       w.calls.push({ cmd, args });
       if (cmd === 'plugin:event|listen') {
         listeners.set(args.event, [...(listeners.get(args.event) ?? []), args.handler]);

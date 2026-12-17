@@ -4,6 +4,7 @@
   import { guide } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
   import ClipMenu from './ClipMenu.svelte';
+  import AnnotationEditor from '$lib/annotation/AnnotationEditor.svelte';
   import { getAbortSignal, onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -44,6 +45,8 @@
   let list: ClipList | undefined = $state();
   let actionList = $state<ActionList>();
   let actionTarget = $state<string | null>(null);
+  let annotation = $state.raw<ClipItem>();
+  let editor = $state<AnnotationEditor>();
   const selectedClips = $derived(selectionStore.selectedItems(displayItems));
   let actionsOpen = $state(false);
   let actionsContainer: HTMLDivElement | undefined = $state();
@@ -262,7 +265,7 @@
     selectionStore.cancelUse();
     actionTarget = null;
     void tick().then(() => {
-      if (!document.activeElement?.closest('[data-row-editor]')) focusSearch();
+      if (!annotation && !document.activeElement?.closest('[data-row-editor]')) focusSearch();
     });
   }
 
@@ -312,6 +315,15 @@
 
   async function showDetail(action: 'edit' | 'qr' | 'view') {
     const id = selectedItem?.id;
+    if (action === 'edit' && selectedItem?.contentType === 'image') {
+      if (multiCount || clipboardStore.interactionPending || clipActions.isUsing) return;
+      hover.disarm();
+      selectionStore.cancelUse();
+      selectionStore.selectedId = id;
+      narrowOpen = false;
+      annotation = selectedItem;
+      return;
+    }
     if (narrow) narrowOpen = true;
     else {
       previewEnabled = true;
@@ -344,7 +356,7 @@
       selectedIndex,
       showPreview,
       menuOpen: actionsOpen || !!menu || !!actionTarget,
-      blocked: clipboardStore.interactionPending || editing,
+      blocked: clipboardStore.interactionPending || editing || !!annotation,
     }),
     (index) => selectionStore.setSelectedIndex(index, displayItems)
   );
@@ -422,6 +434,7 @@
   }
 
   function handleKey(event: KeyboardEvent) {
+    if (annotation) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (
       event.key === 'Escape' &&
@@ -464,6 +477,23 @@
     if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       if (!event.repeat && !actionTarget) openActions();
+      return;
+    }
+    if (
+      mod &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'e' &&
+      !editing &&
+      !multiCount &&
+      selectedItem &&
+      selectedItem.contentType !== 'files'
+    ) {
+      event.preventDefault();
+      if (!event.repeat && !clipboardStore.interactionPending && !clipActions.isUsing) {
+        if (actionTarget) closeActions();
+        void showDetail('edit');
+      }
       return;
     }
     if (actionTarget && mod && event.key.toLowerCase() === 'p') closeActions();
@@ -650,6 +680,7 @@
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-hidden', () => {
+        editor?.hide();
         selectionStore.cancelUse();
         confirmStore.cancel();
         hover.disarm();
@@ -687,6 +718,7 @@
 
 <div
   bind:this={quickbar}
+  inert={!!annotation}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
   {#if clipboardStore.onboardingCompleted}
@@ -805,6 +837,7 @@
           onUseSelection={() => void useSelection()}
           item={selectedItem}
           onFilterSource={host.filter}
+          onDetail={host.detail}
         />
       </aside>
     {/if}
@@ -913,3 +946,14 @@
     </div>
   </footer>
 </div>
+{#if annotation}
+  <AnnotationEditor
+    bind:this={editor}
+    item={annotation}
+    close={() => {
+      annotation = undefined;
+      hover.disarm();
+      void tick().then(focusSearch);
+    }}
+  />
+{/if}

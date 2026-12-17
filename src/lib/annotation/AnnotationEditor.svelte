@@ -1,0 +1,487 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import { i18n } from '$lib/i18n';
+  import { userError } from '$lib/utils/user-error';
+  import { toastStore } from '$lib/stores/toast.svelte';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { selectionStore } from '$lib/stores/selection.svelte';
+  import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import type { ClipItem, PasteMode } from '$lib/types';
+  import EditorShell from '../components/quickbar/EditorShell.svelte';
+  import Toolbar, { tools } from './Toolbar.svelte';
+  import { loadAnnotation, saveAnnotation, draw, imageArea, textBounds, textFont } from './canvas';
+  import {
+    colors,
+    bounds,
+    bounded,
+    inside,
+    handles,
+    hitTest,
+    rectangle,
+    pixels,
+    resize,
+    transform,
+    constrain,
+    metrics,
+    history,
+    commit,
+    replace,
+    undo,
+    redo,
+    fit,
+    toImage,
+    toScreen,
+    zoom,
+    type Point,
+    type Tool,
+    type View,
+    type Color,
+    type TextShape,
+    type AnnotationDocument,
+  } from './model';
+
+  let { item, close }: { item: ClipItem; close: () => void } = $props();
+  let image = $state.raw<HTMLImageElement>();
+  let timeline = $state.raw(history({ shapes: [], crop: null }));
+  let saved = timeline.current;
+  let draft = $state.raw<AnnotationDocument>();
+  const doc = $derived(draft ?? timeline.current);
+  let tool = $state<Tool>('rect');
+  let selected = $state(-1);
+  let editing = $state<TextShape>();
+  let input = $state<HTMLTextAreaElement>();
+  let space = $state(false);
+  let busy = $state(false);
+  let error = $state('');
+  let canvas: HTMLCanvasElement;
+  let overlay: HTMLCanvasElement;
+  let width = $state(0),
+    height = $state(0);
+  const full = $derived(image ? imageArea(image) : { x: 0, y: 0, width: 1, height: 1 });
+  const area = $derived(tool === 'crop' ? full : (doc.crop ?? full));
+  const minimum = $derived(fit(area, width, height));
+  let custom = $state.raw<View>();
+  const view = $derived(custom ?? minimum);
+  const { line, font } = $derived(metrics(full));
+  const shape = $derived(doc.shapes[selected]);
+  const box = $derived(
+    tool === 'crop' ? (doc.crop ?? full) : shape && !editing ? bounds(shape, measure) : null
+  );
+  const grips = $derived(
+    !box
+      ? []
+      : tool !== 'crop' && shape?.type === 'arrow'
+        ? shape.points
+        : handles(box, tool === 'crop')
+  );
+  let ink = $state<Color>((localStorage.getItem('annotation-color') as Color | null) ?? 'red');
+  let cover = $state<Color>((localStorage.getItem('annotation-cover') as Color | null) ?? 'black');
+  const activeColor = $derived(editing?.color ?? shape?.color ?? (tool === 'mask' ? cover : ink));
+  let drag:
+    { pointer: number; start: Point; handle: number; pan?: View; points: Point[] } | undefined;
+
+  onMount(() => {
+    const surface = overlay;
+    let disposed = false;
+    let pinchScale = 1;
+    function pinch(event: Event) {
+      event.preventDefault();
+      if (drag) return;
+      const gesture = event as MouseEvent & { scale: number };
+      if (event.type === 'gesturestart') pinchScale = 1;
+      custom = zoom(view, position(gesture), gesture.scale / pinchScale, minimum);
+      pinchScale = gesture.scale;
+    }
+    surface.addEventListener('gesturestart', pinch);
+    surface.addEventListener('gesturechange', pinch);
+    void loadAnnotation(item.id)
+      .then((result) => {
+        if (disposed) return;
+        timeline = history(result.document ?? { shapes: [], crop: null });
+        saved = timeline.current;
+        image = result.image;
+      })
+      .catch((reason) => {
+        if (disposed) return;
+        toastStore.add(userError(reason, 'loadContentFailed'), 'error');
+        close();
+      });
+    return () => {
+      disposed = true;
+      surface.removeEventListener('gesturestart', pinch);
+      surface.removeEventListener('gesturechange', pinch);
+    };
+  });
+
+  function measure(text: TextShape) {
+    return textBounds(canvas.getContext('2d')!, text, font);
+  }
+
+  function prepare(layer: HTMLCanvasElement) {
+    const ratio = window.devicePixelRatio;
+    const w = Math.round(width * ratio),
+      h = Math.round(height * ratio);
+    if (layer.width !== w) layer.width = w;
+    if (layer.height !== h) layer.height = h;
+    const ctx = layer.getContext('2d')!;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    return ctx;
+  }
+
+  function render(original: HTMLImageElement) {
+    const ctx = prepare(canvas);
+    ctx.save();
+    ctx.translate(view.x, view.y);
+    ctx.scale(view.scale, view.scale);
+    ctx.beginPath();
+    ctx.rect(area.x, area.y, area.width, area.height);
+    ctx.clip();
+    draw(ctx, original, editing ? replace(doc, selected, null) : doc);
+    ctx.restore();
+    const ui = prepare(overlay);
+    if (!box) return;
+    const { x, y } = toScreen(box, view);
+    const w = box.width * view.scale,
+      h = box.height * view.scale;
+    ui.beginPath();
+    ui.rect(x, y, w, h);
+    if (tool === 'crop') {
+      ui.rect(view.x, view.y, full.width * view.scale, full.height * view.scale);
+      ui.fillStyle = 'rgba(0,0,0,.5)';
+      ui.fill('evenodd');
+      ui.strokeStyle = 'white';
+      ui.strokeRect(x, y, w, h);
+    } else if (shape.type !== 'arrow') {
+      ui.save();
+      ui.setLineDash([4, 3]);
+      ui.strokeStyle = '#3274ea';
+      ui.strokeRect(x - 2, y - 2, w + 4, h + 4);
+      ui.restore();
+    }
+    ui.fillStyle = 'white';
+    ui.strokeStyle = '#3274ea';
+    for (const point of grips) {
+      const center = toScreen(point, view);
+      ui.beginPath();
+      ui.arc(center.x, center.y, 4, 0, Math.PI * 2);
+      ui.fill();
+      ui.stroke();
+    }
+  }
+
+  $effect(() => {
+    const original = image;
+    if (!original || !width || !height) return;
+    void [view, doc, box, grips, editing, area];
+    const frame = requestAnimationFrame(() => render(original));
+    return () => cancelAnimationFrame(frame);
+  });
+
+  function change(next: AnnotationDocument) {
+    timeline = commit(timeline, next);
+  }
+
+  function finishText() {
+    if (!editing) return;
+    const text = { ...editing };
+    editing = undefined;
+    const previous = shape;
+    if (!text.text.trim()) {
+      if (previous) change(replace(doc, selected, null));
+      selected = -1;
+    } else if (
+      previous?.type !== 'text' ||
+      text.text !== previous.text ||
+      text.color !== previous.color
+    ) {
+      change(replace(doc, selected, text));
+    }
+  }
+
+  function beginText(text: TextShape) {
+    editing = { ...text };
+    void tick().then(() => input?.focus());
+  }
+
+  function choose(next: Tool) {
+    finishText();
+    if ((tool === 'crop') !== (next === 'crop')) custom = undefined;
+    tool = next;
+    selected = -1;
+  }
+
+  function paint(color: Color) {
+    if (shape?.type === 'mask' || (!shape && tool === 'mask')) {
+      cover = color;
+      localStorage.setItem('annotation-cover', color);
+    } else {
+      ink = color;
+      localStorage.setItem('annotation-color', color);
+    }
+    if (editing) editing.color = color;
+    else if (shape && shape.color !== color) change(replace(doc, selected, { ...shape, color }));
+  }
+
+  function step(forward = false) {
+    finishText();
+    const next = forward ? redo(timeline) : undo(timeline);
+    if (next.current.crop !== timeline.current.crop) custom = undefined;
+    timeline = next;
+    selected = -1;
+  }
+
+  function position(event: MouseEvent) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function hit(p: Point) {
+    return hitTest(doc.shapes, p, 4 / view.scale, line, measure);
+  }
+
+  function down(event: PointerEvent) {
+    if (!image || event.button !== 0 || drag || !event.isPrimary) return;
+    event.preventDefault();
+    finishText();
+    overlay.focus({ preventScroll: true });
+    const screen = position(event);
+    const start = toImage(screen, view);
+    const handle = grips.findIndex(
+      (p) => Math.hypot(p.x - start.x, p.y - start.y) * view.scale <= 8
+    );
+    if (space) {
+      drag = { pointer: event.pointerId, start: screen, handle: -1, pan: view, points: [] };
+    } else {
+      if (handle < 0 && !inside(start, area)) {
+        selected = -1;
+        return;
+      }
+      if (tool !== 'crop' && handle < 0) selected = hit(start);
+      if (tool === 'text' && selected < 0) {
+        selected = doc.shapes.length;
+        beginText({ type: 'text', at: start, color: ink, text: '' });
+        return;
+      }
+      drag = { pointer: event.pointerId, start, handle, points: [start] };
+    }
+    overlay.setPointerCapture(event.pointerId);
+  }
+
+  function move(event: PointerEvent) {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const { start, handle, pan, points } = drag;
+    const screen = position(event);
+    if (pan) {
+      custom = { ...pan, x: pan.x + screen.x - start.x, y: pan.y + screen.y - start.y };
+      return;
+    }
+    let end = bounded(toImage(screen, view), area);
+    const base = timeline.current;
+    if (tool === 'crop') {
+      const rect = handle < 0 ? rectangle(start, end) : resize(base.crop ?? full, handle, end);
+      if (!rect.width || !rect.height) {
+        draft = undefined;
+        return;
+      }
+      const crop = pixels(rect);
+      draft = {
+        ...base,
+        crop: crop.width === full.width && crop.height === full.height ? null : crop,
+      };
+    } else if (selected >= 0) {
+      const original = base.shapes[selected];
+      const next = transform(original, bounds(original, measure), handle, start, end, full);
+      if ('rect' in next && (!next.rect.width || !next.rect.height)) return;
+      draft = replace(base, selected, next);
+    } else if (tool === 'pen' || tool === 'arrow') {
+      if (tool === 'pen') points.push(end);
+      if (tool === 'arrow' && event.shiftKey) end = constrain(start, end, 'arrow');
+      draft = replace(base, base.shapes.length, {
+        type: tool,
+        points: tool === 'pen' ? points : [start, end],
+        color: ink,
+      });
+    } else if (tool === 'rect' || tool === 'mask') {
+      if (event.shiftKey && tool === 'rect') end = constrain(start, end, 'rect');
+      const rect = rectangle(start, end);
+      if (!rect.width || !rect.height) {
+        draft = undefined;
+        return;
+      }
+      draft = replace(base, base.shapes.length, {
+        type: tool,
+        rect: tool === 'mask' ? pixels(rect) : rect,
+        color: tool === 'mask' ? cover : ink,
+      });
+    }
+  }
+
+  function endDrag(cancel = false) {
+    if (!drag) return;
+    if (draft && !cancel) {
+      if (selected < 0 && tool !== 'crop') selected = draft.shapes.length - 1;
+      change(draft);
+    }
+    if (overlay.hasPointerCapture(drag.pointer)) overlay.releasePointerCapture(drag.pointer);
+    draft = undefined;
+    drag = undefined;
+  }
+
+  function doubleClick(event: MouseEvent) {
+    const p = toImage(position(event), view);
+    const index = hit(p);
+    const target = doc.shapes[index];
+    if (index < 0) custom = undefined;
+    else if (tool !== 'crop' && target.type === 'text') {
+      selected = index;
+      beginText(target);
+    }
+  }
+
+  function wheel(event: WheelEvent) {
+    event.preventDefault();
+    if (drag) return;
+    custom = zoom(
+      view,
+      position(event),
+      Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002)),
+      minimum
+    );
+  }
+
+  function key(event: KeyboardEvent) {
+    const mod = event.metaKey || event.ctrlKey;
+    const name = event.key.toLowerCase();
+    if (editing) {
+      if (name === 'escape') {
+        editing = undefined;
+        selected = -1;
+      } else if (name === 'enter' && !event.shiftKey) finishText();
+      else return;
+    } else if (name === 'escape' && drag) endDrag(true);
+    else if (drag) {
+      event.preventDefault();
+      return;
+    } else if (mod && name === '0') custom = undefined;
+    else if (mod && name === 'z') step(event.shiftKey);
+    else if (event.ctrlKey && name === 'y') step(true);
+    else if (!mod && /^[1-6]$/.test(name)) choose(tools[Number(name) - 1]);
+    else if (name === ' ' && !(event.target instanceof HTMLButtonElement)) space = true;
+    else if (name === 'delete' || name === 'backspace') {
+      if (shape) change(replace(doc, selected, null));
+      selected = -1;
+    } else return;
+    event.preventDefault();
+  }
+
+  async function finish(mode?: PasteMode) {
+    if (busy) return;
+    if (!image) {
+      close();
+      return;
+    }
+    busy = true;
+    error = '';
+    endDrag();
+    finishText();
+    const revision = selectionStore.beginUse();
+    try {
+      const current = timeline.current;
+      if (current !== saved) {
+        const patch = await saveAnnotation(item.id, image, current);
+        saved = current;
+        clipboardStore.annotationChanged(item.id, patch);
+      }
+      if (mode && selectionStore.isCurrentUse(revision)) await clipActions.useClip(item, mode);
+      close();
+    } catch (reason) {
+      error = userError(reason, 'annotationFailed');
+    } finally {
+      busy = false;
+    }
+  }
+
+  export function hide() {
+    space = false;
+    selectionStore.cancelUse();
+    void finish();
+  }
+</script>
+
+<svelte:window
+  onkeyup={(e) => {
+    if (e.key === ' ') space = false;
+  }}
+  onresize={() => (custom = undefined)}
+  onblur={hide}
+/>
+<EditorShell
+  label={i18n.t.annotate}
+  {busy}
+  {error}
+  ready={!!image}
+  onKey={key}
+  onExit={() => void finish()}
+  onUse={(mode) => void finish(mode)}
+>
+  <div class="absolute inset-0" bind:clientWidth={width} bind:clientHeight={height}>
+    {#if image}
+      {@const origin = toScreen(area, view)}
+      <div
+        class="absolute shadow-md"
+        style:left={origin.x + 'px'}
+        style:top={origin.y + 'px'}
+        style:width={area.width * view.scale + 'px'}
+        style:height={area.height * view.scale + 'px'}
+      ></div>
+    {/if}
+    <canvas bind:this={canvas} class="absolute inset-0 size-full" aria-hidden="true"></canvas>
+    <canvas
+      bind:this={overlay}
+      tabindex="-1"
+      class="absolute inset-0 size-full touch-none outline-none"
+      style:cursor={space ? 'grab' : tool === 'text' ? 'text' : 'crosshair'}
+      aria-label={i18n.t.image}
+      onpointerdown={down}
+      onpointermove={move}
+      onpointerup={(e) => {
+        if (e.pointerId === drag?.pointer) endDrag();
+      }}
+      onpointercancel={(e) => {
+        if (e.pointerId === drag?.pointer) endDrag(true);
+      }}
+      ondblclick={doubleClick}
+      onwheel={wheel}
+    ></canvas>
+    {#if editing}
+      {@const point = toScreen(editing.at, view)}
+      <textarea
+        bind:this={input}
+        bind:value={editing.text}
+        aria-label={i18n.t.annotate}
+        rows={editing.text.split('\n').length}
+        wrap="off"
+        spellcheck="false"
+        class="absolute resize-none bg-transparent p-0 outline-dashed"
+        style:left={point.x + 'px'}
+        style:top={point.y + 'px'}
+        style:color={colors[editing.color]}
+        style:font={textFont(font * view.scale)}
+        style:width={Math.max(
+          20,
+          Math.min(width - point.x, measure(editing).width * view.scale + 16)
+        ) + 'px'}></textarea>
+    {/if}
+  </div>
+  {#snippet tools()}
+    <Toolbar
+      {tool}
+      color={activeColor}
+      canUndo={timeline.past.length > 0}
+      {choose}
+      {paint}
+      undo={() => step()}
+    />
+  {/snippet}
+</EditorShell>

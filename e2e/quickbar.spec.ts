@@ -104,6 +104,35 @@ useTauriMock('main', () => {
   };
   let deleted: { index: number; item: (typeof clips)[number] } | undefined;
   const appIcon = canvas.toDataURL();
+  const annotations = new Map();
+  const originals = new Map<string, string>();
+  w.annotationImage = (width: number, height: number) => {
+    const source = document.createElement('canvas');
+    source.width = width;
+    source.height = height;
+    const ctx = source.getContext('2d')!;
+    ctx.scale(width / 640, height / 416);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 640, 416);
+    ctx.fillStyle = '#f4f6f9';
+    ctx.fillRect(0, 0, 150, 416);
+    ctx.fillStyle = '#18181b';
+    ctx.font = 'bold 16px system-ui';
+    ctx.fillText('Export data', 178, 44);
+    ctx.font = '12px system-ui';
+    ctx.fillText('Project settings', 14, 44);
+    ctx.fillText('Choose the data you want to export.', 178, 83);
+    for (const [i, name] of ['Orders', 'Customers', 'Refunds'].entries()) {
+      ctx.fillText(name, 178, 155 + i * 54);
+      ctx.strokeStyle = '#e8ebef';
+      ctx.strokeRect(178, 170 + i * 54, 432, 1);
+    }
+    ctx.fillStyle = '#3071f4';
+    ctx.fillRect(532, 326, 78, 36);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('Export', 551, 348);
+    originals.set('clip-2', source.toDataURL());
+  };
   let pasteFormat = 'original';
   w.__setPasteFormat = (value: string) => {
     pasteFormat = value;
@@ -285,13 +314,37 @@ useTauriMock('main', () => {
         hasPhotos: false,
       };
     }
-    if (cmd === 'get_clip' && args.id === 'clip-2')
+    if (cmd === 'get_annotation')
+      return {
+        original: originals.get(args.id) ?? canvas.toDataURL(),
+        document: structuredClone(annotations.get(args.id) ?? null),
+      };
+    if (cmd === 'save_annotation' || cmd === 'remove_annotation') {
+      if (w.failAnnotation) throw new Error('Save failed');
+      const clip = clips.find((entry) => entry.id === args.id)!;
+      if (cmd === 'save_annotation') {
+        const reader = new FileReader();
+        clip.content = await new Promise<string>((resolve, reject) => {
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(args.png);
+        });
+        annotations.set(args.id, args.document);
+      } else {
+        annotations.delete(args.id);
+        clip.content = originals.get(args.id) ?? canvas.toDataURL();
+      }
+      Object.assign(clip, { hasAnnotation: annotations.has(args.id) });
+      return null;
+    }
+    if (cmd === 'get_clip' && (args.id === 'clip-2' || args.id === 'clip-9'))
       return {
         id: args.id,
         contentType: 'image',
         text: '',
         filePaths: [],
-        imageUrl: canvas.toDataURL(),
+        imageText: [],
+        imageUrl: clips.find((entry) => entry.id === args.id)!.content,
       };
     if (cmd === 'get_clip') {
       const item = clips.find((entry) => entry.id === args.id);
@@ -1985,6 +2038,7 @@ test('late QR preview cannot take a result after leaving the action list', async
   await input.press('ArrowDown');
   await input.press('ArrowDown');
   await input.press('Control+k');
+  await input.press('ArrowDown');
   await page.waitForFunction(() => !!(window as any).finishQr);
   await input.press('Enter');
   await input.press('Escape');
@@ -2172,4 +2226,218 @@ test('copy history is available from filters and favorites, with no nested or un
   await expect(page.locator('#clip-item-clip-4')).toHaveAttribute('data-pinned', 'false');
   await input.press('Control+2');
   await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.id).toBe('clip-1');
+});
+
+test.describe('image annotation', () => {
+  const editor = (page: Page) => page.getByRole('region', { name: 'Annotate' });
+  const ready = async (page: Page) => {
+    await expect(editor(page).getByRole('button', { name: 'Rectangle' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  };
+  async function drag(page: Page, x = 200, y = 170, right = 400, bottom = 300) {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(right, bottom, { steps: 5 });
+    await page.mouse.up();
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => (window as any).annotationImage(640, 416));
+    const input = page.getByRole('combobox');
+    await input.press('ArrowDown');
+    await input.press('ArrowDown');
+  });
+
+  test('rectangle saves before Enter takes the image', async ({ page }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await drag(page);
+    await page.keyboard.press('Enter');
+    await expect(editor(page)).toHaveCount(0);
+    const actions = await calls(page, 'save_annotation', 'paste_clip');
+    expect(actions.map((call) => call.cmd)).toEqual(['save_annotation', 'paste_clip']);
+    expect(actions[0].args).toMatchObject({
+      id: 'clip-2',
+      document: { crop: null, shapes: [{ type: 'rect', color: 'red' }] },
+    });
+    expect(actions[1].args).toMatchObject({ id: 'clip-2', mode: 'default' });
+  });
+
+  test('text composition, shortcuts, undo, Escape and restore original', async ({ page }) => {
+    await page.locator('aside').getByRole('button', { name: 'Annotate' }).click();
+    await ready(page);
+    await page.keyboard.press('4');
+    await page.mouse.click(250, 200);
+    const input = editor(page).getByRole('textbox');
+    await input.fill('中文');
+    await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true });
+    await expect(input).toBeVisible();
+    await input.press('Shift+Enter');
+    await page.keyboard.insertText('2');
+    await input.press('Enter');
+    await expect(input).toHaveCount(0);
+    await page.keyboard.press('2');
+    await expect(editor(page).getByRole('button', { name: 'Arrow' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await drag(page, 420, 320, 510, 380);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toHaveCount(0);
+    expect((await calls(page, 'save_annotation'))[0].args.document.shapes).toMatchObject([
+      { type: 'text', text: '中文\n2' },
+    ]);
+    await expect(page.locator('#clip-item-clip-2')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Control+k');
+    await expect(page.locator('#action-annotate + #action-restoreImage')).toBeVisible();
+    await page.locator('#action-restoreImage button').click();
+    await expect.poll(() => calls(page, 'remove_annotation')).toHaveLength(1);
+    await expect(page.locator('#clip-item-clip-2 [title="Annotated"]')).toHaveCount(0);
+    expect(await calls(page, 'paste_clip')).toEqual([]);
+  });
+
+  test('failed save prevents paste and keeps the drawing for retry', async ({ page }) => {
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: /Annotate/ }).click();
+    await ready(page);
+    await drag(page);
+    await page.evaluate(() => ((window as any).failAnnotation = true));
+    await page.keyboard.press('Enter');
+    await expect(editor(page).getByRole('alert')).toContainText('Could not save');
+    expect(await calls(page, 'paste_clip')).toEqual([]);
+    await page.evaluate(() => ((window as any).failAnnotation = false));
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
+    expect((await calls(page, 'paste_clip'))[0].args.mode).toBe('opposite');
+    expect((await calls(page, 'save_annotation'))[1].args.document.shapes).toHaveLength(1);
+  });
+
+  test('hidden editor saves only cropped pixels with a fully opaque cover', async ({ page }) => {
+    await page.keyboard.press('Control+k');
+    await page.locator('#action-annotate button').click();
+    await ready(page);
+    await page.keyboard.press('5');
+    await drag(page, 230, 190, 370, 275);
+    await page.keyboard.press('6');
+    await drag(page, 150, 110, 460, 360);
+    await page.keyboard.press('1');
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+    await expect(editor(page)).toHaveCount(0);
+    const { crop, shapes } = (await calls(page, 'save_annotation'))[0].args.document;
+    expect(crop.width).toBeLessThan(640);
+    expect(shapes[0]).toMatchObject({ type: 'mask', color: 'black' });
+    const result = await page.evaluate(
+      async ({ crop, rect }) => {
+        const { imageUrl } = await (window as any).__TAURI_INTERNALS__.invoke('get_clip', {
+          id: 'clip-2',
+        });
+        const image = new Image();
+        image.src = imageUrl;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(image, 0, 0);
+        const { data } = ctx.getImageData(
+          rect.x - crop.x,
+          rect.y - crop.y,
+          rect.width,
+          rect.height
+        );
+        return {
+          width: image.width,
+          height: image.height,
+          opaque: data.every((v, i) => v === (i % 4 === 3 ? 255 : 23)),
+        };
+      },
+      { crop, rect: shapes[0].rect }
+    );
+    expect(result).toEqual({ width: crop.width, height: crop.height, opaque: true });
+    expect(await calls(page, 'paste_clip')).toEqual([]);
+  });
+
+  test('4K export keeps original resolution and excludes selection handles', async ({
+    page,
+  }, info) => {
+    await page.evaluate(() => (window as any).annotationImage(3840, 2160));
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await drag(page);
+    await page.keyboard.press('4');
+    await page.mouse.click(220, 210);
+    await page.keyboard.insertText('Review');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toHaveCount(0);
+    const image = page.locator('aside .img-checkerboard img');
+    await expect
+      .poll(() => image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight]))
+      .toEqual([3840, 2160]);
+    const { at } = (await calls(page, 'save_annotation'))[0].args.document.shapes[1];
+    const pixel = await image.evaluate((el: HTMLImageElement, at) => {
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.drawImage(el, -Math.round(at.x), -Math.round(at.y));
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    }, at);
+    expect(pixel).toEqual([255, 255, 255, 255]);
+    await image.screenshot({ path: info.outputPath('annotation-4k.png') });
+  });
+
+  test('reopens the saved document, cancels a drag, and removes the last mark', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await drag(page);
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toHaveCount(0);
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await page.mouse.move(250, 220);
+    await page.mouse.down();
+    await page.mouse.move(380, 260);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(editor(page)).toBeVisible();
+    await page.mouse.click(300, 170);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toHaveCount(0);
+    expect(await calls(page, 'remove_annotation')).toHaveLength(1);
+    expect(await calls(page, 'save_annotation')).toHaveLength(1);
+  });
+
+  test('screenshots cover light, dark, pink and 520px toolbar', async ({ page }, info) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await drag(page, 655, 410, 780, 474);
+    await page.keyboard.press('2');
+    await drag(page, 530, 515, 685, 482);
+    await page.keyboard.press('1');
+    for (const theme of ['light', 'dark', 'light-pink', 'narrow']) {
+      if (theme === 'narrow') await page.setViewportSize({ width: 520, height: 420 });
+      else
+        await page.evaluate(
+          (value) =>
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: value })),
+          theme
+        );
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          )
+      );
+      expect(
+        await editor(page)
+          .locator('footer')
+          .evaluate((el) => el.scrollWidth <= el.clientWidth)
+      ).toBe(true);
+      await page.screenshot({ path: info.outputPath('annotation-' + theme + '.png') });
+    }
+  });
 });
