@@ -1,4 +1,4 @@
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 use tokio::time::sleep;
 
 use super::*;
@@ -111,32 +111,74 @@ fn selected(connection: &Connection) -> Option<(iroh::TransportAddr, Path)> {
         })
 }
 
+async fn deliver(
+    peer: &Peer,
+    message: Message,
+    events: &mpsc::UnboundedSender<Delivery>,
+    permits: &Arc<Semaphore>,
+) -> Result<(), Error> {
+    frame::validate(&message).map_err(Error::Frame)?;
+    let permit = permits
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| Error::Disconnected)?;
+    events
+        .send((
+            Event::Message(peer.clone(), Box::new(message)),
+            Some(permit),
+        ))
+        .map_err(|_| Error::Disconnected)
+}
+
 async fn receive(
     peer: &Peer,
     recv: &mut RecvStream,
     events: &mpsc::UnboundedSender<Delivery>,
-    permits: Arc<Semaphore>,
-) -> Error {
+    permits: &Arc<Semaphore>,
+    progress: watch::Sender<u64>,
+) -> Result<(), Error> {
+    let mut have = false;
+    let mut version = 0;
     loop {
-        let message: Message = match frame::read(recv, MAX_FRAME).await {
-            Ok(message) => message,
-            Err(e) => return Error::Frame(e),
-        };
-        if let Err(e) = frame::validate(&message) {
-            return Error::Frame(e);
+        let message: Message = frame::read(recv, MAX_FRAME).await.map_err(Error::Frame)?;
+        match message {
+            Message::Changes { .. } => return Err(Error::Frame(frame::Error::Invalid)),
+            Message::Have { .. } => {
+                have = true;
+                version += 1;
+            }
+            Message::Group { .. } => version += 1,
+            _ => {}
         }
-        let Ok(permit) = permits.clone().acquire_owned().await else {
-            return Error::Disconnected;
-        };
-        if events
-            .send((
-                Event::Message(peer.clone(), Box::new(message)),
-                Some(permit),
-            ))
-            .is_err()
-        {
-            return Error::Disconnected;
+        deliver(peer, message, events, permits).await?;
+        if have && *progress.borrow() < version {
+            progress.send_replace(version);
         }
+    }
+}
+
+async fn receive_history(
+    peer: &Peer,
+    connection: &Connection,
+    events: &mpsc::UnboundedSender<Delivery>,
+    permits: &Arc<Semaphore>,
+    mut progress: watch::Receiver<u64>,
+) -> Result<(), Error> {
+    let mut recv = connection
+        .accept_uni()
+        .await
+        .map_err(|_| Error::Disconnected)?;
+    loop {
+        let (after, message) = frame::read_history(&mut recv).await.map_err(Error::Frame)?;
+        if after == 0 || !matches!(message, Message::Changes { .. }) {
+            return Err(Error::Frame(frame::Error::Invalid));
+        }
+        progress
+            .wait_for(|version| *version >= after)
+            .await
+            .map_err(|_| Error::Disconnected)?;
+        deliver(peer, message, events, permits).await?;
     }
 }
 
@@ -239,12 +281,15 @@ pub(super) async fn serve(
     let mut transfers = JoinSet::new();
     let mut paths = connection.paths_stream();
     let mut sample = interval(Duration::from_millis(500));
-    let read = receive(peer, &mut recv, &events, permits);
+    let (progress, versions) = watch::channel(0);
+    let read = receive(peer, &mut recv, &events, &permits, progress);
+    let history = receive_history(peer, &connection, &events, &permits, versions);
     let write = transmit(&mut send, rx);
-    tokio::pin!(read, write);
+    tokio::pin!(read, write, history);
     loop {
         tokio::select! {
-            reason = &mut read => return reason,
+            Err(reason) = &mut read => return reason,
+            Err(reason) = &mut history => return reason,
             reason = &mut write => return reason,
             snapshot = paths.next() => {
                 if snapshot.is_none() {

@@ -349,17 +349,19 @@ async fn malformed_control_disconnects() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn immediate_retry_resets_backoff() {
+async fn short_connections_preserve_backoff() {
     let mut slot = Slot::new();
     for seconds in [1, 2, 5, 15, 30, 30] {
-        slot.failed();
+        let start = Instant::now();
+        advance(Duration::from_millis(50)).await;
+        slot.closed(start);
         let delay = Duration::from_secs(seconds);
         assert_eq!(slot.due - Instant::now(), delay);
         advance(delay).await;
     }
-    slot.retry_now();
-    assert_eq!(slot.due, Instant::now());
-    slot.failed();
+    let start = Instant::now();
+    advance(STABLE).await;
+    slot.closed(start);
     assert_eq!(slot.due - Instant::now(), Duration::from_secs(1));
 }
 
@@ -374,4 +376,108 @@ async fn no_members_and_wake_threshold() {
     advance(Duration::from_secs(1)).await;
     assert!(!woke(last, (wall + Duration::from_secs(6), Instant::now())));
     assert!(woke(last, (wall + Duration::from_secs(7), Instant::now())));
+}
+
+#[tokio::test]
+async fn bounded_discovery_preserves_dials_and_members() {
+    let (client, _) = loopback(SecretKey::generate(), ALPN).await;
+    let (events, _rx) = mpsc::unbounded_channel();
+    let mut manager = Manager::new(
+        client,
+        None,
+        events,
+        Arc::new(|p, q, w| Box::pin(handler(p, q, w))),
+    );
+    let id = SecretKey::generate().public();
+    manager.slots.insert(id, Slot::new());
+    for _ in 0..MAX_ADDRESSES {
+        manager.discovered(EndpointAddr::new(SecretKey::generate().public()));
+    }
+    let dial = manager.tasks.spawn(std::future::pending());
+    manager.slots.get_mut(&id).unwrap().dial = Some(dial.clone());
+    for port in 1..=4 {
+        manager.discovered(EndpointAddr::new(id).with_ip_addr(([127, 0, 0, 1], port).into()));
+        manager.discovered(EndpointAddr::new(SecretKey::generate().public()));
+    }
+    assert_eq!(manager.addresses.len(), MAX_ADDRESSES);
+    assert!(manager.addresses.contains_key(&id));
+    assert_eq!(manager.slots[&id].dial.as_ref().unwrap().id(), dial.id());
+    assert!(!dial.is_finished());
+    manager.tasks.shutdown().await;
+    let slot = manager.slots.get_mut(&id).unwrap();
+    slot.dial = None;
+    slot.failed();
+    manager.discovered(EndpointAddr::new(id).with_ip_addr(([127, 0, 0, 1], 10).into()));
+    assert!(manager.slots[&id].due <= Instant::now());
+    assert_eq!(manager.slots[&id].retry, 1);
+    manager.endpoint.close().await;
+}
+
+#[tokio::test]
+async fn excess_handshake_is_refused() {
+    let (server, addr) = loopback(SecretKey::generate(), ALPN).await;
+    let (client, _) = loopback(SecretKey::generate(), ALPN).await;
+    let slots = Arc::new(Semaphore::new(1));
+    let held = slots.clone().try_acquire_owned().unwrap();
+    let attempt = tokio::spawn(async move { client.connect(addr, ALPN).await });
+    let incoming = timeout(HANDSHAKE, server.accept()).await.unwrap().unwrap();
+    assert!(admit(incoming, &slots).is_none());
+    assert!(timeout(HANDSHAKE, attempt).await.unwrap().unwrap().is_err());
+    drop(held);
+    assert_eq!(slots.available_permits(), 1);
+    server.close().await;
+}
+
+#[tokio::test]
+async fn early_history_waits_for_control_without_blocking_it() {
+    let (a, a_addr) = loopback(SecretKey::generate(), ALPN).await;
+    let (b, b_addr) = loopback(SecretKey::generate(), ALPN).await;
+    let ((first, mut left), (second, mut right)) = tokio::join!(node(a, b_addr), node(b, a_addr));
+    let (peer, _) = tokio::join!(connected(&mut left), connected(&mut right));
+    let link = first.link(&peer).await.unwrap();
+    let mut history = link.open_history().await.unwrap();
+    assert_eq!(history.priority().unwrap(), 1);
+    let changes = Message::Changes {
+        records: vec![],
+        covers: Some(Default::default()),
+        favorites_complete: false,
+    };
+    frame::write_history(&mut history, 2, &changes)
+        .await
+        .unwrap();
+    let have = Message::Have {
+        have: Default::default(),
+        favorites: false,
+        all_favorites: false,
+    };
+    let age = Message::AskAge {
+        key: "live".into(),
+        seq: 1,
+    };
+    let group = Message::Group {
+        group: crate::sync::wire::Group {
+            relay: "test".into(),
+            relay_changed: 1,
+            members: vec![],
+        },
+    };
+    for control in [have, age, group] {
+        link.send(&control).await.unwrap();
+        assert!(matches!(event(&mut right).await, Event::Message(_, m) if *m == control));
+    }
+    assert!(matches!(event(&mut right).await, Event::Message(_, m) if *m == changes));
+    let mut intervals = crate::sync::ranges::Ranges::default();
+    for n in 1..=25_000 {
+        intervals.insert(2 * n, 2 * n);
+    }
+    let large = Message::Changes {
+        records: vec![],
+        covers: Some(intervals),
+        favorites_complete: true,
+    };
+    assert!(frame::encode(&large, MAX_FRAME).unwrap().len() > frame::HISTORY_FRAME);
+    frame::write_history(&mut history, 2, &large).await.unwrap();
+    assert!(matches!(event(&mut right).await, Event::Message(_, m) if *m == large));
+    first.stop().await.unwrap();
+    second.stop().await.unwrap();
 }

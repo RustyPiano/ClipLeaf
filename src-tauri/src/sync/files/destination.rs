@@ -55,13 +55,16 @@ fn local_name(s: &str) -> String {
         .unwrap()
         .trim_end()
         .to_ascii_uppercase();
-    if matches!(
-        base.as_str(),
-        "" | "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ["COM", "LPT"].iter().any(|p| {
-        base.strip_prefix(*p)
-            .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))
-    }) {
+    if name.is_empty()
+        || matches!(
+            base.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        || ["COM", "LPT"].iter().any(|p| {
+            base.strip_prefix(*p)
+                .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))
+        })
+    {
         name.insert(0, '_');
     }
     name
@@ -383,6 +386,11 @@ mod tests {
         assert!(component("报告 (2).pdf").is_ok());
         #[cfg(windows)]
         {
+            for name in [".gitignore", ".env", ".vscode", ".CON"] {
+                assert_eq!(local_name(name), name);
+            }
+            assert_eq!(local_name("...  "), "_");
+            assert_eq!(local_name("LPT1.log"), "_LPT1.log");
             assert_eq!(local_name("CON.txt"), "_CON.txt");
             assert_eq!(local_name("a?b. "), "a_b");
         }

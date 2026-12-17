@@ -187,6 +187,17 @@ pub async fn use_clips(
     state: &AppState,
     request: UseRequest,
 ) -> Result<UseOutcome, String> {
+    use_if_current(app, state, request, None)
+        .await?
+        .ok_or_else(|| "Clipboard changed".into())
+}
+
+async fn use_if_current(
+    app: &AppHandle,
+    state: &AppState,
+    request: UseRequest,
+    expected: Option<u64>,
+) -> Result<Option<UseOutcome>, String> {
     let UseRequest {
         ids,
         mode,
@@ -223,7 +234,7 @@ pub async fn use_clips(
     } else {
         None
     };
-    let ids = tauri::async_runtime::spawn_blocking(move || {
+    let Some(ids) = tauri::async_runtime::spawn_blocking(move || {
         if action == ClipAction::Merge {
             let merged = merge_items(&mut items)?;
             write_plain_text_to_system_clipboard(&merged, &marker)?;
@@ -253,17 +264,35 @@ pub async fn use_clips(
                     let cache_dir =
                         cache_dir.expect("the cache directory is resolved for photo copies");
                     let copies = crate::photos::copies_without_location(&paths, &cache_dir)?;
-                    with_write_clipboard(|clipboard| write_file_paths(clipboard, copies, &marker))?;
+                    with_write_clipboard(|clipboard| {
+                        write_file_paths(clipboard, copies, &marker, None)
+                    })?;
                 }
                 ClipAction::Single | ClipAction::Merge | ClipAction::Next(_) => {
-                    write_clip_to_system_clipboard(item, &marker, plain, || Ok(()))?;
+                    if item.content_type == ContentType::Files {
+                        let paths = split_file_paths(
+                            std::str::from_utf8(&item.content).map_err(|e| e.to_string())?,
+                        );
+                        if !with_write_clipboard(|cb| {
+                            write_file_paths(cb, paths, &marker, expected)
+                        })? {
+                            return Ok(None);
+                        }
+                    } else {
+                        PreparedClip::new(item)?.write(&marker, plain, || Ok(()))?;
+                    }
                 }
             }
         }
-        Ok::<_, String>(items.into_iter().map(|item| item.id).collect::<Vec<_>>())
+        Ok::<_, String>(Some(
+            items.into_iter().map(|item| item.id).collect::<Vec<_>>(),
+        ))
     })
     .await
-    .map_err(|error| error.to_string())??;
+    .map_err(|error| error.to_string())??
+    else {
+        return Ok(None);
+    };
 
     let outcome = finish_copy(app, state, simulate, hide, foreground).await;
     let storage = state.storage.clone();
@@ -285,7 +314,7 @@ pub async fn use_clips(
         result => log::warn!("Copied content, but failed to update recent history: {result:?}"),
     }
     update_tray_menu(app);
-    Ok(outcome)
+    Ok(Some(outcome))
 }
 
 pub async fn use_draft(
@@ -533,49 +562,60 @@ fn should_simulate_paste(mode: PasteMode, auto_paste: bool) -> bool {
     }
 }
 
-pub(crate) fn write_clip_to_system_clipboard(
-    item: &ClipItem,
-    marker_state: &Mutex<Option<CopyWrite>>,
-    plain_text_only: bool,
-    check: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    with_write_clipboard(|clipboard| match &item.content_type {
-        ContentType::Text => write_text(clipboard, item, marker_state, plain_text_only, check),
-        ContentType::Image => write_image(clipboard, item, marker_state, check),
-        ContentType::Files => write_files(clipboard, item, marker_state),
-    })
+pub(crate) enum PreparedClip<'a> {
+    Text(&'a str, Option<&'a str>, CopyMarker),
+    Image(ImageData<'static>, CopyMarker),
 }
 
-fn write_text(
-    clipboard: &mut Clipboard,
-    item: &ClipItem,
-    marker_state: &Mutex<Option<CopyWrite>>,
-    plain_text_only: bool,
-    check: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    let text = String::from_utf8_lossy(&item.content).into_owned();
-    let marker = CopyMarker::from_payload(ContentType::Text, text.as_bytes());
-
-    let html = item
-        .html
-        .as_deref()
-        .filter(|html| !plain_text_only && !html.is_empty());
-    check()?;
-    write_with_marker(marker_state, marker, || {
-        match html {
-            Some(html) => clipboard.set().html(html, Some(text.as_str())),
-            None => clipboard.set_text(text.as_str()),
+impl<'a> PreparedClip<'a> {
+    pub(crate) fn new(item: &'a ClipItem) -> Result<Self, String> {
+        match item.content_type {
+            ContentType::Text => Ok(Self::Text(
+                clip_text(item)?,
+                item.html.as_deref().filter(|s| !s.is_empty()),
+                CopyMarker::from_payload(ContentType::Text, &item.content),
+            )),
+            ContentType::Image => {
+                let image = image::load_from_memory(&item.content)
+                    .map_err(|e| format!("Failed to decode image clip {}: {e}", item.id))?;
+                let (width, height) = image.dimensions();
+                let data = ImageData {
+                    width: width as usize,
+                    height: height as usize,
+                    bytes: Cow::Owned(image.into_rgba8().into_raw()),
+                };
+                let marker =
+                    CopyMarker::from_normalized_image_parts(data.width, data.height, &data.bytes);
+                Ok(Self::Image(data, marker))
+            }
+            ContentType::Files => Err("Expected text or image".into()),
         }
-        .map_err(|e| format!("Failed to write text clipboard: {e}"))
-    })?;
+    }
 
-    log::info!(
-        "Copied text clip {} to clipboard: {} chars (html: {})",
-        item.id,
-        text.len(),
-        html.is_some()
-    );
-    Ok(())
+    pub(crate) fn write(
+        self,
+        state: &Mutex<Option<CopyWrite>>,
+        plain: bool,
+        check: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        with_write_clipboard(|clipboard| {
+            check()?;
+            match self {
+                Self::Text(text, html, marker) => write_with_marker(state, marker, || {
+                    match html.filter(|_| !plain) {
+                        Some(html) => clipboard.set().html(html, Some(text)),
+                        None => clipboard.set_text(text),
+                    }
+                    .map_err(|e| format!("Failed to write text clipboard: {e}"))
+                }),
+                Self::Image(data, marker) => write_with_marker(state, marker, || {
+                    clipboard
+                        .set_image(data)
+                        .map_err(|e| format!("Failed to write image clipboard: {e}"))
+                }),
+            }
+        })
+    }
 }
 
 fn clip_text(item: &ClipItem) -> Result<&str, String> {
@@ -585,24 +625,22 @@ fn clip_text(item: &ClipItem) -> Result<&str, String> {
     std::str::from_utf8(&item.content).map_err(|e| e.to_string())
 }
 
-fn write_files(
-    clipboard: &mut Clipboard,
-    item: &ClipItem,
-    marker_state: &Mutex<Option<CopyWrite>>,
-) -> Result<(), String> {
-    let paths = split_file_paths(&String::from_utf8_lossy(&item.content));
-    write_file_paths(clipboard, paths, marker_state)
-        .map_err(|e| format!("Failed to copy clip {}: {e}", item.id))
+fn download_still_current(expected: Option<u64>, current: Option<u64>) -> bool {
+    expected.is_some() && expected == current
 }
 
 fn write_file_paths(
     clipboard: &mut Clipboard,
     paths: Vec<String>,
     marker_state: &Mutex<Option<CopyWrite>>,
-) -> Result<(), String> {
+    expected: Option<u64>,
+) -> Result<bool, String> {
     let paths = effective_file_paths(paths)?;
     let marker = CopyMarker::from_payload(ContentType::Files, encode_file_paths(&paths).as_bytes());
 
+    if expected.is_some() && !download_still_current(expected, clipboard_sequence()) {
+        return Ok(false);
+    }
     write_with_marker(marker_state, marker, || write_file_list(clipboard, &paths)).map_err(
         |e| {
             format!(
@@ -612,7 +650,7 @@ fn write_file_paths(
     )?;
 
     log::info!("Copied {} file(s) to clipboard", paths.len());
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]
@@ -730,39 +768,6 @@ fn write_file_list(clipboard: &mut Clipboard, paths: &[String]) -> Result<(), St
         .map(|p| p.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     verify_file_list(paths, &actual)
-}
-
-fn write_image(
-    clipboard: &mut Clipboard,
-    item: &ClipItem,
-    marker_state: &Mutex<Option<CopyWrite>>,
-    check: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    let img = image::load_from_memory(&item.content)
-        .map_err(|e| format!("Failed to decode image clip {}: {e}", item.id))?;
-    let (width, height) = img.dimensions();
-    let rgba_bytes = img.to_rgba8().into_raw();
-    let marker =
-        CopyMarker::from_normalized_image_parts(width as usize, height as usize, &rgba_bytes);
-
-    check()?;
-    write_with_marker(marker_state, marker, || {
-        clipboard
-            .set_image(ImageData {
-                width: width as usize,
-                height: height as usize,
-                bytes: Cow::Owned(rgba_bytes),
-            })
-            .map_err(|e| format!("Failed to write image clipboard: {e}"))
-    })?;
-
-    log::info!(
-        "Copied image clip {} to clipboard: {}x{}",
-        item.id,
-        width,
-        height
-    );
-    Ok(())
 }
 
 fn write_with_marker(
@@ -940,6 +945,27 @@ fn paste_key() -> Key {
     Key::Unicode('v')
 }
 
+pub async fn copy_download(
+    app: &AppHandle,
+    id: String,
+    sequence: Option<u64>,
+) -> Result<bool, String> {
+    if !download_still_current(sequence, clipboard_sequence()) {
+        return Ok(false);
+    }
+    let state = app.state::<AppState>();
+    let request = UseRequest {
+        ids: vec![id],
+        mode: "copy".into(),
+        plain: false,
+        action: ClipAction::Single,
+        hide: false,
+    };
+    Ok(use_if_current(app, &state, request, sequence)
+        .await?
+        .is_some())
+}
+
 pub async fn copy_clip_to_clipboard_internal(
     app: &AppHandle,
     clip_id: &str,
@@ -964,6 +990,34 @@ pub async fn copy_clip_to_clipboard_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloaded_files_require_the_original_sequence() {
+        assert!(download_still_current(Some(42), Some(42)));
+        assert!(!download_still_current(Some(42), Some(43)));
+        assert!(!download_still_current(Some(42), None));
+        assert!(!download_still_current(None, None));
+    }
+
+    #[test]
+    fn image_is_decoded_and_marked_before_writing() {
+        let rgba = image::RgbaImage::new(3, 2);
+        let mut png = std::io::Cursor::new(vec![]);
+        rgba.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let mut item =
+            crate::storage::test_support::test_item("img", png.get_ref(), 1, false, None);
+        item.content_type = ContentType::Image;
+        let PreparedClip::Image(data, marker) = PreparedClip::new(&item).unwrap() else {
+            panic!()
+        };
+        assert_eq!((data.width, data.height), (3, 2));
+        assert_eq!(
+            marker,
+            CopyMarker::from_normalized_image_parts(3, 2, rgba.as_raw())
+        );
+        item.content.clear();
+        assert!(PreparedClip::new(&item).is_err());
+    }
 
     #[test]
     fn copy_marker_is_valid_while_writing_and_expires_after_ttl() {

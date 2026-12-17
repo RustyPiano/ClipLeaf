@@ -1,4 +1,4 @@
-use super::frame::{self, MAX_FRAME};
+use super::frame::{self, HISTORY_FRAME, MAX_FRAME};
 use super::net::{Error, Link, Peer, Writer};
 use super::wire::{Content, FetchRequest, Message, Record};
 use crate::storage::{
@@ -55,7 +55,7 @@ pub async fn fetch(link: Link, r: Record) -> Result<Payload, String> {
         })
         .await
         .map_err(|e| format!("{e:?}"))?;
-    let html = r.copy.is_some_and(|c| c.value.has_html);
+    let html = r.content_type == ContentType::Text && r.copy.is_some_and(|c| c.value.has_html);
     let size = usize::try_from(r.content_bytes).map_err(|e| e.to_string())?;
     let limit = size.saturating_add(if html { 50_000_000 } else { 0 });
     let mut buf = vec![0; 65536];
@@ -86,7 +86,7 @@ pub async fn fetch(link: Link, r: Record) -> Result<Payload, String> {
     }
 }
 
-pub async fn transmit(link: Link, mut rx: mpsc::UnboundedReceiver<Message>) {
+pub async fn transmit(link: Link, mut rx: mpsc::Receiver<Message>) {
     while let Some(message) = rx.recv().await {
         if let Err(e) = link.send(&message).await {
             log::warn!("Sync send failed: {e:?}");
@@ -96,42 +96,114 @@ pub async fn transmit(link: Link, mut rx: mpsc::UnboundedReceiver<Message>) {
     }
 }
 
-pub fn frames(changes: Changes, favorites_complete: bool) -> Result<Vec<Message>, String> {
-    let mut result = vec![];
-    let mut part = vec![];
-    let mut size = 0;
-    for record in changes.records {
-        let bytes = frame::encode(&record, MAX_FRAME)
-            .map_err(|e| format!("{e:?}"))?
-            .len();
-        if bytes + 128 > MAX_FRAME {
-            return Err("Sync record exceeds frame size".into());
+fn frames(
+    changes: Changes,
+    favorites_complete: bool,
+) -> impl Iterator<Item = Result<Message, String>> {
+    let mut records = changes.records.into_iter().peekable();
+    let mut covers = Some(changes.covers);
+    std::iter::from_fn(move || {
+        let ranges = covers.as_ref()?;
+        let mut part = Vec::new();
+        let mut size = 128;
+        while let Some(record) = records.peek() {
+            let bytes = match frame::encode(record, MAX_FRAME) {
+                Ok(data) => data.len(),
+                Err(e) => return Some(Err(format!("Sync record: {e:?}"))),
+            };
+            if !part.is_empty() && (size + bytes > HISTORY_FRAME || part.len() == 64) {
+                break;
+            }
+            size += bytes;
+            part.push(records.next().unwrap());
         }
-        if size + bytes + 128 > MAX_FRAME || part.len() == 64 {
-            result.push(Message::Changes {
-                records: std::mem::take(&mut part),
-                covers: None,
-                favorites_complete: false,
-            });
-            size = 0;
+        let last = if records.peek().is_some() {
+            false
+        } else if part.is_empty() {
+            true
+        } else {
+            match frame::encode(ranges, MAX_FRAME) {
+                Ok(data) => size + data.len() <= HISTORY_FRAME,
+                Err(e) => return Some(Err(format!("Sync intervals: {e:?}"))),
+            }
+        };
+        Some(Ok(Message::Changes {
+            records: part,
+            covers: if last { covers.take() } else { None },
+            favorites_complete: last && favorites_complete,
+        }))
+    })
+}
+
+pub async fn history(
+    link: &Link,
+    stream: Option<iroh::endpoint::SendStream>,
+    after: u64,
+    changes: Changes,
+    all: bool,
+) -> Result<iroh::endpoint::SendStream, String> {
+    let mut stream = match stream {
+        Some(stream) => stream,
+        None => link.open_history().await.map_err(|e| format!("{e:?}"))?,
+    };
+    for message in frames(changes, all) {
+        let message = message?;
+        frame::write_history(&mut stream, after, &message)
+            .await
+            .map_err(|e| format!("Sync history: {e:?}"))?;
+        tokio::task::yield_now().await;
+    }
+    Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::ranges::Ranges;
+
+    #[test]
+    fn history_frames_are_lazy_bounded_and_only_the_last_confirms() {
+        let record = Record {
+            key: "a".repeat(64),
+            hash: "b".repeat(64),
+            content_type: ContentType::Text,
+            copy: None,
+            label: None,
+            pin: None,
+            deleted: None,
+            content_bytes: 65536,
+            inline: Some(Content {
+                text: "x".repeat(65536),
+                html: None,
+            }),
+            files: vec![],
+        };
+        let mut records = vec![record; 12];
+        records[6].inline.as_mut().unwrap().text = "\0".repeat(65536);
+        let covers = Ranges::up_to(12);
+        let changes = Changes {
+            records,
+            covers: covers.clone(),
+        };
+        let mut count = 0;
+        let mut frames = frames(changes, true).peekable();
+        while let Some(message) = frames.next() {
+            let message = message.unwrap();
+            let len = frame::encode(&(2u64, &message), MAX_FRAME).unwrap().len();
+            let Message::Changes {
+                records,
+                covers: sent,
+                favorites_complete,
+            } = message
+            else {
+                panic!()
+            };
+            assert!(len <= 256 * 1024 || records.len() == 1);
+            count += records.len();
+            let last = frames.peek().is_none();
+            assert_eq!(sent.as_ref(), last.then_some(&covers));
+            assert_eq!(favorites_complete, last);
         }
-        part.push(record);
-        size += bytes;
+        assert_eq!(count, 12);
     }
-    let cover_size = frame::encode(&changes.covers, MAX_FRAME)
-        .map_err(|e| format!("{e:?}"))?
-        .len();
-    if size + cover_size + 128 > MAX_FRAME && !part.is_empty() {
-        result.push(Message::Changes {
-            records: std::mem::take(&mut part),
-            covers: None,
-            favorites_complete: false,
-        });
-    }
-    result.push(Message::Changes {
-        records: part,
-        covers: Some(changes.covers),
-        favorites_complete,
-    });
-    Ok(result)
 }

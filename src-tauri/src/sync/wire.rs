@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::ranges::Ranges;
 use crate::storage::ContentType;
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 pub const INLINE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -91,6 +91,12 @@ pub struct Group {
 
 pub type Have = BTreeMap<String, Ranges>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Age {
+    pub min: u64,
+    pub max: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -125,7 +131,7 @@ pub enum Message {
     Age {
         key: String,
         seq: i64,
-        millis: Option<u64>,
+        millis: Option<Age>,
     },
 }
 

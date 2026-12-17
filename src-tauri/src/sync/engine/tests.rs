@@ -4,11 +4,15 @@ use crate::sync::clipboard::Conditions;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::time::timeout;
 
+type WriteGate = (oneshot::Sender<()>, std::sync::mpsc::Receiver<()>);
+
 struct Mock {
     time: Mutex<Time>,
     tracker: Tracker,
     sequence: AtomicU64,
     text: Mutex<Vec<u8>>,
+    failures: Mutex<Vec<String>>,
+    writing: Mutex<Option<WriteGate>>,
     offsets: Mutex<Vec<u64>>,
     hold: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
@@ -36,19 +40,20 @@ impl Host for Mock {
     }
     fn refresh(&self, _: usize, _: Vec<String>) {}
     fn status(&self, _: SyncStatus) {}
-    fn paired(&self, _: Finished) {}
-    fn install(
-        &self,
-        item: ClipItem,
-        q: Question,
-        millis: u64,
-        seq: i64,
-        peer: &Peer,
-        link: &Link,
-    ) -> Result<(), String> {
+    fn paired(&self, result: Finished) {
+        if let Finished::Failure { error } = result {
+            self.failures.lock().unwrap().push(error);
+        }
+    }
+    fn install(&self, item: ClipItem, job: &Install) -> Result<(), String> {
+        let writing = self.writing.lock().unwrap().take();
+        if let Some((started, hold)) = writing {
+            let _ = started.send(());
+            hold.recv_timeout(Duration::from_secs(4)).unwrap();
+        }
         let conditions = Conditions {
-            origin: (peer.device.clone(), seq),
-            connected: peer.is_current() && link.current(),
+            origin: (job.peer.device.clone(), job.seq),
+            connected: job.peer.is_current() && job.link.current(),
             enabled: true,
             paused: false,
             pasting: false,
@@ -56,11 +61,17 @@ impl Host for Mock {
             safe: true,
             sequence: self.sequence(),
         };
-        self.tracker
-            .install(&item, q, millis, self.now(), conditions, || {
+        self.tracker.install(
+            &item,
+            job.question,
+            job.age,
+            job.answered,
+            conditions,
+            || {
                 self.text.lock().unwrap().clone_from(&item.content);
                 Ok(Some(self.sequence.fetch_add(1, Ordering::SeqCst) + 1))
-            })
+            },
+        )
     }
 }
 
@@ -105,6 +116,8 @@ impl Node {
             tracker: Tracker::default(),
             sequence: AtomicU64::new(1),
             text: Mutex::new(vec![]),
+            failures: Default::default(),
+            writing: Default::default(),
             offsets: Default::default(),
             hold: Default::default(),
         });
@@ -143,7 +156,8 @@ impl Node {
         item.timestamp = current_timestamp();
         item.copied_at = Some(item.timestamp);
         let seq = self.host.sequence.fetch_add(1, Ordering::SeqCst) + 1;
-        self.host.tracker.observe(Some(seq), self.host.now());
+        let now = self.host.now();
+        self.host.tracker.observe(Some(seq), now, now);
         *self.host.text.lock().unwrap() = text.as_bytes().to_vec();
         let db = self.db.lock().unwrap();
         db.insert(&item, 100).unwrap();
@@ -428,6 +442,148 @@ async fn nearly_simultaneous_copies_converge_on_three_clipboards() {
                 .all(|node| node.count() == 2 && *node.host.text.lock().unwrap() == b"second")
         })
         .await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn roster_change_cancels_display_and_departure_survives_notification_failure() {
+    let mut a = Node::new("A").await;
+    let b = Node::new("B").await;
+    let mut group = roster(&[&a, &b]);
+    a.group(&group, false);
+    let engine = a.engine.as_mut().unwrap();
+    engine.reload().unwrap();
+    engine.pairing.spawn(std::future::pending());
+    engine.merge(&group, false).await.unwrap();
+    assert_eq!(engine.pairing.len(), 1);
+    group.members[1].removed = true;
+    group.members[1].changed = i64::MAX - 1;
+    engine.merge(&group, false).await.unwrap();
+    assert!(engine.pairing.is_empty());
+    assert_eq!(*a.host.failures.lock().unwrap(), ["pairing_cancelled"]);
+    assert_eq!(a.db.lock().unwrap().sync_time().unwrap(), i64::MAX);
+    assert!(a.db.lock().unwrap().sync_time().is_err());
+    engine.depart().await.unwrap();
+    assert!(!a.db.lock().unwrap().is_paired());
+}
+
+#[tokio::test]
+async fn oversized_image_does_not_fetch_or_interrupt_text_and_install_does_not_block_commands() {
+    timeout(Duration::from_secs(10), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.group(&group, false);
+        b.group(&group, false);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        let (tx, requests) = mpsc::unbounded_channel();
+        a.engine.as_mut().unwrap().requests = tx;
+        a.start();
+        b.start();
+        a.ready(1).await;
+        b.ready(1).await;
+        b.choices(false).await;
+        let (started, ready) = oneshot::channel();
+        let (release, hold) = std::sync::mpsc::channel();
+        *b.host.writing.lock().unwrap() = Some((started, hold));
+        let peer = b
+            .inspect(|e| {
+                let peer = e.peers.values().next().unwrap().peer.clone();
+                let record = Record {
+                    key: "a".repeat(64),
+                    hash: "b".repeat(64),
+                    content_bytes: 1_000_000_001,
+                    content_type: ContentType::Image,
+                    copy: Some(crate::sync::wire::Stamped {
+                        stamp: crate::sync::wire::Stamp {
+                            device: peer.device.clone(),
+                            time: 1,
+                            seq: 99,
+                        },
+                        value: crate::sync::wire::CopyInfo {
+                            copied_at: current_timestamp(),
+                            device: peer.device.clone(),
+                            source_app: None,
+                            source_url: None,
+                            has_html: false,
+                            html_hash: None,
+                            favorite_only: false,
+                        },
+                    }),
+                    label: None,
+                    pin: None,
+                    deleted: None,
+                    inline: None,
+                    files: vec![],
+                };
+                e.receive_batch(&peer, vec![record], Some(Ranges::default()), false)
+                    .unwrap();
+                assert!(e.pending.is_empty());
+                peer
+            })
+            .await;
+        a.copy("live");
+        ready.await.unwrap();
+        timeout(Duration::from_secs(1), b.inspect(|_| ()))
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+        until(|| *b.host.text.lock().unwrap() == b"live").await;
+        assert!(peer.is_current());
+        assert!(requests.is_empty());
+        assert_eq!(b.count(), 1);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn copied_and_age_bypass_a_stalled_history_batch() {
+    timeout(Duration::from_secs(8), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.group(&group, false);
+        b.group(&group, false);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        a.start();
+        b.start();
+        a.ready(1).await;
+        b.ready(1).await;
+        b.choices(false).await;
+        while a
+            .inspect(|e| e.peers.values().next().unwrap().sending)
+            .await
+        {
+            tokio::task::yield_now().await;
+        }
+        let (release, gate) = oneshot::channel();
+        a.inspect(move |e| {
+            let s = e.peers.values_mut().next().unwrap();
+            s.transmit_history(&mut e.history, false, async move {
+                gate.await.unwrap();
+                Ok(Changes {
+                    records: vec![],
+                    covers: Ranges::default(),
+                })
+            });
+        })
+        .await;
+        let mut old = test_item("old", b"older", 1, false, None);
+        old.timestamp = current_timestamp();
+        old.copied_at = Some(old.timestamp);
+        a.db.lock().unwrap().insert(&old, 100).unwrap();
+        a.copy("newest");
+        until(|| *b.host.text.lock().unwrap() == b"newest").await;
+        assert_eq!(b.count(), 1);
+        assert!(a.inspect(|e| e.peers.values().next().unwrap().rescan).await);
+        release.send(()).unwrap();
+        until(|| b.count() == 2).await;
+        assert_eq!(*b.host.text.lock().unwrap(), b"newest");
     })
     .await
     .unwrap();

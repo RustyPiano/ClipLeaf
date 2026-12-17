@@ -320,17 +320,30 @@ async fn display(
     auth: hmac::Key,
     mut mdns: impl Stream<Item = DiscoveryEvent> + Unpin,
 ) -> Result<Paired, Error> {
+    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let mut failures = 0;
     loop {
         let incoming = tokio::select! {
             Some(_) = mdns.next() => continue,
             incoming = endpoint.accept() => incoming.ok_or(Error::Transport)?,
         };
+        let Some((incoming, _permit)) = net::admit(incoming, &slots) else {
+            continue;
+        };
         let attempt = async {
             let connection = incoming.await.map_err(|_| Error::Transport)?;
             exchange(&connection, &local, &auth, true).await
         };
-        match timeout(HANDSHAKE, attempt).await {
+        let attempt = timeout(HANDSHAKE, attempt);
+        tokio::pin!(attempt);
+        let result = loop {
+            tokio::select! {
+                result = &mut attempt => break result,
+                incoming = endpoint.accept() => incoming.ok_or(Error::Transport)?.refuse(),
+                Some(_) = mdns.next() => {}
+            }
+        };
+        match result {
             Ok(Err(Error::Authentication | Error::Protocol)) | Err(_) => {
                 failures += 1;
                 if failures == 5 {
@@ -351,6 +364,7 @@ async fn input(
     mut mdns: impl Stream<Item = DiscoveryEvent> + Unpin,
 ) -> Result<Paired, Error> {
     let deadline = Instant::now() + Duration::from_secs(30);
+    let base = addr.clone();
     loop {
         let target = addr.clone();
         let dial = async {
@@ -363,7 +377,6 @@ async fn input(
             }
         };
         tokio::pin!(dial);
-        let mut discovered = None;
         let connected = loop {
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => return Err(Error::Timeout),
@@ -371,14 +384,11 @@ async fn input(
                 Some(event) = mdns.next() => {
                     let DiscoveryEvent::Discovered { endpoint_info, .. } = event else { continue };
                     if endpoint_info.endpoint_id == addr.id {
-                        let mut updated = addr.clone();
+                        let mut updated = base.clone();
                         for ip in endpoint_info.ip_addrs() {
                             updated = updated.with_ip_addr(*ip);
                         }
-                        if updated != addr {
-                            discovered = Some(updated);
-                            break None;
-                        }
+                        addr = updated;
                     }
                 }
             }
@@ -387,9 +397,6 @@ async fn input(
             return timeout(HANDSHAKE, exchange(&connection, &local, &auth, false))
                 .await
                 .map_err(|_| Error::Timeout)?;
-        }
-        if let Some(updated) = discovered {
-            addr = updated;
         }
     }
 }

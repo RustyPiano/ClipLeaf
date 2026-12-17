@@ -318,6 +318,7 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
         id if id.starts_with("clip:") => {
             let clip_id = id.strip_prefix("clip:").unwrap().to_string();
             log::info!("Clip item clicked: {}", clip_id);
+            let sequence = crate::paste::clipboard_sequence();
 
             let app_clone = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -346,6 +347,8 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                             crate::sync::fetch_remote_files(app_clone.clone(), clip_id.clone())
                                 .await?;
                         }
+                        return crate::paste::copy_download(&app_clone, clip_id.clone(), sequence)
+                            .await;
                     }
                     crate::paste::copy_clip_to_clipboard_internal(
                         &app_clone,
@@ -353,10 +356,12 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                         crate::paste::ClipAction::Single,
                     )
                     .await
+                    .map(|_| true)
                 }
                 .await;
                 match result {
-                    Ok(_) => notify_copied(&app_clone),
+                    Ok(true) => notify_copied(&app_clone),
+                    Ok(false) => {}
                     Err(error) if remote => {
                         if let Err(e) =
                             crate::commands::show_quickbar(app_clone.clone(), app_clone.state())

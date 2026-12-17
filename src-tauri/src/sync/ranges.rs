@@ -37,17 +37,22 @@ impl Ranges {
 
     pub fn without(&self, other: &Self) -> Self {
         let mut kept = Vec::new();
-        for &(first, last) in &self.0 {
-            let mut next = first;
-            for &(begin, end) in other.0.iter().filter(|r| r.1 >= first && r.0 <= last) {
-                if begin > next {
-                    kept.push((next, begin - 1));
+        let mut cuts = other.0.iter().copied().peekable();
+        'source: for &(mut first, last) in &self.0 {
+            while let Some(&(begin, end)) = cuts.peek() {
+                if begin > last {
+                    break;
                 }
-                next = next.max(end + 1);
+                if begin > first {
+                    kept.push((first, begin - 1));
+                }
+                if end >= last {
+                    continue 'source;
+                }
+                first = first.max(end + 1);
+                cuts.next();
             }
-            if next <= last {
-                kept.push((next, last));
-            }
+            kept.push((first, last));
         }
         Self(kept)
     }
@@ -67,6 +72,17 @@ impl Ranges {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtraction_keeps_a_spanning_cut_and_handles_fragmented_ranges() {
+        let source = Ranges(vec![(1, 5), (7, 8), (10, 15), (17, i64::MAX)]);
+        let cuts = Ranges(vec![(3, 12), (15, 18), (21, i64::MAX)]);
+        assert_eq!(source.without(&cuts).0, [(1, 2), (13, 14), (19, 20)]);
+        let evens = Ranges((1..=50_000).map(|i| (2 * i, 2 * i)).collect());
+        let odds = Ranges((1..=50_000).map(|i| (2 * i - 1, 2 * i - 1)).collect());
+        assert_eq!(evens.without(&odds), evens);
+        assert_eq!(evens.without(&evens), Ranges::default());
+    }
 
     #[test]
     fn inserts_merge_and_subtraction_keeps_holes() {

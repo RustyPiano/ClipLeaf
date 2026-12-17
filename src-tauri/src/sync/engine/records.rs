@@ -1,5 +1,29 @@
 use super::*;
 
+const MAX_IMAGE_BYTES: u64 = 1_000_000_000;
+
+impl Session {
+    pub(super) fn transmit_history(
+        &mut self,
+        writers: &mut JoinSet<Sent>,
+        all: bool,
+        export: impl std::future::Future<Output = Result<Changes, String>> + Send + 'static,
+    ) {
+        self.sending = true;
+        let peer = self.peer.clone();
+        let link = self.link.clone();
+        let stream = self.stream.take();
+        let after = self.version;
+        writers.spawn(async move {
+            let result = match export.await {
+                Ok(changes) => transfer::history(&link, stream, after, changes, all).await,
+                Err(e) => Err(e),
+            };
+            (peer, result)
+        });
+    }
+}
+
 impl Engine {
     pub(super) fn announce(&mut self) -> Result<(), String> {
         if self.baseline || self.peers.is_empty() {
@@ -22,14 +46,17 @@ impl Engine {
             {
                 continue;
             }
-            if s.send(Message::Have {
+            if all_favorites && s.requests.len() >= CONTROL_QUEUE {
+                log::warn!("Too many unanswered favorites requests");
+                s.link.close();
+                continue;
+            }
+            if let Err(e) = s.send(Message::Have {
                 have: have.clone(),
                 favorites: self.favorites,
                 all_favorites,
-            })
-            .is_err()
-            {
-                s.link.close();
+            }) {
+                log::warn!("{e}");
                 continue;
             }
             s.sent = Some((have.clone(), self.favorites));
@@ -79,31 +106,95 @@ impl Engine {
         s.remote = Some(have);
         s.favorites = favorites;
         if !favorites {
-            s.requests.clear();
+            s.requests.iter_mut().for_each(|request| *request = false);
+            for batch in s.batches.values_mut() {
+                batch.finish = false;
+            }
         }
         if full {
-            self.announce()?;
-            let s = &self.peers[id];
-            let have = s.remote.as_ref().unwrap();
-            let changes = match self.store(|db| db.sync_reader())? {
-                Some(reader) => reader
-                    .export_changes(have, favorites, all && share)
-                    .map_err(error)?,
-                None => self.store(|db| db.export_changes(have, favorites, all && share))?,
-            };
-            for message in transfer::frames(changes, all && share)? {
-                s.send(message)?;
+            s.rescan = true;
+            if all {
+                if s.favorites_due >= CONTROL_QUEUE {
+                    return Err("Too many pending favorites requests".into());
+                }
+                s.favorites_due += 1;
             }
+            self.announce()?;
+            self.export_history(id)?;
         }
         Ok(())
     }
 
+    fn export_history(&mut self, id: &str) -> Result<(), String> {
+        let s = self.peers.get_mut(id).unwrap();
+        if s.sending || (!s.rescan && s.favorites_due == 0) {
+            return Ok(());
+        }
+        s.rescan = false;
+        let all = s.favorites_due > 0;
+        if all {
+            s.favorites_due -= 1;
+        }
+        let favorites = s.favorites;
+        let include_all = all && self.favorites && favorites;
+        let have = s.remote.clone().unwrap();
+        let db = self.db.lock().unwrap();
+        if let Some(reader) = db.sync_reader().map_err(error)? {
+            reader.sync_session().map_err(error)?;
+            s.transmit_history(&mut self.history, all, async move {
+                tokio::task::spawn_blocking(move || {
+                    reader.export_changes(&have, favorites, include_all)
+                })
+                .await
+                .map_err(error)?
+                .map_err(error)
+            });
+        } else {
+            let changes = db
+                .export_changes(&have, favorites, include_all)
+                .map_err(error)?;
+            s.transmit_history(&mut self.history, all, std::future::ready(Ok(changes)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn sent_history(
+        &mut self,
+        peer: Peer,
+        result: Result<iroh::endpoint::SendStream, String>,
+    ) -> Result<(), String> {
+        let id = &peer.device;
+        let Some(s) = self
+            .peers
+            .get_mut(id)
+            .filter(|s| s.peer == peer && peer.is_current())
+        else {
+            return Ok(());
+        };
+        s.sending = false;
+        match result {
+            Ok(stream) => s.stream = Some(stream),
+            Err(e) => {
+                s.link.close();
+                return Err(e);
+            }
+        }
+        self.export_history(id).inspect_err(|_| self.fail(&peer))
+    }
+
     pub(super) fn local_changes(&mut self) -> Result<(), String> {
-        let keys = self.store(|db| db.take_sync_keys())?;
+        let mut keys = self.store(|db| db.take_sync_keys())?;
         if keys.is_empty() {
             return Ok(());
         }
         self.announce_soon();
+        if keys.len() > 64 {
+            if let Some(current) = self.host.tracker().current_key() {
+                if let Some(index) = keys.iter().position(|key| *key == current) {
+                    keys.swap(0, index);
+                }
+            }
+        }
         self.broadcast(&keys, true)
     }
 
@@ -112,13 +203,22 @@ impl Engine {
             return Ok(());
         }
         let mut notified = self.notified;
-        for s in self.peers.values().filter(|s| s.peer.is_current()) {
-            let Some(have) = &s.remote else {
+        for s in self.peers.values_mut().filter(|s| s.peer.is_current()) {
+            if s.remote.is_none() {
                 continue;
-            };
-            for chunk in keys.chunks(64) {
-                let mut changes =
-                    self.store(|db| db.export_selected(have, s.favorites, false, Some(chunk)))?;
+            }
+            for (index, chunk) in keys.chunks(64).enumerate() {
+                if s.sending && (!local || index > 0) {
+                    s.rescan = true;
+                    break;
+                }
+                let have = s.remote.as_ref().unwrap();
+                let mut changes = self
+                    .db
+                    .lock()
+                    .unwrap()
+                    .export_selected(have, s.favorites, false, Some(chunk))
+                    .map_err(error)?;
                 if local && !changes.records.is_empty() {
                     let now = self.host.now();
                     let sequence = self.host.sequence();
@@ -131,12 +231,10 @@ impl Engine {
                     }) {
                         let record = changes.records.remove(index);
                         notified = record.copy.as_ref().unwrap().stamp.seq;
-                        if s.send(Message::Copied {
+                        if let Err(e) = s.send(Message::Copied {
                             record: Box::new(record),
-                        })
-                        .is_err()
-                        {
-                            s.link.close();
+                        }) {
+                            log::warn!("{e}");
                             break;
                         }
                     }
@@ -144,11 +242,10 @@ impl Engine {
                 if changes.records.is_empty() {
                     continue;
                 }
-                for message in transfer::frames(changes, false)? {
-                    if s.send(message).is_err() {
-                        s.link.close();
-                        break;
-                    }
+                if s.sending {
+                    s.rescan = true;
+                } else {
+                    s.transmit_history(&mut self.history, false, std::future::ready(Ok(changes)));
                 }
             }
         }
@@ -227,6 +324,15 @@ impl Engine {
                 r.files.clear();
             }
         }
+        if r.content_type == ContentType::Image && r.content_bytes > MAX_IMAGE_BYTES {
+            if r.deleted.is_none() {
+                return Ok(());
+            }
+            r.copy = None;
+            r.label = None;
+            r.pin = None;
+            r.inline = None;
+        }
         let fetching = payload.is_some();
         let settings = self.host.settings();
         let applied = self.store(|db| db.apply_download(r, payload, &settings))?;
@@ -280,7 +386,10 @@ impl Engine {
             self.forward_at
                 .get_or_insert_with(|| Instant::now() + Duration::from_millis(150));
         }
-        if pending.batch.is_none() && self.clipboard && r.content_type != ContentType::Files {
+        if pending.batch.is_none()
+            && self.clipboard.is_some()
+            && r.content_type != ContentType::Files
+        {
             if let Some(c) = r.copy.as_ref().filter(|c| {
                 c.stamp.device == *id && c.value.device == *id && !c.value.favorite_only
             }) {
