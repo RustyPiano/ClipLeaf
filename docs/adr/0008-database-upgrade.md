@@ -4,6 +4,8 @@
 
 ## 决定
 
-- `migration::upgrade_clip_database_to_current` 返回是否需要重建 FTS 索引。调用方在索引重建成功后才写入新的 `user_version`，中途失败时下次打开会重新升级。
-- 格式 v3 把文件列表存为 JSON 字符串数组。2.2.x 不拒绝 v3 数据库，降级期间可能写入换行分隔的旧格式，所以每次打开数据库都运行 `convert_legacy_file_lists`，即使版本号已经是 3。
-- 升级前先用 SQLite backup 写一份带 UUID 文件名的备份。`backup_connection` 要求目标文件不存在（迁移时 `prepare_destination_directory` 已拒绝含数据库文件的目录），所以备份失败时可以直接删除本次创建的文件。
+- v4 新增可空的 `copied_at REAL`、`source_url TEXT` 和 `local_only INTEGER`。旧记录三个字段都留空，避免把最近使用时间当成复制时间，或把未经检查的内容当成可同步。
+- 先用 SQLite backup 保存 `clipleaf.pre-v4-<UUID>.db`。v1 以前的加密库同时备份密钥，沿用原有的加密历史重置逻辑，提交后才删除原密钥。
+- WAL 和增量回收所需的 PRAGMA、VACUUM 单独执行。表结构、旧数据转换、索引重建和写入 `user_version` 共用一个事务，失败时回滚并报错。
+- 为避免一条坏记录阻止打开整个历史，旧图片无法生成缩略图时保留原图、写入空缩略图并记录警告。旧文件列表中的无效 UTF-8 用替换字符表示。数据库读写错误仍回滚整个事务。
+- v3 可能混有降级后写入的换行分隔路径。从任何早于 v4 的库升级都转换一次，之后只读写 JSON 字符串数组，避免每次启动扫描文件记录。

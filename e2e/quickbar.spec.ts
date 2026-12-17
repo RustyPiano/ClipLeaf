@@ -9,6 +9,8 @@ useTauriMock('main', () => {
     contentType: 'text',
     content: btoa(`Clipboard entry ${index}`),
     timestamp: Math.floor(Date.now() / 1000) - index * 60,
+    copiedAt: null as number | null,
+    sourceUrl: null as string | null,
     isPinned: false,
     pinOrder: null as number | null,
     label: null as string | null,
@@ -182,6 +184,8 @@ useTauriMock('main', () => {
         content: btoa(String.fromCharCode(...new TextEncoder().encode(args.content))),
         timestamp: Math.floor(Date.now() / 1000) + 10,
         isPinned: true,
+        copiedAt: Math.floor(Date.now() / 1000) + 10,
+        sourceUrl: null,
         pinOrder: 99,
         label: args.label,
         sourceApp: 'ClipLeaf',
@@ -264,6 +268,27 @@ useTauriMock('main', () => {
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('row').first()).toBeVisible();
+});
+
+test('preview distinguishes last use from copy time and opens the source page', async ({
+  page,
+}) => {
+  const metadata = page.locator('aside dl');
+  await expect(metadata.getByText('Last used', { exact: true })).toBeVisible();
+  const url = 'https://example.org/source';
+  await page.evaluate(async (sourceUrl) => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    (window as any).emitTestEvent('clipboard-changed', {
+      ...clipboardStore.recentItems[0],
+      copiedAt: 946728000.25,
+      sourceUrl,
+    });
+  }, url);
+  await expect(metadata.getByText('Copied', { exact: true })).toBeVisible();
+  await expect(metadata.getByText(/2000/)).toBeVisible();
+  await metadata.getByRole('button', { name: url }).click();
+  await expect.poll(() => calls(page, 'open_url')).toEqual([{ cmd: 'open_url', args: { url } }]);
 });
 
 test('renders a bounded list and keyboard navigation reveals the selected row', async ({

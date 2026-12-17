@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ClipItem, ClipDetail } from '$lib/types';
+  import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { i18n } from '$lib/i18n';
   import { getNow } from '$lib/utils/now.svelte';
@@ -25,14 +26,15 @@
 
   const t = $derived(i18n.t);
   const appIcon = $derived(item.sourceApp ? appIconStore.get(item.sourceApp) : null);
+  const timeMs = $derived((item.copiedAt ?? item.timestamp) * 1000);
   const formattedDate = $derived(
-    new Date(item.timestamp * 1000).toLocaleString(i18n.locale, {
+    new Date(timeMs).toLocaleString(i18n.locale, {
       dateStyle: 'medium',
       timeStyle: 'medium',
     })
   );
   const shortDate = $derived(
-    formatClipTime(item.timestamp * 1000, getNow(), i18n.locale, {
+    formatClipTime(timeMs, getNow(), i18n.locale, {
       justNow: t.justNow,
       minutesAgo: (n) => i18n.format(t.minutesAgo, { n }),
       yesterday: t.yesterday,
@@ -63,9 +65,27 @@
         </button>
       </dd>
     {/if}
-    <dt class="sr-only">{t.infoTime}</dt>
+    <dt class={['flex-none', { 'ml-auto': item.sourceApp }]}>
+      {item.copiedAt === null ? t.infoLastUsed : t.infoTime}
+    </dt>
     <dd class="flex-none tabular-nums" title={formattedDate}>{shortDate}</dd>
   </div>
+  {#if item.sourceUrl}
+    <div class="flex items-center justify-between gap-2">
+      <dt class="flex-none">{t.infoWebpage}</dt>
+      <dd class="min-w-0">
+        <button
+          type="button"
+          class="block max-w-full truncate text-foreground/90 hover:underline"
+          title={item.sourceUrl}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => item.sourceUrl && void clipActions.openUrl(item.sourceUrl)}
+        >
+          {item.sourceUrl}
+        </button>
+      </dd>
+    </div>
+  {/if}
   {#if item.contentType === 'text'}
     <div class="flex flex-wrap items-center justify-between gap-x-2 tabular-nums">
       {#if !textIsPartial}

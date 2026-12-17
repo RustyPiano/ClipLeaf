@@ -14,43 +14,34 @@ const DATA_FILES: [&str; 4] = [
     "clipleaf.db-wal",
     "clipleaf.db-journal",
 ];
-pub const CURRENT_DB_USER_VERSION: i64 = 3;
+pub const CURRENT_DB_USER_VERSION: i64 = 4;
 const THUMBNAIL_SIZE: u32 = 256;
 const BACKFILL_BATCH_SIZE: i64 = 100;
 
 pub fn upgrade_clip_database_to_current(
-    conn: &rusqlite::Connection,
-    data_dir: &Path,
-) -> Result<bool, String> {
-    let user_version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|e| format!("Failed to read database user_version: {}", e))?;
-    let mut needs_fts_rebuild = false;
-
-    if user_version < 1 {
-        upgrade_to_v1_plaintext(conn, data_dir)?;
-        needs_fts_rebuild = true;
+    conn: &rusqlite::Transaction<'_>,
+    version: i64,
+    encrypted: bool,
+) -> Result<(), String> {
+    if encrypted {
+        log::warn!("Legacy encrypted database detected; resetting clipboard history for v1 plaintext storage");
+        conn.execute("DELETE FROM clips", [])
+            .map_err(|e| format!("Failed to reset clipboard history: {e}"))?;
     }
-
-    if user_version < 2 {
+    if version < 2 {
         backfill_content_hashes(conn)?;
         backfill_image_thumbnails(conn)?;
-        needs_fts_rebuild = true;
     }
-
-    if convert_legacy_file_lists(conn)? {
-        needs_fts_rebuild = true;
+    if version < 4 {
+        convert_legacy_file_lists(conn)?;
     }
-
-    Ok(needs_fts_rebuild)
+    Ok(())
 }
 
-fn convert_legacy_file_lists(conn: &rusqlite::Connection) -> Result<bool, String> {
-    let mut converted = false;
+fn convert_legacy_file_lists(conn: &rusqlite::Connection) -> Result<(), String> {
     loop {
-        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         let rows = {
-            let mut stmt = tx
+            let mut stmt = conn
                 .prepare(
                     "SELECT id, content FROM clips
                      WHERE content_type = 'files' AND NOT json_valid(CAST(content AS TEXT))
@@ -75,7 +66,7 @@ fn convert_legacy_file_lists(conn: &rusqlite::Connection) -> Result<bool, String
                 .map(str::to_owned)
                 .collect();
             let encoded = crate::storage::encode_file_paths(&paths);
-            tx.execute(
+            conn.execute(
                 "UPDATE clips SET content = ?1, content_hash = ?2 WHERE id = ?3",
                 rusqlite::params![
                     encoded.as_bytes(),
@@ -85,40 +76,14 @@ fn convert_legacy_file_lists(conn: &rusqlite::Connection) -> Result<bool, String
             )
             .map_err(|e| e.to_string())?;
         }
-        tx.commit().map_err(|e| e.to_string())?;
-        converted = true;
     }
-    Ok(converted)
-}
-
-pub fn mark_clip_database_current(conn: &rusqlite::Connection) -> Result<(), String> {
-    conn.pragma_update(None, "user_version", CURRENT_DB_USER_VERSION)
-        .map_err(|e| format!("Failed to set database user_version: {}", e))
-}
-
-fn upgrade_to_v1_plaintext(conn: &rusqlite::Connection, data_dir: &Path) -> Result<(), String> {
-    let legacy_key = data_dir.join(".clipman.key");
-    if legacy_key.exists() {
-        log::warn!("Legacy encrypted database detected; resetting clipboard history for v1 plaintext storage");
-        conn.execute("DELETE FROM clips", [])
-            .map_err(|e| format!("Failed to reset clipboard history: {}", e))?;
-        fs::remove_file(&legacy_key)
-            .map_err(|e| format!("Failed to remove legacy encryption key: {}", e))?;
-    }
-
-    conn.pragma_update(None, "user_version", 1)
-        .map_err(|e| format!("Failed to set database user_version: {}", e))?;
-
     Ok(())
 }
 
 fn backfill_content_hashes(conn: &rusqlite::Connection) -> Result<(), String> {
     loop {
-        let tx = conn
-            .unchecked_transaction()
-            .map_err(|e| format!("Failed to start content hash backfill transaction: {}", e))?;
         let rows = {
-            let mut stmt = tx
+            let mut stmt = conn
                 .prepare(
                     "SELECT id, content
                      FROM clips
@@ -141,14 +106,12 @@ fn backfill_content_hashes(conn: &rusqlite::Connection) -> Result<(), String> {
         }
 
         for (id, content) in rows {
-            tx.execute(
+            conn.execute(
                 "UPDATE clips SET content_hash = ?1 WHERE id = ?2",
                 rusqlite::params![crate::storage::hash_bytes(&content), &id],
             )
             .map_err(|e| format!("Failed to backfill content hash: {}", e))?;
         }
-        tx.commit()
-            .map_err(|e| format!("Failed to commit content hash backfill: {}", e))?;
     }
 
     Ok(())
@@ -156,11 +119,8 @@ fn backfill_content_hashes(conn: &rusqlite::Connection) -> Result<(), String> {
 
 fn backfill_image_thumbnails(conn: &rusqlite::Connection) -> Result<(), String> {
     loop {
-        let tx = conn
-            .unchecked_transaction()
-            .map_err(|e| format!("Failed to start thumbnail backfill transaction: {}", e))?;
         let rows = {
-            let mut stmt = tx
+            let mut stmt = conn
                 .prepare(
                     "SELECT id, content
                      FROM clips
@@ -183,42 +143,30 @@ fn backfill_image_thumbnails(conn: &rusqlite::Connection) -> Result<(), String> 
         }
 
         for (id, content) in rows {
-            let Some(thumbnail) = thumbnail_png(&content) else {
-                log::warn!(
-                    "Skipping thumbnail backfill for unreadable image clip {}",
-                    id
-                );
-                tx.execute(
-                    "UPDATE clips SET thumbnail = x'' WHERE id = ?1",
-                    rusqlite::params![&id],
-                )
-                .map_err(|e| format!("Failed to mark unreadable image thumbnail: {}", e))?;
-                continue;
-            };
-            tx.execute(
+            let thumbnail = thumbnail_png(&content).unwrap_or_else(|error| {
+                log::warn!("Failed to generate thumbnail for clip {id}: {error}");
+                Vec::new()
+            });
+            conn.execute(
                 "UPDATE clips SET thumbnail = ?1 WHERE id = ?2",
                 rusqlite::params![thumbnail, &id],
             )
             .map_err(|e| format!("Failed to backfill image thumbnail: {}", e))?;
         }
-        tx.commit()
-            .map_err(|e| format!("Failed to commit thumbnail backfill: {}", e))?;
     }
 
     Ok(())
 }
 
-fn thumbnail_png(image_bytes: &[u8]) -> Option<Vec<u8>> {
-    let image = image::load_from_memory(image_bytes).ok()?;
+fn thumbnail_png(image_bytes: &[u8]) -> image::ImageResult<Vec<u8>> {
+    let image = image::load_from_memory(image_bytes)?;
     if image.width() <= THUMBNAIL_SIZE && image.height() <= THUMBNAIL_SIZE {
-        return Some(image_bytes.to_vec());
+        return Ok(image_bytes.to_vec());
     }
     let thumbnail = image.thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
     let mut cursor = Cursor::new(Vec::new());
-    thumbnail
-        .write_to(&mut cursor, image::ImageFormat::Png)
-        .ok()?;
-    Some(cursor.into_inner())
+    thumbnail.write_to(&mut cursor, image::ImageFormat::Png)?;
+    Ok(cursor.into_inner())
 }
 
 pub fn prepare_destination_directory(from: &Path, to: &Path) -> Result<(), String> {
@@ -436,19 +384,20 @@ mod tests {
         .unwrap();
         std::fs::write(test_dir.join(".clipman.key"), [7u8; 32]).unwrap();
 
-        let needs_fts_rebuild = upgrade_clip_database_to_current(&conn, &test_dir).unwrap();
+        drop(conn);
+        drop(ClipStorage::new(&db_path).unwrap());
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
 
         let row_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM clips", [], |row| row.get(0))
             .unwrap();
         assert_eq!(0, row_count);
         assert!(!test_dir.join(".clipman.key").exists());
-        assert!(needs_fts_rebuild);
 
         let user_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(1, user_version);
+        assert_eq!(CURRENT_DB_USER_VERSION, user_version);
 
         drop(conn);
         let _ = std::fs::remove_dir_all(&test_dir);
@@ -495,9 +444,23 @@ mod tests {
             [image_bytes],
         )
         .unwrap();
+        conn.execute(
+            "INSERT INTO clips (id, content, content_type, timestamp)
+             VALUES ('bad_image', x'ff00', 'image', 3), ('files', ?1, 'files', 4)",
+            [b"/bad-\xff\n/good".as_slice()],
+        )
+        .unwrap();
         conn.pragma_update(None, "user_version", 1).unwrap();
 
-        let needs_fts_rebuild = upgrade_clip_database_to_current(&conn, &test_dir).unwrap();
+        drop(conn);
+        let storage = ClipStorage::new(&db_path).unwrap();
+        let bad_image = storage.get_by_id("bad_image").unwrap().unwrap();
+        assert_eq!(bad_image.content, [0xff, 0]);
+        assert_eq!(bad_image.thumbnail, Some(Vec::new()));
+        let files = storage.get_detail("files").unwrap().unwrap();
+        assert_eq!(files.file_paths, ["/bad-\u{fffd}", "/good"]);
+        drop(storage);
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
 
         let missing_hashes: i64 = conn
             .query_row(
@@ -519,8 +482,7 @@ mod tests {
 
         assert_eq!(0, missing_hashes);
         assert!(!image_thumbnail.is_empty());
-        assert_eq!(1, user_version);
-        assert!(needs_fts_rebuild);
+        assert_eq!(CURRENT_DB_USER_VERSION, user_version);
 
         drop(conn);
         let _ = std::fs::remove_dir_all(&test_dir);

@@ -295,6 +295,8 @@
     detail = {
       id: targetId,
       contentType: 'text',
+      copiedAt: item.copiedAt,
+      sourceUrl: item.sourceUrl,
       text: nextContent,
       filePaths: [],
       imageUrl: null,

@@ -53,6 +53,10 @@ pub fn detect_secret(text: &str) -> Option<&'static str> {
         .map(|index| SECRET_PATTERNS[index].0)
 }
 
+pub fn contains_secret(text: &str, other_text: Option<&str>) -> bool {
+    detect_secret(text).is_some() || other_text.and_then(detect_secret).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

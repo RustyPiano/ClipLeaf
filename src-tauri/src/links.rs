@@ -14,6 +14,21 @@ const BUNDLED_RULES: &str = include_str!("../../website/public/rules/tracking-ru
 const CACHE_FILE: &str = "tracking-rules-v1.json";
 const MAX_RULES_BYTES: usize = 1024 * 1024;
 
+pub const MAX_SOURCE_URL_BYTES: usize = 8192;
+
+pub fn is_web_url(value: &str) -> bool {
+    !value.chars().any(|c| c.is_whitespace() || c.is_control())
+        && value
+            .split_once(':')
+            .is_some_and(|(_, rest)| rest.starts_with("//"))
+        && Url::parse(value)
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+}
+
+pub fn is_source_url(value: &str) -> bool {
+    value.len() <= MAX_SOURCE_URL_BYTES && is_web_url(value)
+}
+
 const GOOGLE_DOMAINS: [&str; 11] = [
     "google.com",
     "google.com.hk",

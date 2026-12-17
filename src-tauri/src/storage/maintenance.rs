@@ -94,20 +94,22 @@ impl ClipStorage {
 
 fn is_old_backup_name(name: &str) -> bool {
     let is_uuid = |value: &str| value.len() == 36 && uuid::Uuid::try_parse(value).is_ok();
-    ["clipleaf", "clipman"].into_iter().any(|stem| {
-        let pre_v3 = name
-            .strip_prefix(&format!("{stem}.pre-v3-"))
-            .and_then(|rest| rest.strip_suffix(".db"))
-            .is_some_and(is_uuid);
-        let corrupt = name
-            .strip_prefix(&format!("{stem}.db.corrupt-"))
-            .is_some_and(|rest| {
-                ["-wal", "-shm", "-journal", ""]
-                    .into_iter()
-                    .any(|suffix| rest.strip_suffix(suffix).is_some_and(is_uuid))
-            });
-        pre_v3 || corrupt
-    })
+    let upgrade = ["clipleaf.pre-v4-", "clipleaf.pre-v3-", "clipman.pre-v3-"]
+        .into_iter()
+        .any(|prefix| {
+            name.strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(".db"))
+                .is_some_and(is_uuid)
+        });
+    upgrade
+        || ["clipleaf", "clipman"].into_iter().any(|stem| {
+            name.strip_prefix(&format!("{stem}.db.corrupt-"))
+                .is_some_and(|rest| {
+                    ["-wal", "-shm", "-journal", ""]
+                        .into_iter()
+                        .any(|suffix| rest.strip_suffix(suffix).is_some_and(is_uuid))
+                })
+        })
 }
 
 pub(super) fn backup_connection(conn: &Connection, destination_db_path: &Path) -> Result<()> {
@@ -220,6 +222,7 @@ mod tests {
             format!("clipleaf.db.corrupt-{id}"),
             format!("clipleaf.db.corrupt-{id}-wal"),
             format!("clipleaf.pre-v3-{id}.db"),
+            format!("clipleaf.pre-v4-{id}.db"),
             format!("clipman.db.corrupt-{id}-shm"),
             format!("clipman.pre-v3-{id}.db"),
         ];

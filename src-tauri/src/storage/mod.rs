@@ -84,6 +84,9 @@ pub struct ClipItem {
     pub thumbnail: Option<Vec<u8>>,
     pub content_type: ContentType,
     pub timestamp: f64,
+    pub copied_at: Option<f64>,
+    pub source_url: Option<String>,
+    pub local_only: Option<bool>,
     pub is_pinned: bool,
     pub pin_order: Option<i32>,
     pub label: Option<String>,
@@ -99,6 +102,8 @@ pub struct ClipPreviewItem {
     pub thumbnail: Option<Vec<u8>>,
     pub content_type: ContentType,
     pub timestamp: f64,
+    pub copied_at: Option<f64>,
+    pub source_url: Option<String>,
     pub is_pinned: bool,
     pub pin_order: Option<i32>,
     pub label: Option<String>,
@@ -117,6 +122,8 @@ pub struct FrontendClipItem {
     pub content: String,
     pub content_type: ContentType,
     pub timestamp: f64,
+    pub copied_at: Option<f64>,
+    pub source_url: Option<String>,
     pub is_pinned: bool,
     pub pin_order: Option<i32>,
     pub label: Option<String>,
@@ -149,6 +156,8 @@ impl FrontendClipItem {
             content,
             content_type: item.content_type,
             timestamp: item.timestamp,
+            copied_at: item.copied_at,
+            source_url: item.source_url,
             is_pinned: item.is_pinned,
             pin_order: item.pin_order,
             label: item.label,
@@ -167,6 +176,8 @@ impl FrontendClipItem {
 pub struct FrontendClipDetail {
     pub id: String,
     pub content_type: ContentType,
+    pub copied_at: Option<f64>,
+    pub source_url: Option<String>,
     pub text: String,
     pub file_paths: Vec<String>,
     pub image_url: Option<String>,
@@ -216,6 +227,10 @@ pub struct ExportedClip {
     pub html: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copied_at: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
 }
 
 pub const UNDO_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
@@ -275,8 +290,9 @@ pub fn join_file_paths(paths: &[String]) -> String {
 }
 
 pub fn split_file_paths(content: &str) -> Vec<String> {
-    serde_json::from_str(content)
-        .expect("files clips store a JSON array of paths (legacy rows are converted on open)")
+    serde_json::from_str(content).expect(
+        "files clips store a JSON array of paths (legacy rows are converted during upgrade)",
+    )
 }
 
 fn png_data_url(bytes: &[u8]) -> String {

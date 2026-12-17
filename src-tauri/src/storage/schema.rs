@@ -40,11 +40,14 @@ impl ClipStorage {
             [],
             |row| row.get(0),
         )?;
-        if existing && version < crate::migration::CURRENT_DB_USER_VERSION {
-            let backup_path = data_dir.join(format!("clipleaf.pre-v3-{}.db", uuid::Uuid::new_v4()));
+        let upgrading = version < crate::migration::CURRENT_DB_USER_VERSION;
+        let legacy_key = data_dir.join(".clipman.key");
+        let encrypted =
+            existing && version < 1 && legacy_key.try_exists().map_err(io_to_rusqlite_error)?;
+        if existing && upgrading {
+            let backup_path = data_dir.join(format!("clipleaf.pre-v4-{}.db", uuid::Uuid::new_v4()));
             backup_connection(&conn, &backup_path)?;
-            let legacy_key = data_dir.join(".clipman.key");
-            if legacy_key.exists() {
+            if encrypted {
                 fs::copy(&legacy_key, backup_path.with_extension("key"))
                     .map_err(io_to_rusqlite_error)?;
             }
@@ -53,30 +56,51 @@ impl ClipStorage {
                 backup_path.display()
             );
         }
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-
-        Self::initialize_schema(&conn)?;
-
-        let needs_fts_rebuild =
-            crate::migration::upgrade_clip_database_to_current(&conn, &data_dir)
-                .map_err(string_to_rusqlite_error)?;
-
-        Self::initialize_fts(&conn)?;
-        Self::ensure_incremental_auto_vacuum(&conn)?;
-
         let storage = Self {
             conn,
             data_dir,
             deleted: None,
         };
-        if needs_fts_rebuild || storage.fts_needs_rebuild()? {
-            storage.rebuild_fts_index()?;
-        }
-        if version < crate::migration::CURRENT_DB_USER_VERSION {
-            crate::migration::mark_clip_database_current(&storage.conn)
-                .map_err(string_to_rusqlite_error)?;
+        storage
+            .initialize(version, existing, encrypted)
+            .map_err(|error| {
+                if upgrading && existing {
+                    string_to_rusqlite_error(format!(
+                        "Failed to upgrade database from v{version}: {error}"
+                    ))
+                } else {
+                    error
+                }
+            })?;
+        if encrypted {
+            fs::remove_file(legacy_key).map_err(io_to_rusqlite_error)?;
         }
         Ok(storage)
+    }
+
+    fn initialize(&self, version: i64, existing: bool, encrypted: bool) -> Result<()> {
+        self.conn.pragma_update(None, "journal_mode", "WAL")?;
+        Self::ensure_incremental_auto_vacuum(&self.conn)?;
+
+        let upgrading = version < crate::migration::CURRENT_DB_USER_VERSION;
+        let tx = self.conn.unchecked_transaction()?;
+        Self::initialize_schema(&tx)?;
+        if existing && upgrading {
+            crate::migration::upgrade_clip_database_to_current(&tx, version, encrypted)
+                .map_err(string_to_rusqlite_error)?;
+        }
+        Self::initialize_fts(&tx)?;
+        if upgrading || self.fts_needs_rebuild()? {
+            Self::rebuild_fts_index(&tx)?;
+        }
+        if upgrading {
+            tx.pragma_update(
+                None,
+                "user_version",
+                crate::migration::CURRENT_DB_USER_VERSION,
+            )?;
+        }
+        tx.commit()
     }
 
     pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
@@ -93,7 +117,10 @@ impl ClipStorage {
                 label TEXT,
                 source_app TEXT,
                 html TEXT,
-                original_text TEXT
+                original_text TEXT,
+                copied_at REAL,
+                source_url TEXT,
+                local_only INTEGER
             )",
             [],
         )?;
@@ -104,6 +131,9 @@ impl ClipStorage {
         Self::add_column_if_missing(conn, "source_app", "TEXT")?;
         Self::add_column_if_missing(conn, "html", "TEXT")?;
         Self::add_column_if_missing(conn, "original_text", "TEXT")?;
+        Self::add_column_if_missing(conn, "copied_at", "REAL")?;
+        Self::add_column_if_missing(conn, "source_url", "TEXT")?;
+        Self::add_column_if_missing(conn, "local_only", "INTEGER")?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS app_icons (name TEXT PRIMARY KEY, png BLOB NOT NULL)",
             [],
@@ -161,17 +191,104 @@ mod tests {
     use crate::storage::{encode_file_paths, join_file_paths};
     use uuid::Uuid;
 
+    fn legacy_database(path: &Path, version: i64) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clips (
+            id TEXT PRIMARY KEY, content BLOB NOT NULL, content_type TEXT NOT NULL,
+            timestamp INTEGER NOT NULL, is_pinned INTEGER DEFAULT 0, pin_order INTEGER,
+            content_hash TEXT, thumbnail BLOB
+        )",
+        )
+        .unwrap();
+        conn.execute("INSERT INTO clips(id,content,content_type,timestamp,is_pinned) VALUES('legacy',?1,'files',1.25,1)", [b"/first.txt\n/second.txt".as_slice()]).unwrap();
+        conn.pragma_update(None, "user_version", version).unwrap();
+    }
+
     #[test]
-    fn v3_upgrade_backs_up_then_converts_files_once_and_rejects_newer_formats() {
+    fn failed_index_rebuild_rolls_back_schema_conversion_and_version() {
+        let root = std::env::temp_dir().join(format!("clipleaf-rollback-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("clipleaf.db");
+        legacy_database(&path, 2);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE clips_fts(clips_fts TEXT, rank INTEGER, clip_id TEXT, search_text TEXT, label TEXT);
+            CREATE TRIGGER fail_rebuild BEFORE INSERT ON clips_fts WHEN NEW.clip_id IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'failed rebuild'); END;").unwrap();
+        drop(conn);
+        let error = ClipStorage::new(&path).err().unwrap();
+        assert!(error.to_string().contains("failed rebuild"));
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(ClipStorage::schema_version(&conn).unwrap(), 2);
+        assert!(conn.prepare("SELECT copied_at FROM clips").is_err());
+        let content: Vec<u8> = conn
+            .query_row(
+                "SELECT content FROM clips WHERE content_hash IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(content, b"/first.txt\n/second.txt");
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM clips_fts", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        drop(conn);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn v3_upgrades_old_and_json_lists_but_v4_never_reconverts() {
+        let root = std::env::temp_dir().join(format!("clipleaf-v3-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("clipleaf.db");
+        legacy_database(&path, 3);
+        let conn = Connection::open(&path).unwrap();
+        let json = encode_file_paths(&["/one\ntwo".into()]);
+        conn.execute(
+            "INSERT INTO clips(id,content,content_type,timestamp) VALUES('json',?1,'files',2)",
+            [json.as_bytes()],
+        )
+        .unwrap();
+        drop(conn);
+        let storage = ClipStorage::new(&path).unwrap();
+        assert_eq!(ClipStorage::schema_version(&storage.conn).unwrap(), 4);
+        let old = storage.get_by_id("legacy").unwrap().unwrap();
+        assert_eq!(old.timestamp, 1.25);
+        assert_eq!(
+            (old.copied_at, old.source_url, old.local_only),
+            (None, None, None)
+        );
+        assert_eq!(
+            storage.get_by_id("json").unwrap().unwrap().content,
+            json.as_bytes()
+        );
+        assert_eq!(storage.search_clip_previews("second.txt").unwrap().len(), 1);
+        storage
+            .conn
+            .execute(
+                "UPDATE clips SET content=?1 WHERE id='legacy'",
+                [b"/unchanged".as_slice()],
+            )
+            .unwrap();
+        drop(storage);
+        let reopened = ClipStorage::new(&path).unwrap();
+        assert_eq!(
+            reopened.get_by_id("legacy").unwrap().unwrap().content,
+            b"/unchanged"
+        );
+        drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn v2_upgrade_backs_up_then_converts_files_once_and_rejects_newer_formats() {
         let root = std::env::temp_dir().join(format!("clipleaf-upgrade-{}", Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         let path = root.join("clipleaf.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            ClipStorage::initialize_schema(&conn).unwrap();
-            conn.execute("INSERT INTO clips(id,content,content_type,timestamp,is_pinned) VALUES('legacy',?1,'files',1,1)", [b"/tmp/first.txt\n/tmp/second.txt".as_slice()]).unwrap();
-            conn.pragma_update(None, "user_version", 2).unwrap();
-        }
+        legacy_database(&path, 2);
         let storage = ClipStorage::new(&path).unwrap();
         let backups = fs::read_dir(&root)
             .unwrap()
@@ -181,7 +298,7 @@ mod tests {
                     .unwrap()
                     .to_str()
                     .unwrap()
-                    .starts_with("clipleaf.pre-v3-")
+                    .starts_with("clipleaf.pre-v4-")
                     .then_some(p)
             })
             .collect::<Vec<_>>();
@@ -198,8 +315,8 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(old, b"/tmp/first.txt\n/tmp/second.txt");
-        let paths = vec!["/tmp/first.txt".to_string(), "/tmp/second.txt".to_string()];
+        assert_eq!(old, b"/first.txt\n/second.txt");
+        let paths = vec!["/first.txt".to_string(), "/second.txt".to_string()];
         assert_eq!(
             storage.get_by_id("legacy").unwrap().unwrap().content,
             encode_file_paths(&paths).as_bytes()
@@ -210,16 +327,11 @@ mod tests {
         );
         drop(backup);
         drop(storage);
-        Connection::open(&path)
-            .unwrap()
-            .execute("INSERT INTO clips(id,content,content_type,timestamp,is_pinned) VALUES('downgraded',?1,'files',2,0)", [b"/tmp/a.txt\n\n/tmp/b.txt\n".as_slice()])
-            .unwrap();
         let reopened = ClipStorage::new(&path).unwrap();
         assert_eq!(
-            reopened.get_by_id("downgraded").unwrap().unwrap().content,
-            encode_file_paths(&["/tmp/a.txt".into(), "/tmp/b.txt".into()]).as_bytes()
+            reopened.search_clip_previews("second.txt").unwrap().len(),
+            1
         );
-        assert_eq!(reopened.search_clip_previews("b.txt").unwrap().len(), 1);
         assert_eq!(
             fs::read_dir(&root)
                 .unwrap()
@@ -228,7 +340,7 @@ mod tests {
                     .unwrap()
                     .file_name()
                     .to_string_lossy()
-                    .starts_with("clipleaf.pre-v3-"))
+                    .starts_with("clipleaf.pre-v4-"))
                 .count(),
             1
         );
