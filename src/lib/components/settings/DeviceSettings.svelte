@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import { AlertCircle, KeyRound, Laptop, Loader2, Lock, Plus } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import { deviceText } from '$lib/i18n/devices';
   import { confirmStore } from '$lib/stores/confirm.svelte';
@@ -26,7 +27,6 @@
   let saving = $state(false);
   let failure = $state('');
   let pairing = $state<'show' | 'enter' | null>(null);
-  let trigger: HTMLButtonElement;
   let nameDialog: HTMLDialogElement;
   let name = $state('');
   let nameError = $state('');
@@ -74,8 +74,7 @@
     nameDialog.close();
   }
 
-  function start(mode: 'show' | 'enter', button: HTMLButtonElement) {
-    trigger = button;
+  function start(mode: 'show' | 'enter') {
     failure = '';
     pairing = mode;
   }
@@ -90,10 +89,14 @@
   }
 
   async function close() {
+    const targetId = pairing === 'enter' ? 'enter-pairing-code' : 'add-computer';
+    const hasPending =
+      !!status?.devices.length &&
+      (status.receiveToClipboard === null || status.syncFavorites === null);
     pairing = null;
     failure = '';
     await tick();
-    trigger.focus();
+    document.getElementById(targetId)?.focus({ preventScroll: hasPending });
   }
 
   async function save(receiveToClipboard: boolean, syncFavorites: boolean) {
@@ -127,7 +130,9 @@
     nameError = '';
     await tick();
     nameDialog.showModal();
-    nameDialog.querySelector('input')!.select();
+    const input = nameDialog.querySelector('input')!;
+    input.focus();
+    input.select();
   }
 
   async function saveName() {
@@ -148,7 +153,7 @@
     if (
       !(await confirmStore.ask({
         title: device ? i18n.format(labels.removeTitle, { name: device.name }) : labels.leaveTitle,
-        message: labels.keepHistory,
+        message: device ? labels.removeMessage : labels.leaveMessage,
         confirmLabel: device ? labels.remove : labels.leave,
         destructive: true,
       }))
@@ -165,10 +170,17 @@
   }
 </script>
 
-{#snippet kept()}
+{#snippet kept(boxed: boolean)}
   {#if status && status.keptFavorites > 0}
-    <p role="status" class="text-xs text-muted-foreground">
-      {labels.kept(status.keptFavorites)}
+    <p
+      role="status"
+      class={[
+        'flex items-start gap-2 text-xs leading-relaxed text-muted-foreground',
+        boxed ? 'rounded-md bg-muted/70 px-3 py-2' : '',
+      ]}
+    >
+      <Lock class="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+      <span>{labels.kept(status.keptFavorites)}</span>
     </p>
   {/if}
 {/snippet}
@@ -176,65 +188,131 @@
 {#snippet questions(current: SyncStatus, inDialog: boolean)}
   {@const first = inDialog ? receive : (current.receiveToClipboard ?? receive)}
   {@const second = inDialog ? sync : (current.syncFavorites ?? sync)}
-  <div class="space-y-4 text-sm">
+  <div class="space-y-3">
     {#if inDialog || current.receiveToClipboard === null}
-      <fieldset class="space-y-2" disabled={saving}>
-        <legend class="font-medium">{labels.receive}</legend>
-        <label class="flex items-center gap-2">
-          <input
-            type="radio"
-            class="accent-primary"
-            name="receive"
-            bind:group={receive}
-            value={false}
-          />{labels.history}
-        </label>
-        <label class="flex items-center gap-2">
-          <input
-            type="radio"
-            class="accent-primary"
-            name="receive"
-            bind:group={receive}
-            value={true}
-          />{labels.clipboard}
-        </label>
+      <fieldset disabled={saving}>
+        <legend class="mb-1.5 text-sm font-medium text-foreground">{labels.receive}</legend>
+        <div class="space-y-1.5">
+          <label
+            class={[
+              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
+              receive === false
+                ? 'border-primary bg-primary/[0.05]'
+                : 'border-border bg-background/50 hover:bg-accent/50',
+            ]}
+          >
+            <input
+              type="radio"
+              class="h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-background transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
+              name="receive"
+              bind:group={receive}
+              value={false}
+            />
+            <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
+              {labels.history}
+            </span>
+          </label>
+          <label
+            class={[
+              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
+              receive === true
+                ? 'border-primary bg-primary/[0.05]'
+                : 'border-border bg-background/50 hover:bg-accent/50',
+            ]}
+          >
+            <input
+              type="radio"
+              class="h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-background transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
+              name="receive"
+              bind:group={receive}
+              value={true}
+            />
+            <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
+              {labels.clipboard}
+            </span>
+          </label>
+        </div>
       </fieldset>
     {/if}
     {#if inDialog || current.syncFavorites === null}
-      <fieldset class="space-y-2" disabled={saving}>
-        <legend class="font-medium">
-          {i18n.format(labels.favorites, { n: current.favorites })}
+      <fieldset disabled={saving}>
+        <legend class="mb-0.5 text-sm font-medium text-foreground">
+          {labels.favorites(current.favorites)}
         </legend>
-        <label class="flex items-center gap-2">
-          <input
-            type="radio"
-            class="accent-primary"
-            name="favorites"
-            bind:group={sync}
-            value={true}
-          />{labels.sync}
-        </label>
-        <label class="flex items-center gap-2">
-          <input
-            type="radio"
-            class="accent-primary"
-            name="favorites"
-            bind:group={sync}
-            value={false}
-          />{labels.local}
-        </label>
-        {#if sync}{@render kept()}{/if}
+        <p class="mb-2 text-xs leading-snug text-muted-foreground">
+          {labels.favoritesMergeHint}
+        </p>
+        <div class="space-y-1.5">
+          <label
+            class={[
+              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
+              sync === true
+                ? 'border-primary bg-primary/[0.05]'
+                : 'border-border bg-background/50 hover:bg-accent/50',
+            ]}
+          >
+            <input
+              type="radio"
+              class="h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-background transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
+              name="favorites"
+              bind:group={sync}
+              value={true}
+            />
+            <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
+              {labels.sync}
+            </span>
+          </label>
+          <label
+            class={[
+              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
+              sync === false
+                ? 'border-primary bg-primary/[0.05]'
+                : 'border-border bg-background/50 hover:bg-accent/50',
+            ]}
+          >
+            <input
+              type="radio"
+              class="h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-background transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
+              name="favorites"
+              bind:group={sync}
+              value={false}
+            />
+            <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
+              {labels.local}
+            </span>
+          </label>
+          {#if sync}{@render kept(true)}{/if}
+        </div>
       </fieldset>
     {/if}
-    {#if failure}<p role="alert" class="text-destructive">{failure}</p>{/if}
-    <div class="flex justify-end gap-3">
-      {#if inDialog}<Button variant="outline" onclick={close}>{t.close}</Button>{/if}
+    {#if failure}
+      <p
+        role="alert"
+        class="flex items-start gap-2.5 rounded-lg border border-destructive/25 bg-destructive/8 px-3.5 py-2.5 text-sm text-destructive"
+      >
+        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span class="leading-relaxed">{failure}</span>
+      </p>
+    {/if}
+    <div
+      class={[
+        'flex flex-wrap justify-end gap-2.5',
+        inDialog
+          ? 'sticky bottom-0 -mx-5 border-t border-border bg-card px-5 py-3 sm:-mx-6 sm:px-6'
+          : 'pt-1',
+      ]}
+    >
+      {#if inDialog}
+        <Button variant="outline" disabled={saving} onclick={close}>{labels.decideLater}</Button>
+      {/if}
       <Button
         disabled={saving || first === null || second === null}
+        class="gap-1.5"
         onclick={() => {
           if (first !== null && second !== null) void save(first, second);
         }}
       >
+        {#if saving}<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{/if}
         {labels.done}
       </Button>
     </div>
@@ -244,39 +322,84 @@
 <div class="space-y-6">
   <h2 class="text-lg font-semibold">{t.settingsDevices}</h2>
   {#if loadError}
-    <p role="alert" class="text-sm text-destructive">{loadError}</p>
-    <Button variant="outline" onclick={refresh}>{t.recheck}</Button>
+    <Card class="space-y-4 p-5 sm:p-6">
+      <div class="flex items-start gap-2.5 text-sm text-destructive">
+        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <p role="alert" class="leading-relaxed">{loadError}</p>
+      </div>
+      <div>
+        <Button size="sm" variant="outline" onclick={refresh}>{t.recheck}</Button>
+      </div>
+    </Card>
   {:else if status}
     {@const current = status}
     {#if current.devices.length}
       {#if current.receiveToClipboard === null || current.syncFavorites === null}
-        {#if !pairing}<Card class="p-4">{@render questions(current, false)}</Card>{/if}
+        {#if !pairing}
+          <Card class="space-y-4 p-5 sm:p-6">
+            <div class="space-y-1">
+              <h3 class="text-sm font-semibold text-foreground">{labels.setupTitle}</h3>
+              <p class="text-xs leading-relaxed text-muted-foreground">
+                {current.receiveToClipboard === null && current.syncFavorites === null
+                  ? labels.setupBothHint
+                  : current.receiveToClipboard === null
+                    ? labels.setupReceiveHint
+                    : labels.setupFavoritesHint}
+              </p>
+            </div>
+            {@render questions(current, false)}
+          </Card>
+        {/if}
       {:else}
-        <Card class="divide-y divide-border text-sm font-medium">
-          <label class="flex items-center justify-between gap-3 p-4">
-            {labels.pasteHere}
+        <Card class="divide-y divide-border">
+          <label
+            class={[
+              'flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5 sm:py-4',
+              saving ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
+            ]}
+          >
+            <span class="min-w-0 text-sm font-medium leading-snug text-foreground">
+              {labels.pasteHere}
+            </span>
             <Switch
               disabled={saving}
               bind:checked={receiveSwitch}
+              class="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
               onchange={(event) => save(event.currentTarget.checked, syncSwitch)}
             />
           </label>
-          <div class="space-y-2 p-4">
-            <label class="flex items-center justify-between gap-3">
-              {labels.syncFavorites}
+          <div class="space-y-2.5 px-4 py-3.5 sm:px-5 sm:py-4">
+            <label
+              class={[
+                'flex items-center justify-between gap-4',
+                saving ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
+              ]}
+            >
+              <span class="min-w-0 text-sm font-medium leading-snug text-foreground">
+                {labels.syncFavorites}
+              </span>
               <Switch
                 disabled={saving}
                 bind:checked={syncSwitch}
+                class="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                 onchange={(event) => save(receiveSwitch, event.currentTarget.checked)}
               />
             </label>
-            {#if syncSwitch}{@render kept()}{/if}
+            {#if syncSwitch}{@render kept(false)}{/if}
           </div>
-          {#if failure && !pairing}<p role="alert" class="p-4 text-destructive">{failure}</p>{/if}
+          {#if failure && !pairing}
+            <p
+              role="alert"
+              class="flex items-start gap-2.5 px-4 py-3 text-sm text-destructive sm:px-5"
+            >
+              <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span class="leading-relaxed">{failure}</span>
+            </p>
+          {/if}
         </Card>
       {/if}
-      <section class="space-y-3">
-        <h3 class="text-sm text-muted-foreground">{labels.computers}</h3>
+      <section class="space-y-2.5">
+        <h3 class="px-0.5 text-xs font-medium text-muted-foreground">{labels.computers}</h3>
         <Card class="divide-y divide-border">
           <DeviceRow
             device={current.device}
@@ -292,30 +415,75 @@
           {/each}
         </Card>
       </section>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <Button
+          id="add-computer"
+          disabled={saving}
+          size="sm"
+          variant="outline"
+          class="gap-1.5"
+          onclick={() => start('show')}
+        >
+          <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+          {labels.add}
+        </Button>
+        <Button
+          id="enter-pairing-code"
+          size="sm"
+          variant="outline"
+          disabled={saving}
+          class="gap-1.5"
+          onclick={() => start('enter')}
+        >
+          <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
+          {labels.enter}
+        </Button>
+      </div>
     {:else}
-      <p class="text-sm text-muted-foreground">{labels.intro}</p>
+      <Card class="p-5 sm:p-6">
+        <div class="flex flex-col gap-3.5 sm:flex-row sm:items-start">
+          <div
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground/80"
+          >
+            <Laptop class="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+          </div>
+          <div class="min-w-0 flex-1 space-y-4">
+            <div class="space-y-1">
+              <h3 class="text-sm font-medium text-foreground">{labels.emptyTitle}</h3>
+              <p class="text-xs leading-relaxed text-muted-foreground">{labels.intro}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <Button
+                id="add-computer"
+                disabled={saving}
+                size="sm"
+                class="gap-1.5"
+                onclick={() => start('show')}
+              >
+                <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+                {labels.add}
+              </Button>
+              <Button
+                id="enter-pairing-code"
+                size="sm"
+                variant="outline"
+                disabled={saving}
+                class="gap-1.5"
+                onclick={() => start('enter')}
+              >
+                <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
+                {labels.enter}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Card>
     {/if}
-    <div class="flex flex-wrap gap-2.5">
-      <Button
-        id="add-computer"
-        disabled={saving}
-        size="sm"
-        variant="outline"
-        onclick={(event) => start('show', event.currentTarget)}
-      >
-        {labels.add}
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={saving}
-        onclick={(event) => start('enter', event.currentTarget)}
-      >
-        {labels.enter}
-      </Button>
-    </div>
   {:else}
-    <p role="status" class="text-sm">{t.loading}</p>
+    <Card role="status" class="flex items-center gap-2.5 p-5 text-sm text-muted-foreground sm:p-6">
+      <Loader2 class="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+      <span>{t.loading}</span>
+    </Card>
   {/if}
 </div>
 
@@ -328,7 +496,7 @@
 <dialog
   bind:this={nameDialog}
   aria-labelledby="rename-title"
-  class="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-border bg-card p-6 text-card-foreground shadow-lg backdrop:bg-background/80 backdrop:backdrop-blur-sm"
+  class="device-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-lg border border-border bg-card p-6 text-card-foreground shadow-lg backdrop:bg-background/80 backdrop:backdrop-blur-sm"
 >
   <form
     class="space-y-4"
@@ -337,12 +505,64 @@
       void saveName();
     }}
   >
-    <h3 id="rename-title" class="text-lg font-semibold">{labels.rename}</h3>
-    <Input bind:value={name} aria-label={labels.name} required />
-    {#if nameError}<p role="alert" class="text-sm text-destructive">{nameError}</p>{/if}
-    <div class="flex justify-end gap-3">
-      <Button variant="outline" onclick={() => nameDialog.close()}>{t.cancel}</Button>
-      <Button type="submit" disabled={saving || !name.trim()}>{t.save}</Button>
+    <h3 id="rename-title" class="text-base font-semibold">{labels.renameTitle}</h3>
+    <div class="space-y-1.5">
+      <Input
+        bind:value={name}
+        aria-label={labels.name}
+        disabled={saving}
+        aria-invalid={!!nameError}
+        aria-describedby={nameError ? 'device-name-error' : undefined}
+        class={nameError ? 'border-destructive focus-visible:ring-destructive/40' : ''}
+        oninput={() => (nameError = '')}
+        required
+      />
+      {#if nameError}
+        <p id="device-name-error" role="alert" class="text-xs text-destructive">{nameError}</p>
+      {/if}
+    </div>
+    <div class="flex flex-wrap justify-end gap-2.5 pt-1">
+      <Button variant="outline" disabled={saving} onclick={() => nameDialog.close()}>
+        {t.cancel}
+      </Button>
+      <Button type="submit" disabled={saving || !name.trim()} class="gap-1.5">
+        {#if saving}<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{/if}
+        {t.save}
+      </Button>
     </div>
   </form>
 </dialog>
+
+<style>
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes device-dialog-in {
+      from {
+        opacity: 0;
+        translate: 0 6px;
+        scale: 0.985;
+      }
+      to {
+        opacity: 1;
+        translate: 0 0;
+        scale: 1;
+      }
+    }
+
+    @keyframes device-backdrop-in {
+      from {
+        opacity: 0;
+      }
+      to {
+        opacity: 1;
+      }
+    }
+
+    .device-dialog[open] {
+      animation: device-dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    .device-dialog[open]::backdrop {
+      animation: device-backdrop-in 120ms ease-out both;
+    }
+  }
+</style>
