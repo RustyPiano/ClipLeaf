@@ -202,6 +202,7 @@ describe('row display helpers', () => {
       'Keep common actions close.',
       '周会纪要：确认搜索体验。',
       'a | b is fine',
+      '{{称呼}}，你好',
     ])
       expect(looksLikeCode(nonCode)).toBe(false);
     expect(isSingleUrl('https://example.com/a')).toBe(true);
