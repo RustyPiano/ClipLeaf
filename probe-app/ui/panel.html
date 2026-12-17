@@ -21,8 +21,6 @@
   const list = document.getElementById('list');
   let session = 0;
   let selected = 0;
-  let expected = '';
-  let replayed = 0;
   let composition = [];
   let commits = [];
   let composing = false;
@@ -41,7 +39,7 @@
     }
     const row = center(list.children[3]);
     const image = center(document.querySelector('[data-drag="image"]'));
-    invoke('note', { test: '小窗口布局', ok: null, detail: JSON.stringify({ row, image }) });
+    invoke('note', { test: '小窗口布局', session, ok: null, detail: JSON.stringify({ row, image }) });
   }
 
   function draw() {
@@ -62,8 +60,6 @@
     search.blur();
     search.value = '';
     selected = 0;
-    expected = '';
-    replayed = 0;
     composition = [];
     commits = [];
     composing = false;
@@ -102,17 +98,12 @@
     }, 10);
   }
 
-  function recordKey(id, code, replay) {
-    if (session !== id) return;
-    if (code) expected += String.fromCharCode(code);
-    if (replay) replayed++;
-  }
-
-  function judge() {
+  function judge(expected, replayed) {
     if (!expected && !replayed && !composition.length && !search.value) return;
     const value = search.value;
     if (smoke && !composition.length) {
-      invoke('note', { test: '英文输入结果', ok: value === expected, detail: value });
+      invoke('note', { test: '钩子记录', session, ok: null, detail: '按键“' + expected + '”，补发 ' + replayed + ' 键' });
+      invoke('note', { test: '英文输入结果', session, ok: value === expected, detail: value });
       return;
     }
     const pinyin = composition.map(text => text.replace(/['’\s]/g, ''))
@@ -138,18 +129,19 @@
     invoke('note', { test, ok, detail });
   }
 
-  function finishPanel(id) {
+  function finishPanel(id, expected, replayed) {
     if (id !== session) return;
     clearInterval(readyTimer);
-    judge();
+    judge(expected, replayed);
     session = 0;
     search.blur();
   }
 
   search.addEventListener('input', () => {
     if (smoke && session) {
+      const us = Math.round((performance.timeOrigin + performance.now()) * 1000);
       const focused = document.hasFocus() && document.activeElement === search;
-      invoke('note', { test: '搜索框内容', ok: focused, detail: search.value });
+      invoke('note', { test: '搜索框内容', session, us, ok: focused, detail: search.value });
     }
   });
   search.addEventListener('compositionstart', () => { composing = true; });

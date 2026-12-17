@@ -6,6 +6,7 @@ mod input;
 #[path = "../../probe-cli/src/net.rs"]
 mod net;
 mod ocr;
+mod trace;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -52,22 +53,38 @@ struct Report {
     test: String,
     ok: Option<bool>,
     detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    us: Option<u64>,
 }
 
-fn report(app: &AppHandle, test: &str, ok: Option<bool>, detail: impl Into<String>) {
-    let entry = Report {
-        test: test.into(),
-        ok,
-        detail: detail.into(),
-    };
+fn write_line(entry: &impl Serialize) {
     if let Some(file) = REPORT.get() {
-        let mut line = serde_json::to_vec(&entry).expect("无法序列化验证结果");
+        let mut line = serde_json::to_vec(entry).expect("无法序列化验证结果");
         line.push(b'\n');
         file.lock()
             .expect("报告文件锁异常")
             .write_all(&line)
             .expect("无法追加验证结果");
     }
+}
+
+fn report(app: &AppHandle, test: &str, ok: Option<bool>, detail: impl Into<String>) {
+    publish(
+        app,
+        Report {
+            test: test.into(),
+            ok,
+            detail: detail.into(),
+            session: None,
+            us: None,
+        },
+    );
+}
+
+fn publish(app: &AppHandle, entry: Report) {
+    write_line(&entry);
     app.emit_to("main", "report", entry)
         .expect("无法发布验证结果");
 }
@@ -95,6 +112,8 @@ struct Session {
     panel: isize,
     view: WebviewWindow,
     searched: bool,
+    letters: String,
+    replayed: usize,
 }
 
 impl Session {
@@ -132,10 +151,11 @@ impl Session {
         Ok(())
     }
 
-    fn type_key(&mut self, app: &AppHandle, stroke: &input::Stroke) -> Result<()> {
+    fn focus_search(&mut self, app: &AppHandle, stroke: &input::Stroke) -> Result<()> {
         let Self {
             id, panel, target, ..
         } = *self;
+        trace::mark(id, "开始取得焦点", 0, 0, 0);
         let ready = input::ready(id, focus::current());
         let method = if ready {
             "无需切换前台窗口"
@@ -147,10 +167,13 @@ impl Session {
                     input::active(id) && (current.window == panel || current == target),
                     "输入目标已变化或已取消"
                 );
+                trace::mark(id, "主线程切换前台", 0, 0, 0);
                 focus::no_activate(panel, false)?;
                 let method = focus::activate(panel)?;
                 ensure!(input::active(id), "已取消补发");
+                trace::mark(id, "请求 WebView2 焦点", 0, 0, 0);
                 view.as_ref().set_focus()?;
+                trace::mark(id, "WebView2 调用返回", 0, 0, 0);
                 view.eval(format!("focusSearch({id})"))?;
                 Ok(method)
             })?;
@@ -165,7 +188,7 @@ impl Session {
             method
         };
         ensure!(stroke.time.elapsed() < input::TIMEOUT, "{method}，补发超时");
-        input::replay(id, stroke).context(method)?;
+        trace::mark(id, "焦点就绪", 0, 0, 0);
         if !self.searched || !ready {
             self.searched = true;
             report(
@@ -187,15 +210,7 @@ impl Session {
             Signal::Open(_, started) => self.open(app, *started)?,
             Signal::Move(step) => self.view.eval(format!("moveSelection({id},{step})"))?,
             Signal::Enter => self.view.eval(format!("choose({id})"))?,
-            Signal::Type(stroke) | Signal::Observed(stroke) => {
-                let replay = matches!(signal, Signal::Type(_));
-                if replay {
-                    self.type_key(app, stroke)?;
-                }
-                let letter = stroke.letter().map(u32::from).unwrap_or(0);
-                self.view
-                    .eval(format!("recordKey({id},{letter},{replay})"))?;
-            }
+            Signal::Observed(stroke) => self.letters.extend(stroke.letter()),
             _ => unreachable!(),
         }
         Ok(())
@@ -207,8 +222,10 @@ impl Session {
         } = *self;
         let before = focus::current();
         let view = self.view.clone();
+        let letters = serde_json::to_string(&self.letters)?;
+        let replayed = self.replayed;
         let restore = on_main(app, move || {
-            let finish = view.eval(format!("finishPanel({id})"));
+            let finish = view.eval(format!("finishPanel({id},{letters},{replayed})"));
             let method = focus::hide(panel, target.window).context("恢复原窗口失败")?;
             finish?;
             Ok(method)
@@ -269,7 +286,8 @@ fn handle_signals(
     signals: Receiver<(u32, Signal)>,
 ) {
     let mut session = None;
-    for (id, signal) in signals {
+    let mut deferred = None;
+    while let Some((id, signal)) = deferred.take().or_else(|| signals.recv().ok()) {
         if let Signal::Error(message) = signal {
             report(&app, "键盘钩子", Some(false), message);
             continue;
@@ -281,6 +299,8 @@ fn handle_signals(
                 panel,
                 view: view.clone(),
                 searched: false,
+                letters: String::new(),
+                replayed: 0,
             });
         }
         if let Signal::Close(pick) = signal {
@@ -291,18 +311,49 @@ fn handle_signals(
             }
             continue;
         }
-        if let Some(current) = session
-            .as_mut()
-            .filter(|s| s.id == id && (input::active(id) || matches!(signal, Signal::Observed(_))))
-        {
-            if let Err(error) = current.handle(&app, &signal) {
-                if input::close(id, None) {
-                    report(&app, "小窗口", Some(false), format!("{error:#}"));
+        let current = session.as_mut().filter(|s| s.id == id);
+        let result = match signal {
+            Signal::Type(first) => {
+                let Some(current) = current.filter(|_| input::active(id)) else {
+                    input::consumed(1);
+                    continue;
+                };
+                let mut batch = vec![first];
+                let result = current.focus_search(&app, &batch[0]).and_then(|()| {
+                    for next in signals.try_iter() {
+                        match next {
+                            (session_id, Signal::Type(stroke)) if session_id == id => {
+                                batch.push(stroke)
+                            }
+                            other => {
+                                deferred = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    input::replay(id, &batch)
+                });
+                current
+                    .letters
+                    .extend(batch.iter().filter_map(input::Stroke::letter));
+                if result.is_ok() {
+                    current.replayed += batch.len();
                 }
+                input::consumed(batch.len());
+                result
             }
-        }
-        if matches!(signal, Signal::Type(_)) {
-            input::consumed();
+            other => {
+                let Some(current) = current else { continue };
+                if !input::active(id) && !matches!(other, Signal::Observed(_)) {
+                    continue;
+                }
+                current.handle(&app, &other)
+            }
+        };
+        if let Err(error) = result {
+            if input::close(id, None) {
+                report(&app, "小窗口", Some(false), format!("{error:#}"));
+            }
         }
     }
 }
@@ -323,8 +374,24 @@ fn search_focus(id: u32, focused: bool) {
 }
 
 #[tauri::command]
-fn note(app: AppHandle, test: String, ok: Option<bool>, detail: String) {
-    report(&app, &test, ok, detail);
+fn note(
+    app: AppHandle,
+    test: String,
+    ok: Option<bool>,
+    detail: String,
+    session: Option<u32>,
+    us: Option<u64>,
+) {
+    publish(
+        &app,
+        Report {
+            test,
+            ok,
+            detail,
+            session,
+            us,
+        },
+    );
 }
 
 #[tauri::command]
@@ -366,6 +433,9 @@ async fn connect_mac(app: AppHandle, code: String) {
 fn main() -> Result<()> {
     let accept_injected = configure()?;
     let smoke = accept_injected && REPORT.get().is_some();
+    if smoke {
+        trace::start();
+    }
     tauri::Builder::default()
         .on_page_load(move |view, page| {
             if smoke

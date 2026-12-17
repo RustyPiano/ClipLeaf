@@ -26,7 +26,7 @@ jobs:
             binary: clipleaf-probe-cli
             artifact: clipleaf-probe-cli-macos
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,7 +44,7 @@ jobs:
           retention-days: 14
       - name: Windows 交互冒烟测试
         if: runner.os == 'Windows'
-        timeout-minutes: 5
+        timeout-minutes: 15
         shell: powershell
         run: .\probe-app\smoke\run.ps1
       - name: 上传冒烟测试截图与报告

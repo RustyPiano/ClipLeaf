@@ -34,6 +34,7 @@ public class ProbeSmoke
     }
     delegate void WinEvent(IntPtr hook, uint kind, IntPtr hwnd, int obj, int child, uint thread, uint time);
 
+    [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long time);
     const string User = "user32.dll";
     [DllImport(User)] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr mode);
     [DllImport(User)] static extern IntPtr GetForegroundWindow();
@@ -53,7 +54,7 @@ public class ProbeSmoke
     [DllImport(User)] static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport(User, CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int length);
 
-    public class Entry { public string test, detail; public bool? ok; }
+    public class Entry { public string test, detail; public bool? ok; public long us, session; }
     public class Layout { public double[] row, image; }
     class RunnerLimit : Exception { public RunnerLimit(string message) : base(message) {} }
 
@@ -66,7 +67,9 @@ public class ProbeSmoke
     TextBox edit;
     Panel drop;
     IntPtr panel;
-    int start, failures, shots;
+    int failures, shots;
+    long start;
+    string leaked;
     bool lostFocus, uncertain;
     string received, dropError;
     Rectangle screen;
@@ -109,12 +112,13 @@ public class ProbeSmoke
         return condition();
     }
 
-    List<Entry> Entries()
+    List<Entry> Entries(long offset = 0)
     {
         var entries = new List<Entry>();
         if (!File.Exists(report)) return entries;
         using (var file = new FileStream(report, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
         using (var reader = new StreamReader(file, Encoding.UTF8)) {
+            file.Position = offset;
             string data = reader.ReadToEnd();
             int end = data.LastIndexOf('\n');
             if (end < 0) return entries;
@@ -126,7 +130,7 @@ public class ProbeSmoke
 
     Entry Latest(string test)
     {
-        return Entries().Skip(start).LastOrDefault(e => e.test == test);
+        return Entries(start).LastOrDefault(e => e.test == test);
     }
 
     void Result(string line, bool failed)
@@ -286,6 +290,9 @@ public class ProbeSmoke
         };
         edit = new TextBox { Left = 8, Top = 8, Width = target.ClientSize.Width - 16 };
         edit.LostFocus += delegate { lostFocus = true; };
+        edit.TextChanged += delegate {
+            if (edit.TextLength != 0) leaked = edit.Text;
+        };
         drop = new Panel {
             Left = 8, Top = edit.Bottom + 8, Width = edit.Width,
             Height = target.ClientSize.Height - edit.Bottom - 16, AllowDrop = true, BackColor = Color.LightBlue
@@ -322,7 +329,8 @@ public class ProbeSmoke
         Click(edit.PointToScreen(new Point(20, edit.Height / 2)), target.Handle);
         Available(Until(AtTarget, 1000), "无法激活标准输入框，" + Location());
         lostFocus = false;
-        start = Entries().Count;
+        leaked = null;
+        start = new FileInfo(report).Length;
         Console.WriteLine("测试前 " + Location());
     }
 
@@ -372,34 +380,96 @@ public class ProbeSmoke
         Require(Latest("粘贴快捷键") != null, "缺少粘贴记录");
     }
 
-    void Search(string expected)
+    static long NowUs()
     {
+        long ticks;
+        GetSystemTimePreciseAsFileTime(out ticks);
+        return (ticks - 116444736000000000L) / 10;
+    }
+
+    static Input[] Letter(char letter, uint tag)
+    {
+        int key = Char.ToUpperInvariant(letter);
+        var inputs = Char.IsUpper(letter)
+            ? new[] { Key(0xA0, false), Key(key, false), Key(key, true), Key(0xA0, true) }
+            : new[] { Key(key, false), Key(key, true) };
+        for (int i = 0; i < inputs.Length; i++)
+            inputs[i].payload.key.extra = new UIntPtr(tag);
+        return inputs;
+    }
+
+    void Search(string expected, int interval, int trial, bool capture)
+    {
+        uint tag = 0x53000000u + (uint)trial * 16;
+        var keys = expected.Select((letter, index) => Letter(letter, tag + (uint)index)).ToArray();
+        var batches = interval == 0 ? new[] { keys.SelectMany(k => k).ToArray() } : keys;
+        var sent = new long[batches.Length];
+        var returned = new long[batches.Length];
+        var clock = new Stopwatch();
         Chord(0x5B, 'V');
-        foreach (char letter in expected) {
-            int key = Char.ToUpperInvariant(letter);
-            if (Char.IsUpper(letter)) Send(Key(0xA0, false), Key(key, false), Key(key, true), Key(0xA0, true));
-            else Tap(key);
-            Pause(30);
+        clock.Start();
+        for (int i = 0; i < batches.Length; i++) {
+            while (clock.Elapsed.TotalMilliseconds < i * interval) {
+                Application.DoEvents();
+                if (i * interval - clock.Elapsed.TotalMilliseconds > 16) Thread.Sleep(1);
+                else Thread.Yield();
+            }
+            sent[i] = NowUs();
+            Send(batches[i]);
+            returned[i] = NowUs();
         }
+        Console.WriteLine("注入标记起点 {0}，SendInput 调用和返回时间（Unix 微秒）{1}",
+            tag, String.Join("，", sent.Select((us, index) => us + "→" + returned[index])));
         Until(() => {
             var observed = Latest("搜索框内容");
-            return observed != null && observed.detail.Length >= expected.Length;
-        });
-        Pause(200);
+            return (observed != null && observed.detail.Length >= expected.Length) || Latest("英文输入结果") != null;
+        }, 2000);
+        Pause(180);
         bool focused = IsWindowVisible(panel) && GetForegroundWindow() == panel &&
             IsChild(panel, Focus()) && Latest("搜索框取得焦点") != null;
-        Shot("search-" + (expected[0] == 'N' ? "shift" : "lower"));
-        var value = Latest("搜索框内容");
-        Console.WriteLine("搜索框焦点={0}，内容“{1}”，原输入框“{2}”，{3}", focused, value == null ? "无记录" : value.detail, edit.Text, Location());
-        Tap(0x1B);
-        bool restored = Until(() => !IsWindowVisible(panel) && AtTarget());
-        Console.WriteLine("Esc 后恢复={0}，{1}", restored, Location());
-        Require(focused && value != null && value.ok == true, "搜索框未取得焦点或未收到输入");
-        Require(restored, "Esc 未恢复原输入框");
-        Require(Until(() => Latest("英文输入结果") != null), "缺少搜索框最终内容");
-        var final = Latest("英文输入结果");
-        Require(value.detail == expected && final.detail == expected && final.ok == true && edit.Text.Length == 0,
-            "输入不一致，期望“" + expected + "”，实际“" + final.detail + "”");
+        var layout = Latest("小窗口布局");
+        long session = layout == null ? -1 : layout.session;
+        var values = Entries(start).Where(e => e.test == "搜索框内容" && e.session == session).ToArray();
+        var prefixes = Enumerable.Range(1, expected.Length).Select(n => expected.Substring(0, n));
+        bool ordered = values.All(e => e.ok == true) && values.Select(e => e.detail).SequenceEqual(prefixes);
+        var latency = values.Length > 0 && values[0].detail == expected.Substring(0, 1)
+            ? ((values[0].us - sent[0]) / 1000.0).ToString("F2") + " ms" : "未观察到首字";
+        Console.WriteLine("窗口编号 {0}，首键注入到搜索框 input 事件 {1}，内容 {2}，焦点={3}",
+            session, latency, String.Join(" → ", values.Select(e => e.detail)), focused);
+        if (capture || !focused || !ordered || leaked != null) Shot("search-" + trial);
+        if (IsWindowVisible(panel)) Tap(0x1B);
+        bool restored = Until(() => !IsWindowVisible(panel) && AtTarget(), 2000);
+        Until(() => Latest("英文输入结果") != null, 1000);
+        Pause(80);
+        var records = Entries(start);
+        var final = records.LastOrDefault(e => e.test == "英文输入结果" && e.session == session);
+        Console.WriteLine("Esc 后恢复={0}，原输入框漏入“{1}”，最终内容“{2}”", restored,
+            leaked ?? "", final == null ? "无记录" : final.detail);
+        Require(leaked == null && edit.TextLength == 0, "字符进入原输入框");
+        Require(focused && restored, "搜索框未取得焦点或 Esc 未恢复原输入框");
+        Require(ordered && final != null && final.detail == expected, "漏字、重复、乱序、大小写错误或输入记录不完整");
+        Require(final.ok == true, "搜索框文字正确，但钩子记录的按键不一致");
+        Require(!records.Any(e => e.ok == false), "本轮程序报告失败");
+    }
+
+    void SearchTrials()
+    {
+        int total = 0, passed = 0;
+        foreach (int interval in new[] { 0, 15, 30, 80 }) {
+            foreach (string expected in new[] { "nihao", "Nihao" }) {
+                int successes = 0;
+                for (int round = 1; round <= 10; round++) {
+                    int before = failures;
+                    total++;
+                    string name = String.Format("{0}，间隔 {1} ms，第 {2}/10 次", expected, interval, round);
+                    Step(name, "escape-" + total, () => Search(expected, interval, total, round == 1), round == 1);
+                    if (before == failures) successes++;
+                }
+                passed += successes;
+                Result(String.Format("{0}，间隔 {1} ms，成功率 {2}/10（{3:P1}）", expected, interval, successes, successes / 10.0), false);
+            }
+        }
+        Result(String.Format("打字总成功率 {0}/{1}（{2:P1}）", passed, total, (double)passed / total), false);
     }
 
     void Drag()
@@ -437,12 +507,12 @@ public class ProbeSmoke
         Require(Until(() => !IsWindowVisible(panel)), "拖动后小窗口无法响应 Esc");
     }
 
-    void Step(string name, string shot, Action test)
+    void Step(string name, string shot, Action test, bool capture = true)
     {
         Console.WriteLine("\n开始 " + name);
+        int before = failures;
         try {
             Prepare();
-            int before = failures;
             test();
             if (before == failures) Result("[通过] " + name, false);
         } catch (RunnerLimit ex) {
@@ -452,7 +522,7 @@ public class ProbeSmoke
         } catch (Exception ex) {
             Result("[测试异常] " + name + "，" + ex, true);
         } finally {
-            Shot(shot);
+            if (capture || before != failures) Shot(shot);
         }
     }
 
@@ -484,8 +554,7 @@ public class ProbeSmoke
                 Shot("selection");
                 Tap(0x0D);
             }));
-            Step("连续输入 nihao 和 Esc", "lower-escape", () => Search("nihao"));
-            Step("Shift+N 开头输入 Nihao 和 Esc", "shift-escape", () => Search("Nihao"));
+            SearchTrials();
             Step("Ctrl+3", "ctrl3", () => Paste("王小明", () => Chord(0xA2, '3')));
             Step("鼠标点选第 4 条", "click", () => Paste("20260001", () => Click(PanelPoint(CurrentLayout().row), panel)));
             Step("拖出图片", "drop", Drag);
@@ -535,7 +604,9 @@ public class ProbeSmoke
         Console.WriteLine("\n汇总，失败 {0} 项，行为断言失败仍需结合交互桌面和截图定位原因", failures);
         foreach (string line in results) Console.WriteLine(line);
         Console.WriteLine("\n--report 全文");
-        if (File.Exists(report)) Console.WriteLine(File.ReadAllText(report, Encoding.UTF8));
+        if (File.Exists(report)) {
+            foreach (string line in File.ReadLines(report, Encoding.UTF8)) Console.WriteLine(line);
+        }
         return failures == 0 ? 0 : 1;
     }
 
