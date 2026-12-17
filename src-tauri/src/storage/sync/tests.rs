@@ -237,6 +237,29 @@ fn privacy_is_per_field_and_old_favorites_are_checked() {
 }
 
 #[test]
+fn editing_preserves_privacy_and_identical_text_does_not_write() {
+    let [a, b] = devices::<2>();
+    let mut item = test_item("private", b"password", 1, false, None);
+    item.local_only = Some(true);
+    a.insert(&item, 100).unwrap();
+    let secret = format!("ghp_{}", "a".repeat(38));
+    let favorite = a.create_pinned_text(&secret, None).unwrap();
+    for id in ["private", favorite.id.as_str()] {
+        assert!(a.update_text_content(id, &format!("edited {id}")).unwrap());
+        assert_eq!(a.get_by_id(id).unwrap().unwrap().local_only, Some(true));
+    }
+    transfer(&a, &b);
+    assert!(ids(&b).is_empty());
+    let mut rich = test_item("rich", b"text", 2, false, None);
+    rich.html = Some("<b>text</b>".into());
+    a.insert(&rich, 100).unwrap();
+    let before = a.conn.total_changes();
+    assert!(a.update_text_content("rich", "text").unwrap());
+    assert_eq!(a.conn.total_changes(), before);
+    assert_eq!(a.get_by_id("rich").unwrap().unwrap().html, rich.html);
+}
+
+#[test]
 fn independent_fields_delete_undo_and_stale_replay() {
     let [mut a, b, c] = devices::<3>();
     let id = copy(&a, "same", 1);
@@ -370,6 +393,11 @@ fn adopted_history_and_favorites_require_consent_on_both_sides() {
     b.set_clip_label(&local, Some("private".into())).unwrap();
     pin(&b, &local, true);
     assert_eq!(b.sync_have().unwrap(), before);
+    let hidden = b
+        .export_changes(&a.sync_have().unwrap(), true, true)
+        .unwrap();
+    assert!(hidden.records.is_empty());
+    assert_eq!(hidden.covers.last(), 0);
     let local_state = record(&b, &local);
     assert!(local_state.pin.is_none() && local_state.label.is_none());
     b.set_sync_favorites(true).unwrap();
@@ -386,6 +414,51 @@ fn adopted_history_and_favorites_require_consent_on_both_sides() {
         apply(&b, &r);
     }
     assert_eq!(b.usage().unwrap().pinned, 2);
+}
+
+#[test]
+fn disabled_favorites_keep_actual_label_and_order_times() {
+    for later_remote in [true, false] {
+        let [a, b] = devices::<2>();
+        let id = a
+            .create_pinned_text("one", Some("first".into()))
+            .unwrap()
+            .id;
+        a.create_pinned_text("two", None).unwrap();
+        transfer(&a, &b);
+        let local = ids(&b)[0].clone();
+        b.set_sync_favorites(false).unwrap();
+        observe(&b.conn, 1 << 60).unwrap();
+        b.set_clip_label(&local, Some("new".into())).unwrap();
+        b.reorder_pinned(&local, "down").unwrap();
+        assert!(send(&b, &a, usize::MAX, &Settings::default()).is_empty());
+        b.take_sync_keys().unwrap();
+        if later_remote {
+            observe(&a.conn, 1 << 61).unwrap();
+            a.set_clip_label(&id, Some("later".into())).unwrap();
+        }
+        b.begin_sync_favorites().unwrap();
+        assert!(b
+            .take_sync_keys()
+            .unwrap()
+            .contains(&record(&b, &local).key));
+        for r in a
+            .export_changes(&b.sync_have().unwrap(), true, true)
+            .unwrap()
+            .records
+        {
+            apply(&b, &r);
+        }
+        b.finish_sync_favorites().unwrap();
+        transfer(&b, &a);
+        let current = record(&b, &local);
+        assert_eq!(current, record(&a, &id));
+        assert_eq!(current.pin.unwrap().value, Some(2));
+        assert_eq!(
+            current.label.unwrap().value.as_deref(),
+            Some(if later_remote { "later" } else { "new" })
+        );
+    }
 }
 
 #[test]
@@ -530,6 +603,118 @@ fn immediate_eviction_and_text_limits_do_not_fetch() {
 }
 
 #[test]
+fn undecodable_image_keeps_original_and_acknowledges_copy() {
+    let [a, b] = devices::<2>();
+    let mut item = test_item("broken", b"broken image", 1, false, None);
+    item.content_type = ContentType::Image;
+    a.insert(&item, 100).unwrap();
+    transfer(&a, &b);
+    let stored = b.read_item(&only(&b), true).unwrap().unwrap();
+    assert_eq!(stored.content, item.content);
+    assert_eq!(stored.thumbnail, Some(Vec::new()));
+    assert!(send(&a, &b, usize::MAX, &Settings::default()).is_empty());
+}
+
+#[test]
+fn file_metadata_is_committed_only_for_the_same_copy() {
+    let [a, b] = devices::<2>();
+    let paths = encode_file_paths(&["gone".into()]);
+    let mut item = test_item("files", paths.as_bytes(), 1, true, Some(1));
+    item.content_type = ContentType::Files;
+    a.insert(&item, 100).unwrap();
+    let pending = record(&a, "files");
+    let changes = a.export_changes(&Have::new(), true, true).unwrap();
+    assert!(changes.records.is_empty());
+    assert!(!changes.covers.contains(stamp(&pending.copy).unwrap().seq));
+    let job = metadata::pending(&a.conn).unwrap().pop().unwrap();
+    a.insert(&item, 100).unwrap();
+    job.read().commit(&a.conn).unwrap();
+    assert!(record(&a, "files").files.is_empty());
+    finish_metadata(&a);
+    transfer(&a, &b);
+    assert_eq!(record(&b, &only(&b)).files.len(), 1);
+}
+
+fn finish_metadata(db: &ClipStorage) {
+    let signal = std::sync::Arc::new(tokio::sync::Notify::new());
+    db.watch_sync(signal).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        db.take_sync_keys().unwrap();
+        if snapshots(db)
+            .iter()
+            .all(|r| r.content_type != ContentType::Files || !r.files.is_empty())
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn unavailable_file_does_not_block_initial_or_imported_favorites() {
+    let mut a = empty();
+    let paths = encode_file_paths(&["x".repeat(5000)]);
+    let mut item = test_item("old", paths.as_bytes(), 1, true, Some(1));
+    item.content_type = ContentType::Files;
+    a.insert(&item, 100).unwrap();
+    a.create_pinned_text("text", None).unwrap();
+    let exported = a.export_pinned().unwrap();
+    join(&mut a, 0, &roster(2));
+    a.set_sync_favorites(true).unwrap();
+    let mut b = empty();
+    join(&mut b, 1, &roster(2));
+    b.set_sync_favorites(true).unwrap();
+    assert_eq!(b.import_pinned(exported).unwrap(), (2, 0));
+    for db in [&a, &b] {
+        assert_eq!(
+            db.export_changes(&Have::new(), true, true)
+                .unwrap()
+                .records
+                .len(),
+            1
+        );
+        db.take_sync_keys().unwrap();
+        finish_metadata(db);
+        let changes = db.export_changes(&Have::new(), true, true).unwrap();
+        assert_eq!(changes.records.len(), 2);
+        let file = changes
+            .records
+            .iter()
+            .find(|r| r.content_type == ContentType::Files)
+            .unwrap();
+        assert!(file.files[0].modified.is_none());
+    }
+}
+
+#[test]
+fn inaccessible_top_level_files_keep_their_positions() {
+    let [a, b] = devices::<2>();
+    let names = vec!["first".to_owned(), "x".repeat(5000), "last".to_owned()];
+    let mut item = test_item(
+        "files",
+        encode_file_paths(&names).as_bytes(),
+        1,
+        false,
+        None,
+    );
+    item.content_type = ContentType::Files;
+    a.insert(&item, 100).unwrap();
+    finish_metadata(&a);
+    transfer(&a, &b);
+    let files = record(&b, &only(&b)).files;
+    assert_eq!(
+        files.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+        names
+    );
+    assert_eq!(
+        (files[1].bytes, files[1].modified, files[1].directory),
+        (0, None, false)
+    );
+}
+
+#[test]
 fn remote_files_never_become_paths_even_after_leave_or_undo() {
     let [a, mut b, c] = devices::<3>();
     let path = temp_db_path("source");
@@ -549,6 +734,8 @@ fn remote_files_never_become_paths_even_after_leave_or_undo() {
     item.content_type = ContentType::Files;
     a.insert(&item, 100).unwrap();
     c.insert(&item, 100).unwrap();
+    finish_metadata(&a);
+    finish_metadata(&c);
     std::fs::remove_file(&path).unwrap();
     let r = record(&a, "files");
     assert_ne!(record(&c, "files").key, r.key);
@@ -1156,6 +1343,65 @@ fn simulate(seed: u64, n: usize, trace: &mut Replay) -> std::result::Result<(), 
             }
         }
     }
+    simulate_labeled_recopy(&mut rng, trace)
+}
+
+fn simulate_labeled_recopy(
+    rng: &mut Random,
+    trace: &mut Replay,
+) -> std::result::Result<(), Failure> {
+    let mut db = devices::<3>();
+    let a = rng.pick(3);
+    let b = (a + 1 + rng.pick(2)) % 3;
+    let c = 3 - a - b;
+    let id = db[a]
+        .create_pinned_text("X", Some("工作".into()))
+        .unwrap()
+        .id;
+    let stale = record(&db[a], &id);
+    transfer(&db[a], &db[b]);
+    transfer(&db[a], &db[c]);
+    pin(&db[b], &only(&db[b]), false);
+    db[b].clear_non_pinned().unwrap();
+    if rng.pick(2) == 0 {
+        transfer(&db[b], &db[a]);
+    }
+    copy(&db[b], "X", 3);
+    trace.capture(&db, || format!("{a} favorite, {b} unpin, clear and recopy"));
+    for _ in 0..3 {
+        transfer(&db[b], &db[a]);
+        transfer(&db[a], &db[b]);
+    }
+    let key = record(&db[a], &only(&db[a])).key;
+    if key != record(&db[b], &only(&db[b])).key {
+        return Err((key, "different keys after recopy".into()));
+    }
+    let who = if rng.pick(2) == 0 { a } else { b };
+    let deleted = only(&db[who]);
+    db[who].delete(&deleted).unwrap();
+    for _ in 0..3 {
+        for from in [who, c, a, b] {
+            for to in [a, b, c] {
+                if from != to {
+                    transfer(&db[from], &db[to]);
+                }
+            }
+        }
+    }
+    for device in &db {
+        apply(device, &stale);
+        if !ids(device).is_empty() {
+            return Err((key, format!("delete by {who} left a copy")));
+        }
+    }
+    for from in [a, b, c] {
+        for to in [a, b, c] {
+            if from != to && !send(&db[from], &db[to], usize::MAX, &Settings::default()).is_empty()
+            {
+                return Err((key, format!("pending {from} -> {to} after delete by {who}")));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1213,6 +1459,94 @@ fn multi_device_convergence() {
         }
     }
     panic!("{report}");
+}
+
+#[test]
+fn recopy_deleted_before_reconnect_still_removes_the_old_favorite() {
+    let [a, mut b] = devices::<2>();
+    a.create_pinned_text("X", Some("工作".into())).unwrap();
+    transfer(&a, &b);
+    pin(&b, &only(&b), false);
+    b.clear_non_pinned().unwrap();
+    let id = copy(&b, "X", 2);
+    b.delete(&id).unwrap();
+    transfer(&b, &a);
+    assert!(ids(&a).is_empty());
+}
+
+#[test]
+fn one_history_does_not_join_two_differently_labeled_favorites() {
+    let [a, b, c] = devices::<3>();
+    a.create_pinned_text("X", Some("工作".into())).unwrap();
+    c.create_pinned_text("X", Some("生活".into())).unwrap();
+    copy(&b, "X", 1);
+    transfer(&b, &a);
+    transfer(&b, &c);
+    for _ in 0..3 {
+        transfer(&a, &b);
+        transfer(&c, &b);
+        transfer(&b, &a);
+        transfer(&b, &c);
+    }
+    for db in [&a, &b, &c] {
+        let labels = ids(db)
+            .iter()
+            .map(|id| db.get_by_id(id).unwrap().unwrap().label.unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(labels, ["工作", "生活"]);
+    }
+}
+
+#[test]
+fn concurrent_matches_of_the_same_history_keep_distinct_favorites() {
+    let [a, b, c, d] = devices::<4>();
+    a.create_pinned_text("X", Some("工作".into())).unwrap();
+    c.create_pinned_text("X", Some("生活".into())).unwrap();
+    let shared = copy(&b, "X", 1);
+    let history = record(&b, &shared).key;
+    transfer(&b, &d);
+    transfer(&a, &b);
+    transfer(&c, &d);
+    for _ in 0..3 {
+        transfer(&b, &d);
+        transfer(&d, &b);
+    }
+    assert_eq!(
+        keys::resolve(&b.conn, &history).unwrap(),
+        keys::resolve(&d.conn, &history).unwrap()
+    );
+    for db in [&b, &d] {
+        assert_eq!(db.usage().unwrap().pinned, 2);
+    }
+}
+
+#[test]
+fn old_key_accepts_in_flight_label_and_deletion_in_either_order() {
+    for delete_first in [true, false] {
+        let [a, b, mut c] = devices::<3>();
+        let id = a.create_pinned_text("X", Some("工作".into())).unwrap().id;
+        copy(&b, "X", 2);
+        transfer(&b, &c);
+        let other = only(&c);
+        transfer(&b, &a);
+        transfer(&a, &b);
+        assert_eq!(record(&a, &id).key, record(&b, &only(&b)).key);
+        observe(&c.conn, 1 << 60).unwrap();
+        pin(&c, &other, true);
+        pin(&c, &other, false);
+        c.set_clip_label(&other, Some("new".into())).unwrap();
+        let late = record(&c, &other);
+        assert_ne!(late.key, record(&b, &only(&b)).key);
+        c.delete(&other).unwrap();
+        if !delete_first {
+            apply(&b, &late);
+            assert_eq!(record(&b, &only(&b)).label, late.label);
+        }
+        transfer(&c, &b);
+        apply(&b, &late);
+        transfer(&b, &a);
+        assert!(ids(&a).is_empty() && ids(&b).is_empty());
+    }
 }
 
 #[test]

@@ -624,6 +624,12 @@ mod storage_init_tests {
         let root = temp_root("corrupt_db");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("clipleaf.db"), b"not a sqlite database").unwrap();
+        let folder = uuid::Uuid::new_v4().to_string();
+        for suffix in ["", ".part"] {
+            let path = root.join("received").join(format!("{folder}{suffix}"));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("data"), b"file").unwrap();
+        }
 
         let mut reset_backup_path = None;
         let result = initialize_storage_core(&root, None, |backup_path| {
@@ -637,10 +643,22 @@ mod storage_init_tests {
             reset_backup_path.expect("expected the corrupt-db reset notification to fire");
         assert!(backup_path.exists());
         assert!(backup_path.to_string_lossy().contains(".corrupt-"));
-        assert_eq!(
-            b"not a sqlite database".to_vec(),
-            fs::read(&backup_path).unwrap()
+        assert_eq!(fs::read(&backup_path).unwrap(), b"not a sqlite database");
+        storage.clean_received().unwrap();
+        let name = format!(
+            "{}.received",
+            backup_path.file_name().unwrap().to_str().unwrap()
         );
+        let isolated = root.join(&name);
+        assert_eq!(
+            fs::read(isolated.join(&folder).join("data")).unwrap(),
+            b"file"
+        );
+        let backups = storage.old_backups().unwrap();
+        assert_eq!(backups.iter().find(|b| b.name == name).unwrap().bytes, 8);
+        assert_eq!(storage.delete_old_backups().unwrap(), backups.len());
+        assert!(!isolated.exists());
+        assert!(!backup_path.exists());
 
         drop(storage);
         let _ = fs::remove_dir_all(&root);

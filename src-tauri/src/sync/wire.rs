@@ -60,6 +60,8 @@ pub struct Content {
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alias: Option<Stamped<String>>,
     pub content_type: ContentType,
     pub hash: String,
     pub copy: Option<Stamped<CopyInfo>>,
