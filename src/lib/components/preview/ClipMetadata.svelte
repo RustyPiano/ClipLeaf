@@ -25,7 +25,8 @@
   } = $props();
 
   const t = $derived(i18n.t);
-  const appIcon = $derived(item.sourceApp ? appIconStore.get(item.sourceApp) : null);
+  const device = $derived(item.sourceDevice);
+  const appIcon = $derived(!device && item.sourceApp ? appIconStore.get(item.sourceApp) : null);
   const timeMs = $derived((item.copiedAt ?? item.timestamp) * 1000);
   const formattedDate = $derived(
     new Date(timeMs).toLocaleString(i18n.locale, {
@@ -45,30 +46,48 @@
 </script>
 
 <dl class="space-y-1 text-muted-foreground">
-  <div class="flex min-w-0 items-center justify-between gap-2">
-    {#if item.sourceApp}
-      <dt class="sr-only">{t.infoSource}</dt>
-      <dd class="min-w-0">
-        <button
-          type="button"
-          class="flex max-w-full items-center gap-1.5 text-foreground/90 enabled:hover:underline"
-          disabled={multi}
-          title={multi ? item.sourceApp : i18n.format(t.filterSource, { app: item.sourceApp })}
-          aria-label={multi ? item.sourceApp : i18n.format(t.filterSource, { app: item.sourceApp })}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => {
-            if (item.sourceApp) onFilterSource(item.sourceApp);
-          }}
-        >
-          {#if appIcon}<img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />{/if}
-          <span class="truncate">{item.sourceApp}</span>
-        </button>
+  <div
+    class={[
+      'min-w-0 items-center gap-x-2 gap-y-1',
+      device ? 'grid grid-cols-[auto_minmax(0,1fr)]' : 'flex justify-between',
+    ]}
+  >
+    {#if device}
+      <dt>{t.infoSource}</dt>
+    {/if}
+    {#if item.sourceApp || device}
+      {#if !device}<dt class="sr-only">{t.infoSource}</dt>{/if}
+      <dd class="flex min-w-0 items-center gap-1.5" class:justify-end={!!device}>
+        {#if item.sourceApp}
+          <button
+            type="button"
+            class="flex min-w-0 max-w-full items-center gap-1.5 text-foreground/90 enabled:hover:underline"
+            disabled={multi}
+            title={multi ? item.sourceApp : i18n.format(t.filterSource, { app: item.sourceApp })}
+            aria-label={multi
+              ? item.sourceApp
+              : i18n.format(t.filterSource, { app: item.sourceApp })}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => {
+              if (item.sourceApp) onFilterSource(item.sourceApp);
+            }}
+          >
+            {#if appIcon}
+              <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
+            {/if}
+            <span class="truncate">{item.sourceApp}</span>
+          </button>
+        {/if}
+        {#if device}
+          {#if item.sourceApp}·{/if}
+          <span class="min-w-0 truncate text-foreground/90" title={device}>{device}</span>
+        {/if}
       </dd>
     {/if}
-    <dt class={['flex-none', { 'ml-auto': item.sourceApp }]}>
+    <dt class={['flex-none', { 'ml-auto': item.sourceApp && !device }]}>
       {item.copiedAt === null ? t.infoLastUsed : t.infoTime}
     </dt>
-    <dd class="flex-none tabular-nums" title={formattedDate}>{shortDate}</dd>
+    <dd class="flex-none text-right tabular-nums" title={formattedDate}>{shortDate}</dd>
   </div>
   {#if item.sourceUrl}
     <div class="flex items-center justify-between gap-2">

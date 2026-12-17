@@ -597,3 +597,259 @@ test('a new shortcut saves before restoring shortcuts even if another save is pe
   ]);
   expect(events[2].args.settings.globalShortcut).toMatch(/Shift\+K$/);
 });
+
+test.describe('Devices', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Devices' }).click();
+    await expect(page.getByRole('button', { name: 'Add computer' })).toBeVisible();
+  });
+
+  test('one-time code expires, regenerates and cancels on close or window hide', async ({
+    page,
+  }) => {
+    const add = page.getByRole('button', { name: 'Add computer' });
+    await page.clock.install();
+    await add.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await expect(dialog).toContainText(/\d+:\d\d remaining/);
+    await dialog.getByRole('button', { name: 'Copy' }).click();
+    await expect
+      .poll(() => calls(page, 'copy_plain_text'))
+      .toEqual([{ cmd: 'copy_plain_text', args: { text: 'ABCD 2345 EFGH' } }]);
+    await page.clock.fastForward(601_000);
+    await expect(dialog).toContainText('expired');
+    await page.evaluate(() => {
+      const w = window as any;
+      w.pairingCode = '5678ABCD2345';
+    });
+    await dialog.getByText('Generate new code').click();
+    await expect(dialog).toContainText('5678 ABCD 2345');
+    await page.keyboard.press('Escape');
+    await expect(add).toBeFocused();
+    await expect.poll(() => calls(page, 'cancel_pairing')).toHaveLength(1);
+    await add.click();
+    await expect(dialog).toContainText('5678 ABCD 2345');
+    await page.evaluate(() => (window as any).emitTestEvent('settings-hidden'));
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => calls(page, 'cancel_pairing')).toHaveLength(2);
+  });
+
+  test('Chinese settings resume only the unanswered question and keep the saved choice', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.getByText('简体中文', { exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+    await page.evaluate(() => {
+      const w = window as any;
+      Object.assign(w.syncStatus, {
+        devices: [w.peer],
+        receiveToClipboard: true,
+        favorites: 8,
+        keptFavorites: 1,
+      });
+    });
+    await page.getByRole('button', { name: '设备', exact: true }).click();
+    await expect(page.getByRole('radio')).toHaveCount(2);
+    await expect(page.getByText('这台电脑的 8 条收藏')).toBeVisible();
+    await page.getByRole('radio', { name: '同步', exact: true }).check();
+    await expect(page.getByText('有 1 条收藏可能含有密钥，将留在本机。')).toBeVisible();
+    await page.getByRole('button', { name: '完成' }).click();
+    await expect(page.getByRole('switch', { checked: true })).toHaveCount(2);
+    await expect(page.getByRole('button', { name: '连接手机' })).toHaveCount(0);
+  });
+
+  test('the host answers both questions even with no favorites, or returns later', async ({
+    page,
+  }) => {
+    await page.getByText('Add computer').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await page.evaluate(() => (window as any).finishPairing());
+    await expect(dialog).toContainText('Paired with Office PC');
+    await expect(dialog).toContainText('Favorites on this computer (0)');
+    await expect(dialog.getByRole('radio')).toHaveCount(4);
+    await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+    await expect(dialog.getByRole('radio').first()).toBeFocused();
+    await expect(dialog.getByText('Done')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(await calls(page, 'cancel_pairing', 'set_sync_choices')).toEqual([]);
+    await page.getByRole('button', { name: 'General', exact: true }).click();
+    await page.getByRole('button', { name: 'Devices' }).click();
+    await page.getByLabel('Save to history only').check();
+    await expect(page.getByText('Done')).toBeDisabled();
+    await page.getByLabel('Keep on this computer').check();
+    await page.getByText('Done').click();
+    await expect(page.getByRole('switch')).toHaveCount(2);
+    await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
+    expect(await calls(page, 'set_sync_choices')).toEqual([
+      { cmd: 'set_sync_choices', args: { receiveToClipboard: false, syncFavorites: false } },
+    ]);
+  });
+
+  test('joining normalizes pasted codes and preserves both explicit choices', async ({ page }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.holdPairing = true;
+      w.syncStatus.favorites = 128;
+      w.syncStatus.keptFavorites = 3;
+    });
+    const enter = page.getByText('Enter pairing code', { exact: true });
+    await enter.click();
+    const input = page.getByRole('textbox', { name: 'Pairing code' });
+    await expect(input).toBeFocused();
+    await input.pressSequentially('abcd23');
+    await expect(input).toHaveValue('ABCD 23');
+    expect(await calls(page, 'join_with_code')).toEqual([]);
+    await input.fill('abcd-2345 efgh');
+    await expect(input).toHaveValue('ABCD 2345 EFGH');
+    await expect(page.getByText('Connecting…')).toBeVisible();
+    expect(await calls(page, 'join_with_code')).toEqual([
+      { cmd: 'join_with_code', args: { code: 'ABCD2345EFGH' } },
+    ]);
+    await page.evaluate(() => (window as any).acceptPairing());
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Paired with Office PC');
+    await expect(dialog).toContainText('Favorites on this computer (128)');
+    await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+    await dialog.getByLabel('Sync', { exact: true }).check();
+    await expect(dialog).toContainText(/3 favorites.*secret keys/);
+    await expect(dialog.getByText('Done')).toBeDisabled();
+    await dialog.getByLabel('Also put it on the clipboard').check();
+    await dialog.getByText('Done').click();
+    await expect(enter).toBeFocused();
+    await expect(page.getByRole('switch', { checked: true })).toHaveCount(2);
+    await page.getByRole('switch', { name: 'Sync favorites' }).uncheck();
+    await expect(page.getByText(/secret keys/)).toHaveCount(0);
+    await page.getByRole('switch', { name: /Paste content/ }).uncheck();
+    await expect
+      .poll(async () => (await calls(page, 'set_sync_choices')).map((call) => call.args))
+      .toEqual([
+        { receiveToClipboard: true, syncFavorites: true },
+        { receiveToClipboard: true, syncFavorites: false },
+        { receiveToClipboard: false, syncFavorites: false },
+      ]);
+    await page.evaluate(() => {
+      (window as any).failChoices = true;
+    });
+    await page.getByRole('switch', { name: 'Sync favorites' }).click();
+    await expect(page.getByRole('alert')).toContainText('Operation failed');
+    await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
+  });
+
+  test('pairing errors keep input available and event failures allow regeneration', async ({
+    page,
+  }) => {
+    await page.getByText('Enter pairing code').click();
+    const dialog = page.getByRole('dialog');
+    const input = dialog.getByRole('textbox');
+    for (const [code, message] of Object.entries({
+      pairing_code_invalid: 'Invalid pairing code',
+      pairing_unreachable: 'Cannot reach',
+      pairing_rejected: 'declined pairing',
+      pairing_expired: 'expired',
+      pairing_both_grouped: 'already in groups',
+      pairing_cancelled: 'cancelled',
+      unexpected: 'Operation failed',
+    })) {
+      await page.evaluate((value) => {
+        (window as any).pairingError = value;
+      }, code);
+      await input.fill('');
+      await input.fill('abcd2345efgh');
+      await expect(dialog.getByRole('alert')).toContainText(message);
+      await expect(input).toBeEditable();
+    }
+    await page.keyboard.press('Escape');
+    await page.getByText('Add computer').click();
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await page.evaluate(() =>
+      (window as any).emitTestEvent('pairing-finished', { error: 'pairing_rejected' })
+    );
+    await expect(dialog.getByRole('alert')).toContainText('declined pairing');
+    await dialog.getByText('Generate new code').click();
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+  });
+
+  test('live status, keyboard menus, rename, remove and leave', async ({ page }) => {
+    await page.setViewportSize({ width: 480, height: 460 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.evaluate(() => {
+      const w = window as any;
+      const date = new Date();
+      date.setDate(date.getDate() - 1);
+      date.setHours(12, 40);
+      Object.assign(w.syncStatus, {
+        devices: [
+          w.peer,
+          {
+            ...w.peer,
+            id: 'home',
+            platform: 'linux',
+            name: 'Home',
+            connected: false,
+            lastSeen: date.getTime() / 1000,
+          },
+        ],
+        receiveToClipboard: true,
+        syncFavorites: false,
+      });
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    });
+    await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Last online Yesterday/)).toBeVisible();
+    await page.evaluate(() => {
+      const w = window as any;
+      w.syncStatus.devices[1].connected = true;
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    });
+    await expect(page.getByText('Connected', { exact: true })).toHaveCount(2);
+    expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    );
+    for (const [from, to] of [
+      ['MacBook Pro', 'Work Mac'],
+      ['Office PC', 'Desktop'],
+    ]) {
+      await page.getByRole('button', { name: 'Manage ' + from }).press('Enter');
+      await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      const name = page.getByRole('textbox', { name: 'Computer name' });
+      await expect(name).toBeFocused();
+      await name.fill('  ' + to + '  ');
+      await name.press('Enter');
+      await expect(page.getByRole('button', { name: 'Manage ' + to })).toBeVisible();
+    }
+    expect((await calls(page, 'rename_sync_device')).map((call) => call.args)).toEqual([
+      { id: null, name: 'Work Mac' },
+      { id: 'office', name: 'Desktop' },
+    ]);
+    for (const [device, action] of [
+      ['Desktop', 'Remove'],
+      ['Work Mac', 'Leave'],
+    ]) {
+      const manage = page.getByRole('button', { name: 'Manage ' + device });
+      await manage.click();
+      await page.keyboard.press('ArrowDown');
+      await expect(page.getByRole('menuitem', { name: action })).toBeFocused();
+      await page.keyboard.press('Enter');
+      const confirm = page.getByRole('alertdialog');
+      await expect(confirm).toContainText('Both sides will keep their existing history');
+      await expect(confirm.getByText('Cancel')).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(manage).toBeFocused();
+      await manage.click();
+      await page.getByRole('menuitem', { name: action }).click();
+      await confirm.getByRole('button', { name: action }).click();
+      await expect(manage).toBeHidden();
+    }
+    expect(await calls(page, 'remove_sync_device', 'leave_sync_group')).toEqual([
+      { cmd: 'remove_sync_device', args: { id: 'office' } },
+      { cmd: 'leave_sync_group', args: {} },
+    ]);
+    await expect(page.getByRole('switch')).toHaveCount(0);
+  });
+});

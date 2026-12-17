@@ -14,11 +14,19 @@
   import Sidebar from '$lib/components/settings/Sidebar.svelte';
   import GeneralSettings from '$lib/components/settings/GeneralSettings.svelte';
   import ClipboardSettings from '$lib/components/settings/ClipboardSettings.svelte';
+  import DeviceSettings from '$lib/components/settings/DeviceSettings.svelte';
   import StorageSettings from '$lib/components/settings/StorageSettings.svelte';
   import AboutSection from '$lib/components/settings/AboutSection.svelte';
   import AppearanceSettings from '$lib/components/settings/AppearanceSettings.svelte';
 
-  const SETTINGS_TABS: SettingsTab[] = ['general', 'appearance', 'clipboard', 'storage', 'about'];
+  const SETTINGS_TABS: SettingsTab[] = [
+    'general',
+    'appearance',
+    'clipboard',
+    'devices',
+    'storage',
+    'about',
+  ];
   const SAVE_DELAY_MS = 300;
 
   const t = $derived(i18n.t);
@@ -47,6 +55,7 @@
   let activeTab = $state<SettingsTab>('general');
   let content: HTMLElement;
   let general = $state<ReturnType<typeof GeneralSettings>>();
+  let devices = $state<ReturnType<typeof DeviceSettings>>();
   let shortcutRequest: 'globalShortcut' | 'pinnedShortcut' | null = null;
   const scrollPositions: Partial<Record<SettingsTab, number>> = {};
 
@@ -79,6 +88,7 @@
       listen('settings-changed', () => void syncQuickbarSettings()),
       listen('settings-hidden', () => {
         shortcutRequest = null;
+        devices?.hideDialogs();
         void flushSave();
       }),
     ])
@@ -282,6 +292,8 @@
           />
         {:else if activeTab === 'clipboard'}
           <ClipboardSettings bind:settings />
+        {:else if activeTab === 'devices'}
+          <DeviceSettings bind:this={devices} />
         {:else if activeTab === 'appearance'}
           <AppearanceSettings bind:settings />
         {:else if activeTab === 'storage'}
