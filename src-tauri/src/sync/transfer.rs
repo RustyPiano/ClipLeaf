@@ -165,6 +165,7 @@ mod tests {
     fn history_frames_are_lazy_bounded_and_only_the_last_confirms() {
         let record = Record {
             key: "a".repeat(64),
+            alias: None,
             hash: "b".repeat(64),
             content_type: ContentType::Text,
             copy: None,

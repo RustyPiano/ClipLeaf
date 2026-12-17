@@ -24,7 +24,7 @@ mod streams;
 use streams::{serve, Outgoing};
 pub use streams::{Reader, Writer};
 
-pub(super) const ALPN: &[u8] = b"clipleaf/sync/2";
+pub(super) const ALPN: &[u8] = b"clipleaf/sync/1";
 pub(super) const HANDSHAKE: Duration = Duration::from_secs(8);
 const RETRY: [u64; 5] = [1, 2, 5, 15, 30];
 const STABLE: Duration = Duration::from_secs(30);

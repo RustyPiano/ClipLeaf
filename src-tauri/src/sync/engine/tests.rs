@@ -494,6 +494,7 @@ async fn oversized_image_does_not_fetch_or_interrupt_text_and_install_does_not_b
                 let peer = e.peers.values().next().unwrap().peer.clone();
                 let record = Record {
                     key: "a".repeat(64),
+                    alias: None,
                     hash: "b".repeat(64),
                     content_bytes: 1_000_000_001,
                     content_type: ContentType::Image,
