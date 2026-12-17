@@ -1,0 +1,10 @@
+{
+  "productName": "ClipLeaf Preview",
+  "identifier": "app.clipleaf.preview",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}
