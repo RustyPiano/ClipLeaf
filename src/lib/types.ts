@@ -3,6 +3,7 @@ import type { Settings } from './bindings/Settings';
 export type { BackupFile } from './bindings/BackupFile';
 export type { ClipDetail } from './bindings/ClipDetail';
 export type { ClipItem } from './bindings/ClipItem';
+export type { ImagePreview } from './bindings/ImagePreview';
 export type { ImageTextLine } from './bindings/ImageTextLine';
 export type { ImageTextSegment } from './bindings/ImageTextSegment';
 export type { CopyHistoryCursor } from './bindings/CopyHistoryCursor';

@@ -6,7 +6,7 @@ import { toastStore } from './toast.svelte';
 import { i18n } from '$lib/i18n';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 import { userError } from '$lib/utils/user-error';
-import type { ClipItem, CopyAction, PasteMode, UseOutcome } from '$lib/types';
+import type { ClipItem, CopyAction, ImagePreview, PasteMode, UseOutcome } from '$lib/types';
 
 class ClipActions {
   isUsing = $state(false);
@@ -119,6 +119,39 @@ class ClipActions {
     return this.performUse('use_draft', { text, mode }, mode);
   }
 
+  useFile(id: string, mode: PasteMode, name?: string) {
+    return this.performUse('use_clip_file', { id, mode, name }, mode);
+  }
+
+  async saveFile(id: string, name: string) {
+    if (this.isUsing) return;
+    this.isUsing = true;
+    try {
+      if (await invoke<boolean>('save_clip_file', { id, name }))
+        toastStore.add(i18n.t.saved, 'success');
+    } catch (error) {
+      toastStore.add(userError(error, 'fileSaveFailed'), 'error');
+    } finally {
+      this.isUsing = false;
+    }
+  }
+
+  prepareImage(ids: string[], horizontal: boolean, targetKb?: number) {
+    return invoke<ImagePreview>('prepare_image', { ids, horizontal, targetKb });
+  }
+
+  discardImage(token: number) {
+    void invoke('discard_image', { token }).catch((error) =>
+      toastStore.add(userError(error), 'error')
+    );
+  }
+
+  async useImage(token: number, mode: PasteMode, name?: string) {
+    const used = await this.performUse('use_image_result', { token, mode, name }, mode);
+    if (used && !name) selectionStore.clearSelection();
+    return used;
+  }
+
   async startSequence() {
     if (selectionStore.selectedIds.size < 2) return;
     return this.useSelection('start_paste_sequence', 'default');
@@ -132,6 +165,31 @@ class ClipActions {
     const ids = [...selectionStore.selectedIds];
     if (!ids.length || clipboardStore.interactionPending) return;
     const selected = selectionStore.selectedItems(clipboardStore.panelItems);
+    if (
+      command === 'paste_clips' &&
+      selected.length === ids.length &&
+      selected.every((item) => item.contentType === 'image')
+    ) {
+      if (this.isUsing) return;
+      const revision = selectionStore.beginUse();
+      this.isUsing = true;
+      let image: ImagePreview;
+      try {
+        image = await this.prepareImage(ids, localStorage.getItem('action-option-stitch') === '1');
+      } catch (error) {
+        if (selectionStore.isCurrentUse(revision)) toastStore.add(userError(error), 'error');
+        return false;
+      } finally {
+        this.isUsing = false;
+      }
+      if (!selectionStore.isCurrentUse(revision) || clipboardStore.interactionPending) {
+        this.discardImage(image.token);
+        return false;
+      }
+      const used = await this.useImage(image.token, mode);
+      if (!used) this.discardImage(image.token);
+      return used;
+    }
     const args = command === 'paste_clips' ? { ids, mode } : { ids };
     const used = await this.performUse(command, args, mode, selected);
     if (used) selectionStore.clearSelection();

@@ -9,13 +9,13 @@
 
   let {
     displayItems,
-    mergeCount,
+    mergeLabel,
     openNewPinned,
     onFilter,
     onLearn,
   }: {
     displayItems: ClipItem[];
-    mergeCount: number;
+    mergeLabel: string;
     openNewPinned: () => void;
     onFilter: (filter: ClipFilter) => void;
     onLearn: (key: 'sequence') => void;
@@ -50,11 +50,11 @@
         <button
           type="button"
           class="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
-          disabled={!mergeCount || clipboardStore.interactionPending || clipActions.isUsing}
+          disabled={clipboardStore.interactionPending || clipActions.isUsing}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => void clipActions.useSelectedClips('default')}
         >
-          {clipboardStore.autoPaste ? t.mergePaste : t.mergeCopy}
+          {mergeLabel}
         </button>
         <button
           type="button"

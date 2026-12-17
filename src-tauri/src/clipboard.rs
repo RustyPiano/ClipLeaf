@@ -708,7 +708,7 @@ pub(crate) fn image_thumbnail(image: &DynamicImage, content_png: &[u8]) -> Resul
     }
 }
 
-fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, String> {
     let mut buffer = Vec::new();
     image
         .write_to(
