@@ -3,7 +3,6 @@ import { clipboardStore } from './clipboard.svelte';
 import { selectionStore } from './selection.svelte';
 import { toastStore } from './toast.svelte';
 import { i18n } from '$lib/i18n';
-import { quickbarLabels } from '$lib/i18n/quickbar';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 import { userError } from '$lib/utils/user-error';
 import type { ClipItem, CopyAction, PasteMode, UseOutcome } from '$lib/types';
@@ -48,10 +47,14 @@ class ClipActions {
     return clipboardStore.pasteFormat !== 'original';
   }
 
-  async useClip(item: ClipItem, mode: PasteMode = 'default', options: { plain?: boolean } = {}) {
+  async useClip(
+    item: ClipItem,
+    mode: PasteMode = 'default',
+    options: { plain?: boolean; action?: CopyAction } = {}
+  ) {
     const used = await this.performUse(
       'paste_clip',
-      { id: item.id, mode, plain: options.plain ?? this.takesPlainText },
+      { id: item.id, mode, action: options.action, plain: options.plain ?? this.takesPlainText },
       mode
     );
     if (used && item.isPinned) finishTip('favorite');
@@ -85,8 +88,8 @@ class ClipActions {
     }
   }
 
-  useDraft(text: string) {
-    return this.performUse('use_draft', { text }, 'default');
+  useDraft(text: string, mode: PasteMode = 'default') {
+    return this.performUse('use_draft', { text, mode }, mode);
   }
 
   async startSequence() {
@@ -132,14 +135,6 @@ class ClipActions {
       toastStore.add(userError(error), 'error');
       return null;
     }
-  }
-
-  async copyQrContent(id: string) {
-    const request = selectionStore.beginUse();
-    const value = await this.decodeQrCode(id);
-    if (!selectionStore.isCurrentUse(request) || value === null) return;
-    if (!value) toastStore.add(quickbarLabels[i18n.locale].noQr);
-    else if (await this.copyPlainText(value)) toastStore.add(i18n.t.copied, 'success');
   }
 
   async copyPlainText(text: string): Promise<boolean> {

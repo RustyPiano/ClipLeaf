@@ -197,6 +197,13 @@ useTauriMock('main', () => {
       clips.unshift(created);
       return structuredClone(created);
     }
+    if (cmd === 'preview_clip_text') {
+      const items = args.ids.map((id: string) => clips.find((entry) => entry.id === id));
+      return items
+        .filter((item: (typeof clips)[number]) => item.contentType === 'text')
+        .map((item: (typeof clips)[number]) => decodeContent(item.content))
+        .join('\n');
+    }
     if (cmd === 'decode_qr_code') return args.id === 'clip-2' ? 'https://clipleaf.app/' : null;
     if (cmd === 'get_clip' && (args.id === 'tracked' || args.id === 'shared-post')) {
       const text =
@@ -243,13 +250,15 @@ useTauriMock('main', () => {
         id: args.id,
         contentType: 'text',
         text:
-          args.id === 'needle'
-            ? 'A wrapped line\n'.repeat(120) + 'needle at the end'
-            : item
-              ? decodeContent(item.content)
-              : `Detail for ${args.id}`,
+          args.id === 'large' && args.forActions
+            ? 'long '.repeat(210000) + 'tail'
+            : args.id === 'needle'
+              ? 'A wrapped line\n'.repeat(120) + 'needle at the end'
+              : item
+                ? decodeContent(item.content)
+                : `Detail for ${args.id}`,
         filePaths: [],
-        truncated: args.id === 'large',
+        truncated: args.id === 'large' && !args.forActions,
         imageUrl: null,
       };
     }
@@ -461,17 +470,18 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
   expect(await page.getByRole('row').count()).toBeLessThan(20);
 });
 
-test('preview restores cleaned links, reports cleaning, and shows QR codes', async ({ page }) => {
+test('actions restore cleaned text and report only cleaning metadata', async ({ page }) => {
   await page.getByRole('combobox').fill('tracked');
   const preview = page.locator('aside');
   await expect(preview.locator('dl')).toContainText('utm_source, spm_id_from');
-  await preview.getByRole('button', { name: 'Copy original link' }).click();
-  await expect
-    .poll(() => calls(page, 'copy_to_system_clipboard'))
-    .toEqual([
-      { cmd: 'copy_to_system_clipboard', args: { clipId: 'tracked', action: 'original' } },
-    ]);
-  await preview.getByRole('button', { name: 'Report a link cleaning issue' }).click();
+  const input = page.getByRole('combobox');
+  await input.press('Control+k');
+  await input.fill('original text');
+  await expect(preview.locator('pre')).toContainText('&utm_source=feed&spm_id_from=333');
+  await expect(preview.getByText('Original', { exact: true })).toHaveCount(0);
+  await input.fill('report');
+  await page.locator('#action-report button').click();
+  await expect.poll(async () => (await calls(page, 'open_url')).length).toBe(1);
   const [report] = await calls(page, 'open_url');
   const reportUrl = new URL(report.args.url);
   expect(reportUrl.pathname).toBe('/RustyPiano/ClipLeaf/issues/new');
@@ -481,20 +491,21 @@ test('preview restores cleaned links, reports cleaning, and shows QR codes', asy
   expect(reportBody).not.toContain('https://');
   expect(reportBody).not.toContain('reader');
   expect(reportBody).not.toContain('8443');
-  await preview.getByRole('button', { name: 'Show QR code' }).click();
-  await expect(preview.getByRole('img', { name: 'QR code for this link' })).toBeVisible();
-  await expect(preview.getByRole('button', { name: 'Hide QR code' })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await input.fill('shared-post');
+  await expect(page.locator('#clip-item-shared-post')).toBeVisible();
+  await input.press('Control+k');
+  await input.fill('original text');
+  await page.locator('#action-original button').click();
+  await expect
+    .poll(async () => (await calls(page, 'use_draft')).at(-1)?.args)
+    .toEqual({
+      text: 'Read this: https://reader@example.com:8443/post?id=1&utm_source=feed&spm_id_from=333',
+      mode: 'default',
+    });
+});
 
-  await page.getByRole('combobox').fill('shared-post');
-  await preview.getByRole('button', { name: 'Copy original text' }).click();
-  expect((await calls(page, 'copy_to_system_clipboard')).at(-1)?.args).toEqual({
-    clipId: 'shared-post',
-    action: 'original',
-  });
-
+test('image preview opens decoded QR links', async ({ page }) => {
+  const preview = page.locator('aside');
   await page.getByRole('combobox').fill('');
   await page.getByRole('combobox').focus();
   await page.keyboard.press('ArrowDown');
@@ -528,17 +539,18 @@ test('Windows shortcut hints use the same key names in the footer and menu', asy
   await page.reload();
   const footer = page.locator('.quickbar-panel > footer');
   await expect(footer).toContainText('Ctrl+Enter');
+  await expect(footer).toContainText('Ctrl+K');
   await expect(
     page.locator('aside footer').getByRole('button', { name: 'Paste Enter', exact: true })
   ).toBeVisible();
   await footer.getByRole('button', { name: 'Item actions' }).click();
   const menu = footer.getByRole('menu');
-  for (const shortcut of ['Alt+Enter', 'Ctrl+Shift+↑↓', 'Ctrl+Backspace']) {
+  for (const shortcut of ['Ctrl+K', 'Ctrl+P', 'Alt+Enter', 'Ctrl+Shift+↑↓', 'Ctrl+Backspace']) {
     await expect(menu.getByText(shortcut, { exact: true })).toBeVisible();
   }
 });
 
-test('copy mode offers paste and plain-text copy in the preview', async ({ page }) => {
+test('copy mode offers paste in the preview and plain-text copy in actions', async ({ page }) => {
   await page.evaluate(() => {
     (window as any).autoPaste = false;
     (window as any).emitTestEvent('settings-changed');
@@ -547,7 +559,10 @@ test('copy mode offers paste and plain-text copy in the preview', async ({ page 
   const input = page.getByRole('combobox');
   for (let i = 0; i < 3; i++) await input.press('ArrowDown');
   await expect(preview.getByRole('button', { name: /^Copy (Enter|↵)$/ })).toBeVisible();
-  await preview.getByRole('button', { name: 'Copy as plain text', exact: true }).click();
+  await expect(preview.getByRole('button')).toHaveCount(2);
+  await input.press('Control+k');
+  await input.fill('plain text');
+  await page.locator('#action-format button').click();
   await expect
     .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
     .toEqual({
@@ -580,10 +595,18 @@ for (const [autoPaste, alternate] of [
       w.emitTestEvent('settings-changed');
     }, autoPaste);
     const preview = page.locator('aside footer');
-    const button = preview.getByRole('button', { name: alternate, exact: true });
+    const button = page.locator('#action-format button');
     await expect(preview.getByRole('button')).toHaveCount(2);
     const input = page.getByRole('combobox');
+    await input.press('Control+k');
+    await input.fill(alternate);
+    await expect(page.locator('#action-results')).toHaveAttribute('aria-busy', 'false');
+    await expect(button).toHaveCount(0);
+    await input.press('Escape');
     for (let i = 0; i < 3; i++) await input.press('ArrowDown');
+    await input.press('Control+k');
+    await input.fill(alternate);
+    await expect(button).toHaveText(alternate);
     await button.click();
     await expect
       .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
@@ -716,7 +739,8 @@ test('opening a link requests the stored record by id, including a partial previ
       },
     ];
   });
-  await page.locator('aside').getByRole('button', { name: 'Open link' }).click();
+  await page.getByRole('combobox').press('Control+k');
+  await page.locator('#action-open button').click();
   expect(await calls(page, 'open_url', 'open_clip_url')).toEqual([
     { cmd: 'open_clip_url', args: { id: 'partial' } },
   ]);
@@ -773,7 +797,7 @@ test('one-time edits keep the original and sequence paste uses selection order',
   await aside.getByRole('button', { name: 'Paste once' }).click();
   await expect(aside.locator('textarea')).toHaveCount(0);
   expect(await calls(page, 'use_draft', 'update_clip_content')).toEqual([
-    { cmd: 'use_draft', args: { text: 'temporary draft' } },
+    { cmd: 'use_draft', args: { text: 'temporary draft', mode: 'default' } },
   ]);
   await expect(aside.locator('pre')).toContainText('Keep common actions');
   const input = page.getByRole('combobox');
@@ -1105,7 +1129,9 @@ test('context menu opens the selected link in a narrow preview and restores the 
   await page.setViewportSize({ width: 560, height: 480 });
   await page.locator('#clip-item-clip-1 .clip-hit').click({ button: 'right' });
   const menu = page.getByRole('menu');
-  await menu.getByRole('menuitem', { name: 'Show QR code' }).click();
+  await expect(menu.getByRole('menuitem')).toHaveCount(7);
+  await menu.getByRole('menuitem', { name: 'More actions' }).click();
+  await page.locator('#action-qr button').click();
   await expect(page.locator('aside svg[role=img]')).toBeVisible();
   await page.getByRole('button', { name: 'Back to list' }).click();
   await expect(page.locator('aside')).toHaveCount(0);
@@ -1127,7 +1153,7 @@ test('release highlights can be dismissed and restart supersedes the available b
   const news = page.getByRole('button', { name: 'What’s new' });
   await news.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('Right-click a clip');
+  await expect(dialog).toContainText('transform text');
   await expect(dialog).not.toContainText('ClipLeaf 2.9.0');
   await expect(dialog).not.toContainText('Set retention period');
   await page.keyboard.press('Escape');
@@ -1368,10 +1394,12 @@ test('narrow context menu reveals and focuses the label editor', async ({ page }
   await expect(page.getByRole('textbox', { name: 'Edit label' })).toBeFocused();
 });
 
-test('expand preview from the context menu loads a large clip in one step', async ({ page }) => {
+test('expand preview from more actions keeps the detail limit', async ({ page }) => {
   await page.getByRole('combobox').fill('large');
   await page.locator('#clip-item-large .clip-hit').click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Expand preview' }).click();
+  await page.getByRole('menuitem', { name: 'More actions' }).click();
+  await page.getByRole('combobox').fill('Expand preview');
+  await page.locator('#action-view button').click();
   await expect(page.locator('aside pre')).toHaveText('Detail for large');
   await expect(page.getByRole('button', { name: 'Expand preview' })).toHaveCount(0);
 });
@@ -1399,4 +1427,239 @@ test('closing the preview does not dismiss a newly opened context menu', async (
   await page.locator('#clip-item-clip-3 .clip-hit').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit content' }).click();
   await expect(page.locator('aside textarea')).toBeFocused();
+});
+
+test('link and JSON actions start with type-specific commands', async ({ page }) => {
+  const input = page.getByRole('combobox');
+  const rows = page.locator('#action-results [role=row]');
+  await input.press('ArrowDown');
+  await input.press('Control+k');
+  await expect(rows.first()).toHaveId('action-open');
+  await expect(rows.nth(1)).toHaveId('action-qr');
+  await expect(page.locator('#action-filename, #action-upper')).toHaveCount(0);
+  await input.press('Escape');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await input.press('Control+k');
+  await expect(rows.first()).toHaveId('action-formatJson');
+  await expect(rows.nth(1)).toHaveId('action-compactJson');
+  await expect(page.locator('#action-filename, #action-upper')).toHaveCount(0);
+  const result = page.locator('aside pre').first();
+  await expect(result).toHaveCSS('font-family', /monospace/i);
+  await expect(result).toHaveCSS('font-size', '12px');
+  await expect(page.locator('aside').getByText('Original', { exact: true })).toBeVisible();
+  await input.press('ArrowDown');
+  await expect(result).toHaveText('{"theme":"system","autoPaste":true}');
+});
+
+test('action rows render at 42px and arrow keys scroll to the selected command', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 380 });
+  const input = page.getByRole('combobox');
+  await input.press('Control+k');
+  const grid = page.locator('#action-results');
+  const last = grid.getByRole('row').last();
+  await expect(grid.getByRole('row').first()).toHaveCSS('height', '42px');
+  await expect(last).toHaveId('action-delete');
+  await expect(last).not.toBeInViewport();
+  await expect(last.getByRole('button')).toHaveClass(/text-destructive/);
+  await expect(last).toContainText(/⌘⌫|Ctrl\+Backspace/);
+  await expect(page.locator('#action-pin')).toContainText(/⌘P|Ctrl\+P/);
+  await input.press('ArrowUp');
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await input.press('ArrowDown');
+  await expect(grid.getByRole('row').first()).toBeInViewport({ ratio: 1 });
+});
+
+test('empty action results stay centered in the left column and retain the preview surface', async ({
+  page,
+}) => {
+  const input = page.getByRole('combobox');
+  await input.press('Control+k');
+  await expect(page.locator('#action-filename')).toBeVisible();
+  const preview = page.locator('aside.qb-preview');
+  const background = await preview.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await input.fill('not-an-action');
+  const message = page.locator('#action-results [role=status]');
+  await expect(message).toHaveText('No matching results');
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveCSS('background-color', background);
+  await expect(preview).toHaveCSS('border-left-width', '1px');
+  await expect(preview).toBeEmpty();
+  const offset = await message.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const text = range.getBoundingClientRect();
+    const column = el.closest('main')!.getBoundingClientRect();
+    return Math.abs((text.left + text.right - column.left - column.right) / 2);
+  });
+  expect(offset).toBeLessThan(2);
+});
+
+test('actions filter by name, pinyin and initials, preview results, and restore search and scroll', async ({
+  page,
+}) => {
+  const input = page.getByRole('combobox');
+  await input.fill('many');
+  await expect(page.getByRole('grid')).toHaveAttribute('aria-rowcount', '1000');
+  for (let i = 0; i < 22; i++) await input.press('ArrowDown');
+  const scroll = await page.locator('#clipboard-results').evaluate((el) => el.scrollTop);
+  await input.press('Meta+k');
+  await expect(page.getByRole('combobox', { name: 'More actions' })).toBeFocused();
+  await expect(page.locator('.qb-header')).toContainText('Clipboard entry 22');
+  for (const term of ['file', 'wenjianming', 'zcwjm']) {
+    await input.fill(term);
+    await expect(page.getByRole('row')).toHaveCount(1);
+    await expect(page.locator('#action-filename')).toHaveAttribute('aria-selected', 'true');
+  }
+  await input.fill('case');
+  await expect(page.locator('aside pre').first()).toHaveText('CLIPBOARD ENTRY 22');
+  await input.press('ArrowDown');
+  await expect(page.locator('aside pre').first()).toHaveText('clipboard entry 22');
+  await input.press('Escape');
+  await expect(input).toHaveValue('many');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-22');
+  await expect(page.locator('#clip-item-clip-22')).toBeInViewport();
+  expect(await page.locator('#clipboard-results').evaluate((el) => el.scrollTop)).toBe(scroll);
+  expect(await calls(page, 'search_clips')).toHaveLength(1);
+  expect(await calls(page, 'paste_clip', 'use_draft', 'hide_quickbar')).toEqual([]);
+});
+
+test('action Enter ignores composition and takes the preview exactly once', async ({ page }) => {
+  const input = page.getByRole('combobox');
+  await input.press('Control+k');
+  await input.fill('uppercase');
+  await expect(page.locator('aside pre').first()).toContainText('KEEP COMMON ACTIONS');
+  const expected = await page.locator('aside pre').first().textContent();
+  await input.evaluate((el) => {
+    for (const options of [{ isComposing: true }, { keyCode: 229 }]) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...options }));
+    }
+  });
+  await input.dispatchEvent('compositionstart');
+  await input.press('Enter');
+  await input.dispatchEvent('compositionend');
+  expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
+  await input.press('Enter');
+  await expect
+    .poll(() => calls(page, 'use_draft', 'paste_clip', 'update_clip_content'))
+    .toEqual([{ cmd: 'use_draft', args: { text: expected, mode: 'default' } }]);
+});
+
+test('action results appear under the selected row in a narrow window and support opposite mode', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 510, height: 450 });
+  await page.evaluate(() => {
+    (window as any).autoPaste = false;
+    (window as any).emitTestEvent('settings-changed');
+  });
+  const input = page.getByRole('combobox');
+  await input.press('Control+k');
+  await input.fill('case');
+  await expect(page.locator('aside')).toHaveCount(0);
+  await expect(page.locator('#action-upper')).toContainText('KEEP COMMON ACTIONS');
+  await expect(page.locator('#action-lower')).toHaveCSS('height', '42px');
+  expect(await page.locator('#action-upper').evaluate((el) => el.clientHeight)).toBeGreaterThan(42);
+  await input.press('ArrowDown');
+  await expect(page.locator('#action-upper')).toHaveCSS('height', '42px');
+  await expect(page.locator('#action-lower')).toContainText('keep common actions');
+  await input.fill('zdx');
+  await expect(page.locator('#action-upper')).toHaveAttribute('aria-selected', 'true');
+  await input.press('Control+Enter');
+  await expect.poll(async () => (await calls(page, 'use_draft'))[0]?.args.mode).toBe('opposite');
+});
+
+test('multi-selection actions preview in selection order and preserve selection on Escape', async ({
+  page,
+}) => {
+  const input = page.getByRole('combobox');
+  await input.press('Shift+ArrowDown');
+  await input.press('Control+k');
+  await expect(page.getByRole('row')).toHaveCount(4);
+  await expect(page.locator('#action-sequence')).toBeVisible();
+  await expect(page.locator('aside pre')).toContainText('developer.apple.com');
+  await input.press('Escape');
+  await expect(page.getByRole('row', { selected: true })).toHaveCount(2);
+  await input.press('Control+k');
+  await expect(page.locator('#action-merge')).toBeVisible();
+  await input.press('Enter');
+  await expect
+    .poll(() => calls(page, 'paste_clips'))
+    .toEqual([{ cmd: 'paste_clips', args: { ids: ['clip-0', 'clip-1'], mode: 'default' } }]);
+});
+
+test('actions transform the full clip beyond the detail limit', async ({ page }) => {
+  const input = page.getByRole('combobox');
+  await input.fill('large');
+  await expect(page.locator('#clip-item-large')).toBeVisible();
+  await input.press('Control+k');
+  await expect(page.locator('#action-upper')).toBeVisible();
+  await expect(page.locator('#action-filename')).toHaveCount(0);
+  await input.fill('upper');
+  await expect(page.locator('#action-upper')).toBeVisible();
+  await input.press('Enter');
+  await expect
+    .poll(async () =>
+      page.evaluate(() =>
+        (window as any).calls.find((entry: any) => entry.cmd === 'use_draft')?.args.text.slice(-9)
+      )
+    )
+    .toBe('LONG TAIL');
+});
+
+test('late QR preview cannot take a result after leaving the action list', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, args: any) =>
+      cmd === 'decode_qr_code'
+        ? new Promise((resolve) => (w.finishQr = resolve))
+        : invoke(cmd, args);
+  });
+  const input = page.getByRole('combobox');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await input.press('Control+k');
+  await page.waitForFunction(() => !!(window as any).finishQr);
+  await input.press('Enter');
+  await input.press('Escape');
+  await page.evaluate(() => (window as any).finishQr('old'));
+  await expect(page.locator('#clipboard-results')).toBeVisible();
+  expect(await calls(page, 'use_draft', 'copy_plain_text', 'paste_clip')).toEqual([]);
+});
+
+test('file actions switch paths with arrow keys and retain the choice', async ({ page }) => {
+  const input = page.getByRole('combobox');
+  for (let i = 0; i < 4; i++) await input.press('ArrowDown');
+  await input.press('Control+k');
+  await expect(page.locator('aside pre')).toContainText('report.pdf');
+  await input.press('ArrowDown');
+  await expect(page.locator('#action-paths')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('aside pre')).toContainText('budget.xlsx');
+  await expect(page.locator('aside').getByText('Original', { exact: true })).toHaveCount(0);
+  await input.press('ArrowUp');
+  await input.press('ArrowRight');
+  await expect(page.locator('aside pre').first()).toContainText('budget.xlsx');
+  await input.press('Escape');
+  await input.press('Control+k');
+  await expect(page.locator('aside pre').first()).toContainText('budget.xlsx');
+  await input.press('ArrowLeft');
+  await input.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'reveal_in_folder'))[0]?.args.path)
+    .toBe('/tmp/report.pdf');
+});
+
+test('the rich text menu has eight commands and the favorite shortcut still works', async ({
+  page,
+}) => {
+  await page.locator('#clip-item-clip-3 .clip-hit').click({ button: 'right' });
+  await expect(page.getByRole('menuitem')).toHaveCount(8);
+  await expect(page.getByRole('menuitem', { name: 'Paste as plain text' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('combobox').press('Control+p');
+  await expect.poll(async () => (await calls(page, 'toggle_pin'))[0]?.args.id).toBe('clip-3');
 });

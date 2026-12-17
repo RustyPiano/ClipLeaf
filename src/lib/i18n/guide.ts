@@ -6,7 +6,7 @@ const zh = {
   whatsNew: '新功能',
   sequenceKeys: '连续粘贴时，按 {key} 逐条粘贴。浮窗会显示下一条内容和进度。',
   tips: '错过的操作提示会在下次用到时再次出现，点「知道了」即可关闭。',
-  menu: '右键点击记录，即可编辑内容、修改标签或复制文件路径。',
+  menu: '按 {actions} 转换文本、显示二维码或复制文件路径。',
   privacy: '可在「常规」中隐藏托盘里的最近记录，或让收藏只显示标签。',
   shortcuts: '在 QuickBar 中按 {pause} 暂停或恢复记录，按 {preview} 显示或隐藏预览。',
   sequence: '多选后点「连续粘贴」，即可逐项填写表单。',
@@ -33,7 +33,7 @@ const en: typeof zh = {
   sequenceKeys:
     'Press {key} for each item in Paste in order. A floating panel shows progress and the next item.',
   tips: 'Missed a tip? It can appear again when relevant. Choose Got it to dismiss it.',
-  menu: 'Right-click a clip to edit its text or label, or copy a file path.',
+  menu: 'Press {actions} to transform text, show a QR code, or copy file paths.',
   privacy: 'In General, hide recent clips in the tray or show only favorite labels.',
   shortcuts:
     'In QuickBar, press {pause} to pause or resume recording and {preview} to toggle the preview.',

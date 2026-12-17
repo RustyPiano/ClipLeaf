@@ -1,0 +1,277 @@
+import { describe, expect, test } from 'bun:test';
+import type { ClipItem, ClipDetail } from '../../src/lib/types';
+import {
+  fileName,
+  timestampDate,
+  formatJson,
+  transformLines,
+  capitalizeWords,
+} from '../../src/lib/actions/text';
+
+const identity = <T>(v: T) => v;
+Object.defineProperty(globalThis, '$state', {
+  configurable: true,
+  value: Object.assign(identity, { raw: identity }),
+});
+Object.defineProperty(globalThis, '$derived', { configurable: true, value: identity });
+const { listActions, menuActions, selectionActions, contextualActions, matchesAction } =
+  await import('../../src/lib/actions');
+const { i18n } = await import('../../src/lib/i18n');
+const host = { detail() {}, editLabel() {}, more() {}, filter() {} };
+const item: ClipItem = {
+  id: 'entry',
+  contentType: 'text',
+  content: '',
+  timestamp: 1,
+  isPinned: false,
+  pinOrder: null,
+  label: null,
+  sourceApp: null,
+  sourceUrl: null,
+  copiedAt: null,
+  hasHtml: false,
+  contentBytes: 12,
+  fileCount: 0,
+  isLink: false,
+};
+function detail(text: string): ClipDetail {
+  return {
+    id: item.id,
+    contentType: 'text',
+    copiedAt: null,
+    sourceUrl: null,
+    text,
+    filePaths: [],
+    imageUrl: null,
+    truncated: false,
+    originalText: null,
+    removedTracking: [],
+    reportSites: [],
+    reportParams: [],
+    cleanedText: null,
+    hasPhotos: false,
+  };
+}
+function ids(text: string) {
+  return listActions(item, detail(text), host).map((action) => action.id);
+}
+
+describe('QuickBar actions', () => {
+  test('menu has at most eight commands and hides inapplicable formats and edits', () => {
+    expect(menuActions({ ...item, hasHtml: true }, host).map((a) => a.id)).toEqual([
+      'paste',
+      'copy',
+      'format',
+      'pin',
+      'edit',
+      'label',
+      'more',
+      'delete',
+    ]);
+    for (const row of [
+      { ...item, contentBytes: 1048577 },
+      { ...item, contentType: 'image' as const },
+    ])
+      expect(menuActions(row, host).map((a) => a.id)).toEqual([
+        'paste',
+        'copy',
+        'pin',
+        'label',
+        'more',
+        'delete',
+      ]);
+  });
+  test('lists only available transformations in table order, including optional source URL', () => {
+    const actions = listActions(
+      { ...item, sourceUrl: 'https://example.org/' },
+      detail('b\na'),
+      host
+    );
+    expect(actions.map((a) => a.id)).toEqual([
+      'joinLines',
+      'filename',
+      'sourceUrl',
+      'unique',
+      'sort',
+      'upper',
+      'lower',
+      'capitalize',
+      'view',
+      'paste',
+      'copy',
+      'pin',
+      'edit',
+      'label',
+      'delete',
+    ]);
+    expect(actions[2].preview?.()).toBe('b\na\nhttps://example.org/');
+    expect(ids('没有英文')).not.toContain('upper');
+    expect(ids('123\n')).not.toContain('unique');
+    expect(ids('one')).not.toContain('sourceUrl');
+    expect(
+      listActions(item, { ...detail('abc'), truncated: true }, host).some((a) => a.preview)
+    ).toBe(false);
+  });
+  test('pinyin matches full names and initials in either locale', () => {
+    const previous = i18n.locale;
+    try {
+      for (const locale of ['zh-CN', 'en'] as const) {
+        i18n.setLocale(locale);
+        const actions = listActions(item, detail('test'), host);
+        for (const query of [
+          'wenjian',
+          'WJM',
+          'zhuanchengwenjianming',
+          'zcwjm',
+          locale === 'en' ? 'file' : '文件',
+        ])
+          expect(actions.filter((a) => matchesAction(a, query)).map((a) => a.id)).toEqual([
+            'filename',
+          ]);
+      }
+    } finally {
+      i18n.setLocale(previous);
+    }
+  });
+  test('link actions precede the source URL and exclude generic text changes', () => {
+    const link = { ...item, isLink: true, sourceUrl: 'https://source.example' };
+    const tracked = {
+      ...detail('https://example.org/?utm_source=mail'),
+      cleanedText: 'https://example.org/',
+    };
+    const raw = listActions(link, tracked, host);
+    expect(raw.slice(0, 5).map((a) => a.id)).toEqual([
+      'open',
+      'qr',
+      'cleanLinks',
+      'sourceUrl',
+      'view',
+    ]);
+    expect(raw.find((a) => a.id === 'cleanLinks')?.compareOriginal).toBe(true);
+    const cleaned = listActions(
+      link,
+      { ...detail(tracked.cleanedText), originalText: tracked.text },
+      host
+    );
+    expect(cleaned.slice(0, 6).map((a) => a.id)).toEqual([
+      'open',
+      'qr',
+      'original',
+      'report',
+      'sourceUrl',
+      'view',
+    ]);
+    expect(cleaned.find((a) => a.id === 'original')?.compareOriginal).toBeFalsy();
+    expect(ids('https://example.org/')).not.toContain('filename');
+  });
+  test('JSON, colors and timestamps start with their own actions only', () => {
+    const json = '{\n  "language": "English"\n}';
+    for (const [text, expected] of [
+      [json, ['formatJson', 'compactJson']],
+      ['[1,2,3]', ['formatJson', 'compactJson']],
+      ['#abc', ['hex', 'rgb', 'hsl']],
+      ['rgb(18, 52, 86)', ['hex', 'rgb', 'hsl']],
+      ['1735793445', ['date']],
+      ['1735793445000', ['date']],
+    ] as const) {
+      const actions = ids(text);
+      expect(actions.slice(0, actions.indexOf('view'))).toEqual(expected);
+    }
+    expect(contextualActions(item, detail(json))).toHaveLength(0);
+    expect(ids('Text with {"key":1}')).toContain('upper');
+  });
+  test('filenames accept 500 Unicode characters and reject longer text', () => {
+    for (const character of ['a', '中', '𠮷']) {
+      expect(ids(character.repeat(500))).toContain('filename');
+      expect(ids(character.repeat(501))).not.toContain('filename');
+    }
+    expect(ids('a'.repeat(501))).toContain('upper');
+  });
+  test('context prioritizes tracking cleanup and photos, and limits link actions', () => {
+    const tracked = { ...detail('a\nb'), cleanedText: 'a' };
+    expect(contextualActions(item, tracked)[0].id).toBe('cleanLinks');
+    const actions = listActions({ ...item, sourceUrl: 'https://example.org/' }, tracked, host);
+    expect(actions.slice(0, 6).map((a) => a.id)).toEqual([
+      'joinLines',
+      'filename',
+      'sourceUrl',
+      'cleanLinks',
+      'unique',
+      'sort',
+    ]);
+    const link = { ...item, isLink: true };
+    expect(listActions(link, detail('https://a.co'), host).map((a) => a.id)).toContain('qr');
+    expect(
+      listActions(link, detail('https://a.co/' + 'x'.repeat(2000)), host).map((a) => a.id)
+    ).not.toContain('qr');
+    const files = { ...item, contentType: 'files' as const };
+    const photo = {
+      ...detail('/a.png'),
+      contentType: files.contentType,
+      filePaths: ['/a.png'],
+      hasPhotos: true,
+    };
+    expect(contextualActions(files, photo)[0].id).toBe('withoutLocation');
+    expect(listActions(files, photo, host).some((a) => a.compareOriginal)).toBe(false);
+    expect(
+      listActions(files, photo, host)
+        .slice(0, 3)
+        .map((a) => a.id)
+    ).toEqual(['reveal', 'paths', 'withoutLocation']);
+  });
+  test('multi-selection omits merge for images alone', () => {
+    const image = { ...item, contentType: 'image' as const };
+    expect(selectionActions([image, image]).map((a) => a.id)).toEqual([
+      'sequence',
+      'pin',
+      'delete',
+    ]);
+    expect(selectionActions([image, item]).map((a) => a.id)).toEqual([
+      'merge',
+      'sequence',
+      'pin',
+      'delete',
+    ]);
+  });
+});
+
+describe('text transformations', () => {
+  test('formats and minifies valid JSON arrays or objects without changing strings or numbers', () => {
+    const input = ' { "id": 9223372036854775807, "value": ["a \\"[] {}:,",{}] } ';
+    const compact = '{"id":9223372036854775807,"value":["a \\"[] {}:,",{}]}';
+    expect(formatJson(input, false)).toBe(compact);
+    expect(formatJson(input, true)).toBe(
+      '{\n  "id": 9223372036854775807,\n  "value": [\n    "a \\"[] {}:,",\n    {}\n  ]\n}'
+    );
+    for (const invalid of ['true', 'null', '123', '"[]"', '{} extra', '[1,]'])
+      expect(ids(invalid)).not.toContain('formatJson');
+    for (const valid of [input, '[]', ' [1] ']) expect(ids(valid)).toContain('compactJson');
+  });
+  test('deduplicates in source order and sorts without dropping duplicates or final newline', () => {
+    expect(transformLines('b\r\na\r\nb\r\n', false)).toBe('b\r\na\r\n');
+    expect(transformLines('b\na\nb', true)).toBe('a\nb\nb');
+    expect(transformLines('a\n\nb\n\nc', false)).toBe('a\n\nb\nc');
+  });
+  test('converts Latin case and preserves the rest of each word when capitalizing', () => {
+    const actions = listActions(item, detail('éTé myAPI 中文'), host);
+    expect(actions.find((a) => a.id === 'upper')?.preview?.()).toBe('ÉTÉ MYAPI 中文');
+    expect(actions.find((a) => a.id === 'lower')?.preview?.()).toBe('été myapi 中文');
+    expect(capitalizeWords("éTé myAPI 中文 don't re-do")).toBe("ÉTé MyAPI 中文 Don't Re-Do");
+  });
+  test('converts exact second and millisecond timestamps to local time', () => {
+    const seconds = String(new Date(2024, 0, 2, 3, 4, 5).getTime() / 1000);
+    expect(timestampDate(seconds)).toBe('2024-01-02 03:04:05');
+    expect(timestampDate(seconds + '006')).toBe('2024-01-02 03:04:05.006');
+    for (const invalid of [' ' + seconds, seconds + '0', seconds + 'ms', '123'])
+      expect(timestampDate(invalid)).toBeNull();
+  });
+  test('creates safe names and cuts at a word or Unicode code point', () => {
+    expect(fileName(' ..Learning to Search: A Survey\r\nof Neural Retrieval?.. ')).toBe(
+      'Learning to Search - A Survey of Neural Retrieval'
+    );
+    expect(fileName('a/\\<>"|*?\0b')).toBe('ab');
+    expect(fileName('CON.txt')).toBe('');
+    expect(fileName('a'.repeat(250) + ' second')).toBe('a'.repeat(250));
+    expect(fileName('中'.repeat(90))).toBe('中'.repeat(85));
+  });
+});

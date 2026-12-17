@@ -1,7 +1,5 @@
-import type { ClipItem } from '$lib/types';
-
 interface HoverContext {
-  displayItems: readonly ClipItem[];
+  displayItems: readonly { id: string }[];
   selectedIndex: number;
   showPreview: boolean;
   menuOpen: boolean;

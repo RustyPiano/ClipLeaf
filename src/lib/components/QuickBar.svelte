@@ -26,6 +26,7 @@
   import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
   import QuickBarHints from './quickbar/QuickBarHints.svelte';
   import QuickBarMenu from './quickbar/QuickBarMenu.svelte';
+  import ActionList from './quickbar/ActionList.svelte';
   import ClipList from './quickbar/ClipList.svelte';
   import SearchBar from '$lib/components/SearchBar.svelte';
   import ClipPreview from '$lib/components/ClipPreview.svelte';
@@ -44,6 +45,13 @@
   const selectedIndex = $derived(selectionStore.index(displayItems));
   const selectedItem = $derived(displayItems[selectedIndex]);
   let list: ClipList | undefined = $state();
+  let actionList = $state<ActionList>();
+  let actionTarget = $state<string | null>(null);
+  const selectedClips = $derived.by(() => {
+    if (!selectionStore.selectedIds.size) return [];
+    const items = new Map(displayItems.map((item) => [item.id, item]));
+    return [...selectionStore.selectedIds].flatMap((id) => items.get(id) ?? []);
+  });
   let actionsOpen = $state(false);
   let actionsContainer: HTMLDivElement | undefined = $state();
 
@@ -116,6 +124,7 @@
   }
 
   function resetPanel(panel: QuickBarPanel) {
+    actionTarget = null;
     hover.disarm();
     narrowOpen = false;
     const changed = selectionStore.panel !== panel;
@@ -151,6 +160,7 @@
       !!selectedItem &&
       !menu &&
       !actionsOpen &&
+      !actionTarget &&
       !newsOpen,
     multiCount,
     firstUse:
@@ -169,13 +179,13 @@
   const fileItem = $derived(
     quickbarOpen &&
       !clipboardStore.interactionPending &&
-      (showPreview || menu) &&
+      (showPreview || menu || actionTarget) &&
       selectedItem?.contentType === 'files'
       ? selectedItem
       : null
   );
   $effect(() => {
-    if (!showPreview && !menu) clipDetails.clearFileStatus();
+    if (!showPreview && !menu && !actionTarget) clipDetails.clearFileStatus();
     if (!fileItem) return;
     const id = fileItem.id;
     void fileRefresh;
@@ -229,7 +239,42 @@
     }
   }
 
+  function openActions() {
+    if (!selectedItem || editing || clipboardStore.interactionPending || clipActions.isUsing)
+      return;
+    hover.disarm();
+    selectionStore.cancelUse();
+    selectionStore.selectedId = selectedItem.id;
+    actionTarget = selectedItem.id;
+  }
+
+  function closeActions() {
+    hover.disarm();
+    selectionStore.cancelUse();
+    actionTarget = null;
+    void tick().then(() => {
+      if (!document.activeElement?.closest('[data-row-editor]')) focusSearch();
+    });
+  }
+
+  const host = {
+    detail: showDetail,
+    editLabel,
+    more: openActions,
+    filter(app: string) {
+      clipboardStore.setFilter(clipboardStore.filter, app);
+      list?.scrollToTop();
+      focusSearch();
+    },
+  };
+
+  $effect(() => {
+    if (actionTarget && (selectedItem?.id !== actionTarget || clipboardStore.interactionPending))
+      closeActions();
+  });
+
   function contextMenu(event: MouseEvent) {
+    if (actionTarget) return;
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>('.clip-row');
     if (!row || target.closest('[data-row-editor]')) return;
@@ -271,6 +316,7 @@
 
   function togglePreview() {
     hover.disarm();
+    if (narrow && actionTarget) closeActions();
     if (narrow) narrowOpen = !narrowOpen;
     else {
       resizing = true;
@@ -287,7 +333,7 @@
       displayItems,
       selectedIndex,
       showPreview,
-      menuOpen: actionsOpen || !!menu,
+      menuOpen: actionsOpen || !!menu || !!actionTarget,
       blocked: clipboardStore.interactionPending || editing,
     }),
     (index) => selectionStore.setSelectedIndex(index, displayItems)
@@ -393,6 +439,16 @@
     if (mod && event.shiftKey && event.key.toLowerCase() === 'i') {
       event.preventDefault();
       if (!event.repeat && selectedItem) togglePreview();
+      return;
+    }
+    if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (!event.repeat && !actionTarget) openActions();
+      return;
+    }
+    if (actionTarget && mod && event.key.toLowerCase() === 'p') closeActions();
+    if (actionTarget) {
+      actionList?.handleKey(event);
       return;
     }
     if (
@@ -511,6 +567,7 @@
       listen('shortcut-failed', () => void checkShortcuts(true)),
       listen<{ panel?: QuickBarPanel }>('quickbar-opened', (event) => {
         quickbarOpen = true;
+        actionTarget = null;
         menu = null;
         void checkShortcuts();
         hover.disarm();
@@ -551,6 +608,7 @@
         confirmStore.cancel();
         hover.disarm();
         quickbarOpen = false;
+        actionTarget = null;
         tips.reset();
         menu = null;
         newsOpen = false;
@@ -608,52 +666,62 @@
     />
   {/if}
 
-  <header class="qb-header flex flex-none items-center gap-2 px-3 py-1.5" inert={onboardingOpen}>
-    <div class="min-w-0 flex-1">
-      <SearchBar
-        activeId={selectedVisible ? selectedItem?.id : undefined}
-        expanded={displayItems.length > 0}
-      />
-    </div>
-    <div class="qb-tabs flex h-8 flex-none gap-0.5 rounded-lg p-0.5" aria-label={t.switchPanel}>
-      <button
-        type="button"
-        class="rounded-md px-2.5 text-xs font-medium"
-        aria-pressed={selectionStore.panel === 'recent'}
-        onclick={() => resetPanel('recent')}
-      >
-        {t.history}
-      </button>
-      <button
-        type="button"
-        class="flex items-center gap-1.5 rounded-md px-2.5 text-xs font-medium"
-        aria-pressed={selectionStore.panel === 'pinned'}
-        onclick={() => resetPanel('pinned')}
-      >
-        <span>{t.pinned}</span>
-        {#if clipboardStore.pinnedItems.length > 0}
-          <span
-            class="text-[11px] font-normal tabular-nums text-muted-foreground"
-            data-pinned-count
-          >
-            {clipboardStore.pinnedItems.length}
-          </span>
-        {/if}
-      </button>
-    </div>
-  </header>
+  {#if actionTarget && selectedItem}
+    <ActionList
+      bind:this={actionList}
+      item={selectedItem}
+      selected={selectedClips}
+      split={showPreview && !narrow}
+      {host}
+      close={closeActions}
+    />
+  {:else}
+    <header class="qb-header flex flex-none items-center gap-2 px-3 py-1.5" inert={onboardingOpen}>
+      <div class="min-w-0 flex-1">
+        <SearchBar
+          activeId={selectedVisible ? selectedItem?.id : undefined}
+          expanded={displayItems.length > 0}
+        />
+      </div>
+      <div class="qb-tabs flex h-8 flex-none gap-0.5 rounded-lg p-0.5" aria-label={t.switchPanel}>
+        <button
+          type="button"
+          class="rounded-md px-2.5 text-xs font-medium"
+          aria-pressed={selectionStore.panel === 'recent'}
+          onclick={() => resetPanel('recent')}
+        >
+          {t.history}
+        </button>
+        <button
+          type="button"
+          class="flex items-center gap-1.5 rounded-md px-2.5 text-xs font-medium"
+          aria-pressed={selectionStore.panel === 'pinned'}
+          onclick={() => resetPanel('pinned')}
+        >
+          <span>{t.pinned}</span>
+          {#if clipboardStore.pinnedItems.length > 0}
+            <span
+              class="text-[11px] font-normal tabular-nums text-muted-foreground"
+              data-pinned-count
+            >
+              {clipboardStore.pinnedItems.length}
+            </span>
+          {/if}
+        </button>
+      </div>
+    </header>
 
-  <QuickBarToolbar
-    {displayItems}
-    {mergeCount}
-    {openNewPinned}
-    onLearn={tips.learn}
-    onFilter={(filter) => {
-      clipboardStore.setFilter(filter);
-      list?.scrollToTop();
-    }}
-  />
-
+    <QuickBarToolbar
+      {displayItems}
+      {mergeCount}
+      {openNewPinned}
+      onLearn={tips.learn}
+      onFilter={(filter) => {
+        clipboardStore.setFilter(filter);
+        list?.scrollToTop();
+      }}
+    />
+  {/if}
   {#if clipboardStore.capturePaused}
     <div
       class="flex items-center justify-between border-b px-4 py-1 text-xs"
@@ -683,6 +751,7 @@
 
   <div
     class="qb-body relative grid min-h-0 flex-1"
+    style:display={actionTarget ? 'none' : undefined}
     class:resizing
     class:split={showPreview && !narrow}
     inert={onboardingOpen}
@@ -701,7 +770,7 @@
       />
     </main>
 
-    {#if showPreview}
+    {#if showPreview && !actionTarget}
       <aside class="qb-preview min-w-0 overflow-hidden {narrow ? 'absolute inset-0 z-10' : ''}">
         <ClipPreview
           bind:this={preview}
@@ -714,11 +783,7 @@
           onBack={togglePreview}
           onUseSelection={() => void useSelection()}
           item={selectedItem}
-          onFilterSource={(app) => {
-            clipboardStore.setFilter(clipboardStore.filter, app);
-            list?.scrollToTop();
-            focusSearch();
-          }}
+          onFilterSource={host.filter}
         />
       </aside>
     {/if}
@@ -733,15 +798,7 @@
       onmousedown={(event) => event.preventDefault()}
       onclick={closeMenu}
     ></button>
-    <ClipMenu
-      item={selectedItem}
-      x={menu.x}
-      y={menu.y}
-      close={closeMenu}
-      preview={showDetail}
-      onEditLabel={editLabel}
-      learn={tips.learn}
-    />
+    <ClipMenu item={selectedItem} x={menu.x} y={menu.y} close={closeMenu} {host} />
   {/if}
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   <footer
@@ -749,6 +806,8 @@
     inert={onboardingOpen}
   >
     <QuickBarHints
+      inActions={!!actionTarget}
+      action={actionList?.highlighted()}
       {activeTip}
       onLearn={tips.learn}
       {editing}
@@ -781,14 +840,14 @@
           {guideText.whatsNew}
         </button>
       {/if}
-      <span class="px-1.5 tabular-nums">
-        {displayItems.length}{clipboardStore.searchHasMore ||
-        (!clipboardStore.activeSearchQuery &&
-          selectionStore.panel === 'recent' &&
-          clipboardStore.hasMoreRecent)
-          ? '+'
-          : ''}
-      </span>
+      {#if !actionTarget}<span class="px-1.5 tabular-nums">
+          {displayItems.length}{clipboardStore.searchHasMore ||
+          (!clipboardStore.activeSearchQuery &&
+            selectionStore.panel === 'recent' &&
+            clipboardStore.hasMoreRecent)
+            ? '+'
+            : ''}
+        </span>{/if}
       <button
         type="button"
         class="qb-footer-icon flex h-7 w-7 items-center justify-center rounded-md"

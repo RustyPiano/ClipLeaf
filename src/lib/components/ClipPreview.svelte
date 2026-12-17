@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { contextualActions, canShowQr } from '$lib/actions';
+  import { CODE_PREVIEW_CLASS } from '$lib/constants';
   import { onDestroy, untrack } from 'svelte';
   import type { ClipItem, ClipDetail } from '$lib/types';
   import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
@@ -29,23 +31,16 @@
     ArrowLeft,
     Check,
     Eraser,
-    ExternalLink,
-    Flag,
     Loader2,
     MapPinOff,
     Pencil,
-    QrCode,
     Star,
     Trash2,
-    Undo2,
     WrapText,
   } from 'lucide-svelte';
 
   const AUTO_LOAD_IMAGE_BYTES = 4 * 1024 * 1024;
   const MAX_EDITABLE_TEXT_BYTES = 1024 * 1024;
-  const MAX_QR_CODE_BYTES = 2000;
-  const ISSUES_URL = 'https://github.com/RustyPiano/ClipLeaf/issues/new';
-
   let {
     item,
     onFilterSource,
@@ -188,35 +183,24 @@
   const textIsPartial = $derived(
     full ? full.truncated : new TextEncoder().encode(text).length < itemBytes
   );
-  const canJoinLines = $derived(
-    item?.contentType === 'text' &&
-      (textIsPartial || /\S[ \t]*(?:\r\n|[\r\n\u2028])[ \t]*\S/.test(text))
+  const contextual = $derived(
+    !multi && item && !editingContent ? contextualActions(item, full, onLearn)[0] : undefined
   );
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
   const isCode = $derived(item?.contentType === 'text' && !color && looksLikeCode(text));
   const canShowQrCode = $derived(
-    !multi &&
-      isUrl &&
-      !textIsPartial &&
-      !editingContent &&
-      new TextEncoder().encode(text.trim()).length <= MAX_QR_CODE_BYTES
+    !multi && isUrl && !textIsPartial && !editingContent && canShowQr(text)
   );
   const imageQrText = $derived(
     decodedQrCode && decodedQrCode.id === item?.id ? decodedQrCode.text : null
   );
-  const hasExtraActions = $derived(
-    !multi &&
-      !editingContent &&
-      (canJoinLines || !!full?.cleanedText || !!full?.originalText || !!full?.hasPhotos)
-  );
-
   const tip = $derived.by((): PreviewTip | null => {
     if (multi || clipboardStore.interactionPending) return null;
     if (editingContent) return 'edit';
-    if (full?.cleanedText) return 'clean';
+    if (contextual?.id === 'cleanLinks') return 'clean';
     if (canShowQrCode && !showQrCode) return 'qr';
-    if (canJoinLines && !textIsPartial) return 'join';
+    if (contextual?.id === 'joinLines') return 'join';
     return null;
   });
   $effect(() => {
@@ -324,12 +308,6 @@
     if (await clipActions.copyToClipboard(item)) markCopied(id, 'item');
   }
 
-  async function copyTransformed(action: 'joinLines' | 'cleanLinks') {
-    if (item && (await clipActions.copyToClipboard(item, action))) {
-      onLearn(action === 'joinLines' ? 'join' : 'clean');
-    }
-  }
-
   async function copyFilePath(index: number) {
     if (!item) return;
     const id = item.id;
@@ -341,20 +319,6 @@
   async function copyText(value: string, key: string | number) {
     const id = itemId;
     if (id && (await clipActions.copyPlainText(value))) markCopied(id, key);
-  }
-
-  function reportCleaningIssue(cleaned: ClipDetail) {
-    const host = cleaned.reportSites.join(', ');
-    const body = [
-      t.reportCleaningHint,
-      '',
-      `**${t.reportSite}**: ${host || '-'}`,
-      `**${t.reportRemoved}**: ${cleaned.reportParams.join(', ') || '-'}`,
-    ].join('\n');
-    const title = host ? i18n.format(t.reportCleaningTitle, { host }) : t.reportCleaningIssue;
-    void clipActions.openUrl(
-      `${ISSUES_URL}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
-    );
   }
 </script>
 
@@ -394,35 +358,6 @@
       </div>
       {#if !multi && !editingContent}
         <div class="flex flex-none items-center gap-0.5">
-          {#if canShowQrCode}
-            <button
-              type="button"
-              class="preview-icon-btn {showQrCode ? 'is-active' : ''}"
-              class:suggested={activeTip === 'qr'}
-              title={showQrCode ? t.hideQrCode : t.showQrCode}
-              aria-label={showQrCode ? t.hideQrCode : t.showQrCode}
-              aria-pressed={showQrCode}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => {
-                if (showQrCode) showQrCode = false;
-                else void showQr();
-              }}
-            >
-              <QrCode class="h-3.5 w-3.5" />
-            </button>
-          {/if}
-          {#if item.isLink}
-            <button
-              type="button"
-              class="preview-icon-btn"
-              title={t.openLink}
-              aria-label={t.openLink}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => void clipActions.openClipUrl(item.id)}
-            >
-              <ExternalLink class="h-3.5 w-3.5" />
-            </button>
-          {/if}
           <button
             type="button"
             class="preview-icon-btn {item.isPinned ? 'is-pinned animate-pin-pop' : ''}"
@@ -490,7 +425,7 @@
       {:else}
         <pre
           class="m-0 cursor-text whitespace-pre-wrap [overflow-wrap:anywhere] select-text selection:bg-foreground/15 {isCode
-            ? 'font-mono text-[12px] leading-[1.6]'
+            ? CODE_PREVIEW_CLASS
             : isUrl
               ? 'qb-link-text font-sans text-[13px] leading-[1.6]'
               : 'font-sans text-[13px] leading-[1.65]'}">{#if match}{text.slice(
@@ -526,72 +461,22 @@
           {multi}
           {onFilterSource}
         />
-        {#if hasExtraActions}
-          <div class="mt-2 flex flex-wrap items-center gap-1">
-            {#if full?.cleanedText}
-              <button
-                type="button"
-                class="preview-ghost-btn gap-1"
-                class:suggested={activeTip === 'clean'}
-                title={full.cleanedText}
-                disabled={clipActions.isUsing}
-                onmousedown={(event) => event.preventDefault()}
-                onclick={() => void copyTransformed('cleanLinks')}
-              >
-                <Eraser class="h-3.5 w-3.5" />{isSingleUrl(full.cleanedText)
-                  ? t.copyCleanedLinks
-                  : t.copyCleanedText}
-              </button>
-            {/if}
-            {#if full?.originalText}
-              {@const cleaned = full}
-              <button
-                type="button"
-                class="preview-ghost-btn gap-1"
-                title={full.originalText}
-                disabled={clipActions.isUsing}
-                onmousedown={(event) => event.preventDefault()}
-                onclick={() => void clipActions.copyToClipboard(item, 'original')}
-              >
-                <Undo2 class="h-3.5 w-3.5" />{isSingleUrl(full.originalText)
-                  ? t.copyOriginalLink
-                  : t.copyOriginalText}
-              </button>
-              <button
-                type="button"
-                class="preview-icon-btn"
-                title={t.reportCleaningIssue}
-                aria-label={t.reportCleaningIssue}
-                onmousedown={(event) => event.preventDefault()}
-                onclick={() => reportCleaningIssue(cleaned)}
-              >
-                <Flag class="h-3.5 w-3.5" />
-              </button>
-            {/if}
-            {#if canJoinLines}
-              <button
-                type="button"
-                class="preview-ghost-btn gap-1"
-                class:suggested={activeTip === 'join'}
-                disabled={clipActions.isUsing}
-                onmousedown={(event) => event.preventDefault()}
-                onclick={() => void copyTransformed('joinLines')}
-              >
-                <WrapText class="h-3.5 w-3.5" />{t.copyJoinedLines}
-              </button>
-            {/if}
-            {#if full?.hasPhotos}
-              <button
-                type="button"
-                class="preview-ghost-btn gap-1"
-                disabled={clipActions.isUsing || fileMissing}
-                onmousedown={(event) => event.preventDefault()}
-                onclick={() => void clipActions.copyToClipboard(item, 'withoutLocation')}
-              >
-                <MapPinOff class="h-3.5 w-3.5" />{t.copyWithoutLocation}
-              </button>
-            {/if}
-          </div>
+        {#if contextual?.copy}
+          <button
+            type="button"
+            class="preview-ghost-btn mt-2 gap-1"
+            class:suggested={(activeTip === 'clean' && contextual.id === 'cleanLinks') ||
+              (activeTip === 'join' && contextual.id === 'joinLines')}
+            title={full?.cleanedText ?? undefined}
+            disabled={clipActions.isUsing}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={contextual.copy.run}
+          >
+            {#if contextual.id === 'cleanLinks'}<Eraser class="h-3.5 w-3.5" />
+            {:else if contextual.id === 'withoutLocation'}<MapPinOff class="h-3.5 w-3.5" />
+            {:else}<WrapText class="h-3.5 w-3.5" />{/if}
+            {contextual.copy.label}
+          </button>
         {/if}
       </div>
 
@@ -599,41 +484,25 @@
         class="flex flex-none flex-wrap items-center justify-end gap-1.5 border-t border-border px-3 py-2"
       >
         {#if !multi}
-          <div class="mr-auto flex items-center gap-1">
-            <button
-              type="button"
-              class="preview-ghost-btn gap-1 {clipboardStore.autoPaste && copied === 'item'
-                ? 'qb-success-text'
-                : ''}"
-              disabled={clipActions.isUsing || fileMissing}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() =>
-                clipboardStore.autoPaste
-                  ? void handleCopy()
-                  : void clipActions.useClip(item, 'opposite')}
-            >
-              {#if clipboardStore.autoPaste && copied === 'item'}
-                <Check class="h-3.5 w-3.5" />
-                {t.copied}
-              {:else}
-                {clipboardStore.autoPaste ? t.copy : t.paste}
-              {/if}
-            </button>
-            {#if item.hasHtml}
-              <button
-                type="button"
-                class="preview-ghost-btn"
-                disabled={clipActions.isUsing}
-                onmousedown={(event) => event.preventDefault()}
-                onclick={() =>
-                  void clipActions.useClip(item, 'default', {
-                    plain: !clipActions.takesPlainText,
-                  })}
-              >
-                {clipActions.alternateFormatLabel}
-              </button>
+          <button
+            type="button"
+            class="preview-ghost-btn mr-auto gap-1 {clipboardStore.autoPaste && copied === 'item'
+              ? 'qb-success-text'
+              : ''}"
+            disabled={clipActions.isUsing || fileMissing}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() =>
+              clipboardStore.autoPaste
+                ? void handleCopy()
+                : void clipActions.useClip(item, 'opposite')}
+          >
+            {#if clipboardStore.autoPaste && copied === 'item'}
+              <Check class="h-3.5 w-3.5" />
+              {t.copied}
+            {:else}
+              {clipboardStore.autoPaste ? t.copy : t.paste}
             {/if}
-          </div>
+          </button>
         {/if}
         <button
           type="button"
@@ -674,10 +543,6 @@
   :global(.qb-preview .preview-icon-btn:disabled) {
     opacity: 0.35;
     pointer-events: none;
-  }
-  .preview-icon-btn.is-active {
-    background: var(--qb-hover);
-    color: var(--foreground);
   }
   .preview-icon-btn.is-pinned {
     color: var(--pin-accent);

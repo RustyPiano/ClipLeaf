@@ -477,6 +477,7 @@ fn main() {
             copy_plain_text,
             copy_to_system_clipboard,
             decode_qr_code,
+            commands::preview_clip_text,
             commands::use_draft,
             sequence::start_paste_sequence,
             sequence::get_paste_progress,

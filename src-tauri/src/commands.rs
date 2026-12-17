@@ -61,12 +61,32 @@ pub async fn get_pinned_clips(state: State<'_, AppState>) -> Result<Vec<Frontend
 pub async fn get_clip(
     state: State<'_, AppState>,
     id: String,
+    for_actions: Option<bool>,
 ) -> Result<Option<FrontendClipDetail>, String> {
     let rules = state.link_rules.lock().unwrap().clone();
     let excluded_domains = state.settings.get().tracking_excluded_domains;
     with_storage(state.storage.clone(), move |storage| {
         let mut detail = storage.get_detail(&id)?;
         if let Some(detail) = detail.as_mut() {
+            if for_actions == Some(true) && (detail.truncated || detail.original_text.is_some()) {
+                let item = storage
+                    .get_by_id(&id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("Clip not found")?;
+                let content = String::from_utf8(item.content).map_err(|e| e.to_string())?;
+                match detail.content_type {
+                    ContentType::Text => {
+                        detail.text = content;
+                        detail.original_text = item.original_text;
+                    }
+                    ContentType::Files => {
+                        detail.file_paths = crate::storage::split_file_paths(&content);
+                        detail.text = crate::storage::join_file_paths(&detail.file_paths);
+                    }
+                    ContentType::Image => return Err("Expected text or files".into()),
+                }
+                detail.truncated = false;
+            }
             describe_detail_actions(detail, &rules, &excluded_domains);
         }
         Ok(detail)
@@ -314,12 +334,22 @@ pub async fn copy_plain_text(state: State<'_, AppState>, text: String) -> Result
 }
 
 #[tauri::command]
+pub async fn preview_clip_text(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    join_lines: bool,
+) -> Result<String, String> {
+    crate::paste::preview_clip_text(state.inner(), ids, join_lines).await
+}
+
+#[tauri::command]
 pub async fn use_draft(
     app: AppHandle,
     state: State<'_, AppState>,
     text: String,
+    mode: String,
 ) -> Result<crate::paste::UseOutcome, String> {
-    crate::paste::use_draft(&app, state.inner(), text).await
+    crate::paste::use_draft(&app, state.inner(), text, &mode).await
 }
 
 #[tauri::command]
@@ -329,6 +359,7 @@ pub async fn paste_clip(
     id: String,
     mode: String,
     plain: bool,
+    action: Option<String>,
 ) -> Result<crate::paste::UseOutcome, String> {
     crate::paste::use_clips(
         &app,
@@ -337,7 +368,7 @@ pub async fn paste_clip(
             ids: vec![id],
             mode,
             plain,
-            action: crate::paste::ClipAction::Single,
+            action: crate::paste::ClipAction::try_from(action.as_deref().unwrap_or("copy"))?,
             hide: true,
         },
     )
