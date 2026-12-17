@@ -76,7 +76,18 @@
       (item) => item.contentType === 'image' && selectionStore.selectedIds.has(item.id)
     ).length
   );
-  const mergeCount = $derived(multiCount - selectedImageCount);
+  const stitching = $derived(multiCount >= 2 && multiCount === selectedImageCount);
+  const skippedImages = $derived(stitching ? 0 : selectedImageCount);
+  const mergeCount = $derived(multiCount - skippedImages);
+  const mergeLabel = $derived(
+    stitching
+      ? clipboardStore.autoPaste
+        ? i18n.t.stitchPaste
+        : i18n.t.stitchCopy
+      : clipboardStore.autoPaste
+        ? i18n.t.mergePaste
+        : i18n.t.mergeCopy
+  );
   $effect(() => {
     if (clipboardStore.interactionPending || !multiCount) return;
     const available = new Set(displayItems.map((item) => item.id));
@@ -381,7 +392,7 @@
     }
     const selected = [...selectionStore.selectedIds];
     if (slot === undefined && selected.length >= 2) {
-      if (mergeCount) await clipActions.useSelectedClips(mode);
+      await clipActions.useSelectedClips(mode);
     } else {
       const item =
         slot === undefined && selected.length === 1
@@ -745,7 +756,7 @@
     {#if !history}
       <QuickBarToolbar
         {displayItems}
-        {mergeCount}
+        {mergeLabel}
         {openNewPinned}
         onLearn={tips.learn}
         onFilter={(filter) => {
@@ -811,6 +822,7 @@
           {narrow}
           {multiCount}
           {mergeCount}
+          {mergeLabel}
           {activeTip}
           {previewTransfer}
           onLearn={tips.learn}
@@ -848,7 +860,8 @@
       {editing}
       {labelEditorVisible}
       {selectedItem}
-      counts={{ selected: multiCount, mergeable: mergeCount, images: selectedImageCount }}
+      counts={{ selected: multiCount, skippedImages }}
+      stitchLabel={stitching ? mergeLabel : undefined}
       backToList={narrow && showPreview}
     />
 

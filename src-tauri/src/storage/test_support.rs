@@ -17,6 +17,7 @@ pub(crate) fn memory() -> super::ClipStorage {
         metadata: Default::default(),
         conn: rusqlite::Connection::open_in_memory().unwrap(),
         data_dir: Default::default(),
+        output_root: None,
         deleted: None,
         paired: false,
     };
