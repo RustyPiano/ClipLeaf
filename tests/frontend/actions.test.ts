@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import type { ClipItem, ClipDetail } from '../../src/lib/types';
 import {
   fileName,
@@ -17,6 +17,14 @@ Object.defineProperty(globalThis, '$derived', { configurable: true, value: ident
 const { listActions, menuActions, selectionActions, contextualActions, matchesAction } =
   await import('../../src/lib/actions');
 const { i18n } = await import('../../src/lib/i18n');
+const { clipboardStore } = await import('../../src/lib/stores/clipboard.svelte');
+const { selectionStore } = await import('../../src/lib/stores/selection.svelte');
+beforeEach(() => {
+  clipboardStore.searchQuery = '';
+  clipboardStore.filter = 'all';
+  clipboardStore.sourceApp = null;
+  selectionStore.reset();
+});
 const host = { detail() {}, editLabel() {}, more() {}, filter() {} };
 const item: ClipItem = {
   id: 'entry',
