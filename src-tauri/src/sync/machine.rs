@@ -84,7 +84,7 @@ pub fn locked() -> Result<bool, String> {
         let session = CFRetained::from_raw(raw);
         let value = session.value(std::ptr::from_ref(&*key).cast());
         Ok(!value.is_null()
-            && !kCFBooleanFalse.is_some_and(|v| std::ptr::from_ref(v).cast() == value))
+            && kCFBooleanFalse.is_none_or(|v| std::ptr::from_ref(v).cast() != value))
     }
 }
 
