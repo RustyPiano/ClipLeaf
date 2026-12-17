@@ -8,6 +8,7 @@ fn fts_insert_sql(filter: &str) -> String {
      SELECT rowid, id,
        CASE content_type
          WHEN 'text' THEN search_normalize(CAST(content AS TEXT))
+         WHEN 'image' THEN coalesce((SELECT search_normalize(body) FROM image_text WHERE clip_id=clips.id),'')
          WHEN 'files' THEN (SELECT group_concat(search_normalize(value), char(10))
                             FROM json_each(CAST(content AS TEXT)))
          ELSE '' END,
@@ -41,7 +42,14 @@ impl ClipStorage {
             "INSERT INTO clips_fts(clips_fts, rank) VALUES('secure-delete', 1)",
             [],
         )?;
-        Ok(())
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER IF NOT EXISTS replace_image_text AFTER UPDATE OF content_hash,content_type ON clips
+             WHEN OLD.content_type='image' AND (OLD.content_hash IS NOT NEW.content_hash OR NEW.content_type!='image')
+             BEGIN
+                DELETE FROM image_text WHERE clip_id=OLD.id;
+                UPDATE clips_fts SET search_text='' WHERE rowid=OLD.rowid AND clip_id=OLD.id;
+             END;",
+        )
     }
 
     pub(super) fn fts_needs_rebuild(&self) -> Result<bool> {

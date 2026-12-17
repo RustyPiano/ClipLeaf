@@ -15,6 +15,7 @@ use crate::search::{
 };
 
 const SEARCH_LIMIT: usize = 1001;
+const IMAGE_TEXT: bool = cfg!(any(target_os = "macos", windows));
 
 pub(super) struct SearchCandidates {
     terms: Vec<IndexedTerm>,
@@ -46,20 +47,30 @@ impl IndexedTerm {
 impl ClipStorage {
     fn literal_matches(&self, word: &str) -> Result<HashMap<i64, bool>> {
         if word.chars().nth(2).is_some() {
-            let mut stmt = self.conn.prepare(
+            let restriction = if IMAGE_TEXT {
+                ""
+            } else {
+                "AND (c.content_type!='image' OR instr(f.label,?1) OR instr(f.source_app,?1) OR instr(f.source_url,?1))"
+            };
+            let mut stmt = self.conn.prepare(&format!(
                 "SELECT f.rowid, coalesce(instr(f.label, ?1), 0) > 0
                  FROM clips_fts f JOIN clips c ON f.rowid = c.rowid AND f.clip_id = c.id
-                 WHERE clips_fts MATCH ?2",
-            )?;
+                 WHERE clips_fts MATCH ?2 {restriction}",
+            ))?;
             let phrase = format!("\"{}\"", word.replace('"', "\"\""));
             let rows = stmt.query_map(params![word, phrase], |r| Ok((r.get(0)?, r.get(1)?)))?;
             return rows.collect();
         }
         let finder = Finder::new(word);
-        let mut stmt = self.conn.prepare(
-            "SELECT f.rowid, f.label, f.search_text, f.source_app, f.source_url
+        let body = if IMAGE_TEXT {
+            "f.search_text"
+        } else {
+            "CASE WHEN c.content_type!='image' THEN f.search_text END"
+        };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT f.rowid, f.label, {body}, f.source_app, f.source_url
              FROM clips_fts f JOIN clips c ON f.rowid = c.rowid AND f.clip_id = c.id",
-        )?;
+        ))?;
         let mut rows = stmt.query([])?;
         let mut matches = HashMap::new();
         while let Some(row) = rows.next()? {
@@ -168,8 +179,11 @@ impl ClipStorage {
         );
         let mut preview = self.conn.prepare(&format!(
             "SELECT {columns},
-                    CASE WHEN ?2 AND content_type = 'text' THEN
+                    CASE WHEN ?2 AND (content_type='text' OR ({IMAGE_TEXT} AND content_type='image')) THEN
                       (SELECT search_text FROM clips_fts WHERE rowid = clips.rowid AND clip_id = clips.id)
+                    END,
+                    CASE WHEN {IMAGE_TEXT} AND ?2 AND content_type = 'image' THEN
+                      (SELECT body FROM image_text WHERE clip_id = clips.id)
                     END
              FROM clips WHERE rowid = ?1"
         ))?;
@@ -187,12 +201,11 @@ impl ClipStorage {
                             words.extend(term.term.words.iter().map(String::as_str));
                         }
                     }
-                    let indexed = if literal && item.content_type == ContentType::Text {
-                        Some(row.get_ref(16)?.as_str()?)
-                    } else {
-                        None
-                    };
-                    item.apply_highlights(&words, indexed);
+                    item.apply_highlights(
+                        &words,
+                        row.get_ref(16)?.as_str_or_null()?,
+                        row.get_ref(17)?.as_str_or_null()?,
+                    );
                     Ok(item)
                 })
             })
@@ -280,7 +293,12 @@ fn body_matches(row: &Row<'_>, word: &str) -> Result<bool> {
 }
 
 impl ClipPreviewItem {
-    fn apply_highlights(&mut self, words: &[&str], indexed: Option<&str>) {
+    fn apply_highlights(
+        &mut self,
+        words: &[&str],
+        indexed: Option<&str>,
+        image_text: Option<&str>,
+    ) {
         let mut marks = SearchHighlights::default();
         if let Some(label) = &self.label {
             marks.label = highlight(label, words, Field::Name).1;
@@ -308,7 +326,15 @@ impl ClipPreviewItem {
                     }
                 }
             }
-            ContentType::Image => {}
+            ContentType::Image => {
+                if let Some(text) = image_text {
+                    let (window, ranges) = highlight_normalized(text, indexed, words, Field::Image);
+                    if !ranges.is_empty() {
+                        marks.image_excerpt = Some(text[window].to_owned());
+                        marks.title = ranges;
+                    }
+                }
+            }
         }
         self.highlights = Some(marks);
     }

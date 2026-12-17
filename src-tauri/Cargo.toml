@@ -67,6 +67,13 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 ] }
 winreg = "0.56"
 windows = { version = "0.58", features = [
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Security_Cryptography",
+    "Storage_Streams",
+    "Win32_System_WinRT",
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_WindowsProgramming",

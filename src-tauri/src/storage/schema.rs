@@ -147,6 +147,15 @@ impl ClipStorage {
             Self::add_column_if_missing(conn, column, "TEXT")?;
         }
         super::sync::initialize(conn)?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS image_text(
+                clip_id TEXT PRIMARY KEY, body TEXT NOT NULL, lines TEXT NOT NULL
+             );
+             CREATE TRIGGER IF NOT EXISTS delete_image_text AFTER DELETE ON clips
+             WHEN OLD.content_type='image' BEGIN
+                DELETE FROM image_text WHERE clip_id=OLD.id;
+             END;",
+        )?;
         conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS discarded_files(id TEXT PRIMARY KEY);
             CREATE TEMP TRIGGER IF NOT EXISTS discard_files AFTER DELETE ON clips WHEN OLD.remote_files IS NOT NULL
             BEGIN INSERT OR IGNORE INTO discarded_files VALUES(OLD.id); END;")?;
