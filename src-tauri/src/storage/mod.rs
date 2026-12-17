@@ -302,6 +302,7 @@ impl ClipStorage {
 }
 
 pub const MAX_TEXT_DETAIL_BYTES: usize = 1024 * 1024;
+pub const MAX_IMAGE_BYTES: u64 = 1_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipFilter {

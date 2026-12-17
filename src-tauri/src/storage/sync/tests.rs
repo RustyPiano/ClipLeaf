@@ -22,6 +22,12 @@ fn roster(n: usize) -> Group {
     }
 }
 
+fn test_clock(step: i64) -> i64 {
+    static BASE: std::sync::LazyLock<i64> =
+        std::sync::LazyLock::new(|| (chrono::Utc::now().timestamp_millis() + 86_400_000) << 16);
+    *BASE + step * 16
+}
+
 fn join(db: &mut ClipStorage, i: usize, group: &Group) {
     db.sync_secret(&i.to_string(), "app").unwrap();
     db.save_device_id(&i.to_string()).unwrap();
@@ -62,8 +68,12 @@ fn apply(db: &ClipStorage, r: &Record) -> Applied {
 
 fn send(from: &ClipStorage, to: &ClipStorage, limit: usize, settings: &Settings) -> Vec<Record> {
     let have = to.sync_have().unwrap();
-    from.save_peer_have(&device(&to.conn).unwrap(), &have)
-        .unwrap();
+    from.save_peer_have(
+        &device(&to.conn).unwrap(),
+        &have,
+        favorites(&to.conn).unwrap(),
+    )
+    .unwrap();
     let changes = from
         .export_changes(&have, favorites(&to.conn).unwrap(), false)
         .unwrap();
@@ -104,6 +114,246 @@ fn ids(db: &ClipStorage) -> Vec<String> {
         .unwrap()
         .collect::<Result<_>>()
         .unwrap()
+}
+
+#[test]
+fn excessive_remote_numbers_do_not_change_the_clock_or_history() {
+    let [mut a, mut b] = devices::<2>();
+    let id = a.create_pinned_text("value", None).unwrap().id;
+    let original = record(&a, &id);
+    a.delete(&id).unwrap();
+    let deleted = deletions(&a.conn).unwrap().pop().unwrap();
+    let before = snapshot(&b, "");
+    let clock = || {
+        b.conn
+            .query_row("SELECT clock FROM sync_identity", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let first = clock();
+    for n in [i64::MAX - 1, i64::MAX] {
+        let mut bad = original.clone();
+        bad.copy.as_mut().unwrap().stamp.time = n;
+        assert!(b.apply_record(&bad, None, &Settings::default()).is_err());
+        let mut bad = original.clone();
+        bad.label.as_mut().unwrap().stamp.seq = n;
+        assert!(b.apply_record(&bad, None, &Settings::default()).is_err());
+        let mut bad = deleted.clone();
+        bad.deleted
+            .as_mut()
+            .unwrap()
+            .seen_pin
+            .as_mut()
+            .unwrap()
+            .time = n;
+        assert!(b.apply_record(&bad, None, &Settings::default()).is_err());
+        let ranges: Ranges = parse(&format!("[[1,{n}]]")).unwrap();
+        let have = Have::from([("1".into(), ranges.clone())]);
+        assert!(b.save_peer_have("0", &have, true).is_err());
+        assert!(b.adopt_have(&have).is_err());
+        assert!(b.confirm_received("0", &ranges).is_err());
+    }
+    let too_high = Have::from([("1".into(), Ranges::up_to(MAX_SEQUENCE))]);
+    assert!(b.save_peer_have("0", &too_high, true).is_err());
+    let mut bad = original.clone();
+    bad.copy.as_mut().unwrap().value.copied_at = f64::MAX;
+    assert!(b.apply_record(&bad, None, &Settings::default()).is_err());
+    for position in [-1, MAX_PIN_ORDER + 1, i32::MAX] {
+        let mut bad = original.clone();
+        bad.pin.as_mut().unwrap().value = Some(position);
+        assert!(b.apply_record(&bad, None, &Settings::default()).is_err());
+    }
+    assert_eq!(clock(), first);
+    for relay in [true, false] {
+        let mut bad = roster(2);
+        bad.relay_changed = 8;
+        if relay {
+            bad.relay_changed = i64::MAX - 1;
+        } else {
+            bad.members[1].changed = i64::MAX - 1;
+        }
+        assert!(b.merge_group(&bad).is_err());
+        assert_eq!(b.sync_group().unwrap(), Some(roster(2)));
+    }
+    assert_eq!(snapshot(&b, ""), before);
+    let id = copy(&b, "still works", 1);
+    assert_eq!(stamp(&record(&b, &id).copy).unwrap().seq, 1);
+    b.update_text_content(&id, "edited").unwrap();
+    b.delete(&id).unwrap();
+    let mut group = roster(2);
+    group.members[0].changed = b.sync_time().unwrap();
+    group.members[0].removed = true;
+    b.merge_group(&group).unwrap();
+}
+
+#[test]
+fn highest_accepted_pin_does_not_block_new_favorites() {
+    let [a, b] = devices::<2>();
+    let id = a.create_pinned_text("first", None).unwrap().id;
+    let mut r = record(&a, &id);
+    r.pin.as_mut().unwrap().value = Some(MAX_PIN_ORDER);
+    apply(&b, &r);
+    let second = b.create_pinned_text("second", None).unwrap();
+    assert_eq!(second.pin_order, Some(2));
+    for item in b.export_changes(&Have::new(), true, true).unwrap().records {
+        validate_numbers(&item).unwrap();
+    }
+}
+
+#[test]
+fn exhausted_local_counters_roll_back_and_do_not_prevent_leaving() {
+    let [mut a, b] = devices::<2>();
+    a.conn
+        .execute("UPDATE sync_identity SET clock=?1", [i64::MAX])
+        .unwrap();
+    assert!(a.sync_time().is_err());
+    assert_eq!(
+        a.conn
+            .query_row("SELECT typeof(clock) FROM sync_identity", [], |r| r
+                .get::<_, String>(0))
+            .unwrap(),
+        "integer"
+    );
+    a.leave_group().unwrap();
+    assert!(!a.is_paired());
+    b.conn
+        .execute("UPDATE sync_identity SET seq=?1", [i64::MAX])
+        .unwrap();
+    assert!(b.create_pinned_text("blocked", None).is_err());
+    assert!(ids(&b).is_empty());
+}
+
+#[test]
+fn favorite_deletions_follow_consent_across_relays_and_collection() {
+    let [mut a, b, c] = devices::<3>();
+    c.set_sync_favorites(false).unwrap();
+    let id = a.create_pinned_text("42", None).unwrap().id;
+    transfer(&a, &b);
+    a.delete(&id).unwrap();
+    let tombstone = deletions(&a.conn).unwrap().pop().unwrap();
+    let seq = tombstone.deleted.as_ref().unwrap().stamp.seq;
+    for all in [false, true] {
+        let changes = a.export_changes(&Have::new(), false, all).unwrap();
+        assert!(changes.records.is_empty());
+        assert!(!changes.covers.contains(seq));
+    }
+    transfer(&a, &c);
+    assert_eq!(deletions(&a.conn).unwrap().len(), 1);
+    transfer(&a, &b);
+    assert!(ids(&b).is_empty());
+    assert!(b
+        .export_changes(&Have::new(), false, false)
+        .unwrap()
+        .records
+        .is_empty());
+    transfer(&a, &b);
+    assert!(deletions(&a.conn).unwrap().is_empty());
+    assert!(!a
+        .export_changes(&Have::new(), false, false)
+        .unwrap()
+        .covers
+        .contains(seq));
+    let history = copy(&a, "history", 1);
+    pin(&a, &history, true);
+    transfer(&a, &c);
+    assert_eq!(ids(&c).len(), 1);
+    a.delete(&history).unwrap();
+    transfer(&a, &c);
+    assert!(ids(&c).is_empty());
+}
+
+#[test]
+fn reenabled_peer_retires_a_favorite_deleted_while_sharing_was_off() {
+    let [mut a, b] = devices::<2>();
+    let id = a.create_pinned_text("42", None).unwrap().id;
+    transfer(&a, &b);
+    b.set_sync_favorites(false).unwrap();
+    let other = a.create_pinned_text("other", None).unwrap().id;
+    a.reorder_pinned(&id, "down").unwrap();
+    a.delete(&id).unwrap();
+    assert!(send(&a, &b, usize::MAX, &Settings::default()).is_empty());
+    assert!(deletions(&a.conn).unwrap().is_empty());
+    assert_eq!(ids(&b).len(), 1);
+    b.set_sync_favorites(true).unwrap();
+    transfer(&a, &b);
+    transfer(&b, &a);
+    transfer(&a, &b);
+    assert_eq!(only(&a), other);
+    assert_eq!(record(&b, &only(&b)).inline.unwrap().text, "other");
+    assert!(send(&a, &b, usize::MAX, &Settings::default()).is_empty());
+}
+
+#[test]
+fn stricter_secret_rules_on_the_receiver_do_not_reject_a_record() {
+    let [a, b] = devices::<2>();
+    let secret = format!("ghp_{}", "a".repeat(38));
+    let id = copy(&a, "shared", 1);
+    let mut r = record(&a, &id);
+    let info = &mut r.copy.as_mut().unwrap().value;
+    info.source_url = Some(format!("https://example.org/{secret}"));
+    r.inline = Some(Content {
+        text: secret.clone(),
+        html: None,
+    });
+    r.hash = hash_bytes(secret.as_bytes());
+    r.content_bytes = secret.len() as u64;
+    assert!(matches!(apply(&b, &r), Applied::Inserted(_)));
+}
+
+#[test]
+fn secret_labels_stay_local_on_create_edit_import_and_pairing() {
+    let [a, b] = devices::<2>();
+    let secret = format!("ghp_{}", "a".repeat(38));
+    a.create_pinned_text("secret", Some(secret.clone()))
+        .unwrap();
+    let id = a.create_pinned_text("edited", None).unwrap().id;
+    a.set_clip_label(&id, Some(secret.clone())).unwrap();
+    let mut old = empty();
+    let mut item = test_item("old", b"old", 1, true, Some(1));
+    item.label = Some(secret.clone());
+    old.insert(&item, 100).unwrap();
+    assert_eq!(
+        a.import_pinned(old.export_pinned().unwrap()).unwrap(),
+        (1, 0)
+    );
+    assert_eq!(a.favorite_counts().unwrap(), (3, 3));
+    transfer(&a, &b);
+    assert!(ids(&b).is_empty());
+    assert!(a
+        .export_changes(&Have::new(), true, true)
+        .unwrap()
+        .records
+        .is_empty());
+    old.conn
+        .execute("UPDATE clips SET local_only=0", [])
+        .unwrap();
+    join(&mut old, 0, &roster(2));
+    assert_eq!(old.favorite_counts().unwrap(), (1, 1));
+    assert_eq!(old.set_sync_favorites(true).unwrap(), 1);
+    assert!(old.sync_record("old", true).unwrap().is_none());
+}
+
+#[test]
+fn oversized_images_skip_only_the_image_even_with_a_delete() {
+    let [mut a, b] = devices::<2>();
+    let mut item = test_item("image", b"bytes", 1, false, None);
+    item.content_type = ContentType::Image;
+    a.insert(&item, 100).unwrap();
+    let mut r = record(&a, "image");
+    r.content_bytes = crate::storage::MAX_IMAGE_BYTES;
+    assert_eq!(apply(&b, &r), Applied::NeedContent);
+    r.content_bytes += 1;
+    assert_eq!(apply(&b, &r), Applied::Ignored);
+    transfer(&a, &b);
+    a.delete("image").unwrap();
+    r.deleted = deletions(&a.conn).unwrap().pop().unwrap().deleted;
+    r.copy.as_mut().unwrap().stamp.time = r.deleted.as_ref().unwrap().stamp.time + 1;
+    assert!(matches!(apply(&b, &r), Applied::Deleted(_)));
+    assert!(ids(&b).is_empty());
+    copy(&a, "after", 2);
+    transfer(&a, &b);
+    assert_eq!(record(&b, &only(&b)).inline.unwrap().text, "after");
 }
 
 #[test]
@@ -280,10 +530,12 @@ fn independent_fields_delete_undo_and_stale_replay() {
     assert!(ids(&a).is_empty());
     transfer(&a, &b);
     assert!(ids(&b).is_empty());
-    a.save_peer_have("1", &b.sync_have().unwrap()).unwrap();
+    a.save_peer_have("1", &b.sync_have().unwrap(), true)
+        .unwrap();
     assert_eq!(deletions(&a.conn).unwrap().len(), 1);
     transfer(&a, &c);
-    a.save_peer_have("2", &c.sync_have().unwrap()).unwrap();
+    a.save_peer_have("2", &c.sync_have().unwrap(), true)
+        .unwrap();
     assert!(deletions(&a.conn).unwrap().is_empty());
     assert_eq!(apply(&a, &r), Applied::Ignored);
     a.undo_delete(&id, 100).unwrap();
@@ -428,13 +680,13 @@ fn disabled_favorites_keep_actual_label_and_order_times() {
         transfer(&a, &b);
         let local = ids(&b)[0].clone();
         b.set_sync_favorites(false).unwrap();
-        observe(&b.conn, 1 << 60).unwrap();
+        observe(&b.conn, test_clock(0)).unwrap();
         b.set_clip_label(&local, Some("new".into())).unwrap();
         b.reorder_pinned(&local, "down").unwrap();
         assert!(send(&b, &a, usize::MAX, &Settings::default()).is_empty());
         b.take_sync_keys().unwrap();
         if later_remote {
-            observe(&a.conn, 1 << 61).unwrap();
+            observe(&a.conn, test_clock(1)).unwrap();
             a.set_clip_label(&id, Some("later".into())).unwrap();
         }
         b.begin_sync_favorites().unwrap();
@@ -796,7 +1048,7 @@ fn restore_renumbers_local_changes_and_preserves_unknown_intervals() {
     let before = record(&a, &first);
     let mut have = Have::new();
     have.insert("0".into(), Ranges::up_to(50));
-    a.save_peer_have("1", &have).unwrap();
+    a.save_peer_have("1", &have, true).unwrap();
     let after = record(&a, &first);
     assert_eq!(
         stamp(&before.copy).unwrap().time,
@@ -840,7 +1092,7 @@ fn concurrent_deletions_keep_both_witnesses_and_break_clock_ties_by_device() {
     let other = only(&b);
     let third = only(&c);
     for db in [&a, &b, &c] {
-        observe(&db.conn, 1 << 61).unwrap();
+        observe(&db.conn, test_clock(0)).unwrap();
     }
     pin(&a, &id, true);
     pin(&c, &third, true);
@@ -1081,7 +1333,7 @@ fn simulate(seed: u64, n: usize, trace: &mut Replay) -> std::result::Result<(), 
     for &i in &active {
         join(&mut db[i], i, &group);
         db[i].set_sync_favorites(true).unwrap();
-        observe(&db[i].conn, 1 << 60).unwrap();
+        observe(&db[i].conn, test_clock(0)).unwrap();
         copy(&db[i], "shared", 1);
     }
     trace.capture(&db, || "initial copies".into());
@@ -1143,7 +1395,7 @@ fn simulate(seed: u64, n: usize, trace: &mut Replay) -> std::result::Result<(), 
         } else {
             None
         };
-        observe(&local.conn, (1 << 61) + (step as i64) * 16).unwrap();
+        observe(&local.conn, test_clock(step as i64 + 1)).unwrap();
         match op {
             9..=13 => {
                 let limit = if op < 12 { usize::MAX } else { rng.pick(3) };
@@ -1531,7 +1783,7 @@ fn old_key_accepts_in_flight_label_and_deletion_in_either_order() {
         transfer(&b, &a);
         transfer(&a, &b);
         assert_eq!(record(&a, &id).key, record(&b, &only(&b)).key);
-        observe(&c.conn, 1 << 60).unwrap();
+        observe(&c.conn, test_clock(0)).unwrap();
         pin(&c, &other, true);
         pin(&c, &other, false);
         c.set_clip_label(&other, Some("new".into())).unwrap();
