@@ -1,5 +1,6 @@
 <script lang="ts">
   import { contextualActions, canShowQr, editAction, type ActionHost } from '$lib/actions';
+  import { favoriteTemplate, MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
   import { onDestroy, untrack } from 'svelte';
   import type { ClipItem, ClipDetail, RemoteFilesProgress } from '$lib/types';
@@ -46,7 +47,6 @@
   } from 'lucide-svelte';
 
   const AUTO_LOAD_IMAGE_BYTES = 4 * 1024 * 1024;
-  const MAX_EDITABLE_TEXT_BYTES = 1024 * 1024;
   let {
     item,
     onDetail,
@@ -229,6 +229,7 @@
 
     const shouldAutoLoad =
       remote ||
+      (type === 'text' && item?.isPinned && bytes <= MAX_TEXT_DETAIL_BYTES) ||
       (type !== 'image' && bytes <= 256 * 1024) ||
       (type === 'image' && bytes <= AUTO_LOAD_IMAGE_BYTES);
     if (!shouldAutoLoad) return;
@@ -273,6 +274,10 @@
   const textIsPartial = $derived(
     full ? full.truncated : new TextEncoder().encode(text).length < itemBytes
   );
+  const template = $derived(item && favoriteTemplate(item, full));
+  export function isTemplate() {
+    return !!template;
+  }
   const contextual = $derived(
     !multi && item && ready && !editingContent
       ? contextualActions(item, full, onLearn)[0]
@@ -328,7 +333,7 @@
   );
 
   const canEdit = $derived(
-    item?.contentType === 'text' && !full?.truncated && item.contentBytes <= MAX_EDITABLE_TEXT_BYTES
+    item?.contentType === 'text' && !full?.truncated && item.contentBytes <= MAX_TEXT_DETAIL_BYTES
   );
 
   export async function expand(): Promise<void> {
@@ -346,7 +351,7 @@
 
   export async function startEditContent() {
     if (!item || item.contentType !== 'text' || multi || clipboardStore.interactionPending) return;
-    if (item.contentBytes > MAX_EDITABLE_TEXT_BYTES || full?.truncated) {
+    if (item.contentBytes > MAX_TEXT_DETAIL_BYTES || full?.truncated) {
       toastStore.add(t.cannotEditTruncated, 'error');
       return;
     }
@@ -557,12 +562,16 @@
             ? CODE_PREVIEW_CLASS
             : isUrl
               ? 'qb-link-text font-sans text-[13px] leading-[1.6]'
-              : 'font-sans text-[13px] leading-[1.65]'}">{#if match}{text.slice(
-              0,
-              match.index
-            )}<mark class="qb-mark" bind:this={matchElement}>{match[0]}</mark>{text.slice(
-              match.index + match[0].length
-            )}{:else}{text}{/if}</pre>
+              : 'font-sans text-[13px] leading-[1.65]'}">{#each template?.parts ?? [{ text, start: 0, field: undefined }] as part, index (index)}{@const offset =
+              match ? match.index - part.start : -1}<span
+              class={part.field !== undefined ? 'rounded bg-primary/10 text-primary' : undefined}
+              >{#if match && offset < part.text.length && offset + match[0].length > 0}{part.text.slice(
+                  0,
+                  Math.max(0, offset)
+                )}<mark class="qb-mark" bind:this={matchElement}
+                  >{part.text.slice(Math.max(0, offset), offset + match[0].length)}</mark
+                >{part.text.slice(offset + match[0].length)}{:else}{part.text}{/if}</span
+            >{/each}</pre>
       {/if}
 
       {#if !editingContent && !loading && (!full || full.truncated)}

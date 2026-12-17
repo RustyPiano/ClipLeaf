@@ -179,6 +179,42 @@ impl ClipStorage {
         })
     }
 
+    pub fn previous_id(&self) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, remote_files IS NOT NULL,
+                    CASE WHEN content_type='files' AND remote_files IS NULL THEN CAST(content AS TEXT) END
+             FROM clips ORDER BY timestamp DESC, id DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut first = true;
+        'candidate: while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            if row.get::<_, bool>(1)? {
+                if self.received_paths(&id)?.is_none() {
+                    continue;
+                }
+            } else if let Some(content) = row.get_ref(2)?.as_str_or_null()? {
+                let paths = split_file_paths(content);
+                if paths.is_empty() {
+                    continue;
+                }
+                for path in paths {
+                    if !std::path::Path::new(&path)
+                        .try_exists()
+                        .map_err(super::io_to_rusqlite_error)?
+                    {
+                        continue 'candidate;
+                    }
+                }
+            }
+            if !first {
+                return Ok(Some(id));
+            }
+            first = false;
+        }
+        Ok(None)
+    }
+
     pub fn get_by_id(&self, id: &str) -> Result<Option<ClipItem>> {
         let mut item = self.read_item(id, false)?;
         if let Some(image) = item
@@ -543,6 +579,33 @@ mod tests {
         }
         drop(storage);
         cleanup_db(&path);
+    }
+
+    #[test]
+    fn previous_toggles_between_usable_history_and_favorites() {
+        let storage = memory();
+        storage
+            .insert(&test_item("favorite", b"fav", 10, true, Some(1)), 100)
+            .unwrap();
+        let missing = temp_db_path("missing");
+        let files = encode_file_paths(&[missing.to_string_lossy().into_owned()]);
+        let mut item = test_item("gone", files.as_bytes(), 30, false, None);
+        item.content_type = ContentType::Files;
+        storage.insert(&item, 100).unwrap();
+        assert_eq!(storage.previous_id().unwrap(), None);
+        storage
+            .insert(&test_item("recent", b"new", 20, false, None), 100)
+            .unwrap();
+        for (time, expected) in [(40.0, "favorite"), (50.0, "recent")] {
+            let id = storage.previous_id().unwrap().unwrap();
+            assert_eq!(id, expected);
+            storage.touch_timestamps(&[id], time).unwrap();
+        }
+        assert_eq!(storage.previous_id().unwrap().as_deref(), Some("favorite"));
+        fs::write(&missing, b"now present").unwrap();
+        storage.touch_timestamps(&["gone".into()], 60.0).unwrap();
+        assert_eq!(storage.previous_id().unwrap().as_deref(), Some("recent"));
+        fs::remove_file(missing).unwrap();
     }
 
     #[test]

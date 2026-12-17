@@ -1,4 +1,4 @@
-use crate::shortcuts::parse_quickbar_shortcut;
+use crate::shortcuts::parse_shortcut;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -71,6 +71,7 @@ pub struct Settings {
     pub paste_format: String,
     pub ignore_concealed: bool,
     pub pinned_shortcut: Option<String>,
+    pub previous_shortcut: Option<String>,
     pub max_history_items: usize,
     pub history_retention_days: u8,
     pub tray_text_length: usize,
@@ -102,6 +103,7 @@ impl Default for Settings {
             paste_format: PASTE_FORMATS[0].to_string(),
             ignore_concealed: true,
             pinned_shortcut: None,
+            previous_shortcut: None,
             max_history_items: 100,
             tray_labels_only: false,
             hide_tray_recent: false,
@@ -138,7 +140,7 @@ impl Settings {
             ));
         }
         self.normalize_common();
-        self.validate_shortcuts()?;
+        self.validate_shortcuts(false)?;
         if !matches!(self.history_retention_days, 0 | 1 | 7 | 30) {
             return Err("Invalid history retention period".into());
         }
@@ -179,14 +181,11 @@ impl Settings {
 
     pub fn normalize_for_load(mut self) -> Self {
         self.normalize_common();
-        if parse_quickbar_shortcut(&self.global_shortcut).is_err() {
+        if parse_shortcut(&self.global_shortcut).is_err() {
             log::warn!("Restoring default global shortcut");
             self.global_shortcut = Settings::default().global_shortcut;
         }
-        if self.validate_shortcuts().is_err() {
-            log::warn!("Clearing invalid or duplicate favorites shortcut");
-            self.pinned_shortcut = None;
-        }
+        self.validate_shortcuts(true).unwrap();
 
         self.max_history_items = self.max_history_items.clamp(1, 10_000);
         if !matches!(self.history_retention_days, 0 | 1 | 7 | 30) {
@@ -212,11 +211,23 @@ impl Settings {
         self
     }
 
-    fn validate_shortcuts(&self) -> Result<(), String> {
-        let main = parse_quickbar_shortcut(&self.global_shortcut)?;
-        if let Some(pinned) = &self.pinned_shortcut {
-            if parse_quickbar_shortcut(pinned)? == main {
-                return Err("Pinned shortcut cannot match the main global shortcut".into());
+    fn validate_shortcuts(&mut self, loading: bool) -> Result<(), String> {
+        let mut used = vec![parse_shortcut(&self.global_shortcut)?];
+        for field in [&mut self.pinned_shortcut, &mut self.previous_shortcut] {
+            let Some(value) = field.as_deref() else {
+                continue;
+            };
+            let parsed = parse_shortcut(value).and_then(|key| {
+                if used.contains(&key) {
+                    Err("Shortcut cannot match another shortcut".into())
+                } else {
+                    Ok(key)
+                }
+            });
+            match parsed {
+                Ok(key) => used.push(key),
+                Err(_) if loading => *field = None,
+                Err(error) => return Err(error),
             }
         }
         Ok(())
@@ -224,11 +235,12 @@ impl Settings {
 
     fn normalize_common(&mut self) {
         self.global_shortcut = self.global_shortcut.trim().to_string();
-        self.pinned_shortcut = self
-            .pinned_shortcut
-            .take()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
+        for field in [&mut self.pinned_shortcut, &mut self.previous_shortcut] {
+            *field = field
+                .take()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+        }
 
         self.ignored_apps = normalize_ignored_apps(std::mem::take(&mut self.ignored_apps));
         self.tracking_excluded_domains =
@@ -547,6 +559,41 @@ mod tests {
             .unwrap_err()
             .contains("cannot match"));
         assert_eq!(None, settings.normalize_for_load().pinned_shortcut);
+    }
+
+    #[test]
+    fn previous_shortcut_is_optional_and_checked_after_favorites() {
+        assert_eq!(Settings::default().previous_shortcut, None);
+        let settings = Settings {
+            pinned_shortcut: Some("Alt+P".into()),
+            previous_shortcut: Some(" F9 ".into()),
+            ..Settings::default()
+        };
+        assert_eq!(
+            settings
+                .clone()
+                .validate_and_normalize()
+                .unwrap()
+                .previous_shortcut
+                .as_deref(),
+            Some("F9")
+        );
+        for invalid in ["shift+cmdorctrl+KeyV", "alt+KeyP", "a", "not-a-key"] {
+            let invalid = Settings {
+                previous_shortcut: Some(invalid.into()),
+                ..settings.clone()
+            };
+            assert!(invalid.clone().validate_and_normalize().is_err());
+            let loaded = invalid.normalize_for_load();
+            assert_eq!(loaded.previous_shortcut, None);
+            assert_eq!(loaded.pinned_shortcut, settings.pinned_shortcut);
+        }
+        let loaded = Settings {
+            pinned_shortcut: Some("a".into()),
+            ..settings
+        }
+        .normalize_for_load();
+        assert_eq!(loaded.previous_shortcut.as_deref(), Some("F9"));
     }
 
     #[test]

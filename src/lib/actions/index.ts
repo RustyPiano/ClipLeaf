@@ -1,3 +1,4 @@
+import { favoriteTemplate, MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
 import { invoke } from '@tauri-apps/api/core';
 import { removeAnnotation } from '$lib/annotation/canvas';
 import { i18n } from '$lib/i18n';
@@ -64,8 +65,9 @@ export function takesPaste(action: Action) {
   return action.take === 'paste' || (action.take === 'default' && store.autoPaste);
 }
 
-function standardActions(item: ClipItem) {
+function standardActions(item: ClipItem, full?: ClipDetail | null) {
   const t = i18n.t;
+  const template = favoriteTemplate(item, full ?? clipDetails.getCachedFullClip(item.id) ?? null);
   const disabled = clipDetails.fileMissing(item.id);
   const pasteMode = store.autoPaste ? 'default' : 'opposite';
   const copyMode = store.autoPaste ? 'opposite' : 'default';
@@ -89,6 +91,16 @@ function standardActions(item: ClipItem) {
       run: (mode) => clipActions.useClip(item, mode === 'default' ? copyMode : pasteMode),
     },
   ];
+  if (template && full) {
+    options.splice(1, 0, {
+      id: 'literal',
+      label: store.autoPaste ? t.pasteLiteral : t.copyLiteral,
+      pinyin: store.autoPaste ? 'yuan yang zhan tie' : 'yuan yang fu zhi',
+      shortcut: 'Alt+Enter',
+      take: 'default',
+      run: (mode) => clipActions.useClip(item, mode, { literal: true }),
+    });
+  }
   if (item.hasHtml) {
     const plain = !clipActions.takesPlainText;
     const format = plain ? 'chun wen ben' : 'fu wen ben';
@@ -96,7 +108,7 @@ function standardActions(item: ClipItem) {
       id: 'format',
       label: clipActions.alternateFormatLabel,
       pinyin: store.autoPaste ? format + ' zhan tie' : 'fu zhi wei ' + format,
-      shortcut: 'Alt+Enter',
+      shortcut: template ? undefined : 'Alt+Enter',
       take: 'default',
       run: (mode) => clipActions.useClip(item, mode, { plain }),
     });
@@ -115,9 +127,9 @@ export function editAction(item: ClipItem, detail: ActionHost['detail']): Action
   };
 }
 
-export function menuActions(item: ClipItem, host: ActionHost) {
+export function menuActions(item: ClipItem, host: ActionHost, full?: ClipDetail | null) {
   const t = i18n.t;
-  const options = standardActions(item);
+  const options = standardActions(item, full);
   options.push({
     id: 'pin',
     label: item.isPinned ? t.unpin : t.pin,
@@ -125,7 +137,10 @@ export function menuActions(item: ClipItem, host: ActionHost) {
     shortcut: 'CommandOrControl+P',
     run: () => store.togglePin(item.id),
   });
-  if (item.contentType === 'image' || (item.contentType === 'text' && item.contentBytes <= 1048576))
+  if (
+    item.contentType === 'image' ||
+    (item.contentType === 'text' && item.contentBytes <= MAX_TEXT_DETAIL_BYTES)
+  )
     options.push(editAction(item, host.detail));
   options.push(
     { id: 'label', label: t.editLabel, pinyin: 'bian ji biao qian', run: host.editLabel },
@@ -519,19 +534,19 @@ export function listActions(
       });
   }
   actions.push(
-    ...menuActions(item, host).filter(
+    ...menuActions(item, host, full).filter(
       (action) => action.id !== 'more' && action.id !== 'annotate' && !action.disabled
     )
   );
   return actions;
 }
 
-export function selectionActions(items: ClipItem[]) {
+export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
   const actions: Action[] = [];
   const t = i18n.t;
   const ids = items.map((item) => item.id);
   if (items.length === 1)
-    actions.push(...standardActions(items[0]).filter((action) => !action.disabled));
+    actions.push(...standardActions(items[0], full).filter((action) => !action.disabled));
   if (items.length >= 2) {
     if (items.every((item) => item.contentType === 'image'))
       actions.push({

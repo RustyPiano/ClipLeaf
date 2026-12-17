@@ -56,7 +56,7 @@
   let content: HTMLElement;
   let general = $state<ReturnType<typeof GeneralSettings>>();
   let devices = $state<ReturnType<typeof DeviceSettings>>();
-  let shortcutRequest: 'globalShortcut' | 'pinnedShortcut' | null = null;
+  let shortcutRequest: 'globalShortcut' | 'pinnedShortcut' | 'previousShortcut' | null = null;
   const scrollPositions: Partial<Record<SettingsTab, number>> = {};
 
   async function switchTab(tab: SettingsTab) {
@@ -77,7 +77,11 @@
     let disposed = false;
     for (const subscription of [
       listen<string>('settings-open-tab', (event) => {
-        if (event.payload === 'globalShortcut' || event.payload === 'pinnedShortcut') {
+        if (
+          event.payload === 'globalShortcut' ||
+          event.payload === 'pinnedShortcut' ||
+          event.payload === 'previousShortcut'
+        ) {
           shortcutRequest = event.payload;
           void switchTab('general');
           return;

@@ -8,8 +8,25 @@ import { i18n } from '$lib/i18n';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 import { userError } from '$lib/utils/user-error';
 import type { ClipItem, CopyAction, ImagePreview, PasteMode, UseOutcome } from '$lib/types';
+import {
+  favoriteTemplate,
+  fillTemplate,
+  templateValues,
+  canBeTemplate,
+  type Template,
+} from '$lib/utils/template';
+
+export interface TemplateForm {
+  item: ClipItem;
+  mode: PasteMode;
+  template: Template;
+  values: string[];
+}
+
+type TakeOptions = { plain?: boolean; action?: CopyAction; literal?: boolean; copyOnly?: boolean };
 
 class ClipActions {
+  form = $state.raw<TemplateForm | null>(null);
   isUsing = $state(false);
   dragging = $state(false);
   useNotice = $state('');
@@ -50,11 +67,41 @@ class ClipActions {
     return clipboardStore.pasteFormat !== 'original';
   }
 
-  async useClip(
-    item: ClipItem,
-    mode: PasteMode = 'default',
-    options: { plain?: boolean; action?: CopyAction } = {}
-  ) {
+  async useClip(item: ClipItem, mode: PasteMode = 'default', options: TakeOptions = {}) {
+    await this.takeSingle(item, mode, options);
+  }
+
+  private async takeSingle(item: ClipItem, mode: PasteMode, options: TakeOptions) {
+    if (this.isUsing || clipboardStore.interactionPending) return false;
+    const action = options.action ?? 'copy';
+    if (action === 'copy' && canBeTemplate(item)) {
+      const revision = selectionStore.beginUse();
+      const current = () =>
+        selectionStore.isCurrentUse(revision) && !clipboardStore.interactionPending;
+      const detail = await clipDetails.fetchFullClip(item.id);
+      if (!detail || !current()) return false;
+      const template = favoriteTemplate(item, detail);
+      if (template) {
+        if (options.literal) return this.useTemplate(item, mode);
+        let clipboard = '';
+        if (template.fields.some((field) => field.automatic === 'clipboard')) {
+          try {
+            clipboard = await invoke<string>('read_clipboard_text');
+          } catch {
+            if (current()) toastStore.add(i18n.t.clipboardUnavailable, 'error');
+            return false;
+          }
+          if (!current()) return false;
+        }
+        const values = templateValues(template, clipboard, i18n.locale, new Date());
+        if (values.every(Boolean))
+          return this.useTemplate(item, mode, fillTemplate(template, values));
+        this.form = { item, template, mode, values };
+        return false;
+      }
+    }
+    if (options.copyOnly)
+      return this.performUse('copy_to_system_clipboard', { clipId: item.id, action }, mode, [item]);
     const used = await this.performUse(
       'paste_clip',
       { id: item.id, mode, action: options.action, plain: options.plain ?? this.takesPlainText },
@@ -63,6 +110,20 @@ class ClipActions {
     );
     if (used && item.isPinned) finishTip('favorite');
     if (used && item.hasHtml && options.plain !== undefined) finishTip('format');
+    return used;
+  }
+
+  async useTemplate(item: ClipItem, mode: PasteMode, templateText?: string) {
+    const used = await this.performUse(
+      'paste_clip',
+      { id: item.id, mode, plain: true, templateText },
+      mode
+    );
+    if (used) {
+      this.form = null;
+      finishTip('favorite');
+    }
+    return used;
   }
 
   private async performUse(
@@ -226,11 +287,10 @@ class ClipActions {
   }
 
   async copyToClipboard(item: ClipItem, action: CopyAction = 'copy'): Promise<boolean> {
-    const succeeded = await this.performUse(
-      'copy_to_system_clipboard',
-      { clipId: item.id, action },
+    const succeeded = await this.takeSingle(
+      item,
       clipboardStore.autoPaste ? 'opposite' : 'default',
-      [item]
+      { action, copyOnly: true }
     );
     if (succeeded && action !== 'copy') {
       toastStore.add(i18n.t.copied, 'success');

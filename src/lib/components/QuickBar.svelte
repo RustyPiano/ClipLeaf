@@ -27,6 +27,7 @@
   import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
   import QuickBarHints from './quickbar/QuickBarHints.svelte';
   import QuickBarMenu from './quickbar/QuickBarMenu.svelte';
+  import TemplateEditor from './quickbar/TemplateEditor.svelte';
   import ActionList from './quickbar/ActionList.svelte';
   import ClipList from './quickbar/ClipList.svelte';
   import SearchBar from '$lib/components/SearchBar.svelte';
@@ -57,10 +58,15 @@
   let previewEnabled = $state(localStorage.getItem('preview-enabled') !== 'false');
   let narrowOpen = $state(false);
   const narrow = $derived(viewportWidth < 620);
-  const showPreview = $derived(!!selectedItem && (narrow ? narrowOpen : previewEnabled));
+  const form = $derived(clipActions.form);
+  let templateEditor = $state<TemplateEditor>();
+  const showPreview = $derived(
+    !!form || (!!selectedItem && (narrow ? narrowOpen : previewEnabled))
+  );
   const labelEditorVisible = $derived(list?.isVisible(clipboardStore.editingLabelId) ?? false);
   const editing = $derived(
-    labelEditorVisible ||
+    !!form ||
+      labelEditorVisible ||
       clipboardStore.newFavoriteOpen ||
       (showPreview && selectedItem?.id === clipboardStore.editingClipId)
   );
@@ -132,6 +138,7 @@
   }
 
   function resetPanel(panel: QuickBarPanel) {
+    clipActions.form = null;
     clipboardStore.leaveCopyHistory();
     actionTarget = null;
     hover.disarm();
@@ -162,6 +169,7 @@
     enabled:
       quickbarOpen &&
       !history &&
+      !form &&
       clipboardStore.settingsLoaded &&
       !onboardingOpen &&
       !confirmStore.open &&
@@ -178,7 +186,7 @@
       !editing &&
       (clipboardStore.firstLaunch || localStorage.getItem('learned-firstUse') !== null),
     favorite: !!selectedItem?.isPinned && !editing,
-    richText: !!selectedItem?.hasHtml && !editing,
+    richText: !!selectedItem?.hasHtml && !editing && !preview?.isTemplate(),
   }));
   const activeTip = $derived(tips.active);
   $effect(() => {
@@ -269,6 +277,21 @@
 
   $effect(() => {
     if (history) narrowOpen = false;
+  });
+
+  function closeTemplate() {
+    clipActions.form = null;
+    narrowOpen = false;
+    hover.disarm();
+    void tick().then(focusSearch);
+  }
+
+  $effect(() => {
+    if (!form) return;
+    hover.disarm();
+    actionTarget = null;
+    menu = null;
+    if (!displayItems.some((item) => item.id === form.item.id && item.isPinned)) closeTemplate();
   });
 
   function closeActions() {
@@ -386,7 +409,7 @@
     return !clipboardStore.interactionPending || clipboardStore.waitForFilter();
   }
 
-  async function useSelection(mode: PasteMode = 'default', plain?: boolean, slot?: number) {
+  async function useSelection(mode: PasteMode = 'default', alternate = false, slot?: number) {
     if (clipActions.isUsing) return;
     hover.disarm();
     if (clipboardStore.interactionPending) {
@@ -413,7 +436,11 @@
       if (slot !== undefined && item && isRemoteFileClip(item))
         selectionStore.setSelectedIndex(slot, displayItems);
       if (item && (!clipDetails.fileMissing(item.id) || clipDetails.needsDownload(item)))
-        await clipActions.useClip(item, mode, { plain });
+        await clipActions.useClip(
+          item,
+          mode,
+          alternate ? { plain: !clipActions.takesPlainText, literal: true } : {}
+        );
     }
   }
 
@@ -446,6 +473,7 @@
 
   function handleKey(event: KeyboardEvent) {
     if (annotation || clipActions.dragging) return;
+    if (form) return templateEditor?.handleKey(event);
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (
       event.key === 'Escape' &&
@@ -587,14 +615,10 @@
       }
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (!event.repeat)
-        void useSelection(
-          mod ? 'opposite' : 'default',
-          event.altKey ? !clipActions.takesPlainText : undefined
-        );
+      if (!event.repeat) void useSelection(mod ? 'opposite' : 'default', event.altKey);
     } else if (mod && !multiCount && /^[1-9]$/.test(event.key)) {
       event.preventDefault();
-      if (!event.repeat) void useSelection('default', undefined, Number(event.key) - 1);
+      if (!event.repeat) void useSelection('default', false, Number(event.key) - 1);
     } else if (mod && event.key.toLowerCase() === 'p') {
       event.preventDefault();
       if (multiCount) {
@@ -665,6 +689,7 @@
       listen('shortcut-failed', () => void checkShortcuts(true)),
       listen<{ panel?: QuickBarPanel }>('quickbar-opened', (event) => {
         clipboardStore.leaveCopyHistory();
+        clipActions.form = null;
         quickbarOpen = true;
         actionTarget = null;
         menu = null;
@@ -704,6 +729,7 @@
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-hidden', () => {
+        clipActions.form = null;
         editor?.hide();
         preview?.clearImageSelection();
         selectionStore.cancelUse();
@@ -746,85 +772,88 @@
   inert={!!annotation}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
-  {#if clipboardStore.onboardingCompleted}
-    <PermissionCheck />
-    {#each shortcutFailures as key (key)}
-      <div class="mx-3 mt-2 flex items-center justify-between text-xs" role="alert">
-        {i18n.format(labels.shortcutProblem, {
-          shortcut: shortcutLabel(
-            key === 'globalShortcut'
-              ? clipboardStore.globalShortcut
-              : (clipboardStore.pinnedShortcut ?? '')
-          ),
-        })}
-        <Button size="sm" variant="outline" onclick={() => openSettings(key)}>
-          {guideText.changeShortcut}
-        </Button>
-      </div>
-    {/each}
-  {:else}
-    <Onboarding
-      {shortcutFailed}
-      onChangeShortcut={() => openSettings('globalShortcut')}
-      onDone={() => void tick().then(focusSearch)}
-    />
-  {/if}
-
-  {#if actionTarget && selectedItem}
-    <ActionList
-      bind:this={actionList}
-      item={selectedItem}
-      selected={selectedClips}
-      split={showPreview && !narrow}
-      {host}
-      close={closeActions}
-    />
-  {:else}
-    <SearchBar
-      {resetPanel}
-      activeId={selectedVisible ? selectedItem?.id : undefined}
-      expanded={displayItems.length > 0}
-    />
-    {#if !history}
-      <QuickBarToolbar
-        {displayItems}
-        {mergeLabel}
-        {openNewPinned}
-        onLearn={tips.learn}
-        onFilter={(filter) => {
-          clipboardStore.setFilter(filter);
-          list?.scrollToTop();
-        }}
+  <div class="contents" inert={!!form}>
+    {#if clipboardStore.onboardingCompleted}
+      <PermissionCheck />
+      {#each shortcutFailures as key (key)}
+        <div class="mx-3 mt-2 flex items-center justify-between text-xs" role="alert">
+          {i18n.format(labels.shortcutProblem, {
+            shortcut: shortcutLabel(
+              key === 'globalShortcut'
+                ? clipboardStore.globalShortcut
+                : key === 'previousShortcut'
+                  ? (clipboardStore.previousShortcut ?? '')
+                  : (clipboardStore.pinnedShortcut ?? '')
+            ),
+          })}
+          <Button size="sm" variant="outline" onclick={() => openSettings(key)}>
+            {guideText.changeShortcut}
+          </Button>
+        </div>
+      {/each}
+    {:else}
+      <Onboarding
+        {shortcutFailed}
+        onChangeShortcut={() => openSettings('globalShortcut')}
+        onDone={() => void tick().then(focusSearch)}
       />
     {/if}
-  {/if}
-  {#if clipboardStore.capturePaused}
-    <div
-      class="flex items-center justify-between border-b px-4 py-1 text-xs"
-      inert={onboardingOpen}
-      role="status"
-    >
-      {t.capturePausedNotice}
-      <button
-        type="button"
-        class="px-2 py-1 font-medium text-primary hover:underline"
-        disabled={recordingBusy}
-        onclick={() => changeRecording(false)}
-      >
-        {labels.resume}
-      </button>
-    </div>
-  {/if}
-  {#if clipActions.useNotice}
-    <p
-      class="border-b border-border px-4 py-1.5 text-xs text-muted-foreground"
-      role="status"
-      inert={onboardingOpen}
-    >
-      {clipActions.useNotice}
-    </p>
-  {/if}
 
+    {#if actionTarget && selectedItem}
+      <ActionList
+        bind:this={actionList}
+        item={selectedItem}
+        selected={selectedClips}
+        split={showPreview && !narrow}
+        {host}
+        close={closeActions}
+      />
+    {:else}
+      <SearchBar
+        {resetPanel}
+        activeId={selectedVisible ? selectedItem?.id : undefined}
+        expanded={displayItems.length > 0}
+      />
+      {#if !history}
+        <QuickBarToolbar
+          {displayItems}
+          {mergeLabel}
+          {openNewPinned}
+          onLearn={tips.learn}
+          onFilter={(filter) => {
+            clipboardStore.setFilter(filter);
+            list?.scrollToTop();
+          }}
+        />
+      {/if}
+    {/if}
+    {#if clipboardStore.capturePaused}
+      <div
+        class="flex items-center justify-between border-b px-4 py-1 text-xs"
+        inert={onboardingOpen}
+        role="status"
+      >
+        {t.capturePausedNotice}
+        <button
+          type="button"
+          class="px-2 py-1 font-medium text-primary hover:underline"
+          disabled={recordingBusy}
+          onclick={() => changeRecording(false)}
+        >
+          {labels.resume}
+        </button>
+      </div>
+    {/if}
+    {#if clipActions.useNotice}
+      <p
+        class="border-b border-border px-4 py-1.5 text-xs text-muted-foreground"
+        role="status"
+        inert={onboardingOpen}
+      >
+        {clipActions.useNotice}
+      </p>
+    {/if}
+  </div>
   <div
     class="qb-body relative grid min-h-0 flex-1"
     style:display={actionTarget ? 'none' : undefined}
@@ -832,7 +861,7 @@
     class:split={showPreview && !narrow}
     inert={onboardingOpen}
   >
-    <main inert={narrow && showPreview} class="flex min-w-0 flex-1 flex-col py-1.5">
+    <main inert={!!form || (narrow && showPreview)} class="flex min-w-0 flex-1 flex-col py-1.5">
       <ClipList
         bind:this={list}
         {displayItems}
@@ -849,22 +878,26 @@
 
     {#if showPreview && !actionTarget}
       <aside class="qb-preview min-w-0 overflow-hidden {narrow ? 'absolute inset-0 z-10' : ''}">
-        <ClipPreview
-          bind:this={preview}
-          {narrow}
-          {multiCount}
-          {mergeCount}
-          {mergeLabel}
-          {activeTip}
-          {previewTransfer}
-          onLearn={tips.learn}
-          onTip={tips.suggestPreview}
-          onBack={togglePreview}
-          onUseSelection={() => void useSelection()}
-          item={selectedItem}
-          onFilterSource={host.filter}
-          onDetail={host.detail}
-        />
+        {#if form}
+          <TemplateEditor bind:this={templateEditor} {form} close={closeTemplate} />
+        {:else}
+          <ClipPreview
+            bind:this={preview}
+            {narrow}
+            {multiCount}
+            {mergeCount}
+            {mergeLabel}
+            {activeTip}
+            {previewTransfer}
+            onLearn={tips.learn}
+            onTip={tips.suggestPreview}
+            onBack={togglePreview}
+            onUseSelection={() => void useSelection()}
+            item={selectedItem}
+            onFilterSource={host.filter}
+            onDetail={host.detail}
+          />
+        {/if}
       </aside>
     {/if}
   </div>
@@ -883,9 +916,10 @@
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   <footer
     class="qb-footer relative flex flex-none items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-muted-foreground"
-    inert={onboardingOpen}
+    inert={onboardingOpen || !!form}
   >
     <QuickBarHints
+      template={!!preview?.isTemplate()}
       inActions={!!actionTarget}
       action={actionList?.highlighted()}
       {activeTip}

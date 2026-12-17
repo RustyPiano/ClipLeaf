@@ -8,6 +8,7 @@ useTauriMock('settings', () => {
   w.settings = {
     globalShortcut: 'CommandOrControl+Shift+V',
     pinnedShortcut: null,
+    previousShortcut: null,
     autoPaste: true,
     pasteFormat: 'original',
     ignoreConcealed: true,
@@ -75,11 +76,18 @@ useTauriMock('settings', () => {
         });
       }
       if (w.failSave) throw new Error('save unavailable');
+      const next = args.settings;
+      if (
+        next?.previousShortcut &&
+        [next.globalShortcut, next.pinnedShortcut].includes(next.previousShortcut)
+      )
+        throw new Error('Shortcut cannot match another shortcut');
       return {
         settings: args.settings ?? {
           ...w.settings,
           historyRetentionDays: 0,
           pinnedShortcut: null,
+          previousShortcut: null,
         },
         warning: null,
       };
@@ -871,4 +879,27 @@ test.describe('Devices', () => {
     ]);
     await expect(page.getByRole('switch')).toHaveCount(0);
   });
+});
+
+test('paste previous shortcut records, rejects duplicates and clears', async ({ page }) => {
+  await page.goto('/');
+  const previous = page.getByRole('group', { name: 'Paste previous item' });
+  await expect(previous.getByText('Not set')).toBeVisible();
+  await page.locator('#pinnedShortcut-record').click();
+  await page.keyboard.press('F10');
+  await expect(page.getByRole('group', { name: 'Open favorites' }).getByText('F10')).toBeVisible();
+  await page.locator('#previousShortcut-record').click();
+  await page.keyboard.press('F9');
+  await expect(previous.getByText('F9')).toBeVisible();
+  await page.locator('#previousShortcut-record').click();
+  await page.keyboard.press('F10');
+  await expect(page.getByText('Choose a different shortcut for each action.')).toBeVisible();
+  await expect(previous.getByText('F9')).toBeVisible();
+  await previous.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(previous.getByText('Not set')).toBeVisible();
+  await expect
+    .poll(async () =>
+      (await calls(page, 'update_settings')).map((call) => call.args.settings.previousShortcut)
+    )
+    .toEqual([null, 'F9', 'F10', null]);
 });
