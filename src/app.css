@@ -223,9 +223,21 @@ html.quickbar-window body {
   --qb-selection: color-mix(in srgb, var(--foreground) 7%, var(--qb-surface));
   --qb-divider: var(--border);
   --qb-multi: color-mix(in srgb, var(--primary) 5%, var(--qb-surface));
+  --qb-progress-track: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --qb-progress-fill: var(--primary);
+  --qb-status-neutral-bg: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  --qb-status-warn-bg: color-mix(in srgb, var(--pin-accent) 7.5%, transparent);
+  --qb-status-danger-bg: color-mix(in srgb, var(--destructive) 6.5%, transparent);
   border: 1px solid var(--quickbar-border);
   background: var(--qb-surface);
   box-shadow: inset 0 1px 0 var(--quickbar-inset-highlight);
+}
+
+.dark .quickbar-panel {
+  --qb-progress-track: color-mix(in srgb, var(--foreground) 14%, transparent);
+  --qb-status-neutral-bg: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+  --qb-status-warn-bg: color-mix(in srgb, var(--pin-accent) 10%, transparent);
+  --qb-status-danger-bg: color-mix(in srgb, var(--destructive) 10%, transparent);
 }
 
 .quickbar-panel svg {
@@ -359,6 +371,64 @@ html.quickbar-window body {
   color: var(--success-accent);
 }
 
+.qb-progress {
+  display: block;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  border-radius: 9999px;
+  overflow: clip;
+  background-color: var(--qb-progress-track);
+}
+
+.qb-progress::-webkit-progress-bar {
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.qb-progress::-webkit-progress-value {
+  background: var(--qb-progress-fill);
+  border-radius: 9999px;
+}
+
+.qb-progress::-moz-progress-bar {
+  background: var(--qb-progress-fill);
+  border-radius: 9999px;
+}
+
+.qb-progress:indeterminate {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--qb-progress-fill) 18%,
+    var(--qb-progress-fill) 82%,
+    transparent 100%
+  );
+  background-size: 36% 100%;
+  background-repeat: no-repeat;
+  background-position: 50% 0;
+}
+
+.qb-progress:indeterminate::-webkit-progress-value {
+  background: transparent;
+}
+
+.qb-progress:indeterminate::-moz-progress-bar {
+  background: transparent;
+}
+
+.qb-status-neutral {
+  background: var(--qb-status-neutral-bg);
+}
+
+.qb-status-warn {
+  background: var(--qb-status-warn-bg);
+}
+
+.qb-status-danger {
+  background: var(--qb-status-danger-bg);
+}
+
 .qb-toast-pill {
   background: var(--toast-bg);
   color: var(--toast-fg);
@@ -457,6 +527,70 @@ summary:active {
   .qb-popover-panel {
     transform-origin: bottom right;
     animation: popover-in 110ms ease-out both;
+  }
+
+  @keyframes qb-progress-indeterminate {
+    from {
+      background-position: 0% 0;
+    }
+    to {
+      background-position: 100% 0;
+    }
+  }
+
+  .qb-progress::-webkit-progress-value {
+    transition: inline-size 160ms ease-out;
+  }
+
+  .qb-progress::-moz-progress-bar {
+    transition: inline-size 160ms ease-out;
+  }
+
+  .qb-progress:indeterminate {
+    animation: qb-progress-indeterminate 1.15s ease-in-out infinite alternate;
+  }
+
+  @keyframes qb-transfer-enter {
+    from {
+      opacity: 0;
+      translate: 0 2px;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+
+  .qb-transfer-enter {
+    animation: qb-transfer-enter 130ms ease-out both;
+  }
+
+  @keyframes qb-status-enter {
+    from {
+      opacity: 0;
+      translate: 0 3px;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+
+  .qb-status-enter {
+    animation: qb-status-enter 140ms ease-out both;
+  }
+
+  @keyframes qb-fade-enter {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .qb-fade-enter {
+    animation: qb-fade-enter 120ms ease-out both;
   }
 }
 

@@ -120,7 +120,7 @@
     const signal = getAbortSignal();
     full = null;
     failure = '';
-    if (selected.length || item.contentType === 'image') {
+    if (selected.length || item.contentType === 'image' || clipDetails.needsDownload(item)) {
       loading = false;
       return;
     }
@@ -226,7 +226,11 @@
     if (request) await request;
     if (!selectionStore.isCurrentUse(revision) || action !== current || errorMessage) return;
     const output = value;
-    if (!action.take) close();
+    if (
+      !action.take ||
+      (selected.length ? selected : [item]).some((clip) => clipDetails.needsDownload(clip))
+    )
+      close();
     try {
       await action.run(mode, output);
     } catch (error) {

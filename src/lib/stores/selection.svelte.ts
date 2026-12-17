@@ -22,6 +22,12 @@ class SelectionStore {
     );
   }
 
+  selectedItems<T extends Item>(items: readonly T[]) {
+    if (!this.selectedIds.size) return [];
+    const byId = new Map(items.map((item) => [item.id, item]));
+    return [...this.selectedIds].flatMap((id) => byId.get(id) ?? []);
+  }
+
   setSelectedIndex(index: number, items: readonly Item[]) {
     this.cancelUse();
     this.selectedId = items[clampIndex(index, items.length)]?.id ?? null;
@@ -81,6 +87,7 @@ class SelectionStore {
   }
 
   clearSelection() {
+    if (this.selectedIds.size) this.cancelUse();
     this.selectedIds.clear();
   }
 

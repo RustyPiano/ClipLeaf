@@ -200,6 +200,7 @@ class ClipboardStore {
     });
 
     await listen('history-cleared', async () => {
+      selectionStore.cancelUse();
       this.leaveCopyHistory();
       clipDetails.clear();
       toastStore.clearUndo();

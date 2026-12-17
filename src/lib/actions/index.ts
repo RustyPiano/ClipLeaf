@@ -370,7 +370,12 @@ export function listActions(item: ClipItem, full: ClipDetail | null, host: Actio
         clipActions.decodeQrCode(item.id)
       )
     );
-  if (full?.contentType === 'files' && !full.truncated && full.filePaths.length) {
+  if (
+    full?.contentType === 'files' &&
+    !clipDetails.needsDownload(item) &&
+    !full.truncated &&
+    full.filePaths.length
+  ) {
     const missing = clipDetails.missingIndices(item.id);
     const available = full.filePaths.filter((_, index) => !missing.has(index));
     if (available.length)
@@ -400,12 +405,13 @@ export function listActions(item: ClipItem, full: ClipDetail | null, host: Actio
       pinyin: 'zai li shi zhong cha kan',
       run: () => store.showInHistory(item),
     });
-  actions.push({
-    id: 'view',
-    label: name('完整预览', t.fullPreview),
-    pinyin: 'wan zheng yu lan',
-    run: () => host.detail('view'),
-  });
+  if (!clipDetails.needsDownload(item))
+    actions.push({
+      id: 'view',
+      label: name('完整预览', t.fullPreview),
+      pinyin: 'wan zheng yu lan',
+      run: () => host.detail('view'),
+    });
   const app = item.sourceApp;
   if (app) {
     actions.push({
@@ -444,7 +450,9 @@ export function selectionActions(items: ClipItem[]) {
         label: name('合并', 'Merge'),
         pinyin: 'he bing',
         take: 'default',
-        preview: () => invoke<string>('preview_clip_text', { ids, joinLines: false }),
+        preview: items.some((item) => clipDetails.needsDownload(item))
+          ? undefined
+          : () => invoke<string>('preview_clip_text', { ids, joinLines: false }),
         run: (mode) => clipActions.useSelectedClips(mode),
       });
     actions.push({

@@ -20,6 +20,7 @@
   let {
     displayItems,
     selectedIndex,
+    previewTransferId,
     canReorder,
     shortcutFailed,
     focusSearch,
@@ -29,6 +30,7 @@
   }: {
     displayItems: ClipItem[];
     selectedIndex: number;
+    previewTransferId?: string;
     canReorder: boolean;
     shortcutFailed: boolean;
     focusSearch: () => void;
@@ -298,6 +300,7 @@
       <ClipboardItem
         {item}
         selected={position === selectedIndex}
+        transferInPreview={item.id === previewTransferId}
         multiSelected={selectionStore.selectedIds.has(item.id)}
         multiSelecting={multiCount > 0}
         selectionPosition={selectionOrder.get(item.id)}

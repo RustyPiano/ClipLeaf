@@ -2,11 +2,12 @@
   import { contextualActions, canShowQr } from '$lib/actions';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
   import { onDestroy, untrack } from 'svelte';
-  import type { ClipItem, ClipDetail } from '$lib/types';
+  import type { ClipItem, ClipDetail, RemoteFilesProgress } from '$lib/types';
   import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { clipDetails } from '$lib/stores/clip-details.svelte';
+  import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
+  import TransferProgress from './TransferProgress.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
@@ -30,12 +31,17 @@
   import {
     ArrowLeft,
     Check,
+    CircleAlert,
     Eraser,
+    FilePenLine,
+    FileX2,
+    HardDrive,
     Loader2,
     MapPinOff,
     Pencil,
     Star,
     Trash2,
+    WifiOff,
     WrapText,
   } from 'lucide-svelte';
 
@@ -46,6 +52,7 @@
     onFilterSource,
     multiCount,
     mergeCount,
+    previewTransfer,
     onUseSelection,
     narrow,
     onBack,
@@ -57,6 +64,7 @@
     onFilterSource: (app: string) => void;
     multiCount: number;
     mergeCount: number;
+    previewTransfer?: RemoteFilesProgress;
     onUseSelection: () => void;
     narrow: boolean;
     onBack: () => void;
@@ -85,11 +93,16 @@
   let decodedQrCode = $state.raw<{ id: string; text: string } | null>(null);
   let copyTimer: ReturnType<typeof setTimeout>;
   let autoLoadTimer: ReturnType<typeof setTimeout>;
+  let transferDoneTimer: ReturnType<typeof setTimeout>;
+  let transferCompleted = $state(false);
+  let wasTransferring = false;
+  let trackedTransferId: string | null = null;
   let detailRequest: Promise<ClipDetail | null> | undefined;
 
   onDestroy(() => {
     detailRequest = undefined;
     clearTimeout(copyTimer);
+    clearTimeout(transferDoneTimer);
     onTip(null);
   });
 
@@ -112,8 +125,70 @@
   const itemType = $derived(item?.contentType ?? null);
   const itemBytes = $derived(item?.contentBytes ?? 0);
   const itemTimestamp = $derived(item?.timestamp ?? 0);
+  const remote = $derived(item && isRemoteFileClip(item));
+  const ready = $derived(item && !clipDetails.needsDownload(item));
+  const remoteStatus = $derived(remote && item ? clipDetails.remote.get(item.id) : undefined);
+  const remoteChanged = $derived(!!remoteStatus?.changed);
+  const remoteResumable = $derived(!!remote && !!item && clipDetails.resumable(item.id));
+  const fileMessage = $derived(remote && item ? clipDetails.message(item) : '');
+  const remoteNotice = $derived.by(
+    (): {
+      kind: 'offline' | 'interrupted' | 'deleted' | 'noSpace' | 'error';
+      tone: 'neutral' | 'warn' | 'danger';
+      text: string;
+    } | null => {
+      if (!fileMessage || previewTransfer || !item) return null;
+      if (fileMessage === labels.deleted)
+        return { kind: 'deleted', tone: 'danger', text: fileMessage };
+      if (fileMessage === labels.noSpace)
+        return { kind: 'noSpace', tone: 'danger', text: fileMessage };
+      if (
+        item.sourceDevice &&
+        fileMessage === i18n.format(labels.offline, { name: item.sourceDevice })
+      )
+        return { kind: 'offline', tone: 'neutral', text: fileMessage };
+      if (remoteResumable && fileMessage === labels.interrupted)
+        return { kind: 'interrupted', tone: 'warn', text: fileMessage };
+      return { kind: 'error', tone: 'danger', text: fileMessage };
+    }
+  );
+  const partialPercent = $derived.by(() => {
+    if (remoteNotice?.kind !== 'interrupted') return null;
+    if (!remoteStatus || !remoteStatus.total || !remoteStatus.received) return null;
+    return Math.min(
+      99,
+      Math.max(1, Math.round((remoteStatus.received / remoteStatus.total) * 100))
+    );
+  });
+  const showRemoteChanged = $derived(remoteChanged && remoteNotice?.kind !== 'deleted');
+  const statusKey = $derived(`${remoteNotice?.kind ?? ''}:${showRemoteChanged ? 1 : 0}`);
   const editingContent = $derived(!multi && !!itemId && itemId === clipboardStore.editingClipId);
   const fileMissing = $derived(itemId !== null && clipDetails.fileMissing(itemId));
+
+  $effect(() => {
+    const id = itemId;
+    const transferring = !!previewTransfer && previewTransfer.id === id;
+    const isReady = !!remote && !!ready;
+    if (id !== trackedTransferId) {
+      trackedTransferId = id;
+      wasTransferring = transferring;
+      transferCompleted = false;
+      clearTimeout(transferDoneTimer);
+      return;
+    }
+    if (transferring) {
+      wasTransferring = true;
+      transferCompleted = false;
+      clearTimeout(transferDoneTimer);
+    } else if (wasTransferring) {
+      wasTransferring = false;
+      if (isReady) {
+        transferCompleted = true;
+        clearTimeout(transferDoneTimer);
+        transferDoneTimer = setTimeout(() => (transferCompleted = false), 1500);
+      }
+    }
+  });
   const canUseSelection = $derived.by(() => {
     if (multiCount > 1) return mergeCount > 0;
     if (multiCount === 1) {
@@ -128,6 +203,7 @@
     const type = itemType;
     const bytes = itemBytes;
     void itemTimestamp;
+    void ready;
     detailRequest = undefined;
     imageDimensions = null;
     copied = null;
@@ -139,6 +215,7 @@
     if (!id || !type || cached) return;
 
     const shouldAutoLoad =
+      remote ||
       (type !== 'image' && bytes <= 256 * 1024) ||
       (type === 'image' && bytes <= AUTO_LOAD_IMAGE_BYTES);
     if (!shouldAutoLoad) return;
@@ -184,7 +261,9 @@
     full ? full.truncated : new TextEncoder().encode(text).length < itemBytes
   );
   const contextual = $derived(
-    !multi && item && !editingContent ? contextualActions(item, full, onLearn)[0] : undefined
+    !multi && item && ready && !editingContent
+      ? contextualActions(item, full, onLearn)[0]
+      : undefined
   );
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
@@ -284,6 +363,7 @@
       sourceDevice: item.sourceDevice,
       text: nextContent,
       filePaths: [],
+      remoteFiles: null,
       imageUrl: null,
       truncated: false,
       originalText: null,
@@ -350,7 +430,12 @@
           <Star class="qb-pin-text h-3 w-3 flex-none fill-current" aria-hidden="true" />
         {/if}
         <span class="truncate text-[12px] font-medium text-muted-foreground">{typeTitle}</span>
-        {#if slowLoad}
+        {#if transferCompleted}
+          <Check
+            class="qb-success-text qb-transfer-enter h-3.5 w-3.5 flex-none"
+            aria-hidden="true"
+          />
+        {:else if slowLoad}
           <Loader2
             class="h-3.5 w-3.5 flex-none animate-spin text-muted-foreground"
             aria-label={t.loading}
@@ -452,6 +537,86 @@
     </div>
 
     {#if !editingContent}
+      {#if remoteNotice || showRemoteChanged}
+        {@const stripTone = remoteNotice?.tone ?? 'warn'}
+        {#key statusKey}
+          <div
+            class="qb-status-enter flex-none border-t border-border px-4 py-2 text-xs {stripTone ===
+            'danger'
+              ? 'qb-status-danger'
+              : stripTone === 'warn'
+                ? 'qb-status-warn'
+                : 'qb-status-neutral'}"
+          >
+            {#if remoteNotice}
+              <div class="flex items-start gap-2" role="status">
+                {#if remoteNotice.kind === 'offline'}
+                  <WifiOff
+                    class="mt-0.5 h-3.5 w-3.5 flex-none text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                {:else if remoteNotice.kind === 'deleted'}
+                  <FileX2
+                    class="mt-0.5 h-3.5 w-3.5 flex-none text-destructive"
+                    aria-hidden="true"
+                  />
+                {:else if remoteNotice.kind === 'noSpace'}
+                  <HardDrive
+                    class="mt-0.5 h-3.5 w-3.5 flex-none text-destructive"
+                    aria-hidden="true"
+                  />
+                {:else if remoteNotice.kind === 'interrupted'}
+                  <CircleAlert
+                    class="qb-pin-text mt-0.5 h-3.5 w-3.5 flex-none"
+                    aria-hidden="true"
+                  />
+                {:else}
+                  <CircleAlert
+                    class="mt-0.5 h-3.5 w-3.5 flex-none text-destructive"
+                    aria-hidden="true"
+                  />
+                {/if}
+                <span
+                  class="min-w-0 flex-1 leading-[1.45] text-foreground [overflow-wrap:anywhere]"
+                >
+                  {remoteNotice.text}
+                </span>
+                {#if partialPercent !== null}
+                  <span
+                    class="flex-none text-[11px] leading-[1.45] tabular-nums text-muted-foreground"
+                  >
+                    {partialPercent}%
+                  </span>
+                {/if}
+              </div>
+              {#if partialPercent !== null}
+                <div
+                  class="mt-1.5 h-[2px] w-full overflow-hidden rounded-full bg-[var(--qb-progress-track)]"
+                  aria-hidden="true"
+                >
+                  <div
+                    class="h-full rounded-full bg-[var(--pin-accent)] opacity-75"
+                    style:width={`${partialPercent}%`}
+                  ></div>
+                </div>
+              {/if}
+            {/if}
+            {#if showRemoteChanged}
+              <p
+                class="flex items-start gap-2 leading-[1.45] {remoteNotice
+                  ? 'mt-1.5 text-[11px] text-muted-foreground'
+                  : 'text-foreground/90'}"
+              >
+                <span class="mt-0.5 inline-flex w-3.5 flex-none justify-center" aria-hidden="true">
+                  <FilePenLine class="qb-pin-text {remoteNotice ? 'h-3 w-3' : 'h-3.5 w-3.5'}" />
+                </span>
+                <span>{labels.changed}</span>
+              </p>
+            {/if}
+          </div>
+        {/key}
+      {/if}
+
       <div class="flex-none border-t border-border px-4 py-2 text-xs">
         <ClipMetadata
           {item}
@@ -482,39 +647,62 @@
       </div>
 
       <footer
-        class="flex flex-none flex-wrap items-center justify-end gap-1.5 border-t border-border px-3 py-2"
+        class="flex min-h-[45px] flex-none items-center justify-end gap-2 border-t border-border px-3 py-2"
       >
-        {#if !multi}
-          <button
-            type="button"
-            class="preview-ghost-btn mr-auto gap-1 {clipboardStore.autoPaste && copied === 'item'
-              ? 'qb-success-text'
-              : ''}"
-            disabled={clipActions.isUsing || fileMissing}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() =>
-              clipboardStore.autoPaste
-                ? void handleCopy()
-                : void clipActions.useClip(item, 'opposite')}
-          >
-            {#if clipboardStore.autoPaste && copied === 'item'}
-              <Check class="h-3.5 w-3.5" />
-              {t.copied}
-            {:else}
-              {clipboardStore.autoPaste ? t.copy : t.paste}
+        {#if previewTransfer}
+          <div class="qb-transfer-enter flex min-w-0 flex-1 items-center gap-2 pl-1">
+            <TransferProgress progress={previewTransfer} variant="preview" />
+            <button
+              type="button"
+              class="preview-ghost-btn flex-none"
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => previewTransfer && clipDetails.cancel(previewTransfer.id)}
+            >
+              {t.cancel}
+            </button>
+          </div>
+        {:else}
+          <div class="qb-fade-enter flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
+            {#if !multi}
+              <button
+                type="button"
+                class="preview-ghost-btn mr-auto gap-1 transition-opacity duration-150 {clipboardStore.autoPaste &&
+                copied === 'item'
+                  ? 'qb-success-text'
+                  : ''}"
+                disabled={clipActions.isUsing || fileMissing}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() =>
+                  clipboardStore.autoPaste
+                    ? void handleCopy()
+                    : void clipActions.useClip(item, 'opposite')}
+              >
+                {#if clipboardStore.autoPaste && copied === 'item'}
+                  <Check class="h-3.5 w-3.5" />
+                  {t.copied}
+                {:else}
+                  {clipboardStore.autoPaste ? t.copy : t.paste}
+                {/if}
+              </button>
             {/if}
-          </button>
+            <button
+              type="button"
+              class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:opacity-45"
+              disabled={clipActions.isUsing || !canUseSelection}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => onUseSelection()}
+            >
+              {multi
+                ? selectionAction
+                : remote && remoteResumable
+                  ? labels.resume
+                  : clipboardStore.autoPaste
+                    ? t.paste
+                    : t.copy}
+              <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
+            </button>
+          </div>
         {/if}
-        <button
-          type="button"
-          class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
-          disabled={clipActions.isUsing || !canUseSelection}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => onUseSelection()}
-        >
-          {multi ? selectionAction : clipboardStore.autoPaste ? t.paste : t.copy}
-          <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
-        </button>
       </footer>
     {/if}
   </fieldset>

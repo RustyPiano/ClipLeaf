@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { ClipItem, ClipDetail } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { i18n } from '$lib/i18n';
   import { getNow } from '$lib/utils/now.svelte';
   import { formatBytes, formatClipTime } from '$lib/utils/clip-items';
+  import { formatBytes as formatFileSize } from '$lib/utils/format-bytes';
 
   let {
     item,
@@ -43,6 +45,20 @@
   );
   const lineCount = $derived(text ? text.split(/\r\n|[\r\n\u2028\u2029]/).length : 0);
   const charCount = $derived([...text].length);
+  const remoteStatus = $derived(
+    isRemoteFileClip(item) ? clipDetails.remote.get(item.id) : undefined
+  );
+  const hasUnknownFolder = $derived(
+    full?.remoteFiles?.some((file) => file.directory && file.bytes === 0) ?? false
+  );
+  const remoteTotalBytes = $derived.by(() => {
+    if (!isRemoteFileClip(item)) return null;
+    if (remoteStatus?.total) return remoteStatus.total;
+    const files = full?.remoteFiles;
+    if (!files?.length) return null;
+    const sum = files.reduce((total, file) => total + file.bytes, 0);
+    return sum > 0 || !hasUnknownFolder ? sum : null;
+  });
 </script>
 
 <dl class="space-y-1 text-muted-foreground">
@@ -79,8 +95,15 @@
           </button>
         {/if}
         {#if device}
-          {#if item.sourceApp}·{/if}
-          <span class="min-w-0 truncate text-foreground/90" title={device}>{device}</span>
+          {#if item.sourceApp}<span class="flex-none">·</span>{/if}
+          <span
+            class="truncate text-foreground/90 {item.sourceApp
+              ? 'max-w-[45%] flex-none'
+              : 'min-w-0'}"
+            title={device}
+          >
+            {device}
+          </span>
         {/if}
       </dd>
     {/if}
@@ -143,11 +166,15 @@
       </dd>
     </div>
   {:else}
-    <div>
+    <div class="flex items-center justify-between gap-2 tabular-nums">
       <dt class="sr-only">{t.files}</dt>
-      <dd class="tabular-nums">
+      <dd>
         {i18n.format(t.fileCount, { n: item.fileCount })}
       </dd>
+      {#if remoteTotalBytes !== null}
+        <dt class="sr-only">{t.infoSize}</dt>
+        <dd class="text-right">{formatFileSize(remoteTotalBytes)}</dd>
+      {/if}
     </div>
   {/if}
 </dl>
