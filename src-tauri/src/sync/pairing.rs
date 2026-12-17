@@ -234,9 +234,14 @@ pub struct Pairing {
 
 impl Pairing {
     pub async fn wait(self) -> Result<Paired, Error> {
-        self.result.await.map_err(|_| Error::Transport)?
+        let Self {
+            cancel: _cancel,
+            result,
+        } = self;
+        result.await.map_err(|_| Error::Transport)?
     }
 
+    #[cfg(test)]
     pub async fn cancel(self) -> Result<Paired, Error> {
         let _ = self.cancel.send(());
         self.result.await.map_err(|_| Error::Transport)?
@@ -498,4 +503,4 @@ async fn exchange(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

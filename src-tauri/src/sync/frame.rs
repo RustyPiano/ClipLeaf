@@ -55,7 +55,9 @@ fn valid_record(record: &Record) -> bool {
 pub fn validate(message: &Message) -> Result<(), Error> {
     let valid = match message {
         Message::Hello { protocol, .. } => *protocol == PROTOCOL,
-        Message::Changes { records, covers } => {
+        Message::Changes {
+            records, covers, ..
+        } => {
             records.iter().all(valid_record)
                 && covers
                     .as_ref()

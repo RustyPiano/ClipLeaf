@@ -90,14 +90,16 @@ async fn simultaneous_dials_restart_and_revocation() {
     assert_eq!(link.connection.side().is_client(), a_addr.id < b_addr.id);
     assert_eq!(peer_b.device, b_addr.id.to_string());
     assert_eq!(peer_a.device, a_addr.id.to_string());
-    second.send(&peer_a, &Message::Removed).await.unwrap();
-    assert!(
-        matches!(event(&mut left).await, Event::Message(p, m) if p == peer_b && *m == Message::Removed)
-    );
+    let request = Message::AskAge {
+        key: "test".into(),
+        seq: 1,
+    };
+    second.send(&peer_a, &request).await.unwrap();
+    assert!(matches!(event(&mut left).await, Event::Message(p, m) if p == peer_b && *m == request));
     second.stop().await.unwrap();
     assert!(matches!(event(&mut left).await, Event::Disconnected(p, _) if p == peer_b));
     assert!(!peer_b.is_current());
-    assert!(first.send(&peer_b, &Message::Removed).await.is_err());
+    assert!(first.send(&peer_b, &request).await.is_err());
     let (b, _) = loopback(b_key.clone(), ALPN).await;
     let (second, mut right) = node(b, a_addr.clone()).await;
     let (new_b, _) = tokio::join!(connected(&mut left), connected(&mut right));
@@ -190,7 +192,7 @@ async fn only_explicit_removal_suspends_dialing_until_members_update() {
 }
 
 #[tokio::test]
-async fn removing_last_peer_notifies_before_shutdown() {
+async fn removing_last_peer_keeps_rejection_endpoint() {
     let (a, a_addr) = loopback(SecretKey::generate(), ALPN).await;
     let (b, b_addr) = loopback(SecretKey::generate(), ALPN).await;
     let mut removed = member(b_addr.id);
@@ -199,7 +201,7 @@ async fn removing_last_peer_notifies_before_shutdown() {
         tokio::join!(node(a, b_addr), node(b, a_addr.clone()));
     let (_, peer_a) = tokio::join!(connected(&mut left), connected(&mut right));
     first.update_members(&[removed]).await.unwrap();
-    assert!(first.running.is_none());
+    assert!(first.running.is_some());
     assert!(
         matches!(event(&mut right).await, Event::Disconnected(peer, Error::Removed) if peer == peer_a)
     );

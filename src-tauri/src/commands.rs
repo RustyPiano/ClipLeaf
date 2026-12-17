@@ -6,7 +6,7 @@ use crate::links::LinkRules;
 use crate::settings::Settings;
 use crate::storage::{ClipFilter, ClipStorage, ContentType, FrontendClipDetail, FrontendClipItem};
 use crate::tray::update_tray_menu;
-use crate::{migration, AppState};
+use crate::AppState;
 
 const MAX_BATCH_IDS: usize = 10_000;
 
@@ -861,14 +861,8 @@ pub async fn migrate_data_location(
     new_path: String,
     delete_old: bool,
 ) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        migration::migrate_data_location(
-            &app,
-            app.state::<AppState>().inner(),
-            new_path,
-            delete_old,
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    app.state::<AppState>()
+        .sync
+        .migrate(&app, new_path, delete_old)
+        .await
 }
