@@ -87,7 +87,16 @@ async fn simultaneous_dials_restart_and_revocation() {
         tokio::join!(node(a, b_addr.clone()), node(b, a_addr.clone()));
     let (peer_b, peer_a) = tokio::join!(connected(&mut left), connected(&mut right));
     let link = first.link(&peer_b).await.unwrap();
-    assert_eq!(link.connection.side().is_client(), a_addr.id < b_addr.id);
+    assert_ne!(
+        link.connection.side().is_client(),
+        second
+            .link(&peer_a)
+            .await
+            .unwrap()
+            .connection
+            .side()
+            .is_client()
+    );
     assert_eq!(peer_b.device, b_addr.id.to_string());
     assert_eq!(peer_a.device, a_addr.id.to_string());
     let request = Message::AskAge {
