@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::{ControlFlow, Range};
 use std::sync::LazyLock;
 
@@ -23,7 +24,7 @@ fn cjk(ch: char) -> bool {
 pub fn normalize(text: &str) -> String {
     let normalized = ComposingNormalizer::new_nfkc().normalize(text);
     if !normalized.contains(char::is_whitespace) {
-        return normalized.to_lowercase();
+        return normalized.chars().flat_map(char::to_lowercase).collect();
     }
     let mut out = String::with_capacity(normalized.len());
     let _ = fold(&normalized, |ch, _| {
@@ -31,6 +32,53 @@ pub fn normalize(text: &str) -> String {
         ControlFlow::Continue(())
     });
     out
+}
+
+fn direct_nfkc(ch: char) -> Option<char> {
+    match ch {
+        '\0'..='\u{7f}'
+        | '\u{c0}'..='\u{ff}'
+        | '\u{400}'..='\u{45f}'
+        | '\u{3041}'..='\u{3096}'
+        | '\u{30a1}'..='\u{30fa}'
+        | '\u{30fc}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}'
+        | '\u{20000}'..='\u{2ee5f}'
+        | '\u{30000}'..='\u{3347f}'
+        | '\u{3001}'..='\u{3003}'
+        | '\u{3008}'..='\u{301f}'
+        | '‘'
+        | '’'
+        | '“'
+        | '”'
+        | '—'
+        | '·' => Some(ch),
+        '\u{3000}' => Some(' '),
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(ch as u32 - 0xfee0),
+        _ => None,
+    }
+}
+
+fn normalized_prefix(text: &str) -> (usize, Cow<'_, str>) {
+    let nfkc = ComposingNormalizer::new_nfkc();
+    for (start, cluster) in text.grapheme_indices(true) {
+        let end = start + cluster.len();
+        let part = nfkc.normalize(&text[..end]);
+        if text[end..]
+            .chars()
+            .next()
+            .is_none_or(|ch| direct_nfkc(ch).is_some())
+        {
+            return (end, part);
+        }
+        let mut stream = nfkc.normalize_iter(text.chars());
+        if part.chars().all(|ch| stream.next() == Some(ch)) {
+            return (end, part);
+        }
+    }
+    unreachable!()
 }
 
 fn fold(
@@ -41,12 +89,12 @@ fn fold(
     let mut previous_cjk = false;
     let mut push = |ch: char, original: Range<usize>| {
         if ch.is_whitespace() {
-            space.get_or_insert(original.start);
+            space.get_or_insert(original.clone()).end = original.end;
             return ControlFlow::Continue(());
         }
         let next_cjk = cjk(ch);
-        if let Some(start) = space.take().filter(|_| !previous_cjk && !next_cjk) {
-            emit(' ', start..original.start)?;
+        if let Some(range) = space.take().filter(|_| !previous_cjk && !next_cjk) {
+            emit(' ', range)?;
         }
         previous_cjk = next_cjk;
         if ch.is_ascii() || next_cjk {
@@ -57,30 +105,27 @@ fn fold(
         }
         ControlFlow::Continue(())
     };
-    let nfkc = ComposingNormalizer::new_nfkc();
-    if nfkc.is_normalized(text) {
-        for (start, ch) in text.char_indices() {
-            push(ch, start..start + ch.len_utf8())?;
-        }
-    } else {
-        let normalized = nfkc.normalize(text);
-        let mut offset = 0;
-        let mut start = 0;
-        for (i, cluster) in text.grapheme_indices(true) {
-            let end = i + cluster.len();
-            let part = nfkc.normalize(&text[start..end]);
-            if !normalized[offset..].starts_with(part.as_ref()) {
+    let mut start = 0;
+    while start < text.len() {
+        let rest = &text[start..];
+        let mut chars = rest.chars();
+        let ch = chars.next().unwrap();
+        if let Some(mapped) = direct_nfkc(ch) {
+            if chars.next().is_none_or(|next| direct_nfkc(next).is_some()) {
+                let end = start + ch.len_utf8();
+                push(mapped, start..end)?;
+                start = end;
                 continue;
             }
-            for ch in part.chars() {
-                push(ch, start..end)?;
-            }
-            offset += part.len();
-            start = end;
         }
+        let (len, part) = normalized_prefix(rest);
+        for ch in part.chars() {
+            push(ch, start..start + len)?;
+        }
+        start += len;
     }
-    if let Some(start) = space.filter(|_| !previous_cjk) {
-        emit(' ', start..text.len())?;
+    if let Some(range) = space.filter(|_| !previous_cjk) {
+        emit(' ', range)?;
     }
     ControlFlow::Continue(())
 }
@@ -280,6 +325,9 @@ fn pinyin_ranges<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = Range
 
 pub type Ranges = Vec<(usize, usize)>;
 
+const EXCERPT_CHARS: usize = 512;
+const EXCERPT_BYTES: usize = EXCERPT_CHARS * 4;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Body,
@@ -298,7 +346,6 @@ pub fn highlight_normalized(
     field: Field,
 ) -> (Range<usize>, Ranges) {
     let normalized = indexed.unwrap_or_default();
-    let unchanged = text == normalized;
     let line = match field {
         Field::Literal => "",
         Field::Name => text,
@@ -310,22 +357,37 @@ pub fn highlight_normalized(
         ""
     } else if field == Field::Name {
         normalized
-    } else if unchanged {
+    } else if normalized.starts_with(line)
+        || (indexed.is_none() && line.chars().all(|ch| direct_nfkc(ch).is_some()))
+    {
         line
     } else {
         folded_line = normalize(line);
         folded_line.as_str()
     };
     let mut hits = Vec::new();
-    let mut anchor = None;
+    let mut anchor: Option<usize> = None;
     for &word in words {
-        for start in memmem::find_iter(normalized.as_bytes(), word.as_bytes()) {
-            let at = *anchor.get_or_insert(start);
-            if field == Field::Body && start >= at + 2048 {
+        let finder = memmem::Finder::new(word);
+        let mut from = 0;
+        while from < normalized.len() && !word.is_empty() {
+            let limit = match (field, anchor) {
+                (Field::Body, Some(at)) => {
+                    normalized.len().min(at + EXCERPT_BYTES + word.len() - 1)
+                }
+                _ => normalized.len(),
+            };
+            if from >= limit {
                 break;
             }
-            if field != Field::Body || start + word.len() + 2048 >= at {
-                hits.push(start..start + word.len());
+            let Some(offset) = finder.find(&normalized.as_bytes()[from..limit]) else {
+                break;
+            };
+            let start = from + offset;
+            let at = *anchor.get_or_insert(start);
+            from = start + word.len();
+            if field != Field::Body || from + EXCERPT_BYTES >= at {
+                hits.push(start..from);
             }
         }
         if !prefix.is_empty() && allows_pinyin(word) {
@@ -342,7 +404,10 @@ pub fn highlight_normalized(
     } else {
         (line, prefix)
     };
-    if !unchanged && !hits.is_empty() && !source_text.eq_ignore_ascii_case(folded_text) {
+    let last_end = hits.iter().map(|hit| hit.end).max().unwrap_or(0);
+    let same_offsets = source_text.len() <= last_end + EXCERPT_BYTES
+        && (source_text == folded_text || source_text.eq_ignore_ascii_case(folded_text));
+    if !hits.is_empty() && !same_offsets {
         let mut starts = 0;
         let mut ends: Vec<_> = (0..hits.len()).collect();
         ends.sort_unstable_by_key(|&i| hits[i].end);
@@ -375,7 +440,7 @@ pub fn highlight_normalized(
             .map_or(0, |(i, _)| i);
         let end = text[start..]
             .char_indices()
-            .nth(512)
+            .nth(EXCERPT_CHARS)
             .map_or(text.len(), |(i, _)| start + i);
         start..end
     } else {
@@ -408,6 +473,53 @@ mod tests {
 
     fn day(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    }
+
+    #[test]
+    fn fold_matches_whole_string_nfkc_with_monotone_source_ranges() {
+        let whitespace = Regex::new(r"\s+").unwrap();
+        let nfkc = ComposingNormalizer::new_nfkc();
+        for text in [
+            "ＡＢＣ，中文。：！？（）【摘要】　《报价》、＃１！",
+            "A\u{30a} Ｅ\u{301} e\u{301}\u{323} ＡＢＣ！",
+            "兼容\u{f900}字 \u{2f800} 𠮷與神、ﬃ…",
+            "한글 ㄱㅏ 한 ㄱㅏㄴㄷㅏ Ａ",
+            "开发👩\u{200d}💻，家族👨\u{200d}👩\u{200d}👧 １\u{fe0f}\u{20e3}",
+            "半角 ｶﾞｯﾂﾎﾟｰｽﾞ カ\u{3099} Ｃｌｉｐ",
+            " \t中文\t  text \n　日  본　Ａ  B\r\n ",
+            "Ａ\u{600} \u{fe0f}\u{200d}\u{301}B",
+            "Привет и\u{306} мир，École e\u{301}té が カ\u{3099}ー 한국어 가\u{11a8}",
+            "Ｘ，e\u{301}中文　ㄱㅏ👨\u{200d}💻ｶﾞ\u{f900}Ａ。",
+        ] {
+            let lower = nfkc.normalize(text).to_lowercase();
+            let expected = whitespace.replace_all(&lower, |caps: &regex::Captures<'_>| {
+                let space = caps.get(0).unwrap();
+                let left = lower[..space.start()].chars().next_back();
+                let right = lower[space.end()..].chars().next();
+                if left.is_some_and(cjk) || right.is_some_and(cjk) {
+                    ""
+                } else {
+                    " "
+                }
+            });
+            let mut output = String::new();
+            let mut previous = 0..0;
+            let result = fold(text, |ch, source| {
+                assert!(text.is_char_boundary(source.start) && text.is_char_boundary(source.end));
+                assert!(source.start < source.end);
+                assert!(
+                    previous.start <= source.start && previous.end <= source.end,
+                    "{text:?}"
+                );
+                previous = source;
+                output.push(ch);
+                ControlFlow::Continue(())
+            });
+            assert!(result.is_continue());
+            assert_eq!(output.as_bytes(), expected.as_bytes(), "{text:?}");
+            assert_eq!(normalize(text), output);
+        }
+        assert!(normalize("ΟΔΟΣ ΑΒΓ").contains(&normalize("ΟΔΟΣ")));
     }
 
     #[test]
