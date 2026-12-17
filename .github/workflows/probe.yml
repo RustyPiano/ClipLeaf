@@ -2,6 +2,10 @@ name: 3.0 probe
 on:
   push:
     branches: ['probe/3.0']
+    paths:
+      - 'probe-app/**'
+      - 'probe-cli/**'
+      - '.github/workflows/probe.yml'
 permissions:
   contents: read
 concurrency:

@@ -1,0 +1,100 @@
+name: 3.0 web probe
+on:
+  push:
+    branches: ['probe/3.0']
+    paths:
+      - 'probe-web/**'
+      - '.github/workflows/probe-web.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-web-3.0
+  cancel-in-progress: true
+
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: probe-web/page
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: probe-web/page
+      - run: cargo build --release
+      - name: 生成浏览器模块
+        run: |
+          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "=$version" --locked
+          wasm-bindgen target/wasm32-unknown-unknown/release/clipleaf_probe_page.wasm \
+            --target web --out-dir ../www/pkg --out-name page --no-typescript
+      - name: 压缩并报告 WASM 体积
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binaryen
+          file=../www/pkg/page_bg.wasm
+          echo "压缩前 $(wc -c < "$file") 字节"
+          wasm-opt -Oz --all-features "$file" -o target/optimized.wasm
+          mv target/optimized.wasm "$file"
+          echo "压缩后 $(wc -c < "$file") 字节"
+          echo "gzip 后 $(gzip -9c "$file" | wc -c) 字节"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-web-www
+          path: probe-web/www
+          if-no-files-found: error
+          retention-days: 1
+
+  host:
+    needs: page
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: probe-web/host
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-web-www
+          path: probe-web/target/dist/www
+      - name: 编译电脑端
+        working-directory: probe-web/host
+        run: |
+          cargo build --release
+          cp target/release/clipleaf-probe-web ../target/dist/
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24
+      - name: 浏览器互传验证
+        if: runner.os == 'Linux'
+        working-directory: probe-web/e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium webkit
+          npm test
+      - name: 打包程序与网页
+        if: runner.os == 'macOS'
+        working-directory: probe-web/target/dist
+        run: tar -czf ../clipleaf-probe-web-macos.tar.gz clipleaf-probe-web www
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: clipleaf-probe-web-macos
+          path: probe-web/target/clipleaf-probe-web-macos.tar.gz
+          if-no-files-found: error
+          retention-days: 14
