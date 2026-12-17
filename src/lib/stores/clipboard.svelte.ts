@@ -686,16 +686,26 @@ class ClipboardStore {
     this.editingLabelId = item.id;
   }
 
+  private patchItem(id: string, changes: Partial<ClipItem>) {
+    const patch = (item: ClipItem) => (item.id === id ? { ...item, ...changes } : item);
+    this.recentItems = this.recentItems.map(patch);
+    this.pinnedItems = this.pinnedItems.map(patch);
+    this.searchResults = this.searchResults.map(patch);
+    if (this.copyHistory) this.copyHistory.items = this.copyHistory.items.map(patch);
+  }
+
+  annotationChanged(id: string, patch: { content: string; hasAnnotation: boolean }) {
+    clipDetails.remove(id);
+    this.patchItem(id, { ...patch, highlights: undefined });
+    if (this.searchQuery.trim()) void this.imageTextReady(id);
+  }
+
   async setClipLabel(id: string, label: string) {
     this.savingLabelIds.add(id);
     try {
       const normalized = label.trim() || null;
       await invoke('set_clip_label', { id, label });
-      const patch = (item: ClipItem) => (item.id === id ? { ...item, label: normalized } : item);
-      this.recentItems = this.recentItems.map(patch);
-      this.pinnedItems = this.pinnedItems.map(patch);
-      this.searchResults = this.searchResults.map(patch);
-      if (this.copyHistory) this.copyHistory.items = this.copyHistory.items.map(patch);
+      this.patchItem(id, { label: normalized });
       toastStore.add(i18n.t.labelSavedToast, 'success');
       await this.reloadFromBackend();
     } finally {
@@ -707,12 +717,7 @@ class ClipboardStore {
     await invoke('update_clip_content', { id, content });
     const encoded = encodeClipTextPreview(content);
     const contentBytes = new TextEncoder().encode(content).length;
-    const patch = (item: ClipItem) =>
-      item.id === id ? { ...item, content: encoded, hasHtml: false, contentBytes } : item;
-    this.recentItems = this.recentItems.map(patch);
-    this.pinnedItems = this.pinnedItems.map(patch);
-    this.searchResults = this.searchResults.map(patch);
-    if (this.copyHistory) this.copyHistory.items = this.copyHistory.items.map(patch);
+    this.patchItem(id, { content: encoded, hasHtml: false, contentBytes });
     clipDetails.invalidate(id);
     toastStore.add(i18n.t.contentSavedToast, 'success');
     await this.reloadFromBackend();

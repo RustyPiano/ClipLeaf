@@ -80,18 +80,33 @@ describe('QuickBar actions', () => {
       'more',
       'delete',
     ]);
-    for (const row of [
-      { ...item, contentBytes: 1048577 },
-      { ...item, contentType: 'image' as const },
-    ])
-      expect(menuActions(row, host).map((a) => a.id)).toEqual([
-        'paste',
-        'copy',
-        'pin',
-        'label',
-        'more',
-        'delete',
-      ]);
+    expect(menuActions({ ...item, contentBytes: 1048577 }, host).map((a) => a.id)).toEqual([
+      'paste',
+      'copy',
+      'pin',
+      'label',
+      'more',
+      'delete',
+    ]);
+  });
+  test('image actions start with annotation and only offer restore on edited images', () => {
+    const image = { ...item, contentType: 'image' as const };
+    expect(menuActions(image, host).map((a) => a.id)).toEqual([
+      'paste',
+      'copy',
+      'pin',
+      'annotate',
+      'label',
+      'more',
+      'delete',
+    ]);
+    for (const hasAnnotation of [true, false]) {
+      const ids = listActions({ ...image, hasAnnotation }, null, host).map((a) => a.id);
+      expect(ids.filter((id) => id === 'annotate')).toHaveLength(1);
+      expect(ids.slice(0, ids.indexOf('scan'))).toEqual(
+        hasAnnotation ? ['annotate', 'restoreImage'] : ['annotate']
+      );
+    }
   });
   test('lists only available transformations in table order, including optional source URL', () => {
     const actions = listActions(

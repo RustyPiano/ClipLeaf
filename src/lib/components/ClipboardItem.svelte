@@ -22,6 +22,7 @@
     X,
     Monitor,
     MonitorOff,
+    Pencil,
   } from 'lucide-svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { copyTime } from '$lib/stores/copy-history.svelte';
@@ -353,14 +354,24 @@
           {:else}
             <span class="flex min-w-0 items-center gap-2">
               {#if item.content}
-                <img
-                  src={item.content}
-                  alt={item.label || t.image}
-                  class="{item.label
-                    ? 'h-4'
-                    : 'h-7'} w-auto max-w-[120px] rounded border border-border object-cover"
-                  loading="lazy"
-                />
+                <span class="relative flex shrink-0">
+                  <img
+                    src={item.content}
+                    alt={item.label || t.image}
+                    class="{item.label
+                      ? 'h-4'
+                      : 'h-7'} w-auto max-w-[120px] rounded border border-border object-cover"
+                    loading="lazy"
+                  />
+                  {#if item.hasAnnotation}
+                    <span
+                      class="absolute -right-1 -bottom-0.5 rounded-full bg-primary p-0.5 text-primary-foreground"
+                      title={t.annotated}
+                    >
+                      <Pencil size={10} />
+                    </span>
+                  {/if}
+                </span>
               {/if}
               {#if marks?.imageExcerpt}
                 <span

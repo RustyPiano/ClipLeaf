@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { loadAnnotation, saveAnnotation } from '$lib/annotation/canvas';
 import { i18n } from '$lib/i18n';
 import { quickbarLabels } from '$lib/i18n/quickbar';
 import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -99,6 +100,17 @@ function standardActions(item: ClipItem) {
   return options;
 }
 
+export function editAction(item: ClipItem, detail: ActionHost['detail']): Action {
+  const image = item.contentType === 'image';
+  return {
+    id: image ? 'annotate' : 'edit',
+    label: image ? i18n.t.annotate : i18n.t.editContent,
+    pinyin: image ? 'biao zhu' : 'bian ji nei rong',
+    shortcut: 'CommandOrControl+E',
+    run: () => detail('edit'),
+  };
+}
+
 export function menuActions(item: ClipItem, host: ActionHost) {
   const t = i18n.t;
   const options = standardActions(item);
@@ -109,13 +121,8 @@ export function menuActions(item: ClipItem, host: ActionHost) {
     shortcut: 'CommandOrControl+P',
     run: () => store.togglePin(item.id),
   });
-  if (item.contentType === 'text' && item.contentBytes <= 1048576)
-    options.push({
-      id: 'edit',
-      label: t.editContent,
-      pinyin: 'bian ji nei rong',
-      run: () => host.detail('edit'),
-    });
+  if (item.contentType === 'image' || (item.contentType === 'text' && item.contentBytes <= 1048576))
+    options.push(editAction(item, host.detail));
   options.push(
     { id: 'label', label: t.editLabel, pinyin: 'bian ji biao qian', run: host.editLabel },
     {
@@ -364,12 +371,25 @@ export function listActions(item: ClipItem, full: ClipDetail | null, host: Actio
         );
     }
   }
-  if (item.contentType === 'image')
+  if (item.contentType === 'image') {
+    actions.push(editAction(item, host.detail));
+    if (item.hasAnnotation)
+      actions.push({
+        id: 'restoreImage',
+        label: t.restoreImage,
+        pinyin: 'hui fu yuan tu',
+        run: async () => {
+          const { image } = await loadAnnotation(item.id);
+          const patch = await saveAnnotation(item.id, image, { shapes: [], crop: null });
+          store.annotationChanged(item.id, patch);
+        },
+      });
     actions.push(
       textResult('scan', name('识别二维码', 'Read QR code'), 'shi bie er wei ma', () =>
         clipActions.decodeQrCode(item.id)
       )
     );
+  }
   if (
     full?.contentType === 'files' &&
     !clipDetails.needsDownload(item) &&
@@ -432,7 +452,9 @@ export function listActions(item: ClipItem, full: ClipDetail | null, host: Actio
       });
   }
   actions.push(
-    ...menuActions(item, host).filter((action) => action.id !== 'more' && !action.disabled)
+    ...menuActions(item, host).filter(
+      (action) => action.id !== 'more' && action.id !== 'annotate' && !action.disabled
+    )
   );
   return actions;
 }

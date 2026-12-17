@@ -173,6 +173,9 @@ pub struct FrontendClipItem {
     pub is_link: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub has_annotation: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub highlights: Option<SearchHighlights>,
 }
 
@@ -209,6 +212,7 @@ impl FrontendClipItem {
             content_bytes: item.content_bytes,
             file_count: item.file_count,
             is_link: item.is_link,
+            has_annotation: None,
             highlights: item.highlights,
         }
     }
