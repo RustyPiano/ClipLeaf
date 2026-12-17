@@ -1,6 +1,8 @@
 mod favorites;
 mod fts;
 mod maintenance;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) mod ocr;
 mod query;
 pub(crate) mod received;
 mod schema;
@@ -123,6 +125,9 @@ pub struct ClipPreviewItem {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SearchHighlights {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_excerpt: Option<String>,
     pub title: Vec<(usize, usize)>,
     pub label: Vec<(usize, usize)>,
     pub source_app: Vec<(usize, usize)>,
@@ -209,6 +214,26 @@ impl FrontendClipItem {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImageTextSegment {
+    pub start: usize,
+    pub end: usize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImageTextLine {
+    pub text: String,
+    pub segments: Vec<ImageTextSegment>,
+}
+
 #[derive(Debug, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename = "ClipDetail")]
@@ -222,6 +247,7 @@ pub struct FrontendClipDetail {
     pub file_paths: Vec<String>,
     pub remote_files: Option<Vec<received::RemoteFileInfo>>,
     pub image_url: Option<String>,
+    pub image_text: Vec<ImageTextLine>,
     pub truncated: bool,
     pub original_text: Option<String>,
     pub removed_tracking: Vec<String>,

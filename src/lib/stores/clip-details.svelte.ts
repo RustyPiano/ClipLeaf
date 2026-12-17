@@ -251,6 +251,11 @@ class ClipDetails {
     return complete;
   }
 
+  async imageTextReady(id: string) {
+    await this.pendingDetails.get(id);
+    if (!this.imageDetailCache.get(id)?.imageText.length) this.imageDetailCache.delete(id);
+  }
+
   invalidate(id: string) {
     this.pendingDetails.delete(id);
     this.fullClipCache.delete(id);

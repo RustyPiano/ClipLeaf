@@ -350,15 +350,28 @@
                 {@render highlighted(fileDirname(paths[0]), marks?.directory)}
               </span>
             {/if}
-          {:else if item.content}
-            <img
-              src={item.content}
-              alt={item.label || t.image}
-              class="{item.label
-                ? 'h-4'
-                : 'h-7'} w-auto max-w-[120px] self-start rounded border border-border object-cover"
-              loading="lazy"
-            />
+          {:else}
+            <span class="flex min-w-0 items-center gap-2">
+              {#if item.content}
+                <img
+                  src={item.content}
+                  alt={item.label || t.image}
+                  class="{item.label
+                    ? 'h-4'
+                    : 'h-7'} w-auto max-w-[120px] rounded border border-border object-cover"
+                  loading="lazy"
+                />
+              {/if}
+              {#if marks?.imageExcerpt}
+                <span
+                  class="truncate {item.label
+                    ? 'text-[12px] text-muted-foreground'
+                    : 'text-[13px] text-foreground'} leading-[1.35]"
+                >
+                  {@render highlighted(marks.imageExcerpt, marks.title)}
+                </span>
+              {/if}
+            </span>
           {/if}
         </span>
 

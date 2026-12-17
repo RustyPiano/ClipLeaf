@@ -331,6 +331,7 @@ const EXCERPT_BYTES: usize = EXCERPT_CHARS * 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Body,
+    Image,
     Name,
     Literal,
 }
@@ -347,7 +348,7 @@ pub fn highlight_normalized(
 ) -> (Range<usize>, Ranges) {
     let normalized = indexed.unwrap_or_default();
     let line = match field {
-        Field::Literal => "",
+        Field::Literal | Field::Image => "",
         Field::Name => text,
         Field::Body if words.iter().any(|w| allows_pinyin(w)) => first_line(text),
         Field::Body => "",
@@ -372,7 +373,7 @@ pub fn highlight_normalized(
         let mut from = 0;
         while from < normalized.len() && !word.is_empty() {
             let limit = match (field, anchor) {
-                (Field::Body, Some(at)) => {
+                (Field::Body | Field::Image, Some(at)) => {
                     normalized.len().min(at + EXCERPT_BYTES + word.len() - 1)
                 }
                 _ => normalized.len(),
@@ -386,7 +387,7 @@ pub fn highlight_normalized(
             let start = from + offset;
             let at = *anchor.get_or_insert(start);
             from = start + word.len();
-            if field != Field::Body || from + EXCERPT_BYTES >= at {
+            if !matches!(field, Field::Body | Field::Image) || from + EXCERPT_BYTES >= at {
                 hits.push(start..from);
             }
         }
@@ -432,7 +433,7 @@ pub fn highlight_normalized(
             }
         });
     }
-    let window = if field == Field::Body {
+    let window = if matches!(field, Field::Body | Field::Image) {
         let start = text[..at]
             .char_indices()
             .rev()
@@ -442,7 +443,13 @@ pub fn highlight_normalized(
             .char_indices()
             .nth(EXCERPT_CHARS)
             .map_or(text.len(), |(i, _)| start + i);
-        start..end
+        if field == Field::Image {
+            let start = text[start..at].rfind('\n').map_or(start, |i| start + i + 1);
+            let end = text[at..end].find('\n').map_or(end, |i| at + i);
+            start..end
+        } else {
+            start..end
+        }
     } else {
         0..text.len()
     };

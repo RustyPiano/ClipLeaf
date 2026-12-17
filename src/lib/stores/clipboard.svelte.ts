@@ -171,6 +171,7 @@ class ClipboardStore {
   );
 
   async initialize() {
+    await listen<string>('image-text-ready', ({ payload }) => this.imageTextReady(payload));
     await listen<{ changed: number; removed: string[] } | null>('clips-used', ({ payload }) => {
       if (payload) {
         clipDetails.clear(true);
@@ -744,6 +745,17 @@ class ClipboardStore {
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
+  }
+
+  async imageTextReady(id: string) {
+    void clipDetails.imageTextReady(id);
+    if (!this.searchQuery.trim()) return;
+    await this.pendingSearch;
+    if (!this.searchQuery.trim() || this.isSearchPending || this.pendingSearch) return;
+    if (!this.copyHistory && !selectionStore.selectedId) {
+      selectionStore.selectedId = this.searchResults[0]?.id ?? null;
+    }
+    await this.search(this.searchQuery, { silent: true });
   }
 
   private reloadFromBackend(): Promise<void> {

@@ -54,6 +54,7 @@ function detail(text: string): ClipDetail {
     filePaths: [],
     remoteFiles: null,
     imageUrl: null,
+    imageText: [],
     truncated: false,
     originalText: null,
     removedTracking: [],

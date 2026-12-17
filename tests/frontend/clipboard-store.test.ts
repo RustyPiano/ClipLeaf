@@ -90,6 +90,28 @@ describe('clipboard store races', () => {
     resetStore();
   });
 
+  test('image text refresh keeps the selected result when a new image ranks first', async () => {
+    const current = clip({ id: 'current' });
+    const image = clip({ id: 'photo', contentType: 'image' });
+    const calls: string[] = [];
+    installTauriInvoke((cmd) => {
+      calls.push(cmd);
+      return [image, current];
+    });
+    selectionStore.selectedId = null;
+    await clipboardStore.imageTextReady(image.id);
+    expect(calls).toEqual([]);
+    clipboardStore.searchQuery = clipboardStore.activeSearchQuery = 'sample';
+    clipboardStore.searchResults = [current];
+    selectionStore.selectedIds.add(current.id);
+    await clipboardStore.imageTextReady(image.id);
+    expect(calls).toEqual(['search_clips']);
+    expect(clipboardStore.searchResults).toEqual([image, current]);
+    expect(selectionStore.selectedId).toBe(current.id);
+    expect([...selectionStore.selectedIds]).toEqual([current.id]);
+    selectionStore.resetSelection();
+  });
+
   test('ignores a stale debounced search after the query was externally cleared', async () => {
     const invoked: string[] = [];
     installTauriInvoke((cmd) => {

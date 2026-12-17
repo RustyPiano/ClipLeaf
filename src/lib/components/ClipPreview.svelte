@@ -365,6 +365,7 @@
       filePaths: [],
       remoteFiles: null,
       imageUrl: null,
+      imageText: [],
       truncated: false,
       originalText: null,
       removedTracking: [],
