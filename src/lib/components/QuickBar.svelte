@@ -425,7 +425,8 @@
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (
       event.key === 'Escape' &&
-      clipDetails.cancelActive(previewTransfer?.id ?? selectedItem?.id)
+      (preview?.clearImageSelection() ||
+        clipDetails.cancelActive(previewTransfer?.id ?? selectedItem?.id))
     ) {
       event.preventDefault();
       event.stopPropagation();
@@ -469,6 +470,18 @@
     if (actionTarget && mod && event.key.toLowerCase() === 'p') closeActions();
     if (actionTarget) {
       actionList?.handleKey(event);
+      return;
+    }
+    if (
+      mod &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'c' &&
+      selectedItem?.contentType === 'image' &&
+      !clipboardStore.interactionPending &&
+      !editing
+    ) {
+      if (event.repeat || preview?.copyImage()) event.preventDefault();
       return;
     }
     if (
@@ -650,6 +663,7 @@
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-hidden', () => {
+        preview?.clearImageSelection();
         selectionStore.cancelUse();
         confirmStore.cancel();
         hover.disarm();

@@ -1,6 +1,16 @@
 <script lang="ts">
-  import type { ClipItem, ClipDetail } from '$lib/types';
+  import { onMount } from 'svelte';
+  import type { ClipItem, ClipDetail, ImageTextLine } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { clipDetails } from '$lib/stores/clip-details.svelte';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import {
+    imageSelection,
+    imageTextBands,
+    imageTextLayout,
+    imageWord,
+    nearestSegment,
+  } from '$lib/utils/image-text';
   import { i18n } from '$lib/i18n';
   import { isSingleUrl } from '$lib/utils/clip-items';
   import { Check, Copy, ExternalLink, QrCode } from 'lucide-svelte';
@@ -12,6 +22,7 @@
     multi,
     copied,
     imageQrText,
+    loadTextOnly,
     imageDimensions = $bindable(),
     onCopy,
   }: {
@@ -21,6 +32,7 @@
     multi: boolean;
     copied: boolean;
     imageQrText: string | null;
+    loadTextOnly: boolean;
     imageDimensions: { width: number; height: number } | null;
     onCopy: (text: string) => void;
   } = $props();
@@ -28,25 +40,123 @@
   const t = $derived(i18n.t);
   const imageUrl = $derived(full?.imageUrl || item.content);
   const imageQrIsUrl = $derived(imageQrText !== null && isSingleUrl(imageQrText));
+  let recognized = $state.raw<ImageTextLine[]>([]);
+  onMount(() => clipDetails.watchImageText(item.id, loadTextOnly, (lines) => (recognized = lines)));
+  const lines = $derived(full?.imageText.length ? full.imageText : recognized);
+  const layout = $derived(
+    imageTextLayout(lines, clipboardStore.displayQuery ? item.highlights?.imageRanges : undefined)
+  );
+  let frame: HTMLDivElement;
+  let selection = $state.raw<ReturnType<typeof imageSelection> | null>(null);
+  let drag: { pointer: number; anchor: number; focus?: number; x: number; y: number } | null = null;
+
+  const bands = $derived([
+    ...imageTextBands(layout.segments, (segment) => segment.matched).map((band) => ({
+      ...band,
+      kind: 'matched',
+    })),
+    ...(selection
+      ? imageTextBands(
+          layout.segments,
+          (_, index) => index >= selection!.first && index <= selection!.last
+        ).map((band) => ({ ...band, kind: 'selected' }))
+      : []),
+  ]);
+
+  export function selectedText() {
+    return selection?.text;
+  }
+
+  export function clearSelection() {
+    const active = !!selection || !!drag;
+    selection = null;
+    drag = null;
+    return active;
+  }
+
+  function start(event: PointerEvent, anchor: number) {
+    if (event.button !== 0 || !event.isPrimary || clipboardStore.interactionPending) return;
+    event.preventDefault();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    drag = { pointer: event.pointerId, anchor, x: event.clientX, y: event.clientY };
+  }
+
+  function move(event: PointerEvent) {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    if (!selection && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 3) return;
+    const index = nearestSegment(
+      layout.segments,
+      frame.getBoundingClientRect(),
+      event.clientX,
+      event.clientY
+    );
+    if (index === drag.focus) return;
+    drag.focus = index;
+    selection = imageSelection(layout, drag.anchor, index);
+  }
 </script>
 
+<svelte:window onpointerdowncapture={clearSelection} />
+
 <div
-  class="img-checkerboard flex min-h-24 items-center justify-center overflow-hidden rounded-lg border border-border p-2"
+  class="img-checkerboard flex min-h-24 items-center justify-center overflow-hidden rounded-lg border border-border p-2 [container-type:size]"
   style:height={imageQrText || (!loading && !full) || full?.truncated
     ? 'calc(100% - 4.5rem)'
     : '100%'}
 >
-  <img
-    src={imageUrl}
-    alt={item.label || t.image}
-    class="max-h-full max-w-full rounded object-contain"
-    onload={(event) => {
-      const img = event.currentTarget as HTMLImageElement;
-      if (img.naturalWidth && img.naturalHeight) {
-        imageDimensions = { width: img.naturalWidth, height: img.naturalHeight };
-      }
-    }}
-  />
+  <div
+    bind:this={frame}
+    class="relative min-w-0 max-w-full select-none"
+    style:width={imageDimensions
+      ? `min(${imageDimensions.width}px, ${(100 * imageDimensions.width) / imageDimensions.height}cqh)`
+      : undefined}
+  >
+    <img
+      src={imageUrl}
+      alt={layout.text || item.label || t.image}
+      draggable="false"
+      class="block h-auto w-full rounded"
+      onload={(event) => {
+        const img = event.currentTarget as HTMLImageElement;
+        if (img.naturalWidth && img.naturalHeight) {
+          imageDimensions = { width: img.naturalWidth, height: img.naturalHeight };
+        }
+      }}
+    />
+    {#if imageDimensions}
+      <div
+        aria-hidden="true"
+        class="absolute inset-0"
+        onpointermove={move}
+        onlostpointercapture={() => (drag = null)}
+        onpointercancel={clearSelection}
+      >
+        {#each bands as band}
+          <div
+            class="absolute rounded-[3px] {band.kind}"
+            style:left={band.x * 100 + '%'}
+            style:top={band.y * 100 + '%'}
+            style:width={(band.right - band.x) * 100 + '%'}
+            style:height={(band.bottom - band.y) * 100 + '%'}
+          ></div>
+        {/each}
+        {#each layout.segments as segment, index}
+          <span
+            role="presentation"
+            class="absolute cursor-text"
+            style:left={segment.x * 100 + '%'}
+            style:top={segment.y * 100 + '%'}
+            style:width={segment.width * 100 + '%'}
+            style:height={segment.height * 100 + '%'}
+            onpointerdown={(event) => start(event, index)}
+            ondblclick={() => {
+              if (!clipboardStore.interactionPending) selection = imageWord(layout, index);
+            }}
+          ></span>
+        {/each}
+      </div>
+    {/if}
+  </div>
 </div>
 {#if imageQrText}
   <div
@@ -93,3 +203,14 @@
     {/if}
   </div>
 {/if}
+
+<style>
+  .matched {
+    background: color-mix(in srgb, var(--pin-accent) 35%, transparent);
+    box-shadow: inset 0 -1.5px var(--pin-accent);
+  }
+
+  .selected {
+    background: color-mix(in srgb, var(--link-accent) 38%, transparent);
+  }
+</style>

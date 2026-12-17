@@ -231,6 +231,33 @@ describe('QuickBar actions', () => {
         .map((a) => a.id)
     ).toEqual(['reveal', 'paths', 'withoutLocation']);
   });
+  test('only recognized images offer the full text before QR scanning in the configured mode', () => {
+    const image = { ...item, contentType: 'image' as const };
+    const data = { ...detail(''), contentType: image.contentType };
+    expect(listActions(image, null, host)[0].id).toBe('scan');
+    expect(listActions(image, data, host)[0].id).toBe('scan');
+    data.imageText = ['报价  A', '第二行'].map((text) => ({ text, segments: [] }));
+    const locale = i18n.locale;
+    const autoPaste = clipboardStore.autoPaste;
+    try {
+      for (const lang of ['zh-CN', 'en'] as const) {
+        i18n.setLocale(lang);
+        clipboardStore.autoPaste = true;
+        const [action, next] = listActions(image, data, host);
+        expect(action.label).toBe(lang === 'en' ? 'Paste text in image' : '粘贴图中文字');
+        expect(action.preview?.()).toBe('报价  A\n第二行');
+        expect(action.take).toBe('default');
+        expect(next.id).toBe('scan');
+        clipboardStore.autoPaste = false;
+        const copy = listActions(image, data, host)[0];
+        expect(copy.label).toBe(lang === 'en' ? 'Copy text in image' : '复制图中文字');
+        expect(matchesAction(copy, 'fztzwz')).toBe(true);
+      }
+    } finally {
+      i18n.setLocale(locale);
+      clipboardStore.autoPaste = autoPaste;
+    }
+  });
   test('multi-selection omits merge for images alone', () => {
     const image = { ...item, contentType: 'image' as const };
     expect(selectionActions([image, image]).map((a) => a.id)).toEqual([

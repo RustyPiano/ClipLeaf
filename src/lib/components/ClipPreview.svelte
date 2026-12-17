@@ -87,6 +87,7 @@
   let slowLoad = $state(false);
   let body: HTMLDivElement | undefined = $state();
   let imageDimensions = $state<{ width: number; height: number } | null>(null);
+  let imagePreview = $state<ImagePreview>();
   let savingContent = $state(false);
   let copied = $state<string | number | null>(null);
   let showQrCode = $state(false);
@@ -199,13 +200,17 @@
   });
 
   $effect(() => {
+    void itemId;
+    imageDimensions = null;
+  });
+
+  $effect(() => {
     const id = itemId;
     const type = itemType;
     const bytes = itemBytes;
     void itemTimestamp;
     void ready;
     detailRequest = undefined;
-    imageDimensions = null;
     copied = null;
     showQrCode = false;
     const cached = id ? (clipDetails.getCachedFullClip(id) ?? null) : null;
@@ -390,6 +395,27 @@
     if (await clipActions.copyToClipboard(item)) markCopied(id, 'item');
   }
 
+  export function clearImageSelection() {
+    return imagePreview?.clearSelection();
+  }
+
+  export function copyImage() {
+    const text = imagePreview?.selectedText();
+    if (text) {
+      void copyText(text, 'item');
+    } else {
+      const input = document.activeElement;
+      if (
+        multi ||
+        !window.getSelection()?.isCollapsed ||
+        (input instanceof HTMLInputElement && input.selectionStart !== input.selectionEnd)
+      )
+        return false;
+      void handleCopy();
+    }
+    return true;
+  }
+
   async function copyFilePath(index: number) {
     if (!item) return;
     const id = item.id;
@@ -495,16 +521,20 @@
       {:else if showQrCode && canShowQrCode}
         <QrCodePreview {text} />
       {:else if item.contentType === 'image'}
-        <ImagePreview
-          {item}
-          {full}
-          {loading}
-          {multi}
-          copied={copied === 'qr'}
-          {imageQrText}
-          bind:imageDimensions
-          onCopy={(value) => void copyText(value, 'qr')}
-        />
+        {#key item.id}
+          <ImagePreview
+            bind:this={imagePreview}
+            loadTextOnly={itemBytes > AUTO_LOAD_IMAGE_BYTES}
+            {item}
+            {full}
+            {loading}
+            {multi}
+            copied={copied === 'qr'}
+            {imageQrText}
+            bind:imageDimensions
+            onCopy={(value) => void copyText(value, 'qr')}
+          />
+        {/key}
       {:else if color}
         <ColorPreview {color} {multi} {copied} onCopy={copyText} />
       {:else if item.contentType === 'files'}
@@ -693,13 +723,15 @@
               onmousedown={(event) => event.preventDefault()}
               onclick={() => onUseSelection()}
             >
-              {multi
-                ? selectionAction
-                : remote && remoteResumable
-                  ? labels.resume
-                  : clipboardStore.autoPaste
-                    ? t.paste
-                    : t.copy}
+              {copied === 'item' && (!clipboardStore.autoPaste || multi)
+                ? t.copied
+                : multi
+                  ? selectionAction
+                  : remote && remoteResumable
+                    ? labels.resume
+                    : clipboardStore.autoPaste
+                      ? t.paste
+                      : t.copy}
               <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
             </button>
           </div>

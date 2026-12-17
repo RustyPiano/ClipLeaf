@@ -128,6 +128,9 @@ pub struct SearchHighlights {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image_excerpt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_ranges: Option<Vec<(usize, usize)>>,
     pub title: Vec<(usize, usize)>,
     pub label: Vec<(usize, usize)>,
     pub source_app: Vec<(usize, usize)>,

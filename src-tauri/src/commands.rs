@@ -76,6 +76,17 @@ pub async fn get_pinned_clips(state: State<'_, AppState>) -> Result<Vec<Frontend
 }
 
 #[tauri::command]
+pub async fn get_image_text(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<crate::storage::ImageTextLine>, String> {
+    with_storage(state.storage.clone(), move |storage| {
+        storage.get_image_text(&id)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_clip(
     state: State<'_, AppState>,
     id: String,
