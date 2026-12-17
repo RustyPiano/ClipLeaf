@@ -4,10 +4,9 @@ mod maintenance;
 mod query;
 mod schema;
 mod search;
-#[allow(dead_code)]
 pub mod sync;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod writes;
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
@@ -290,6 +289,9 @@ pub struct ClipStorage {
 }
 
 impl ClipStorage {
+    pub fn is_paired(&self) -> bool {
+        self.paired
+    }
     pub fn data_directory(&self) -> &Path {
         &self.data_dir
     }
