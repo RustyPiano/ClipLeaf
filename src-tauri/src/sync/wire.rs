@@ -38,6 +38,7 @@ pub struct CopyInfo {
 pub struct Deletion {
     pub stamp: Stamp,
     pub seen_pin: Option<Stamp>,
+    pub favorite_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

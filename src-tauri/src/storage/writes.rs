@@ -110,10 +110,12 @@ impl ClipStorage {
     }
 
     pub fn set_clip_label(&self, id: &str, label: Option<String>) -> Result<()> {
+        let label = normalize_label(label);
         let tx = self.conn.unchecked_transaction()?;
         let changed = tx.execute(
-            "UPDATE clips SET label = ?1 WHERE id = ?2 AND label IS NOT ?1",
-            params![normalize_label(label), id],
+            "UPDATE clips SET label = ?1, local_only=CASE WHEN ?3 THEN 1 ELSE local_only END
+             WHERE id = ?2 AND label IS NOT ?1",
+            params![label, id, sync::private_label(label.as_deref())],
         )?;
         if changed > 0 {
             if self.paired {
@@ -179,12 +181,7 @@ impl ClipStorage {
         let timestamp = current_timestamp();
         let label = normalize_label(label);
         let tx = self.conn.unchecked_transaction()?;
-        let max_order: Option<i32> = tx.query_row(
-            "SELECT MAX(pin_order) FROM clips WHERE is_pinned = 1",
-            [],
-            |row| row.get(0),
-        )?;
-        let pin_order = max_order.unwrap_or(0) + 1;
+        let pin_order = self.first_pin_position(&tx, 1, false)?;
         tx.execute(
             "INSERT INTO clips (
                 id, content, thumbnail, content_hash, content_type, timestamp,
@@ -198,7 +195,7 @@ impl ClipStorage {
                 timestamp,
                 pin_order,
                 label,
-                crate::secrets::detect_secret(text).is_some()
+                crate::secrets::contains_secret(text, label.as_deref())
             ],
         )?;
         if self.paired {
@@ -222,11 +219,7 @@ impl ClipStorage {
         let tx = self.conn.unchecked_transaction()?;
         let mut removed = Vec::new();
         let changed_total = if is_pinned {
-            let mut next_order: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(pin_order), 0) + 1 FROM clips WHERE is_pinned = 1",
-                [],
-                |row| row.get(0),
-            )?;
+            let mut next_order = self.first_pin_position(&tx, ids.len(), false)?;
             let mut changed = 0;
             let mut stmt = tx.prepare(
                 "UPDATE clips SET is_pinned = 1, pin_order = ?1 WHERE id = ?2 AND is_pinned = 0",
@@ -236,7 +229,9 @@ impl ClipStorage {
                     if self.paired {
                         sync::stamp_local(&tx, id, Change::Pin)?;
                     }
-                    next_order += 1;
+                    next_order = next_order
+                        .checked_add(1)
+                        .ok_or(rusqlite::Error::InvalidQuery)?;
                     changed += 1;
                 }
             }
@@ -318,6 +313,57 @@ impl ClipStorage {
         Ok(())
     }
 
+    fn pinned_ids(db: &Connection, skip_pending: bool) -> Result<Vec<String>> {
+        let mut stmt = db.prepare(
+            "SELECT id FROM clips WHERE is_pinned=1 AND (NOT ?1 OR id NOT IN (SELECT id FROM sync_pending))
+             ORDER BY pin_order IS NULL, pin_order, sync_key, timestamp DESC",
+        )?;
+        let rows = stmt.query_map([skip_pending], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    fn write_pin_order(&self, db: &Connection, ids: &[String]) -> Result<()> {
+        if ids.len() > sync::MAX_PIN_ORDER as usize {
+            return Err(super::string_to_rusqlite_error("Too many favorites".into()));
+        }
+        for (position, id) in (1..=sync::MAX_PIN_ORDER).zip(ids) {
+            if db.execute(
+                "UPDATE clips SET pin_order = ?1 WHERE id = ?2 AND pin_order IS NOT ?1",
+                params![position, id],
+            )? > 0
+                && self.paired
+            {
+                sync::stamp_local(db, id, Change::Order)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn first_pin_position(
+        &self,
+        db: &Connection,
+        count: usize,
+        skip_pending: bool,
+    ) -> Result<i32> {
+        let mut last: i32 = db.query_row(
+            "SELECT coalesce(max(pin_order),0) FROM clips
+             WHERE is_pinned=1 AND (NOT ?1 OR id NOT IN (SELECT id FROM sync_pending))",
+            [skip_pending],
+            |row| row.get(0),
+        )?;
+        let full = || super::string_to_rusqlite_error("Too many favorites".into());
+        let count = i32::try_from(count).map_err(|_| full())?;
+        if last > sync::MAX_PIN_ORDER - count {
+            let ids = Self::pinned_ids(db, skip_pending)?;
+            last = i32::try_from(ids.len()).map_err(|_| full())?;
+            if last > sync::MAX_PIN_ORDER - count {
+                return Err(full());
+            }
+            self.write_pin_order(db, &ids)?;
+        }
+        last.checked_add(1).ok_or_else(full)
+    }
+
     pub fn reorder_pinned(&self, id: &str, direction: &str) -> Result<()> {
         let move_up = match direction {
             "up" => true,
@@ -326,16 +372,7 @@ impl ClipStorage {
         };
 
         let tx = self.conn.unchecked_transaction()?;
-        let mut pinned_ids = {
-            let mut stmt = tx.prepare(
-                "SELECT id
-                 FROM clips
-                 WHERE is_pinned = 1
-                 ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC",
-            )?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-            rows.collect::<Result<Vec<_>>>()?
-        };
+        let mut pinned_ids = Self::pinned_ids(&tx, false)?;
 
         let Some(index) = pinned_ids.iter().position(|pinned_id| pinned_id == id) else {
             return Ok(());
@@ -352,17 +389,7 @@ impl ClipStorage {
 
         pinned_ids.swap(index, swap_index);
 
-        for (index, pinned_id) in pinned_ids.iter().enumerate() {
-            if tx.execute(
-                "UPDATE clips SET pin_order = ?1 WHERE id = ?2 AND pin_order IS NOT ?1",
-                params![(index + 1) as i32, pinned_id],
-            )? > 0
-                && self.paired
-            {
-                sync::stamp_local(&tx, pinned_id, Change::Order)?;
-            }
-        }
-
+        self.write_pin_order(&tx, &pinned_ids)?;
         tx.commit()
     }
 

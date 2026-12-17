@@ -119,11 +119,13 @@ impl ClipStorage {
                 {
                     return Err(invalid("invalid source URL".into()));
                 }
-                let local_only = item.content_type != "image"
-                    && crate::secrets::contains_secret(
-                        &item.content,
-                        item.original_text.as_deref(),
-                    );
+                let label = normalize_label(item.label);
+                let local_only = super::sync::private_label(label.as_deref())
+                    || (item.content_type != "image"
+                        && crate::secrets::contains_secret(
+                            &item.content,
+                            item.original_text.as_deref(),
+                        ));
                 let (content_type, content) = match item.content_type.as_str() {
                     "text" => (ContentType::Text, item.content.into_bytes()),
                     "files" => {
@@ -169,7 +171,7 @@ impl ClipStorage {
                     local_only: Some(local_only),
                     is_pinned: true,
                     pin_order: None,
-                    label: normalize_label(item.label),
+                    label,
                     source_app: Some("ClipLeaf".into()),
                     html: item.html,
                     original_text: item.original_text,
@@ -208,12 +210,8 @@ impl ClipStorage {
                 skipped += 1;
                 continue;
             }
-            let pin_order: i32 = tx
-                .query_row(
-                    "SELECT COALESCE(MAX(pin_order), 0) + 1 FROM clips WHERE is_pinned = 1",
-                    [],
-                    |row| row.get(0),
-                )
+            let pin_order = self
+                .first_pin_position(&tx, 1, false)
                 .map_err(|e| e.to_string())?;
             let imported_id = match existing {
                 Some((id, _)) => {
