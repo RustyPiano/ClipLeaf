@@ -397,19 +397,11 @@ fn note(
 #[tauri::command]
 async fn recognize(app: AppHandle, from_clipboard: bool) {
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<String> {
-        let (pixels, width, height) = if from_clipboard {
-            let image = arboard::Clipboard::new()?.get_image()?;
-            (
-                image.bytes.into_owned(),
-                image.width as u32,
-                image.height as u32,
-            )
-        } else {
-            let image = image::load_from_memory(SAMPLE_IMAGE)?.into_rgba8();
-            let (width, height) = image.dimensions();
-            (image.into_raw(), width, height)
-        };
-        ocr::recognize(&pixels, width, height)
+        if from_clipboard {
+            return ocr::recognize_clipboard();
+        }
+        let image = image::load_from_memory(SAMPLE_IMAGE)?.into_rgba8();
+        ocr::recognize(image.as_raw(), image.width(), image.height())
     })
     .await;
     match result {

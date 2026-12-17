@@ -11,17 +11,12 @@ async fn main() -> anyhow::Result<()> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["serve", key, clients] => {
-            net::serve(
-                key,
-                clients.parse()?,
-                std::sync::Arc::new(|line| println!("{line}")),
-            )
-            .await
-        }
+        ["serve", key] => net::serve(key, std::sync::Arc::new(|line| println!("{line}"))).await,
         ["connect", key] => net::connect(key, &|line| println!("{line}")).await,
         #[cfg(windows)]
         ["ocr", image] => ocr::run(image),
-        _ => anyhow::bail!("usage: serve <key> <clients> | connect <key> | ocr <image>"),
+        _ => {
+            anyhow::bail!("用法：serve <连接码> 或 connect <连接码>，Windows 还支持 ocr <图片路径>")
+        }
     }
 }

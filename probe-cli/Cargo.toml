@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 iroh = "=1.7.0"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 

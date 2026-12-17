@@ -23,8 +23,8 @@
     <button data-answer="probe">仅验证窗口</button><button data-answer="system">仅系统剪贴板</button><button data-answer="both">两者都有</button><button data-answer="nothing">没反应</button></li>
   <li>识别文字并核对内容　<button id="sample">示例图片</button><button id="clipboard">剪贴板图片</button></li>
   <li>把 <span class="drag" data-drag="image">图片</span><span class="drag" data-drag="text">文字文件</span>拖到桌面、微信和浏览器上传区。再从小窗口拖出，核对文件内容。</li>
-  <li>Mac 运行 <kbd>./clipleaf-probe-cli serve 连接码 2</kbd>，两端用同一连接码。
-    <input type="text" id="code" placeholder="连接码" /> <button id="connect">连接</button></li>
+  <li>Mac 运行 <kbd>./clipleaf-probe-cli serve 连接码</kbd> 并保持运行。两端填写相同的连接码，默认用 aps1，可加 @use1、@usw1、@euc1 或 @aps1。
+    <input type="text" id="code" placeholder="连接码或连接码@usw1" /> <button id="connect">连接</button></li>
   <li><input type="text" id="observations" style="width: 65%" placeholder="记录粘贴、重命名、快捷键、拖动结果和输入法名称" />
     <button id="copy">复制结果</button>退出后按 Win+V 确认系统恢复。</li>
 </ol>
