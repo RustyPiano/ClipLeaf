@@ -21,12 +21,14 @@
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import Button from './ui/Button.svelte';
   import ClipGlyph from './ClipGlyph.svelte';
+  import TransferProgress from './TransferProgress.svelte';
 
   const MATCH_LEADING_CHARS = 12;
 
   let {
     item,
     selected = false,
+    transferInPreview = false,
     multiSelected = false,
     multiSelecting = false,
     selectionPosition,
@@ -44,6 +46,7 @@
   }: {
     item: ClipItem;
     selected?: boolean;
+    transferInPreview?: boolean;
     multiSelected?: boolean;
     multiSelecting?: boolean;
     selectionPosition?: number;
@@ -91,6 +94,7 @@
 
   const editing = $derived(clipboardStore.editingLabelId === item.id);
   const missing = $derived(clipDetails.fileMissing(item.id));
+  const transfer = $derived(!transferInPreview && clipDetails.progress.get(item.id));
   const saving = $derived(clipboardStore.savingLabelIds.has(item.id));
   let isCopied = $state(false);
   let copyTimeout: ReturnType<typeof setTimeout>;
@@ -314,43 +318,64 @@
           {/if}
         </span>
 
-        <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
-          {#if item.sourceDevice}
-            <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" />
-          {:else if appIcon}
-            <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
-          {/if}
-          <span class="truncate text-[12px] leading-4 text-muted-foreground">
-            {@render highlighted(meta, item.sourceDevice ? undefined : marks?.sourceApp)}
+        {#if transfer}
+          <span class="mt-0.5 flex h-4 w-full min-w-0 items-center">
+            <TransferProgress progress={transfer} />
           </span>
-        </span>
+        {:else}
+          <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
+            {#if item.sourceDevice}
+              <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" />
+            {:else if appIcon}
+              <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
+            {/if}
+            <span class="truncate text-[12px] leading-4 text-muted-foreground">
+              {@render highlighted(meta, item.sourceDevice ? undefined : marks?.sourceApp)}
+            </span>
+          </span>
+        {/if}
       </button>
     </div>
 
-    <div
-      class="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
-    >
-      {#if item.isPinned}
-        <span
-          class="qb-pin-text animate-pin-pop inline-flex items-center"
-          data-pin-badge
-          title={t.pinnedBadge}
-          aria-label={t.pinnedBadge}
+    {#if transfer}
+      <div role="gridcell" class="absolute right-2 top-1/2 -translate-y-1/2">
+        <button
+          type="button"
+          class="row-action-btn"
+          aria-label={t.cancel}
+          title={t.cancel}
+          onpointermove={(event) => event.stopPropagation()}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => clipDetails.cancel(item.id)}
         >
-          <Star class="h-3 w-3 fill-current" />
-        </span>
-      {/if}
-      {#if slotLabel}
-        <span
-          class="slot-hint text-[11px] font-medium tabular-nums text-muted-foreground"
-          aria-hidden="true"
-        >
-          {slotLabel}
-        </span>
-      {/if}
-    </div>
-
-    {#if !multiSelecting}<div
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+    {:else}
+      <div
+        class="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+      >
+        {#if item.isPinned}
+          <span
+            class="qb-pin-text animate-pin-pop inline-flex items-center"
+            data-pin-badge
+            title={t.pinnedBadge}
+            aria-label={t.pinnedBadge}
+          >
+            <Star class="h-3 w-3 fill-current" />
+          </span>
+        {/if}
+        {#if slotLabel}
+          <span
+            class="slot-hint text-[11px] font-medium tabular-nums text-muted-foreground"
+            aria-hidden="true"
+          >
+            {slotLabel}
+          </span>
+        {/if}
+      </div>
+    {/if}
+    {#if !multiSelecting && !transfer}<div
         role="gridcell"
         class="row-actions absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md pl-2"
       >

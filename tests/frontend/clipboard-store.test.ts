@@ -625,6 +625,90 @@ describe('clipboard store races', () => {
     expect(clipboardStore.recentItems[0].id).toBe('first');
   });
 
+  test('an older status response cannot undo a download or repeat a superseded action', async () => {
+    const item = clip({ id: 'remote-race', contentType: 'files', sourceDevice: 'Office' });
+    const status = { online: true, ready: false, changed: false, received: 0, total: 512 };
+    let release!: (value: typeof status) => void;
+    const stale = new Promise<typeof status>((resolve) => {
+      release = resolve;
+    });
+    const calls: string[] = [];
+    installTauriInvoke((cmd) => {
+      calls.push(cmd);
+      if (cmd === 'get_remote_file_status') return calls.length === 1 ? stale : status;
+      return null;
+    });
+    const reading = clipDetails.checkFiles(item, new AbortController().signal);
+    const first = clipActions.useClip(item);
+    const second = clipActions.copyToClipboard(item);
+    await Promise.all([first, second]);
+    release(status);
+    await reading;
+    expect(calls).toEqual([
+      'get_remote_file_status',
+      'get_remote_file_status',
+      'fetch_remote_files',
+      'copy_to_system_clipboard',
+    ]);
+    expect(clipDetails.needsDownload(item)).toBe(false);
+    clipDetails.remove(item.id);
+  });
+
+  test('cancel wins even if the backend completes the file transfer successfully', async () => {
+    const item = clip({ id: 'remote-cancel', contentType: 'files', sourceDevice: 'Office' });
+    const calls: string[] = [];
+    let finish!: () => void;
+    const download = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    installTauriInvoke((cmd) => {
+      calls.push(cmd);
+      if (cmd === 'get_remote_file_status')
+        return { online: true, ready: false, changed: false, received: 0, total: 512 };
+      if (cmd === 'fetch_remote_files') {
+        clipDetails.cancel(item.id);
+        return download;
+      }
+      if (cmd === 'cancel_remote_files') finish();
+      return null;
+    });
+    await clipActions.useClip(item);
+    expect(calls).toEqual(['get_remote_file_status', 'fetch_remote_files', 'cancel_remote_files']);
+    expect(clipActions.isUsing).toBe(false);
+    expect(clipDetails.needsDownload(item)).toBe(false);
+    clipDetails.remove(item.id);
+  });
+
+  test('a failed remote file stops a batch before any paste or later download', async () => {
+    const items = ['one', 'two', 'three'].map((id) =>
+      clip({ id, contentType: 'files', sourceDevice: 'Office' })
+    );
+    const panel = clipboardStore.panelItems;
+    panel.push(...items);
+    const fetched: unknown[] = [];
+    const commands: string[] = [];
+    installTauriInvoke((cmd, args) => {
+      if (cmd === 'get_remote_file_status')
+        return { online: true, ready: false, changed: false, received: 0, total: 512 };
+      if (cmd === 'fetch_remote_files') {
+        fetched.push(args?.id);
+        if (args?.id === 'two') throw new Error('remote_no_space');
+      } else commands.push(cmd);
+      return null;
+    });
+    try {
+      for (const id of ['three', 'two', 'one']) selectionStore.toggleSelected(id);
+      await clipActions.startSequence();
+      await clipActions.useSelectedClips();
+      expect(fetched).toEqual(['three', 'two', 'three', 'two']);
+      expect(commands).toEqual([]);
+      expect([...selectionStore.selectedIds]).toEqual(['three', 'two', 'one']);
+    } finally {
+      panel.splice(-items.length);
+      for (const item of items) clipDetails.remove(item.id);
+    }
+  });
+
   test('only one clipboard action can run, including copy and merge entry points', async () => {
     let finish!: (result: string) => void;
     let calls = 0;

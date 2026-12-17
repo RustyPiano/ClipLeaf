@@ -9,7 +9,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { clipDetails } from '$lib/stores/clip-details.svelte';
+  import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
   import { selectionStore, type QuickBarPanel } from '$lib/stores/selection.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
@@ -21,7 +21,7 @@
   import { createQuickbarTips, finishTip } from '$lib/utils/quickbar-tips.svelte';
   import { acknowledgeFeatures, recordLaunch } from '$lib/utils/feature-history';
   import { SEARCH_INPUT_ID, ONBOARDING_START_ID } from '$lib/constants';
-  import type { PasteMode } from '$lib/types';
+  import type { PasteMode, RemoteFilesProgress } from '$lib/types';
   import { createQuickbarHover } from '$lib/utils/quickbar-hover';
   import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
   import QuickBarHints from './quickbar/QuickBarHints.svelte';
@@ -44,11 +44,7 @@
   let list: ClipList | undefined = $state();
   let actionList = $state<ActionList>();
   let actionTarget = $state<string | null>(null);
-  const selectedClips = $derived.by(() => {
-    if (!selectionStore.selectedIds.size) return [];
-    const items = new Map(displayItems.map((item) => [item.id, item]));
-    return [...selectionStore.selectedIds].flatMap((id) => items.get(id) ?? []);
-  });
+  const selectedClips = $derived(selectionStore.selectedItems(displayItems));
   let actionsOpen = $state(false);
   let actionsContainer: HTMLDivElement | undefined = $state();
 
@@ -176,10 +172,19 @@
   });
 
   let fileRefresh = $state(0);
+  const previewTransfer = $derived.by(() => {
+    if (!showPreview || !selectedItem || actionTarget) return;
+    const current = clipDetails.progress.get(selectedItem.id);
+    if (current) return current;
+    for (const id of selectionStore.selectedIds) {
+      const progress = clipDetails.progress.get(id);
+      if (progress) return progress;
+    }
+  });
   const fileItem = $derived(
     quickbarOpen &&
       !clipboardStore.interactionPending &&
-      (showPreview || menu || actionTarget) &&
+      (showPreview || menu || actionTarget || selectedItem?.sourceDevice) &&
       selectedItem?.contentType === 'files'
       ? selectedItem
       : null
@@ -187,10 +192,10 @@
   $effect(() => {
     if (!showPreview && !menu && !actionTarget) clipDetails.clearFileStatus();
     if (!fileItem) return;
-    const id = fileItem.id;
+    const item = fileItem;
     void fileRefresh;
     const signal = getAbortSignal();
-    const timer = setTimeout(() => void clipDetails.checkFiles(id, signal), 80);
+    const timer = setTimeout(() => void clipDetails.checkFiles(item, signal), 80);
     return () => clearTimeout(timer);
   });
 
@@ -382,7 +387,9 @@
         slot === undefined && selected.length === 1
           ? displayItems.find((clip) => clip.id === selected[0])
           : displayItems[slot ?? selectionStore.index(displayItems)];
-      if (item && !clipDetails.fileMissing(item.id))
+      if (slot !== undefined && item && isRemoteFileClip(item))
+        selectionStore.setSelectedIndex(slot, displayItems);
+      if (item && (!clipDetails.fileMissing(item.id) || clipDetails.needsDownload(item)))
         await clipActions.useClip(item, mode, { plain });
     }
   }
@@ -415,8 +422,16 @@
   }
 
   function handleKey(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || confirmStore.open)
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (
+      event.key === 'Escape' &&
+      clipDetails.cancelActive(previewTransfer?.id ?? selectedItem?.id)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
       return;
+    }
+    if (confirmStore.open) return;
     if (!clipboardStore.onboardingCompleted) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -566,6 +581,12 @@
     const unlisteners: (() => void)[] = [];
     let disposed = false;
     for (const subscription of [
+      listen<RemoteFilesProgress>('remote-files-progress', ({ payload }) =>
+        clipDetails.updateProgress(payload)
+      ),
+      listen('sync-status', () => {
+        if (fileItem?.sourceDevice) fileRefresh++;
+      }),
       listen('shortcut-failed', () => void checkShortcuts(true)),
       listen<{ panel?: QuickBarPanel }>('quickbar-opened', (event) => {
         clipboardStore.leaveCopyHistory();
@@ -608,6 +629,7 @@
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-hidden', () => {
+        selectionStore.cancelUse();
         confirmStore.cancel();
         hover.disarm();
         quickbarOpen = false;
@@ -638,6 +660,7 @@
   onpointermove={hover.pointerMove}
   onpointerdown={handleWindowPointerDown}
   onfocus={() => fileRefresh++}
+  onblur={() => selectionStore.cancelUse()}
   onfocusin={handleWindowFocusIn}
 />
 
@@ -736,6 +759,7 @@
         bind:this={list}
         {displayItems}
         {selectedIndex}
+        previewTransferId={previewTransfer?.id}
         {canReorder}
         {shortcutFailed}
         {focusSearch}
@@ -753,6 +777,7 @@
           {multiCount}
           {mergeCount}
           {activeTip}
+          {previewTransfer}
           onLearn={tips.learn}
           onTip={tips.suggestPreview}
           onBack={togglePreview}
