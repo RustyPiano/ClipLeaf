@@ -578,6 +578,7 @@ dependencies = [
  "data-encoding",
  "dirs 7.0.0",
  "enigo",
+ "icu_normalizer",
  "image",
  "img-parts",
  "libc",
@@ -588,6 +589,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-image-io",
+ "pinyin",
  "qrcode",
  "ra-ap-rustc_lexer",
  "regex",
@@ -611,6 +613,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "ts-rs",
+ "unicode-segmentation",
  "url",
  "uuid",
  "windows 0.58.0",
@@ -3414,6 +3417,12 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "pinyin"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16f2611cd06a1ac239a0cea4521de9eb068a6ca110324ee00631aa68daa74fc0"
 
 [[package]]
 name = "piper"

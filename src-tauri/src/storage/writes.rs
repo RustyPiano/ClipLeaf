@@ -62,6 +62,7 @@ impl ClipStorage {
                     item.local_only
                 ],
             )?;
+            Self::sync_fts_for_clip_id_with_conn(conn, id)?;
         } else {
             Self::insert_row(conn, item, &content_hash)?;
         }

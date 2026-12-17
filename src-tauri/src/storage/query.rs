@@ -1,17 +1,16 @@
 use rusqlite::{params, OptionalExtension, Result, Row};
 
-use super::fts::FILES_TEXT_SQL;
 use super::{
     join_file_paths, png_data_url, split_file_paths, string_to_rusqlite_error, ClipFilter,
     ClipItem, ClipPreviewItem, ClipStorage, ContentType, FrontendClipDetail, MAX_TEXT_DETAIL_BYTES,
 };
+use super::{CopyHistoryCursor, CopyHistoryPage, FrontendClipItem};
 
 const CLIP_COLUMNS: &str =
     "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only";
 pub(super) const TEXT_HEAD_PREVIEW: &str = "substr(content, 1, 4096)";
-const TEXT_MATCH_EXCERPT: &str = "CAST(substr(CAST(content AS TEXT), max(1, instr(lower(CAST(content AS TEXT)), lower(?2)) - 64), 512) AS BLOB)";
 
-fn preview_columns(text_preview: &str) -> String {
+pub(super) fn preview_columns(text_preview: &str) -> String {
     format!(
         "id,
      CASE WHEN content_type='text' THEN {text_preview}
@@ -27,7 +26,7 @@ fn preview_columns(text_preview: &str) -> String {
 }
 
 impl ClipFilter {
-    fn sql_clause(self) -> &'static str {
+    pub(super) fn sql_clause(self) -> &'static str {
         match self {
             Self::All => "1 = 1",
             Self::Text => "content_type = 'text'",
@@ -42,17 +41,6 @@ impl ClipFilter {
             }
         }
     }
-}
-
-fn escape_fts_query(query: &str) -> String {
-    format!("\"{}\"", query.replace('"', "\"\""))
-}
-
-fn escape_like_query(query: &str) -> String {
-    query
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
 }
 
 impl ClipStorage {
@@ -136,26 +124,59 @@ impl ClipStorage {
         items.collect()
     }
 
-    pub fn search_clip_previews(&self, query: &str) -> Result<Vec<ClipPreviewItem>> {
-        self.search_clip_previews_filtered(query, ClipFilter::All, None, false)
-    }
-
-    pub fn search_clip_previews_filtered(
+    pub fn get_copy_history(
         &self,
-        query: &str,
-        filter: ClipFilter,
-        source_app: Option<&str>,
-        pinned_only: bool,
-    ) -> Result<Vec<ClipPreviewItem>> {
-        log::debug!("Searching previews ({} characters)", query.chars().count());
-
-        let query = query.trim();
-
-        if query.chars().count() < 3 {
-            return self.search_previews_with_like(query, filter, source_app, pinned_only);
-        }
-
-        self.search_previews_with_fts(query, filter, source_app, pinned_only)
+        id: &str,
+        limit: usize,
+        cursor: Option<CopyHistoryCursor>,
+    ) -> Result<CopyHistoryPage> {
+        let center = self
+            .get_preview_by_id(id)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let columns = preview_columns(TEXT_HEAD_PREVIEW);
+        let page =
+            |time: f64, boundary: &str, newer: bool| -> Result<(Vec<FrontendClipItem>, bool)> {
+                let (op, order) = if newer { (">", "ASC") } else { ("<", "DESC") };
+                let mut stmt = self.conn.prepare(&format!(
+                    "SELECT {columns} FROM clips
+                     WHERE COALESCE(copied_at, timestamp) {op}= ?1
+                       AND (COALESCE(copied_at, timestamp), id) {op} (?1, ?2)
+                     ORDER BY COALESCE(copied_at, timestamp) {order}, id {order} LIMIT ?3"
+                ))?;
+                let mut items = stmt
+                    .query_map(params![time, boundary, limit + 1], Self::preview_from_row)?
+                    .map(|item| item.map(FrontendClipItem::from_preview))
+                    .collect::<Result<Vec<_>>>()?;
+                let more = items.len() > limit;
+                items.truncate(limit);
+                if newer {
+                    items.reverse();
+                }
+                Ok((items, more))
+            };
+        let (items, has_newer, has_older) = match cursor {
+            None => {
+                let time = center.copied_at.unwrap_or(center.timestamp);
+                let (mut items, newer) = page(time, id, true)?;
+                let (older_items, older) = page(time, id, false)?;
+                items.push(FrontendClipItem::from_preview(center));
+                items.extend(older_items);
+                (items, newer, older)
+            }
+            Some(CopyHistoryCursor::Newer { time, id }) => {
+                let (items, more) = page(time, &id, true)?;
+                (items, more, true)
+            }
+            Some(CopyHistoryCursor::Older { time, id }) => {
+                let (items, more) = page(time, &id, false)?;
+                (items, true, more)
+            }
+        };
+        Ok(CopyHistoryPage {
+            items,
+            has_newer,
+            has_older,
+        })
     }
 
     pub fn get_by_id(&self, id: &str) -> Result<Option<ClipItem>> {
@@ -337,7 +358,7 @@ impl ClipStorage {
         })
     }
 
-    fn preview_from_row(row: &Row<'_>) -> Result<ClipPreviewItem> {
+    pub(super) fn preview_from_row(row: &Row<'_>) -> Result<ClipPreviewItem> {
         Ok(ClipPreviewItem {
             id: row.get(0)?,
             preview_content: row.get(1)?,
@@ -354,67 +375,8 @@ impl ClipStorage {
             is_link: row.get(12)?,
             copied_at: row.get(13)?,
             source_url: row.get(14)?,
+            highlights: None,
         })
-    }
-
-    fn search_previews_with_fts(
-        &self,
-        query: &str,
-        filter: ClipFilter,
-        source_app: Option<&str>,
-        pinned_only: bool,
-    ) -> Result<Vec<ClipPreviewItem>> {
-        let fts_query = escape_fts_query(query);
-        let columns = preview_columns(TEXT_MATCH_EXCERPT);
-        let filter_sql = filter.sql_clause();
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {columns}
-             FROM clips
-             WHERE rowid IN (
-                SELECT rowid FROM clips WHERE (rowid, id) IN (
-                    SELECT rowid, clip_id FROM clips_fts WHERE clips_fts MATCH ?1
-                ) AND ({filter_sql}) AND (?3 IS NULL OR source_app = ?3) AND (?4 = 0 OR is_pinned = 1) ORDER BY timestamp DESC, id DESC LIMIT 1001
-             )
-             ORDER BY timestamp DESC, id DESC"
-        ))?;
-
-        let items = stmt.query_map(
-            params![fts_query, query, source_app, pinned_only],
-            Self::preview_from_row,
-        )?;
-        items.collect()
-    }
-
-    fn search_previews_with_like(
-        &self,
-        query: &str,
-        filter: ClipFilter,
-        source_app: Option<&str>,
-        pinned_only: bool,
-    ) -> Result<Vec<ClipPreviewItem>> {
-        let like_query = format!("%{}%", escape_like_query(query));
-        let columns = preview_columns(TEXT_MATCH_EXCERPT);
-        let filter_sql = filter.sql_clause();
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {columns}
-             FROM clips
-             WHERE (
-                (
-                    content_type IN ('text','files')
-                    AND CAST(({FILES_TEXT_SQL}) AS TEXT) LIKE ?1 ESCAPE '\\'
-                )
-                OR COALESCE(label, '') LIKE ?1 ESCAPE '\\'
-             )
-             AND ({filter_sql}) AND (?3 IS NULL OR source_app = ?3) AND (?4 = 0 OR is_pinned = 1)
-             ORDER BY timestamp DESC, id DESC
-             LIMIT 1001"
-        ))?;
-
-        let items = stmt.query_map(
-            params![like_query, query, source_app, pinned_only],
-            Self::preview_from_row,
-        )?;
-        items.collect()
     }
 }
 
@@ -651,6 +613,67 @@ mod tests {
     }
 
     #[test]
+    fn copy_history_pages_both_ways_across_equal_times_and_favorites() {
+        let path = temp_db_path("copy_history");
+        let storage = ClipStorage::new(&path).unwrap();
+        for (id, time) in [
+            ("a", 1.0),
+            ("b", 2.0),
+            ("c", 2.5),
+            ("d", 2.5),
+            ("e", 2.5),
+            ("f", 3.0),
+            ("g", 4.0),
+        ] {
+            let mut item = test_item(
+                id,
+                id.as_bytes(),
+                if id == "f" { 3 } else { 99 },
+                id == "e",
+                None,
+            );
+            item.copied_at = (id != "f").then_some(time);
+            storage.insert(&item, 100).unwrap();
+        }
+        let ids = |page: &CopyHistoryPage| {
+            page.items
+                .iter()
+                .map(|item| item.id.clone())
+                .collect::<Vec<_>>()
+        };
+        let middle = storage.get_copy_history("d", 1, None).unwrap();
+        assert_eq!(ids(&middle), ["e", "d", "c"]);
+        assert!(middle.has_newer && middle.has_older);
+        let newer = storage
+            .get_copy_history(
+                "d",
+                2,
+                Some(CopyHistoryCursor::Newer {
+                    time: 2.5,
+                    id: "e".into(),
+                }),
+            )
+            .unwrap();
+        assert_eq!(ids(&newer), ["g", "f"]);
+        assert!(!newer.has_newer);
+        let older = storage
+            .get_copy_history(
+                "d",
+                2,
+                Some(CopyHistoryCursor::Older {
+                    time: 2.5,
+                    id: "c".into(),
+                }),
+            )
+            .unwrap();
+        assert_eq!(ids(&older), ["b", "a"]);
+        assert!(!older.has_older);
+        assert!(storage.get_copy_history("missing", 1, None).is_err());
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    #[test]
     fn recent_clip_previews_do_not_return_full_payloads() {
         let db_path = temp_db_path("recent_previews");
         let storage = ClipStorage::new(&db_path).unwrap();
@@ -695,22 +718,24 @@ mod tests {
         let path = temp_db_path("search_latency");
         let storage = ClipStorage::new(&path).unwrap();
         let mut previous = 0;
-        for total in [100, 1000, 10_000] {
+        let now = crate::storage::current_timestamp();
+        for total in [5000, 10_000] {
             let tx = storage.conn.unchecked_transaction().unwrap();
             for count in previous + 1..=total {
                 let mut item = test_item(&format!("clip-{count}"), b"", count, false, None);
+                item.copied_at = Some(now - (count % 4) as f64 * 86400.0);
                 item.content_type = match count % 10 {
                     0 => ContentType::Image,
                     1 => ContentType::Files,
                     _ => ContentType::Text,
                 };
                 item.content = match item.content_type {
-                    ContentType::Image => vec![0; 1024],
+                    ContentType::Image => count.to_le_bytes().repeat(128),
                     ContentType::Files => {
-                        encode_file_paths(&[format!("/tmp/report-{count}.txt")]).into_bytes()
+                        encode_file_paths(&[format!("/reports/文件-{count}.txt")]).into_bytes()
                     }
                     ContentType::Text => format!(
-                        "{}needle-{count}中文",
+                        "文件名{}needle-{count}中文",
                         "x".repeat(if count % 20 == 2 { 65536 } else { 256 })
                     )
                     .into_bytes(),
@@ -720,7 +745,18 @@ mod tests {
             tx.commit().unwrap();
             previous = total;
             let count = total;
-            for query in ["中", "zz", "needle-99", "missing", "needle"] {
+            for query in [
+                "中",
+                "zz",
+                "needle-99",
+                "missing",
+                "needle",
+                "needle-99 中文",
+                "wjm",
+                "wenjianm",
+                "昨天",
+                "needle yesterday",
+            ] {
                 let mut samples = Vec::new();
                 for _ in 0..20 {
                     let start = std::time::Instant::now();

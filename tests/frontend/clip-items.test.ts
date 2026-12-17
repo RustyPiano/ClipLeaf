@@ -10,6 +10,7 @@ import {
   fileDirname,
   formatBytes,
   formatClipTime,
+  getPinnedDisplayItems,
   getRecentDisplayItems,
   highlightSegments,
   isSingleUrl,
@@ -218,6 +219,39 @@ describe('row display helpers', () => {
     expect(parseColorValue('hsl(120, 100%, 50%)')?.hex).toBe('#00FF00');
     expect(parseColorValue('not-a-color')).toBeNull();
     expect(parseColorValue('rgb(300, 0, 0)')).toBeNull();
+  });
+
+  test('keeps backend rank in both panels even when pin order and timestamps differ', () => {
+    const searchResults = [
+      clip({ id: 'label', timestamp: 1, isPinned: true, pinOrder: 9 }),
+      clip({ id: 'body', timestamp: 8 }),
+      clip({ id: 'phonetic', timestamp: 9, isPinned: true, pinOrder: 1 }),
+    ];
+    const state = { activeSearchQuery: 'wj', searchResults, recentItems: [], pinnedItems: [] };
+    expect(getRecentDisplayItems(state)).toEqual(searchResults);
+    expect(getPinnedDisplayItems(state).map((item) => item.id)).toEqual(['label', 'phonetic']);
+  });
+
+  test('renders UTF-16 ranges without changing the original spelling or matching dates', () => {
+    expect(
+      highlightSegments('𠮷Ａ 中文和文件名', [
+        [2, 6],
+        [7, 10],
+      ])
+    ).toEqual([
+      { text: '𠮷', match: false },
+      { text: 'Ａ 中文', match: true },
+      { text: '和', match: false },
+      { text: '文件名', match: true },
+    ]);
+    expect(highlightSegments('Safari · 昨天', [[0, 6]])).toEqual([
+      { text: 'Safari', match: true },
+      { text: ' · 昨天', match: false },
+    ]);
+    expect(highlightSegments('昨天', [])).toEqual([{ text: '昨天', match: false }]);
+    expect(highlightSegments('copy as text', 'copy text')).toEqual([
+      { text: 'copy as text', match: false },
+    ]);
   });
 
   test('highlights matching search terms case-insensitively and filters by type', () => {
