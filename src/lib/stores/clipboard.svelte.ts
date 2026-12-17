@@ -5,7 +5,9 @@ import { selectionStore, type QuickBarPanel } from './selection.svelte';
 import { userError } from '$lib/utils/user-error';
 import { toastStore } from './toast.svelte';
 import { confirmStore } from './confirm.svelte';
+import { quickbarLabels } from '$lib/i18n/quickbar';
 import { i18n } from '$lib/i18n';
+import { CopyHistory } from './copy-history.svelte';
 import { clipDetails } from './clip-details.svelte';
 import type {
   ClipFilter,
@@ -75,8 +77,65 @@ class ClipboardStore {
   settingsLoaded = $state(false);
   update = $state.raw<UpdateInfo | null>(null);
 
+  copyHistory = $state.raw<CopyHistory | null>(null);
+
+  get panelItems() {
+    return selectionStore.panel === 'pinned' ? this.pinnedDisplayItems : this.recentDisplayItems;
+  }
+
+  get hasMoreDisplayItems() {
+    if (this.copyHistory) return this.copyHistory.hasNewer || this.copyHistory.hasOlder;
+    return (
+      this.searchHasMore ||
+      (!this.activeSearchQuery && selectionStore.panel === 'recent' && this.hasMoreRecent)
+    );
+  }
+
+  get historyBackLabel() {
+    const labels = quickbarLabels[i18n.locale];
+    return selectionStore.panel === 'pinned' && !this.searchQuery.trim()
+      ? labels.backToList
+      : labels.backToResults;
+  }
+
+  get displayQuery() {
+    return this.copyHistory ? '' : this.activeSearchQuery;
+  }
+
+  get canShowInHistory() {
+    return (
+      !this.copyHistory &&
+      (this.hasFilter || !!this.searchQuery.trim() || selectionStore.panel === 'pinned')
+    );
+  }
+
+  async showInHistory(item: ClipItem) {
+    const history = new CopyHistory(item, selectionStore.index(this.panelItems));
+    selectionStore.selectedId = item.id;
+    this.copyHistory = history;
+    try {
+      await history.load();
+      if (this.copyHistory !== history) return;
+      if (!history.items.length) this.leaveCopyHistory();
+      else selectionStore.setSelectedIndex(selectionStore.index(history.items), history.items);
+    } catch (error) {
+      if (this.copyHistory !== history) return;
+      this.leaveCopyHistory();
+      toastStore.add(userError(error, 'loadHistoryFailed'), 'error');
+    }
+  }
+
+  leaveCopyHistory() {
+    const history = this.copyHistory;
+    if (!history) return;
+    history.cancel();
+    this.copyHistory = null;
+    const index = this.panelItems.findIndex((item) => item.id === history.anchor.id);
+    selectionStore.setSelectedIndex(index < 0 ? history.originalIndex : index, this.panelItems);
+  }
+
   get interactionPending() {
-    return this.isSearchPending || this.pendingFilterItems !== null;
+    return !!this.copyHistory?.loading || this.isSearchPending || this.pendingFilterItems !== null;
   }
 
   get hasFilter() {
@@ -119,6 +178,7 @@ class ClipboardStore {
     await listen<ClipItem>('clipboard-changed', async (event) => {
       selectionStore.cancelUse();
       clipDetails.invalidate(event.payload.id);
+      this.copyHistory?.capture(event.payload);
       if (this.searchQuery.trim()) {
         await this.reloadFromBackend();
         return;
@@ -133,6 +193,7 @@ class ClipboardStore {
     });
 
     await listen('history-cleared', async () => {
+      this.leaveCopyHistory();
       clipDetails.clear();
       toastStore.clearUndo();
       this.clearUnpinnedDrafts();
@@ -141,6 +202,7 @@ class ClipboardStore {
     });
 
     await listen('quickbar-hidden', () => {
+      this.leaveCopyHistory();
       selectionStore.reset();
       clipDetails.clearFileStatus();
       void this.clearSearch({ resetFilter: true, reload: this.hasFilter });
@@ -486,6 +548,7 @@ class ClipboardStore {
     this.pendingPinIds.add(id);
     this.historyRead = null;
     this.applyPinLocally([id], nextPinned);
+    this.setHistoryPin(id, nextPinned);
 
     try {
       await invoke('toggle_pin', { id, isPinned: nextPinned });
@@ -496,11 +559,18 @@ class ClipboardStore {
         );
       await this.reloadFromBackend();
     } catch (error) {
+      this.setHistoryPin(id, item.isPinned);
       toastStore.add(userError(error), 'error');
       await this.reloadFromBackend();
     } finally {
       this.pendingPinIds.delete(id);
     }
+  }
+
+  private setHistoryPin(id: string, isPinned: boolean) {
+    const history = this.copyHistory;
+    if (history)
+      history.items = history.items.map((item) => (item.id === id ? { ...item, isPinned } : item));
   }
 
   async batchTogglePin(ids: string[]) {
@@ -546,6 +616,7 @@ class ClipboardStore {
     if (this.interactionPending) return;
     try {
       await invoke('delete_clip', { id });
+      this.copyHistory?.rememberDeleted(id);
       this.lastDeleted = { id };
       this.removeClipsLocally([id]);
       toastStore.add(i18n.t.deletedToast, 'info', () => void this.undoDelete(id));
@@ -558,6 +629,7 @@ class ClipboardStore {
     toastStore.clearUndo();
     try {
       await invoke('undo_delete_clip', { id });
+      this.copyHistory?.restore(id);
       await this.reloadFromBackend();
     } catch (error) {
       toastStore.add(userError(error), 'error');
@@ -598,6 +670,7 @@ class ClipboardStore {
       this.recentItems = this.recentItems.map(patch);
       this.pinnedItems = this.pinnedItems.map(patch);
       this.searchResults = this.searchResults.map(patch);
+      if (this.copyHistory) this.copyHistory.items = this.copyHistory.items.map(patch);
       toastStore.add(i18n.t.labelSavedToast, 'success');
       await this.reloadFromBackend();
     } finally {
@@ -614,6 +687,7 @@ class ClipboardStore {
     this.recentItems = this.recentItems.map(patch);
     this.pinnedItems = this.pinnedItems.map(patch);
     this.searchResults = this.searchResults.map(patch);
+    if (this.copyHistory) this.copyHistory.items = this.copyHistory.items.map(patch);
     clipDetails.invalidate(id);
     toastStore.add(i18n.t.contentSavedToast, 'success');
     await this.reloadFromBackend();
@@ -740,6 +814,7 @@ class ClipboardStore {
       if (this.editingLabelId === id) this.editingLabelId = null;
       selectionStore.selectedIds.delete(id);
     }
+    this.copyHistory?.remove(idSet);
     this.recentItems = this.recentItems.filter((item) => !idSet.has(item.id));
     this.pinnedItems = this.pinnedItems.filter((item) => !idSet.has(item.id));
     this.searchResults = this.searchResults.filter((item) => !idSet.has(item.id));
@@ -766,6 +841,7 @@ class ClipboardStore {
 
   private findItem(id: string) {
     return (
+      this.copyHistory?.items.find((item) => item.id === id) ??
       this.recentItems.find((item) => item.id === id) ??
       this.pinnedItems.find((item) => item.id === id) ??
       this.searchResults.find((item) => item.id === id)

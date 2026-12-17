@@ -1,7 +1,7 @@
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { ClipboardList, Loader2, Plus, Search } from 'lucide-svelte';
   import { ROW_HEIGHT_REM } from '$lib/constants';
   import type { ClipItem } from '$lib/types';
@@ -44,6 +44,7 @@
       ? clipboardStore.searchError
       : clipboardStore.historyError
   );
+  const history = $derived(clipboardStore.copyHistory);
   const multiCount = $derived(selectionStore.selectedIds.size);
 
   let resultsScroller: HTMLDivElement | undefined = $state();
@@ -72,7 +73,29 @@
     return !!id && visibleItems.some((item) => item.id === id);
   }
 
+  let savedScroll: number | null = null;
+  $effect(() => {
+    const current = history;
+    const loading = current?.loading;
+    untrack(() => {
+      if (current) {
+        savedScroll ??= scrollTop;
+        if (!loading && resultsScroller) {
+          const center = (selectedIndex + 0.5) * rowHeight;
+          resultsScroller.scrollTop = center - resultsScroller.clientHeight / 2;
+          scrollTop = resultsScroller.scrollTop;
+        }
+      } else if (savedScroll !== null) {
+        if (resultsScroller) resultsScroller.scrollTop = savedScroll;
+        scrollTop = resultsScroller?.scrollTop ?? 0;
+        savedScroll = null;
+        focusSearch();
+      }
+    });
+  });
+
   export function scrollToTop() {
+    savedScroll = null;
     scrollTop = 0;
     if (resultsScroller) resultsScroller.scrollTop = 0;
   }
@@ -85,8 +108,40 @@
     scrollTop = next;
   }
 
+  async function loadNewer() {
+    const current = history;
+    if (!current) return;
+    const count = await current.loadMore('newer');
+    if (!count) return;
+    await tick();
+    if (current !== history || !resultsScroller) return;
+    scrollTop += count * rowHeight;
+    resultsScroller.scrollTop = scrollTop;
+  }
+
+  export function move(delta: number, extend: boolean) {
+    if (history) {
+      const next = selectedIndex + delta;
+      if (next < 10) void loadNewer();
+      if (next >= displayItems.length - 10) void history.loadMore('older');
+      if ((next < 0 && history.hasNewer) || (next >= displayItems.length && history.hasOlder))
+        return;
+      selectionStore.move(delta, displayItems);
+    } else {
+      if (extend) selectionStore.extendSelection(delta, displayItems);
+      else selectionStore.move(delta, displayItems);
+      if (
+        selectionStore.panel === 'recent' &&
+        selectionStore.index(displayItems) >= displayItems.length - 10
+      )
+        void clipboardStore.loadMoreRecent();
+    }
+    revealSelection();
+  }
+
   function observeScroller(element: HTMLDivElement) {
     const observer = new ResizeObserver(() => {
+      if (!element.clientHeight) return;
       viewportHeight = element.clientHeight;
       rowHeight = parseFloat(getComputedStyle(document.documentElement).fontSize) * ROW_HEIGHT_REM;
     });
@@ -97,12 +152,13 @@
 
   function handleScroll() {
     onScroll();
-    if (!resultsScroller) return;
+    if (!resultsScroller?.clientHeight) return;
     scrollTop = resultsScroller.scrollTop;
-    if (
-      selectionStore.panel === 'recent' &&
-      resultsScroller.scrollHeight - scrollTop < viewportHeight * 3
-    ) {
+    const nearEnd = resultsScroller.scrollHeight - scrollTop < viewportHeight * 3;
+    if (history) {
+      if (scrollTop < viewportHeight * 2) void loadNewer();
+      if (nearEnd) void history.loadMore('older');
+    } else if (selectionStore.panel === 'recent' && nearEnd) {
       void clipboardStore.loadMoreRecent();
     }
   }
@@ -167,7 +223,9 @@
     {:else}
       <Search class="h-7 w-7 opacity-60" />
     {/if}
-    {#if displayError}
+    {#if history}
+      <p>{t.noClipboardHistory}</p>
+    {:else if displayError}
       <p role="alert" class="cursor-text select-text">{displayError}</p>
       <Button
         variant="outline"
@@ -221,8 +279,13 @@
     role="grid"
     aria-rowcount={displayItems.length}
     aria-colcount={multiCount ? 2 : 3}
-    aria-label={selectionStore.panel === 'pinned' ? t.pinned : t.history}
-    aria-multiselectable="true"
+    aria-label={history
+      ? labels.copyOrder
+      : selectionStore.panel === 'pinned'
+        ? t.pinned
+        : t.history}
+    aria-multiselectable={!history}
+    style:overflow-anchor={history ? 'none' : undefined}
     aria-busy={clipboardStore.interactionPending}
     bind:this={resultsScroller}
     {@attach observeScroller}
@@ -241,7 +304,7 @@
         showReorder={canReorder}
         canMoveUp={position > 0}
         canMoveDown={position < displayItems.length - 1}
-        searchQuery={clipboardStore.activeSearchQuery}
+        searchQuery={clipboardStore.displayQuery}
         slotLabel={!multiCount && position < 9
           ? shortcutLabel(`CommandOrControl+${position + 1}`)
           : null}
@@ -262,6 +325,6 @@
     ></div>
   </div>
 {/if}
-{#if clipboardStore.searchHasMore}
+{#if !history && clipboardStore.searchHasMore}
   <p class="px-3 py-1 text-xs text-muted-foreground" role="status">{t.searchLimit}</p>
 {/if}

@@ -22,6 +22,7 @@ Object.defineProperty(globalThis, 'window', {
   },
 });
 
+const { CopyHistory } = await import('../../src/lib/stores/copy-history.svelte');
 const { clipboardStore } = await import('../../src/lib/stores/clipboard.svelte');
 const { clipActions } = await import('../../src/lib/stores/clip-actions.svelte');
 const { clipDetails } = await import('../../src/lib/stores/clip-details.svelte');
@@ -852,5 +853,60 @@ describe('clipboard store races', () => {
       filter: 'image',
       sourceApp: 'Editor',
     });
+  });
+});
+
+describe('copy history', () => {
+  const anchor = clip({ id: 'anchor', timestamp: 30, copiedAt: 4.125 });
+  const newer = clip({ id: 'newer', timestamp: 5 });
+  const older = clip({ id: 'older', timestamp: 2.75 });
+
+  test('merges concurrent pages by copy time and excludes removals during the read', async () => {
+    const history = new CopyHistory(anchor, 2);
+    const cursors: unknown[] = [];
+    installTauriInvoke((_cmd, args) => {
+      cursors.push(args?.cursor);
+      if (!args?.cursor) return { items: [anchor, older], hasNewer: true, hasOlder: true };
+      if ('newer' in (args.cursor as object))
+        return { items: [newer], hasNewer: false, hasOlder: true };
+      return { items: [clip({ id: 'trimmed' })], hasOlder: false, hasNewer: true };
+    });
+    await history.load();
+    history.capture(clip({ id: 'outside', timestamp: 7 }));
+    expect(history.items).toEqual([anchor, older]);
+    const up = history.loadMore('newer');
+    const down = history.loadMore('older');
+    const incoming = clip({ id: 'new', timestamp: 8 });
+    history.capture(incoming);
+    history.remove(new Set(['trimmed', 'anchor']));
+    expect(await up).toBe(2);
+    expect(await down).toBe(0);
+    expect(cursors).toEqual([
+      null,
+      { newer: { time: 4.125, id: 'anchor' } },
+      { older: { time: 2.75, id: 'older' } },
+    ]);
+    expect(history.items).toEqual([incoming, newer, older]);
+    expect(history.hasNewer || history.hasOlder).toBe(false);
+    const repeated = { ...older, copiedAt: 9 };
+    history.capture(repeated);
+    expect(history.items).toEqual([repeated, incoming, newer]);
+  });
+
+  test('keeps captures at the newest end and discards pages after leaving', async () => {
+    const history = new CopyHistory(anchor, 0);
+    installTauriInvoke((_cmd, args) =>
+      args?.cursor
+        ? { items: [older], hasNewer: true, hasOlder: false }
+        : { items: [anchor], hasNewer: false, hasOlder: true }
+    );
+    const initial = history.load();
+    history.capture(newer);
+    await initial;
+    expect(history.items).toEqual([newer, anchor]);
+    const page = history.loadMore('older');
+    history.cancel();
+    await page;
+    expect(history.items).toEqual([newer, anchor]);
   });
 });

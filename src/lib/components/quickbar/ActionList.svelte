@@ -2,6 +2,7 @@
   import { getAbortSignal, onDestroy, tick } from 'svelte';
   import {
     CalendarClock,
+    History,
     EyeOff,
     Flag,
     ListFilter,
@@ -45,16 +46,11 @@
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import type { ClipDetail, ClipItem, PasteMode } from '$lib/types';
-  import {
-    describeClip,
-    fileBasename,
-    highlightSegments,
-    looksLikeCode,
-  } from '$lib/utils/clip-items';
+  import { highlightSegments, looksLikeCode } from '$lib/utils/clip-items';
   import { createQuickbarHover } from '$lib/utils/quickbar-hover';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { userError } from '$lib/utils/user-error';
-  import ClipGlyph from '../ClipGlyph.svelte';
+  import ClipTag, { clipTag } from './ClipTag.svelte';
   import QrCodePreview from '../preview/QrCodePreview.svelte';
 
   let {
@@ -78,6 +74,7 @@
     hex: Palette,
     rgb: Palette,
     hsl: Palette,
+    history: History,
     view: PanelRight,
     original: Undo2,
     filename: TextCursorInput,
@@ -107,17 +104,7 @@
   };
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
-  const clip = $derived(describeClip(item, t.emptyContent));
-  const summary = $derived(
-    selected.length
-      ? i18n.format(t.selectedCount, { n: selected.length })
-      : item.label ||
-          (item.contentType === 'image'
-            ? t.image
-            : item.contentType === 'files'
-              ? fileBasename(clip.paths[0] ?? '')
-              : clip.text)
-  );
+  const tag = $derived(clipTag(item, selected.length));
   let full = $state.raw<ClipDetail | null>(null);
   let loading = $state(true);
   let failure = $state('');
@@ -183,7 +170,7 @@
   let request: Promise<void> | undefined;
   const original = $derived(full?.text ?? '');
   const value = $derived(current?.options?.[option] ?? result);
-  const previewText = $derived(value || original || summary);
+  const previewText = $derived(value || original || tag.summary);
   const code = $derived(looksLikeCode(previewText));
   const primary = $derived(current && takesPaste(current) ? t.paste : t.copy);
   const alternate = $derived(current && takesPaste(current) ? t.copy : t.paste);
@@ -288,15 +275,7 @@
 
 <svelte:window onpointermove={hover.pointerMove} onpointerdown={hover.pointerDown} />
 <header class="qb-header flex flex-none items-center gap-2.5 px-4 py-1.5">
-  <button
-    type="button"
-    class="flex h-6 max-w-[45%] items-center gap-1.5 rounded-md bg-[var(--qb-selection)] px-2 text-xs"
-    aria-label={labels.backToList}
-    onclick={close}
-  >
-    <span class="shrink-0"><ClipGlyph {clip} /></span>
-    <span class="truncate">{summary}</span>
-  </button>
+  <ClipTag {tag} backLabel={labels.backToList} {close} />
   <input
     id={SEARCH_INPUT_ID}
     bind:this={input}

@@ -30,6 +30,8 @@
 
 `get_copy_history` 接收定位记录的 `id` 和每侧的 `limit`。不传 `cursor` 时返回定位记录及两侧各至多 `limit` 条，包含收藏，忽略原列表的筛选。定位记录不存在时报错。
 
-按 `COALESCE(copied_at, timestamp) DESC, id DESC` 排列。旧记录沿用预览里显示的最近使用时间。向较新的一端翻页时，用首行构造 `{ newer: { time, id } }`，向较旧的一端用末行构造 `{ older: { time, id } }`。其中 `time` 取该行的 `copiedAt ?? timestamp`。保留原定位 ID，翻页只返回请求方向的新行，不含游标行。
+按 `COALESCE(copied_at, timestamp) DESC, id DESC` 排列。旧记录沿用预览里显示的最近使用时间。向较新的一端翻页时，用首行构造 `{ newer: { time, id } }`，向较旧的一端用末行构造 `{ older: { time, id } }`。其中 `time` 取该行的 `copiedAt ?? timestamp`。翻页只返回请求方向的新行，不含游标行。后端每次都校验定位 ID，翻页范围由游标决定。原记录被删除或淘汰后，前端用该方向的边界行 ID 代替原定位 ID。
+
+QuickBar 首次读取定位记录及每侧最多 50 条，后续每次向一端读取最多 50 条。行时间与分页游标使用同一时间值。
 
 两侧各多取一行判断是否还有结果，去掉哨兵后把向较新一端读取的结果反转。首次返回的 `hasNewer` 和 `hasOlder` 分别表示两侧是否还有记录，追加时只更新请求方向的标志。SQLite 对表达式索引只做元组比较时会从一端扫描，查询额外指定时间范围，使 `idx_copy_history` 能直接定位到边界时间。

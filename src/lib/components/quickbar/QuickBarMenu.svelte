@@ -82,14 +82,16 @@
       </span><span>
         {t.switchPanel}
       </span>
-      <span class="font-mono text-foreground/80">{shortcutLabel('Shift+↑↓')}</span><span>
-        {t.multiSelectHint}
-      </span>
-      <span class="font-mono text-foreground/80">
-        {shortcutLabel('CommandOrControl+Shift+↑↓')}
-      </span><span>
-        {t.reorder}
-      </span>
+      {#if !clipboardStore.copyHistory}
+        <span class="font-mono text-foreground/80">{shortcutLabel('Shift+↑↓')}</span><span>
+          {t.multiSelectHint}
+        </span>
+        <span class="font-mono text-foreground/80">
+          {shortcutLabel('CommandOrControl+Shift+↑↓')}
+        </span><span>
+          {t.reorder}
+        </span>
+      {/if}
       <span class="font-mono text-foreground/80">
         {shortcutLabel('CommandOrControl+Backspace')}
       </span><span>{t.delete}</span>

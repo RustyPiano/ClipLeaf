@@ -168,7 +168,7 @@
           ? decodeFilePaths(item).join('\n')
           : '')
   );
-  const query = $derived(clipboardStore.activeSearchQuery);
+  const query = $derived(clipboardStore.displayQuery);
   const match = $derived(itemType === 'text' ? firstTextMatch(text, query) : null);
   let matchElement: HTMLElement | undefined = $state();
 
