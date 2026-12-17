@@ -19,6 +19,8 @@ mod settings;
 mod settings_update;
 mod shortcuts;
 mod storage;
+#[allow(dead_code)]
+mod sync;
 mod tray;
 mod updates;
 mod window;
