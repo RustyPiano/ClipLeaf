@@ -11,7 +11,18 @@
   } from '$lib/utils/clip-items';
   import { ROW_HEIGHT_REM, SEARCH_INPUT_ID } from '$lib/constants';
   import { getNow } from '$lib/utils/now.svelte';
-  import { ArrowDown, ArrowUp, Star, Check, Copy, Tag, Trash2, X, Monitor } from 'lucide-svelte';
+  import {
+    ArrowDown,
+    ArrowUp,
+    Star,
+    Check,
+    Copy,
+    Tag,
+    Trash2,
+    X,
+    Monitor,
+    MonitorOff,
+  } from 'lucide-svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { copyTime } from '$lib/stores/copy-history.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -94,14 +105,47 @@
 
   const editing = $derived(clipboardStore.editingLabelId === item.id);
   const missing = $derived(clipDetails.fileMissing(item.id));
+  const remoteStatus = $derived(item.sourceDevice ? clipDetails.remote.get(item.id) : undefined);
+  const remoteOffline = $derived(!!remoteStatus && !remoteStatus.ready && !remoteStatus.online);
+  const activeTransfer = $derived(clipDetails.progress.has(item.id));
   const transfer = $derived(!transferInPreview && clipDetails.progress.get(item.id));
   const saving = $derived(clipboardStore.savingLabelIds.has(item.id));
   let isCopied = $state(false);
   let copyTimeout: ReturnType<typeof setTimeout>;
+  let wasTransferring = false;
+  let trackedId = '';
+  let transferCompleted = $state(false);
+  let transferDoneTimer: ReturnType<typeof setTimeout>;
   const busy = $derived(clipActions.isUsing || clipboardStore.interactionPending || saving);
+
+  $effect(() => {
+    const id = item.id;
+    const transferring = activeTransfer;
+    const isReady = !!remoteStatus?.ready;
+    if (id !== trackedId) {
+      trackedId = id;
+      wasTransferring = transferring;
+      transferCompleted = false;
+      clearTimeout(transferDoneTimer);
+      return;
+    }
+    if (transferring) {
+      wasTransferring = true;
+      transferCompleted = false;
+      clearTimeout(transferDoneTimer);
+    } else if (wasTransferring) {
+      wasTransferring = false;
+      if (isReady) {
+        transferCompleted = true;
+        clearTimeout(transferDoneTimer);
+        transferDoneTimer = setTimeout(() => (transferCompleted = false), 1500);
+      }
+    }
+  });
 
   onDestroy(() => {
     clearTimeout(copyTimeout);
+    clearTimeout(transferDoneTimer);
   });
 
   async function handleCopy() {
@@ -319,13 +363,25 @@
         </span>
 
         {#if transfer}
-          <span class="mt-0.5 flex h-4 w-full min-w-0 items-center">
-            <TransferProgress progress={transfer} />
+          <span class="qb-transfer-enter mt-0.5 flex h-4 w-full min-w-0 items-center">
+            <TransferProgress progress={transfer} variant="row" />
           </span>
         {:else}
           <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
             {#if item.sourceDevice}
-              <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" />
+              {#if transferCompleted}
+                <Check
+                  class="qb-success-text qb-transfer-enter h-3.5 w-3.5 flex-none"
+                  aria-hidden="true"
+                />
+              {:else if remoteOffline}
+                <MonitorOff
+                  class="h-3.5 w-3.5 flex-none text-muted-foreground/65"
+                  aria-hidden="true"
+                />
+              {:else}
+                <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" aria-hidden="true" />
+              {/if}
             {:else if appIcon}
               <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
             {/if}
@@ -338,7 +394,7 @@
     </div>
 
     {#if transfer}
-      <div role="gridcell" class="absolute right-2 top-1/2 -translate-y-1/2">
+      <div role="gridcell" class="qb-fade-enter absolute right-2 top-1/2 -translate-y-1/2">
         <button
           type="button"
           class="row-action-btn"
@@ -348,7 +404,7 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={() => clipDetails.cancel(item.id)}
         >
-          <X class="h-4 w-4" />
+          <X class="h-3.5 w-3.5" />
         </button>
       </div>
     {:else}

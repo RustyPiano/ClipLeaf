@@ -56,8 +56,12 @@
         {#if unavailable}
           <span class="text-xs text-destructive" title={path}>{labels.missing}</span>
         {:else if info}
-          <span class="text-xs text-muted-foreground">
-            {isDir ? labels.folder + ' · ' : ''}{formatBytes(info.bytes)}
+          <span class="text-xs tabular-nums text-muted-foreground">
+            {isDir
+              ? info.bytes > 0
+                ? `${labels.folder} · ${formatBytes(info.bytes)}`
+                : labels.folder
+              : formatBytes(info.bytes)}
           </span>
         {:else if fileDirname(path)}
           <div class="truncate font-mono text-[11px] text-muted-foreground/80">
@@ -68,7 +72,9 @@
       {#if !multi && (!remote || (!clipDetails.needsDownload(item) && full?.filePaths[index]))}
         <button
           type="button"
-          class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
+          class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote
+            ? 'qb-fade-enter'
+            : ''}"
           title={t.copyPath}
           aria-label={t.copyPath}
           onmousedown={(event) => event.preventDefault()}
@@ -82,7 +88,9 @@
         </button>
         <button
           type="button"
-          class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
+          class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote
+            ? 'qb-fade-enter'
+            : ''}"
           title={isMac ? t.revealInFinder : t.revealInFolder}
           aria-label={isMac ? t.revealInFinder : t.revealInFolder}
           disabled={unavailable}
