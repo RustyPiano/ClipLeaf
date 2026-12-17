@@ -20,6 +20,8 @@ pub fn load_assets() -> Result<Assets> {
     let mut assets = Assets::new();
     for (path, mime) in [
         ("/index.html", "text/html; charset=utf-8"),
+        ("/direct.js", "text/javascript; charset=utf-8"),
+        ("/transfer.js", "text/javascript; charset=utf-8"),
         ("/app.js", "text/javascript; charset=utf-8"),
         ("/pkg/page.js", "text/javascript; charset=utf-8"),
         ("/pkg/page_bg.wasm", "application/wasm"),

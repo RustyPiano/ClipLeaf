@@ -6,17 +6,22 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+async-trait = "0.1"
+bytes = "1"
 getrandom = "0.4"
 hex = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"] }
+log = { version = "0.4", features = ["std"] }
 netdev = "0.48"
 qrcode = { version = "0.14", default-features = false }
+rtc = { version = "=0.21.4", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 subtle = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "fs", "io-util", "sync"] }
 url = "2"
+webrtc = { version = "=0.21.4", default-features = false, features = ["runtime-tokio", "crypto-ring"] }

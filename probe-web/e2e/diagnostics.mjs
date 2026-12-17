@@ -4,6 +4,7 @@ function log(host, result) {
 }
 
 export function category(message) {
+  if (/^已连接 · (直连|中转)$/.test(message)) return "已连接"
   const phase = /^(?:初始化连接|连接中继|已连接中继，连接电脑|已连接电脑，验证口令)(?:失败|超时|…)/.exec(message)
   if (phase) return phase[0]
   if (["已连接", "口令错误", "口令已使用", "正在连接…"].includes(message)) return message

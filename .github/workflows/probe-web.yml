@@ -50,7 +50,7 @@ jobs:
           name: probe-web-www
           path: probe-web/www
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   host:
     needs: page
@@ -80,6 +80,8 @@ jobs:
         run: |
           cargo build --release
           cp target/release/clipleaf-probe-web ../target/dist/
+          strip -o ../target/stripped target/release/clipleaf-probe-web
+          echo "电脑端去除符号后 $(wc -c < ../target/stripped) 字节"
       - name: 打包程序与网页
         if: runner.os == 'macOS'
         working-directory: probe-web/target/dist

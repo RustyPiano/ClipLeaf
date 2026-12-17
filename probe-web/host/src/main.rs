@@ -1,20 +1,21 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
-use iroh::endpoint::{presets, Connection, RecvStream};
+use iroh::endpoint::{presets, Connection};
 use iroh::{Endpoint, EndpointId, RelayMode, Watcher};
-use serde_json::json;
-use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 use url::Url;
 
+mod direct;
 #[path = "../../protocol.rs"]
 mod protocol;
+mod transfer;
 mod web;
 use protocol::*;
+use transfer::{Pipe, SharedFile};
 
 enum Pairing {
     Pending(String),
@@ -51,66 +52,58 @@ async fn authenticate(connection: &Connection, pairing: &Mutex<Pairing>) -> Resu
     Ok(true)
 }
 
-async fn receive(mut stream: RecvStream) -> Result<String> {
-    let start = Instant::now();
-    let mut length = [0; 4];
-    stream.read_exact(&mut length).await?;
-    let length = u32::from_be_bytes(length) as usize;
-    ensure!(length <= MAX_HEADER, "文件信息过长");
-    let mut header = vec![0; length];
-    stream.read_exact(&mut header).await?;
-    let Header { name, mime, size } = serde_json::from_slice(&header)?;
-    let mut hash = Sha256::new();
-    let mut received = 0u64;
-    while let Some(chunk) = stream.read_chunk(64 * 1024).await? {
-        received += chunk.len() as u64;
-        ensure!(received <= size, "内容超过声明的大小");
-        hash.update(&chunk);
-    }
-    ensure!(received == size, "内容不完整，收到 {received}/{size} 字节");
-    let sha256 = hex::encode(hash.finalize());
-    println!(
-        "{}",
-        json!({
-            "name": name,
-            "mime": mime,
-            "size": received,
-            "ms": start.elapsed().as_millis(),
-            "sha256": sha256,
-        })
-    );
-    Ok(sha256)
+struct Options {
+    text: Option<String>,
+    file: Option<SharedFile>,
+    direct: bool,
 }
 
 async fn handle(
     connection: Connection,
     pairing: Arc<Mutex<Pairing>>,
-    text: Option<Arc<str>>,
+    options: Arc<Options>,
 ) -> Result<()> {
     if !timeout(Duration::from_secs(30), authenticate(&connection, &pairing)).await?? {
         connection.close(1u32.into(), b"denied");
         return Ok(());
     }
-    if let Some(text) = text {
+    if let Some(text) = &options.text {
         let mut send = connection.open_uni().await?;
         send.write_all(text.as_bytes()).await?;
         send.finish()?;
     }
     loop {
-        let (mut reply, stream) = connection.accept_bi().await?;
-        let digest = receive(stream).await?;
-        reply.write_all(digest.as_bytes()).await?;
-        reply.finish()?;
+        let (send, mut recv) = connection.accept_bi().await?;
+        let options = options.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let mut kind = [0];
+                timeout(Duration::from_secs(15), recv.read_exact(&mut kind)).await??;
+                match kind[0] {
+                    SIGNAL => direct::signal(send, recv, options).await,
+                    TRANSFER => {
+                        Pipe::Relay(send, recv)
+                            .transfer(options.file.as_ref())
+                            .await
+                    }
+                    _ => bail!("未知流类型"),
+                }
+            }
+            .await;
+            if let Err(error) = result {
+                eprintln!("中转流结束：{error:#}");
+            }
+        });
     }
 }
 
-async fn serve(endpoint: Endpoint, token: String, text: Option<Arc<str>>) -> Result<()> {
+async fn serve(endpoint: Endpoint, token: String, options: Arc<Options>) -> Result<()> {
     let pairing = Arc::new(Mutex::new(Pairing::Pending(token)));
     while let Some(incoming) = endpoint.accept().await {
         let pairing = pairing.clone();
-        let text = text.clone();
+        let options = options.clone();
         tokio::spawn(async move {
-            let result = async { handle(incoming.await?, pairing, text).await }.await;
+            let result = async { handle(incoming.await?, pairing, options).await }.await;
             if let Err(error) = result {
                 eprintln!("连接结束：{error:#}");
             }
@@ -121,18 +114,30 @@ async fn serve(endpoint: Endpoint, token: String, text: Option<Arc<str>>) -> Res
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    log::set_logger(&direct::StunLog)?;
+    log::set_max_level(log::LevelFilter::Warn);
     let mut args = std::env::args().skip(1);
     let mut port = 8080u16;
-    let mut text = None;
+    let mut options = Options {
+        text: None,
+        file: None,
+        direct: true,
+    };
     let mut base_url = None;
     while let Some(option) = args.next() {
+        if option == "--no-direct" {
+            options.direct = false;
+            println!("电脑已关闭直连，使用中转");
+            continue;
+        }
         let value = args.next().with_context(|| format!("{option} 缺少参数"))?;
         match option.as_str() {
             "--port" => port = value.parse()?,
             "--text" => {
                 ensure!(value.len() <= MAX_TEXT, "文字超过 1 MiB");
-                text = Some(Arc::<str>::from(value));
+                options.text = Some(value);
             }
+            "--file" => options.file = Some(SharedFile::new(value.into())?),
             "--base-url" => {
                 let url = Url::parse(&value)?;
                 ensure!(
@@ -175,6 +180,6 @@ async fn main() -> Result<()> {
     )?;
     tokio::select! {
         result = web::serve(listener, assets) => result,
-        result = serve(endpoint, token, text) => result,
+        result = serve(endpoint, token, Arc::new(options)) => result,
     }
 }

@@ -21,8 +21,9 @@
     textarea { display: block; padding: 12px; margin: 12px 0; min-height: 7rem; color: inherit; background: white; border: 1px solid #c1d4cc; resize: vertical }
     button { border: none; padding: 12px 16px; color: white; background: #126447 }
     button:disabled { opacity: .55 }
-    #choose, #copy { background: #dfefe8; color: #16583e }
-    #copy { width: auto; padding: 7px 18px }
+    #choose, #copy, #test { background: #dfefe8; color: #16583e }
+    #copy, #test, #download { width: auto; white-space: nowrap }
+    #filename { overflow-wrap: anywhere }
     progress { width: 100%; accent-color: #126447 }
   </style>
   <script type="module" src="./app.js"></script>
@@ -32,14 +33,25 @@
     <h1>ClipLeaf</h1>
     <span id="status" role="status">正在连接…</span>
   </header>
+  <output id="route"></output>
   <fieldset id="controls" disabled>
     <input type="file" id="file" hidden>
-    <button id="choose">选择图片或文件</button>
+    <div class="row">
+      <button id="choose">选择图片或文件</button>
+      <button id="test">测速</button>
+    </div>
     <textarea id="text" aria-label="发送文字" placeholder="输入文字"></textarea>
     <button id="send" disabled>发送文字</button>
   </fieldset>
   <progress id="progress" hidden></progress>
   <output id="result"></output>
+  <button id="retry" hidden>重新发送</button>
+  <section id="shared" hidden>
+    <div class="row">
+      <span id="filename"></span>
+      <button id="download">下载</button>
+    </div>
+  </section>
   <section id="inbox" hidden>
     <div class="row">
       <h2>来自电脑</h2>

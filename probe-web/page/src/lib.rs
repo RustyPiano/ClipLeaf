@@ -1,12 +1,13 @@
 use std::fmt::Display;
 
-use iroh::endpoint::{presets, Connection, QuicTransportConfig};
+use iroh::endpoint::{presets, Connection, QuicTransportConfig, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
-use js_sys::{Function, Uint8Array};
+use js_sys::{Function, Promise};
 use n0_future::time::{timeout, Duration};
+use sha2::{Digest, Sha256};
+use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::Blob;
 
 #[path = "../../protocol.rs"]
 mod protocol;
@@ -28,6 +29,7 @@ pub async fn connect(
     relay: String,
     key: String,
     progress: Function,
+    cancel: Promise,
     token: Option<String>,
 ) -> Result<Session, JsValue> {
     let id = id.parse::<EndpointId>().map_err(error)?;
@@ -68,54 +70,28 @@ pub async fn connect(
             _ => Err(error("电脑返回了未知的认证结果")),
         }
     };
-    timeout(Duration::from_secs(60), handshake)
-        .await
-        .map_err(|_| error("超时"))?
+    tokio::select! {
+        biased;
+        _ = JsFuture::from(cancel) => Err(error("重新拨号")),
+        result = timeout(Duration::from_secs(60), handshake) => result.map_err(|_| error("超时"))?,
+    }
 }
 
 #[wasm_bindgen]
 impl Session {
-    pub async fn send(
-        &self,
-        data: Blob,
-        name: String,
-        mime: String,
-        progress: Function,
-    ) -> Result<String, JsValue> {
-        let size = data.size() as u64;
-        let header = serde_json::to_vec(&Header { name, mime, size }).map_err(error)?;
-        if header.len() > MAX_HEADER {
-            return Err(error("文件名或类型过长"));
-        }
-
-        let (mut stream, mut reply) = self.connection.open_bi().await.map_err(error)?;
-        stream
-            .write_all(&(header.len() as u32).to_be_bytes())
+    pub async fn open(&self, signal: bool) -> Result<Link, JsValue> {
+        let (mut send, recv) = self.connection.open_bi().await.map_err(error)?;
+        send.write_all(&[if signal { SIGNAL } else { TRANSFER }])
             .await
             .map_err(error)?;
-        stream.write_all(&header).await.map_err(error)?;
+        Ok(Link {
+            send: Mutex::new(send),
+            recv: Mutex::new(recv),
+        })
+    }
 
-        let mut buffer = vec![0; 64 * 1024];
-        let mut offset = 0;
-        while offset < size {
-            let end = size.min(offset + buffer.len() as u64);
-            let chunk = data.slice_with_f64_and_f64(offset as f64, end as f64)?;
-            let bytes = Uint8Array::new(&JsFuture::from(chunk.array_buffer()).await?);
-            let part = &mut buffer[..(end - offset) as usize];
-            if bytes.length() as usize != part.len() {
-                return Err(error("文件读取不完整"));
-            }
-            bytes.copy_to(part);
-            stream.write_all(part).await.map_err(error)?;
-            offset = end;
-            progress.call1(&JsValue::UNDEFINED, &JsValue::from_f64(offset as f64))?;
-        }
-        stream.finish().map_err(error)?;
-        let digest = reply.read_to_end(64).await.map_err(error)?;
-        if digest.len() != 64 {
-            return Err(error("电脑未确认接收"));
-        }
-        String::from_utf8(digest).map_err(error)
+    pub fn close(&self) {
+        self.connection.close(0u32.into(), b"reconnect");
     }
 
     pub async fn receive(&self) -> Result<String, JsValue> {
@@ -128,5 +104,55 @@ impl Session {
         let reason = self.connection.closed().await;
         self.endpoint.close().await;
         reason.to_string()
+    }
+}
+
+#[wasm_bindgen]
+pub struct Link {
+    send: Mutex<SendStream>,
+    recv: Mutex<RecvStream>,
+}
+
+#[wasm_bindgen]
+impl Link {
+    pub async fn write(&self, data: Vec<u8>) -> Result<(), JsValue> {
+        if data.len() > MAX_SIGNAL {
+            return Err(error("数据块过长"));
+        }
+        self.send.lock().await.write_all(&data).await.map_err(error)
+    }
+
+    pub async fn read(&self, length: usize) -> Result<Vec<u8>, JsValue> {
+        if length > MAX_SIGNAL {
+            return Err(error("数据块过长"));
+        }
+        let mut data = vec![0; length];
+        self.recv
+            .lock()
+            .await
+            .read_exact(&mut data)
+            .await
+            .map_err(error)?;
+        Ok(data)
+    }
+}
+
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Checksum(Sha256);
+
+#[wasm_bindgen]
+impl Checksum {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn update(&mut self, chunk: &[u8]) {
+        self.0.update(chunk);
+    }
+
+    pub fn finish(self) -> String {
+        hex::encode(self.0.finalize())
     }
 }
