@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::ranges::Ranges;
 use crate::storage::ContentType;
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 1;
 pub const INLINE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
