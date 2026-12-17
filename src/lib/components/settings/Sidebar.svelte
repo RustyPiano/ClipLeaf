@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { Settings as SettingsIcon, ClipboardList, Database, Info, Palette } from 'lucide-svelte';
+  import {
+    Settings as SettingsIcon,
+    ClipboardList,
+    Database,
+    Info,
+    Palette,
+    Laptop,
+  } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import type { SettingsTab } from '$lib/types';
 
@@ -17,6 +24,7 @@
     { id: 'general', labelKey: 'settingsGeneral', icon: SettingsIcon },
     { id: 'appearance', labelKey: 'settingsAppearance', icon: Palette },
     { id: 'clipboard', labelKey: 'settingsClipboard', icon: ClipboardList },
+    { id: 'devices', labelKey: 'settingsDevices', icon: Laptop },
     { id: 'storage', labelKey: 'settingsStorage', icon: Database },
     { id: 'about', labelKey: 'settingsAbout', icon: Info },
   ] as const;

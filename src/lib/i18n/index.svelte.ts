@@ -57,6 +57,8 @@ const zh = {
 
   settingsGeneral: '常规',
   settingsClipboard: '剪贴板',
+  settingsDevices: '设备',
+  onlyThisComputer: '仅清除这台电脑上的记录。',
   settingsAppearance: '外观',
   settingsTray: '托盘菜单',
   settingsStorage: '存储',
@@ -394,6 +396,8 @@ const en: Translations = {
 
   settingsGeneral: 'General',
   settingsClipboard: 'Clipboard',
+  settingsDevices: 'Devices',
+  onlyThisComputer: 'Only this computer’s history will be cleared.',
   settingsAppearance: 'Appearance',
   settingsTray: 'Tray menu',
   settingsStorage: 'Storage',
