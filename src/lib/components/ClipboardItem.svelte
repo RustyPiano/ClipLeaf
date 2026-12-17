@@ -11,7 +11,18 @@
   } from '$lib/utils/clip-items';
   import { ROW_HEIGHT_REM, SEARCH_INPUT_ID } from '$lib/constants';
   import { getNow } from '$lib/utils/now.svelte';
-  import { ArrowDown, ArrowUp, Star, Check, Copy, Tag, Trash2, X, Monitor } from 'lucide-svelte';
+  import {
+    ArrowDown,
+    ArrowUp,
+    Star,
+    Check,
+    Copy,
+    Tag,
+    Trash2,
+    X,
+    Monitor,
+    MonitorOff,
+  } from 'lucide-svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { copyTime } from '$lib/stores/copy-history.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -21,12 +32,14 @@
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import Button from './ui/Button.svelte';
   import ClipGlyph from './ClipGlyph.svelte';
+  import TransferProgress from './TransferProgress.svelte';
 
   const MATCH_LEADING_CHARS = 12;
 
   let {
     item,
     selected = false,
+    transferInPreview = false,
     multiSelected = false,
     multiSelecting = false,
     selectionPosition,
@@ -44,6 +57,7 @@
   }: {
     item: ClipItem;
     selected?: boolean;
+    transferInPreview?: boolean;
     multiSelected?: boolean;
     multiSelecting?: boolean;
     selectionPosition?: number;
@@ -91,13 +105,47 @@
 
   const editing = $derived(clipboardStore.editingLabelId === item.id);
   const missing = $derived(clipDetails.fileMissing(item.id));
+  const remoteStatus = $derived(item.sourceDevice ? clipDetails.remote.get(item.id) : undefined);
+  const remoteOffline = $derived(!!remoteStatus && !remoteStatus.ready && !remoteStatus.online);
+  const activeTransfer = $derived(clipDetails.progress.has(item.id));
+  const transfer = $derived(!transferInPreview && clipDetails.progress.get(item.id));
   const saving = $derived(clipboardStore.savingLabelIds.has(item.id));
   let isCopied = $state(false);
   let copyTimeout: ReturnType<typeof setTimeout>;
+  let wasTransferring = false;
+  let trackedId = '';
+  let transferCompleted = $state(false);
+  let transferDoneTimer: ReturnType<typeof setTimeout>;
   const busy = $derived(clipActions.isUsing || clipboardStore.interactionPending || saving);
+
+  $effect(() => {
+    const id = item.id;
+    const transferring = activeTransfer;
+    const isReady = !!remoteStatus?.ready;
+    if (id !== trackedId) {
+      trackedId = id;
+      wasTransferring = transferring;
+      transferCompleted = false;
+      clearTimeout(transferDoneTimer);
+      return;
+    }
+    if (transferring) {
+      wasTransferring = true;
+      transferCompleted = false;
+      clearTimeout(transferDoneTimer);
+    } else if (wasTransferring) {
+      wasTransferring = false;
+      if (isReady) {
+        transferCompleted = true;
+        clearTimeout(transferDoneTimer);
+        transferDoneTimer = setTimeout(() => (transferCompleted = false), 1500);
+      }
+    }
+  });
 
   onDestroy(() => {
     clearTimeout(copyTimeout);
+    clearTimeout(transferDoneTimer);
   });
 
   async function handleCopy() {
@@ -314,43 +362,76 @@
           {/if}
         </span>
 
-        <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
-          {#if item.sourceDevice}
-            <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" />
-          {:else if appIcon}
-            <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
-          {/if}
-          <span class="truncate text-[12px] leading-4 text-muted-foreground">
-            {@render highlighted(meta, item.sourceDevice ? undefined : marks?.sourceApp)}
+        {#if transfer}
+          <span class="qb-transfer-enter mt-0.5 flex h-4 w-full min-w-0 items-center">
+            <TransferProgress progress={transfer} variant="row" />
           </span>
-        </span>
+        {:else}
+          <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
+            {#if item.sourceDevice}
+              {#if transferCompleted}
+                <Check
+                  class="qb-success-text qb-transfer-enter h-3.5 w-3.5 flex-none"
+                  aria-hidden="true"
+                />
+              {:else if remoteOffline}
+                <MonitorOff
+                  class="h-3.5 w-3.5 flex-none text-muted-foreground/65"
+                  aria-hidden="true"
+                />
+              {:else}
+                <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" aria-hidden="true" />
+              {/if}
+            {:else if appIcon}
+              <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
+            {/if}
+            <span class="truncate text-[12px] leading-4 text-muted-foreground">
+              {@render highlighted(meta, item.sourceDevice ? undefined : marks?.sourceApp)}
+            </span>
+          </span>
+        {/if}
       </button>
     </div>
 
-    <div
-      class="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
-    >
-      {#if item.isPinned}
-        <span
-          class="qb-pin-text animate-pin-pop inline-flex items-center"
-          data-pin-badge
-          title={t.pinnedBadge}
-          aria-label={t.pinnedBadge}
+    {#if transfer}
+      <div role="gridcell" class="qb-fade-enter absolute right-2 top-1/2 -translate-y-1/2">
+        <button
+          type="button"
+          class="row-action-btn"
+          aria-label={t.cancel}
+          title={t.cancel}
+          onpointermove={(event) => event.stopPropagation()}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => clipDetails.cancel(item.id)}
         >
-          <Star class="h-3 w-3 fill-current" />
-        </span>
-      {/if}
-      {#if slotLabel}
-        <span
-          class="slot-hint text-[11px] font-medium tabular-nums text-muted-foreground"
-          aria-hidden="true"
-        >
-          {slotLabel}
-        </span>
-      {/if}
-    </div>
-
-    {#if !multiSelecting}<div
+          <X class="h-3.5 w-3.5" />
+        </button>
+      </div>
+    {:else}
+      <div
+        class="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+      >
+        {#if item.isPinned}
+          <span
+            class="qb-pin-text animate-pin-pop inline-flex items-center"
+            data-pin-badge
+            title={t.pinnedBadge}
+            aria-label={t.pinnedBadge}
+          >
+            <Star class="h-3 w-3 fill-current" />
+          </span>
+        {/if}
+        {#if slotLabel}
+          <span
+            class="slot-hint text-[11px] font-medium tabular-nums text-muted-foreground"
+            aria-hidden="true"
+          >
+            {slotLabel}
+          </span>
+        {/if}
+      </div>
+    {/if}
+    {#if !multiSelecting && !transfer}<div
         role="gridcell"
         class="row-actions absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md pl-2"
       >

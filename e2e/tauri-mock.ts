@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { SyncDevice, SyncStatus } from '../src/lib/types';
+import type { RemoteFileStatus, SyncDevice, SyncStatus } from '../src/lib/types';
 
 type CommandHandler = (cmd: string, args: any) => unknown;
 export type Call = { cmd: string; args: any };
@@ -30,6 +30,14 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
     lastSeen: null,
   };
   w.peer = peer;
+  const remote: Record<string, RemoteFileStatus> = {};
+  w.remote = remote;
+  const downloads = new Map<string, { done: Promise<null>; finish: (error?: string) => void }>();
+  w.progressFiles = (id: string, received: number, total: number) => {
+    Object.assign(remote[id], { received, total });
+    w.emitTestEvent('remote-files-progress', { id, received, total });
+  };
+  w.finishFiles = (id: string, error?: string) => downloads.get(id)!.finish(error);
   const publish = () => w.emitTestEvent('sync-status', structuredClone(status));
   w.finishPairing = () => {
     status.devices.push(peer);
@@ -59,6 +67,34 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
         return null;
       }
       if (cmd === 'get_sync_status') return structuredClone(status);
+      if (cmd === 'get_remote_file_status') {
+        if (w.statusError) throw w.statusError;
+        return structuredClone(remote[args.id]);
+      }
+      if (cmd === 'cancel_remote_files') {
+        downloads.get(args.id)?.finish('remote_cancelled');
+        return null;
+      }
+      if (cmd === 'fetch_remote_files') {
+        const id = args.id;
+        const active = downloads.get(id);
+        if (active) return active.done;
+        const file = remote[id];
+        if (!file.online) throw 'remote_device_offline';
+        let finish!: (error?: string) => void;
+        const done = new Promise<null>((resolve, reject) => {
+          finish = (error) => {
+            downloads.delete(id);
+            if (error) return reject(error);
+            file.received = file.total;
+            file.ready = true;
+            resolve(null);
+          };
+        });
+        downloads.set(id, { done, finish });
+        if (w.fastFiles) finish();
+        return done;
+      }
       if (cmd === 'start_pairing') {
         return {
           code: w.pairingCode ?? 'ABCD2345EFGH',
