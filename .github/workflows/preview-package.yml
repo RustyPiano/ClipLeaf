@@ -55,13 +55,24 @@ jobs:
         shell: bash
         run: |
           data="$HOME/Library/Application Support"
-          if [ "$RUNNER_OS" = Windows ]; then data="$(cygpath "$APPDATA")"; fi
-          src-tauri/target/release/clipleaf > "$RUNNER_TEMP/launch.log" 2>&1 &
+          logs="$HOME/Library/Logs"
+          if [ "$RUNNER_OS" = Windows ]; then
+            data="$(cygpath "$APPDATA")"
+            logs="$(cygpath "$LOCALAPPDATA")"
+          fi
+          src-tauri/target/release/clipleaf &
           app=$!
-          sleep 20
-          cat "$RUNNER_TEMP/launch.log"
-          kill -0 "$app"
-          ls -l "$data/app.clipleaf.preview/clipleaf.db"
+          for _ in $(seq 60); do
+            sleep 1
+            kill -0 "$app"
+            if grep -qs "Clipboard monitoring started" -r "$logs/app.clipleaf.preview"; then break; fi
+          done
+          ls -lR "$data/app.clipleaf.preview" || true
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command "Get-Process | Where-Object MainWindowTitle | Format-List Name,MainWindowTitle"
+          fi
+          grep -rh "" --include="*.log" "$logs/app.clipleaf.preview"
+          grep -q "Clipboard monitoring started" -r "$logs/app.clipleaf.preview"
           kill "$app"
       - uses: actions/upload-artifact@v4
         with:

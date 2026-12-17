@@ -14,7 +14,7 @@
 
 - 搜索摘录按需映射全角标点和中英文混排文本，规则见 [ADR 0029](../adr/0029-search.md)。[CI 基准](https://github.com/RustyPiano/ClipLeaf/actions/runs/50025517159)中，5000 条的 p50 多为 10–70 ms，命中超过 1000 条且位于长文末尾时为 114 ms。CI 机器的耗时波动可达两倍，实机延迟和打开速度待核对。
 
-- 推送到 `3.0` 时，`preview-package.yml` 构建 macOS 和 Windows 的 ClipLeaf Preview 安装包。测试包使用独立的 `app.clipleaf.preview` 标识，数据与正式版分开。上传前先在构建机上启动一次，确认进程存活并已创建数据库。
+- 推送到 `3.0` 时，`preview-package.yml` 构建 macOS 和 Windows 的 ClipLeaf Preview 安装包。测试包使用独立的 `app.clipleaf.preview` 标识，数据与正式版分开。上传前先在构建机上启动一次，确认进程存活并已开始监听剪贴板。
 
 - QuickBar 的列表、筛选与多选工具栏、底栏提示和菜单位于 `src/lib/components/quickbar/`。各类预览和文本编辑器位于 `src/lib/components/preview/`。历史、选择、取用与详情的状态分工见 [ADR 0020](../adr/0020-frontend-history-refresh.md)。
 
