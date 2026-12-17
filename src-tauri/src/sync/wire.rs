@@ -116,7 +116,7 @@ pub enum Message {
         covers: Option<Ranges>,
     },
     Copied {
-        record: Record,
+        record: Box<Record>,
     },
     AskAge {
         key: String,
