@@ -1,88 +1,116 @@
 use std::mem::size_of;
 
+use anyhow::{ensure, Result};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub fn hwnd(window: &tauri::WebviewWindow) -> HWND {
-    HWND(window.hwnd().expect("window handle").0)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Focus {
+    pub window: isize,
+    pub control: isize,
+}
+
+pub fn hwnd(value: isize) -> HWND {
+    HWND(value as *mut _)
 }
 
 pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() }.0 as isize
 }
 
-pub fn focused_control(window: isize) -> isize {
-    unsafe {
-        let thread = GetWindowThreadProcessId(HWND(window as *mut _), None);
-        let mut info = GUITHREADINFO {
-            cbSize: size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetGUIThreadInfo(thread, &mut info);
-        info.hwndFocus.0 as isize
-    }
+pub fn thread_info(thread: u32) -> windows::core::Result<GUITHREADINFO> {
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetGUIThreadInfo(thread, &mut info)? };
+    Ok(info)
 }
 
-pub fn class_and_title(window: isize) -> String {
-    let window = HWND(window as *mut _);
-    let mut class = [0u16; 128];
-    let mut title = [0u16; 128];
-    unsafe {
-        let class_length = GetClassNameW(window, &mut class).max(0) as usize;
-        let title_length = GetWindowTextW(window, &mut title).max(0) as usize;
+pub fn current() -> Focus {
+    let window = foreground();
+    let control = match thread_info(0) {
+        Ok(info) if info.hwndActive.0 as isize == window => info.hwndFocus.0 as isize,
+        _ => 0,
+    };
+    Focus { window, control }
+}
+
+impl Focus {
+    pub fn is_child_of(self, panel: isize) -> bool {
+        self.window == panel
+            && self.control != 0
+            && unsafe { IsChild(hwnd(panel), hwnd(self.control)).as_bool() }
+    }
+
+    pub fn describe(self) -> String {
         format!(
-            "{} / {}",
-            String::from_utf16_lossy(&class[..class_length]),
-            String::from_utf16_lossy(&title[..title_length])
-                .chars()
-                .take(24)
-                .collect::<String>()
+            "{} ({:#x}) / {} ({:#x})",
+            class(self.window),
+            self.window,
+            class(self.control),
+            self.control
         )
     }
 }
 
-pub fn never_activate(window: HWND) {
-    unsafe {
-        let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-        let wanted = style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize;
-        SetWindowLongPtrW(window, GWL_EXSTYLE, wanted);
+pub fn class(window: isize) -> String {
+    if window == 0 {
+        return "未知".into();
     }
+    let mut name = [0u16; 128];
+    let length = unsafe { GetClassNameW(hwnd(window), &mut name) };
+    String::from_utf16_lossy(&name[..length as usize])
 }
 
-pub fn show_without_focus(window: HWND) {
+pub fn no_activate(panel: isize, enabled: bool) -> Result<()> {
     unsafe {
-        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-        let _ = SetWindowPos(
-            window,
+        let window = hwnd(panel);
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_TOOLWINDOW.0 as isize;
+        let flag = WS_EX_NOACTIVATE.0 as isize;
+        let wanted = if enabled { style | flag } else { style & !flag };
+        SetWindowLongPtrW(window, GWL_EXSTYLE, wanted);
+        ensure!(
+            GetWindowLongPtrW(window, GWL_EXSTYLE) == wanted,
+            "无法设置小窗口激活方式"
+        );
+    }
+    Ok(())
+}
+
+pub fn show(panel: isize) -> Result<()> {
+    no_activate(panel, true)?;
+    unsafe {
+        SetWindowPos(
+            hwnd(panel),
             HWND_TOPMOST,
             0,
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        )?;
     }
+    Ok(())
 }
 
-pub fn hide(window: HWND) {
-    let _ = unsafe { ShowWindow(window, SW_HIDE) };
+pub fn activate(window: isize) -> Result<()> {
+    ensure!(
+        foreground() == window || unsafe { SetForegroundWindow(hwnd(window)).as_bool() },
+        "系统拒绝切换前台窗口"
+    );
+    Ok(())
 }
 
-pub fn bring_to_front(window: HWND) -> &'static str {
+pub fn hide(panel: isize, target: isize) -> Result<()> {
+    let restore = if foreground() == panel {
+        activate(target)
+    } else {
+        Ok(())
+    };
     unsafe {
-        if SetForegroundWindow(window).as_bool() && GetForegroundWindow() == window {
-            return "直接取得焦点";
-        }
-        let other = GetWindowThreadProcessId(GetForegroundWindow(), None);
-        let current = GetCurrentThreadId();
-        let _ = AttachThreadInput(current, other, true);
-        let _ = SetForegroundWindow(window);
-        let _ = AttachThreadInput(current, other, false);
-        if GetForegroundWindow() == window {
-            "合并输入线程后取得焦点"
-        } else {
-            "没有取得焦点"
-        }
+        let _ = ShowWindow(hwnd(panel), SW_HIDE);
     }
+    no_activate(panel, true)?;
+    restore
 }

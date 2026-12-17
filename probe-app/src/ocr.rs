@@ -1,14 +1,24 @@
 use std::time::Instant;
 
-use windows::core::HSTRING;
-use windows::Globalization::Language;
+use anyhow::{ensure, Result};
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Security::Cryptography::CryptographicBuffer;
+use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
-pub fn recognize(rgba: &[u8], width: u32, height: u32) -> anyhow::Result<String> {
+pub fn recognize(rgba: &[u8], width: u32, height: u32) -> Result<String> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let result = read_bitmap(rgba, width, height);
+    unsafe { RoUninitialize() };
+    result
+}
+
+fn read_bitmap(rgba: &[u8], width: u32, height: u32) -> Result<String> {
     let limit = OcrEngine::MaxImageDimension()?;
-    let mut report = format!("图片 {width}×{height}，系统允许的最长边 {limit}");
+    ensure!(
+        width.max(height) <= limit,
+        "图片 {width}×{height} 超过最长边限制 {limit}"
+    );
     let buffer = CryptographicBuffer::CreateFromByteArray(rgba)?;
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
         &buffer,
@@ -18,23 +28,27 @@ pub fn recognize(rgba: &[u8], width: u32, height: u32) -> anyhow::Result<String>
     )?;
     let bitmap = SoftwareBitmap::Convert(&bitmap, BitmapPixelFormat::Bgra8)?;
     let languages = OcrEngine::AvailableRecognizerLanguages()?;
-    if languages.Size()? == 0 {
-        report.push_str("\n没有安装任何识别语言");
-    }
-    for language in languages {
+    let count = languages.Size()?;
+    ensure!(count > 0, "未安装识别语言");
+    let mut report = format!("图片 {width}×{height}");
+    let mut found = false;
+    for index in 0..count {
+        let language = languages.GetAt(index)?;
         let tag = language.LanguageTag()?;
-        let engine =
-            OcrEngine::TryCreateFromLanguage(&Language::CreateLanguage(&HSTRING::from(&tag))?)?;
+        let engine = OcrEngine::TryCreateFromLanguage(&language)?;
         let started = Instant::now();
-        let lines = engine.RecognizeAsync(&bitmap)?.get()?.Lines()?;
+        let result = engine.RecognizeAsync(&bitmap)?.get()?;
+        let elapsed = started.elapsed().as_millis();
+        let text = result.Text()?.to_string_lossy();
+        found |= !text.trim().is_empty();
         report.push_str(&format!(
-            "\n[{tag}] {} ms，{} 行",
-            started.elapsed().as_millis(),
-            lines.Size()?
+            "\n[{tag}] {elapsed} ms，{} 行",
+            result.Lines()?.Size()?
         ));
-        for line in lines.into_iter().take(12) {
-            report.push_str(&format!("\n  {}", line.Text()?));
+        for line in text.lines().take(12) {
+            report.push_str(&format!("\n  {line}"));
         }
     }
+    ensure!(found, "{report}\n未识别出文字");
     Ok(report)
 }

@@ -16,20 +16,23 @@
 </style>
 <h1>ClipLeaf 3.0 验证</h1>
 <ol>
-  <li>打开记事本，在里面点一下，按 <kbd>Win+V</kbd>，用方向键选一条，按回车。</li>
-  <li>记事本切到中文输入法，按 <kbd>Win+V</kbd>，马上连续输入 <kbd>nihao</kbd>，按空格选字，等 3 秒，再按 Esc。重复 3 次，越快越好。</li>
-  <li>在资源管理器里按 <kbd>F2</kbd> 重命名一个文件，按 <kbd>Win+V</kbd>，再按 <kbd>Ctrl+3</kbd>。</li>
-  <li>在记事本里按 <kbd>Win+V</kbd>，用鼠标点一条。</li>
-  <li>打开任务管理器并点一下它，按 <kbd>Win+V</kbd>。<button data-answer="probe">出现的是验证窗口</button><button data-answer="system">出现的是系统剪贴板</button><button data-answer="nothing">没反应</button></li>
-  <li>识别图片文字：<button id="sample">示例图片</button><button id="clipboard">剪贴板里的图片</button></li>
-  <li>按住拖到桌面、微信和浏览器的上传区：<span class="drag" data-drag="image">图片</span><span class="drag" data-drag="text">文字</span>再按 <kbd>Win+V</kbd>，从小窗口里拖一次。</li>
-  <li>连接 Mac：<input type="text" id="code" placeholder="连接码" /> <button id="connect">连接</button></li>
-  <li><button id="copy">复制结果</button>发给我，然后关闭这个窗口，按 <kbd>Win+V</kbd>，确认系统剪贴板恢复正常。</li>
+  <li>记事本按 <kbd>Win+V</kbd>，用上下键和回车粘贴。再分别试鼠标点选、Esc 取消。检查系统剪贴板和开始菜单是否误开，试 <kbd>Win+E</kbd>。</li>
+  <li>切到中文输入法，松开 <kbd>Win+V</kbd> 立即打 <kbd>nihao</kbd>，空格选字，按 Esc。微软拼音、搜狗各试 3 次。英文再试 <kbd>Nihao</kbd>（Shift+N）和开启 CapsLock 后的 <kbd>NIHAO</kbd>。</li>
+  <li>资源管理器按 F2 重命名，按 <kbd>Win+V</kbd> 再按 <kbd>Ctrl+3</kbd>，检查是否仍在编辑且出现“王小明”，按 Esc 撤销。再试鼠标点选。</li>
+  <li>在以管理员身份运行的记事本中按 <kbd>Win+V</kbd>，关闭弹窗后记录。
+    <button data-answer="probe">仅验证窗口</button><button data-answer="system">仅系统剪贴板</button><button data-answer="both">两者都有</button><button data-answer="nothing">没反应</button></li>
+  <li>识别文字并核对内容　<button id="sample">示例图片</button><button id="clipboard">剪贴板图片</button></li>
+  <li>把 <span class="drag" data-drag="image">图片</span><span class="drag" data-drag="text">文字文件</span>拖到桌面、微信和浏览器上传区。再从小窗口拖出，核对文件内容。</li>
+  <li>Mac 运行 <kbd>./clipleaf-probe-cli serve 连接码 2</kbd>，两端用同一连接码。
+    <input type="text" id="code" placeholder="连接码" /> <button id="connect">连接</button></li>
+  <li><input type="text" id="observations" style="width: 65%" placeholder="记录粘贴、重命名、快捷键、拖动结果和输入法名称" />
+    <button id="copy">复制结果</button>退出后按 Win+V 确认系统恢复。</li>
 </ol>
 <div id="log"></div>
 <script src="drag.js"></script>
 <script>
   const { invoke } = window.__TAURI__.core;
+  window.addEventListener('unhandledrejection', event => add({ test: '操作异常', ok: false, detail: String(event.reason) }));
   const log = document.getElementById('log');
   const lines = [];
   function add({ test, ok, detail }) {
@@ -48,9 +51,19 @@
     button.onclick = () => add({ test: '管理员窗口前按 Win+V', ok: button.dataset.answer === 'probe', detail: button.textContent });
   document.getElementById('sample').onclick = () => invoke('recognize', { fromClipboard: false });
   document.getElementById('clipboard').onclick = () => invoke('recognize', { fromClipboard: true });
-  document.getElementById('connect').onclick = () => invoke('connect_mac', { code: document.getElementById('code').value.trim() });
+  document.getElementById('connect').onclick = async event => {
+    const button = event.target;
+    button.disabled = true;
+    try {
+      await invoke('connect_mac', { code: document.getElementById('code').value.trim() });
+    } finally {
+      button.disabled = false;
+    }
+  };
   document.getElementById('copy').onclick = async (event) => {
-    await navigator.clipboard.writeText(lines.join('\n'));
+    const observations = document.getElementById('observations').value.trim();
+    const results = observations ? [...lines, '手动记录：' + observations] : lines;
+    await navigator.clipboard.writeText(results.join('\n'));
     event.target.textContent = '已复制';
   };
 </script>
