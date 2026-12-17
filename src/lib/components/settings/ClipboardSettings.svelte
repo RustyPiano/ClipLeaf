@@ -10,7 +10,7 @@
   import { X, Plus } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
-  import { confirmStore } from '$lib/stores/confirm.svelte';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import type { Settings, StorageUsage } from '$lib/types';
@@ -62,12 +62,11 @@
     const usage = await invoke<StorageUsage>('get_storage_usage');
     const removed = usage.total - usage.pinned - limit;
     if (removed <= 0) return true;
-    return confirmStore.ask({
-      title: t.maxHistoryItems,
-      message: i18n.format(t.confirmShrinkHistory, { count: removed }),
-      confirmLabel: t.delete,
-      destructive: true,
-    });
+    return clipboardStore.confirmClear(
+      t.maxHistoryItems,
+      i18n.format(t.confirmShrinkHistory, { count: removed }),
+      t.delete
+    );
   }
 
   async function commitMaxItems(limit: number) {
@@ -95,12 +94,11 @@
         const count = await invoke<number>('count_expired_clips', { days });
         if (
           count &&
-          !(await confirmStore.ask({
-            title: t.retention,
-            message: i18n.format(t.confirmShrinkHistory, { count }),
-            confirmLabel: t.delete,
-            destructive: true,
-          }))
+          !(await clipboardStore.confirmClear(
+            t.retention,
+            i18n.format(t.confirmShrinkHistory, { count }),
+            t.delete
+          ))
         )
           return;
       }

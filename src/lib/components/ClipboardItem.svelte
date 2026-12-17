@@ -11,7 +11,7 @@
   } from '$lib/utils/clip-items';
   import { ROW_HEIGHT_REM, SEARCH_INPUT_ID } from '$lib/constants';
   import { getNow } from '$lib/utils/now.svelte';
-  import { ArrowDown, ArrowUp, Star, Check, Copy, Tag, Trash2, X } from 'lucide-svelte';
+  import { ArrowDown, ArrowUp, Star, Check, Copy, Tag, Trash2, X, Monitor } from 'lucide-svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { copyTime } from '$lib/stores/copy-history.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -75,7 +75,7 @@
 
   const meta = $derived(
     [
-      item.sourceApp,
+      item.sourceDevice ?? item.sourceApp,
       time,
       item.contentType === 'files' ? i18n.format(t.fileCount, { n: item.fileCount }) : null,
       item.hasHtml ? 'HTML' : null,
@@ -84,7 +84,9 @@
       .join('\u00a0·\u00a0')
   );
 
-  const appIcon = $derived(item.sourceApp ? appIconStore.get(item.sourceApp) : null);
+  const appIcon = $derived(
+    !item.sourceDevice && item.sourceApp ? appIconStore.get(item.sourceApp) : null
+  );
   const marks = $derived(searchQuery ? item.highlights : undefined);
 
   const editing = $derived(clipboardStore.editingLabelId === item.id);
@@ -313,9 +315,13 @@
         </span>
 
         <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
-          {#if appIcon}<img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />{/if}
+          {#if item.sourceDevice}
+            <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" />
+          {:else if appIcon}
+            <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
+          {/if}
           <span class="truncate text-[12px] leading-4 text-muted-foreground">
-            {@render highlighted(meta, marks?.sourceApp)}
+            {@render highlighted(meta, item.sourceDevice ? undefined : marks?.sourceApp)}
           </span>
         </span>
       </button>
