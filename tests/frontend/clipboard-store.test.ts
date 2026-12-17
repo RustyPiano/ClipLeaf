@@ -51,10 +51,15 @@ function clip(overrides: Partial<ClipItem>): ClipItem {
   };
 }
 
-function installTauriInvoke(handler: InvokeHandler) {
+type Listener = (event: { payload: unknown }) => void | Promise<void>;
+
+function installTauriInvoke(
+  handler: InvokeHandler,
+  transformCallback: (listener: Listener) => number = () => 1
+) {
   (window as Window & { __TAURI_INTERNALS__?: Record<string, unknown> }).__TAURI_INTERNALS__ = {
     invoke: handler,
-    transformCallback: () => 1,
+    transformCallback,
     unregisterCallback: () => {},
   };
 }
@@ -813,6 +818,64 @@ describe('clipboard store races', () => {
     expect(calls).toEqual([{ limit: 101 }]);
     expect(clipboardStore.hasMoreRecent).toBe(true);
     expect(clipboardStore.recentItems.length).toBe(100);
+  });
+
+  test('keeping QuickBar open defers usage order until a capture or hide', async () => {
+    const callbacks: Listener[] = [];
+    const events = new Map<string, Listener>();
+    let rows = [clip({ id: 'a' }), clip({ id: 'b' })];
+    let reads = 0;
+    let finishPin!: () => void;
+    installTauriInvoke(
+      (cmd, args) => {
+        if (cmd === 'plugin:event|listen') {
+          events.set(String(args?.event), callbacks[Number(args?.handler)]);
+          return args?.handler;
+        }
+        if (cmd === 'get_recent_clips') {
+          reads++;
+          return rows;
+        }
+        if (cmd === 'get_pinned_clips') return [];
+        if (cmd === 'get_settings')
+          return {
+            autoPaste: true,
+            pasteFormat: 'original',
+            locale: 'en',
+            onboardingCompleted: true,
+          };
+        if (cmd === 'set_quickbar_keep_open')
+          return new Promise<void>((resolve) => (finishPin = resolve));
+        return null;
+      },
+      (listener) => callbacks.push(listener) - 1
+    );
+    const emit = (name: string, payload: unknown = null) => events.get(name)!({ payload });
+
+    await clipboardStore.initialize();
+    const pin = clipboardStore.setKeepOpen(true);
+    finishPin();
+    await pin;
+    expect(clipboardStore.keepOpen).toBe(true);
+    selectionStore.selectedId = 'b';
+    rows = [rows[1], rows[0]];
+    await emit('clips-used');
+    expect(reads).toBe(1);
+    expect(clipboardStore.recentItems.map((item) => item.id)).toEqual(['a', 'b']);
+    expect(selectionStore.selectedId).toBe('b');
+    rows = [clip({ id: 'new' }), ...rows];
+    await emit('clipboard-changed', rows[0]);
+    expect(clipboardStore.recentItems).toEqual(rows);
+    expect(reads).toBe(2);
+
+    await emit('clips-used');
+    const latePin = clipboardStore.setKeepOpen(true);
+    await emit('quickbar-hidden');
+    finishPin();
+    await latePin;
+    expect(reads).toBe(3);
+    expect(clipboardStore.keepOpen).toBe(false);
+    expect(selectionStore.selectedId).toBeNull();
   });
 
   test('initialize subscribes before issuing the initial history query', async () => {

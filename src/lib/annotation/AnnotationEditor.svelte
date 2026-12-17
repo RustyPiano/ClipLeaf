@@ -414,7 +414,10 @@
     if (e.key === ' ') space = false;
   }}
   onresize={() => (custom = undefined)}
-  onblur={hide}
+  onblur={() => {
+    space = false;
+    if (!clipboardStore.keepOpen) hide();
+  }}
 />
 <EditorShell
   label={i18n.t.annotate}

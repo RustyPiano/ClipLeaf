@@ -37,7 +37,7 @@ class ClipActions {
   isUsing = $state(false);
   dragging = $state(false);
   useNotice = $state('');
-  used = $state(false);
+  useCount = $state(0);
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
   get alternateFormatLabel(): string {
@@ -165,11 +165,18 @@ class ClipActions {
         return true;
       }
       const result = await invoke<UseOutcome>(command, args);
-      this.used = true;
+      this.useCount++;
       clearTimeout(this.noticeTimer);
       if (result === 'copiedOnly') {
         this.useNotice = i18n.t.copiedOnly;
         this.noticeTimer = setTimeout(() => (this.useNotice = ''), 5000);
+      } else if (
+        result === 'copied' &&
+        clipboardStore.keepOpen &&
+        command !== 'copy_to_system_clipboard'
+      ) {
+        this.useNotice = i18n.t.copied;
+        this.noticeTimer = setTimeout(() => (this.useNotice = ''), 1500);
       }
       return true;
     } catch (error) {
@@ -245,7 +252,7 @@ class ClipActions {
 
   async useImage(token: number, mode: PasteMode, name?: string) {
     const used = await this.performUse('use_image_result', { token, mode, name }, mode);
-    if (used && !name) selectionStore.clearSelection();
+    if (used && !name && !clipboardStore.keepOpen) selectionStore.clearSelection();
     return used;
   }
 
@@ -297,7 +304,8 @@ class ClipActions {
     }
     const args = command === 'paste_clips' ? { ids, mode, ...(layout && { layout }) } : { ids };
     const used = await this.performUse(command, args, mode, selected);
-    if (used) selectionStore.clearSelection();
+    if (used && (command === 'start_paste_sequence' || !clipboardStore.keepOpen))
+      selectionStore.clearSelection();
     return used;
   }
 

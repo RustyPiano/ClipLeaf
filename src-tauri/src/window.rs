@@ -12,7 +12,49 @@ const QUICKBAR_MAX_HEIGHT: f64 = 600.0;
 pub const QUICKBAR_HIDDEN_EVENT: &str = "quickbar-hidden";
 const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 
-static KEEP_OPEN: AtomicBool = AtomicBool::new(false);
+#[cfg(any(windows, target_os = "macos"))]
+mod target;
+
+static WINDOW_PINNED: AtomicBool = AtomicBool::new(false);
+static TEMPORARY_HOLD: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn window_pinned() -> bool {
+    WINDOW_PINNED.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+pub async fn set_quickbar_keep_open(app: AppHandle, enabled: bool) -> Result<(), String> {
+    if cfg!(target_os = "linux") {
+        return Err("Keep open is unavailable on Linux".into());
+    }
+    let window = get_window(&app, QUICKBAR_WINDOW_LABEL)?;
+    run_action_on_main_thread(&app, "set_quickbar_keep_open", move || {
+        if !window.is_visible().map_err(to_string)? {
+            return Err("QuickBar is closed".into());
+        }
+        if !enabled && position_quickbar(&window)? {
+            invalidate_panel_shadow(&window);
+        }
+        WINDOW_PINNED.store(enabled, Ordering::SeqCst);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub async fn quickbar_target_name(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Option<String>, String> {
+    let id = *state.quickbar_foreground_window.lock().unwrap();
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Some(id) = id {
+        return tauri::async_runtime::spawn_blocking(move || target::name(id))
+            .await
+            .map_err(to_string)?;
+    }
+    #[cfg(target_os = "linux")]
+    let _ = id;
+    Ok(None)
+}
 
 pub(crate) fn with_quickbar_open<T>(
     app: &AppHandle,
@@ -20,19 +62,19 @@ pub(crate) fn with_quickbar_open<T>(
     hide_on: impl FnOnce(&T) -> bool,
 ) -> Result<T, String> {
     let window = get_window(app, QUICKBAR_WINDOW_LABEL)?;
-    if KEEP_OPEN.swap(true, Ordering::SeqCst) {
+    if TEMPORARY_HOLD.swap(true, Ordering::SeqCst) {
         return Err("QuickBar is busy".into());
     }
     let result = action(&window);
     let hide = result.as_ref().is_ok_and(hide_on);
     let finished = run_action_on_main_thread(app, "finish_quickbar_action", move || {
         if hide {
-            hide_quickbar_window(&window)
+            hide_quickbar_window(&window, HideReason::Use).map(|_| ())
         } else {
             focus_quickbar(&window)
         }
     });
-    KEEP_OPEN.store(false, Ordering::SeqCst);
+    TEMPORARY_HOLD.store(false, Ordering::SeqCst);
     finished?;
     result
 }
@@ -91,8 +133,12 @@ pub fn setup_windows(app: &AppHandle) -> Result<(), String> {
     setup_quickbar_macos(&quickbar)?;
     setup_quickbar_windows(&quickbar)?;
     register_quickbar_events(&quickbar);
-
     register_settings_events(&get_window(app, SETTINGS_WINDOW_LABEL)?);
+
+    #[cfg(target_os = "macos")]
+    target::watch(app);
+    #[cfg(windows)]
+    target::watch(app)?;
 
     Ok(())
 }
@@ -115,14 +161,14 @@ pub fn toggle_quickbar_with_panel(
     panel_store: &QuickBarPanelStore,
     panel: QuickBarPanel,
 ) -> Result<(), String> {
-    if KEEP_OPEN.load(Ordering::SeqCst) {
+    if TEMPORARY_HOLD.load(Ordering::SeqCst) {
         return Ok(());
     }
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
     let visible = quickbar.is_visible().map_err(to_string)?;
     let focused = quickbar.is_focused().map_err(to_string)?;
     if visible && focused {
-        if *panel_store.lock().unwrap() == panel {
+        if window_pinned() || *panel_store.lock().unwrap() == panel {
             return hide_quickbar_and_restore(app, foreground_store);
         }
         *panel_store.lock().unwrap() = panel;
@@ -138,6 +184,9 @@ pub fn toggle_quickbar_from_tray(
     foreground_store: &ForegroundWindowStore,
     panel_store: &QuickBarPanelStore,
 ) -> Result<(), String> {
+    if window_pinned() && !TEMPORARY_HOLD.load(Ordering::SeqCst) {
+        return hide_quickbar_and_restore(app, foreground_store);
+    }
     let blurred_at = QUICKBAR_BLURRED_AT.lock().unwrap().take();
     if blurred_at.is_some_and(|at| at.elapsed() < TRAY_CLICK_AFTER_BLUR) {
         return Ok(());
@@ -154,6 +203,12 @@ pub fn show_quickbar_with_panel(
     app.state::<crate::AppState>().sequence.cancel();
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
+    if window_pinned() && quickbar.is_visible().map_err(to_string)? {
+        focus_quickbar(&quickbar)?;
+        return quickbar
+            .emit("quickbar-focus-search", ())
+            .map_err(to_string);
+    }
     remember_foreground_window(foreground_store);
     let geometry_changed = position_quickbar(&quickbar)?;
 
@@ -170,17 +225,33 @@ pub fn show_quickbar_with_panel(
         .map_err(to_string)
 }
 
-pub fn hide_quickbar(app: &AppHandle) -> Result<(), String> {
-    let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
-    hide_quickbar_window(&quickbar)
-}
-
 pub fn hide_quickbar_and_restore(
     app: &AppHandle,
     foreground_store: &ForegroundWindowStore,
 ) -> Result<(), String> {
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
-    hide_quickbar_window(&quickbar)?;
+    hide_quickbar_window(&quickbar, HideReason::Dismiss)?;
+    restore_after_hide(app, foreground_store)
+}
+
+pub(crate) fn finish_quickbar_use(app: &AppHandle, restore: bool) -> Result<(), String> {
+    let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
+    let handle = app.clone();
+    run_action_on_main_thread(app, "finish_quickbar_use", move || {
+        if hide_quickbar_window(&quickbar, HideReason::Use)? && restore {
+            restore_after_hide(
+                &handle,
+                &handle.state::<crate::AppState>().quickbar_foreground_window,
+            )?;
+        }
+        Ok(())
+    })
+}
+
+fn restore_after_hide(
+    app: &AppHandle,
+    foreground_store: &ForegroundWindowStore,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let settings_visible = match app.get_webview_window(SETTINGS_WINDOW_LABEL) {
@@ -195,7 +266,7 @@ pub fn hide_quickbar_and_restore(
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = foreground_store;
+    let _ = (app, foreground_store);
     Ok(())
 }
 
@@ -245,16 +316,15 @@ fn register_quickbar_events(window: &WebviewWindow) {
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            if KEEP_OPEN.load(Ordering::SeqCst) {
+            if TEMPORARY_HOLD.load(Ordering::SeqCst) {
                 return;
             }
-            if let Err(e) = hide_quickbar_window(&window_for_event) {
+            if let Err(e) = hide_quickbar_window(&window_for_event, HideReason::Dismiss) {
                 log::error!("Failed to hide QuickBar on close: {}", e);
             }
         }
-        tauri::WindowEvent::Focused(false) if !KEEP_OPEN.load(Ordering::SeqCst) => {
-            *QUICKBAR_BLURRED_AT.lock().unwrap() = Some(Instant::now());
-            if let Err(e) = hide_quickbar_window(&window_for_event) {
+        tauri::WindowEvent::Focused(false) if !TEMPORARY_HOLD.load(Ordering::SeqCst) => {
+            if let Err(e) = hide_quickbar_window(&window_for_event, HideReason::Blur) {
                 log::error!("Failed to hide QuickBar on blur: {}", e);
             }
         }
@@ -273,10 +343,30 @@ pub(crate) fn invalidate_panel_shadow(window: &WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 fn invalidate_panel_shadow(_window: &WebviewWindow) {}
 
-fn hide_quickbar_window(window: &WebviewWindow) -> Result<(), String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HideReason {
+    Dismiss,
+    Blur,
+    Use,
+}
+
+impl HideReason {
+    fn should_hide(self, pinned: bool) -> bool {
+        !pinned || self == Self::Dismiss
+    }
+}
+
+fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bool, String> {
+    if !reason.should_hide(window_pinned()) {
+        return Ok(false);
+    }
+    if reason == HideReason::Blur {
+        *QUICKBAR_BLURRED_AT.lock().unwrap() = Some(Instant::now());
+    }
     window.hide().map_err(to_string)?;
+    WINDOW_PINNED.store(false, Ordering::SeqCst);
     window.emit(QUICKBAR_HIDDEN_EVENT, ()).map_err(to_string)?;
-    Ok(())
+    Ok(true)
 }
 
 fn register_settings_events(window: &WebviewWindow) {
@@ -504,47 +594,7 @@ fn setup_quickbar_windows(window: &WebviewWindow) -> Result<(), String> {
     }
 
     log::info!("Configured QuickBar Windows tool window style");
-    watch_external_foreground_window()
-}
-
-#[cfg(windows)]
-fn watch_external_foreground_window() -> Result<(), String> {
-    use windows::Win32::Foundation::HMODULE;
-    use windows::Win32::UI::Accessibility::SetWinEventHook;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    };
-
-    let hook = unsafe {
-        SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
-            HMODULE::default(),
-            Some(record_external_foreground_window),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-        )
-    };
-    if hook.is_invalid() {
-        return Err("Failed to watch Windows foreground window changes".to_string());
-    }
     Ok(())
-}
-
-#[cfg(windows)]
-unsafe extern "system" fn record_external_foreground_window(
-    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
-    _event: u32,
-    hwnd: windows::Win32::Foundation::HWND,
-    _object_id: i32,
-    _child_id: i32,
-    _thread_id: u32,
-    _time: u32,
-) {
-    if !hwnd.is_invalid() && !is_taskbar_window(hwnd) {
-        LAST_EXTERNAL_FOREGROUND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
-    }
 }
 
 #[cfg(windows)]
@@ -568,7 +618,7 @@ fn setup_quickbar_windows(_window: &WebviewWindow) -> Result<(), String> {
 }
 
 pub fn previous_quickbar_focused(app: &AppHandle) -> Result<Option<bool>, String> {
-    if KEEP_OPEN.load(Ordering::SeqCst)
+    if TEMPORARY_HOLD.load(Ordering::SeqCst)
         || get_window(app, SETTINGS_WINDOW_LABEL)?
             .is_focused()
             .map_err(to_string)?
@@ -582,9 +632,10 @@ pub fn previous_quickbar_focused(app: &AppHandle) -> Result<Option<bool>, String
 }
 
 pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
-    if get_window(app, QUICKBAR_WINDOW_LABEL)?
-        .is_visible()
-        .map_err(to_string)?
+    if !window_pinned()
+        && get_window(app, QUICKBAR_WINDOW_LABEL)?
+            .is_visible()
+            .map_err(to_string)?
     {
         return Err("QuickBar is open".into());
     }
@@ -608,14 +659,17 @@ pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
 }
 
 #[cfg(windows)]
-fn external_foreground() -> Option<isize> {
+pub(crate) fn external_foreground() -> Option<isize> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
     let foreground = unsafe { GetForegroundWindow() };
     let mut process_id = 0;
     unsafe { GetWindowThreadProcessId(foreground, Some(&mut process_id)) };
-    (!foreground.is_invalid() && process_id != std::process::id() && !is_taskbar_window(foreground))
-        .then_some(foreground.0 as isize)
+    (!foreground.is_invalid()
+        && process_id != 0
+        && process_id != std::process::id()
+        && !is_taskbar_window(foreground))
+    .then_some(foreground.0 as isize)
 }
 
 #[cfg(windows)]
@@ -755,6 +809,33 @@ where
         .map_err(|e| format!("Timed out waiting for {command_name} on main thread: {e}"))?
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn check_recorded_target(
+    app: &AppHandle,
+    foreground: Option<isize>,
+) -> Result<(), String> {
+    let state = app.state::<crate::AppState>();
+    if window_pinned() && *state.quickbar_foreground_window.lock().unwrap() != foreground {
+        return Err("Paste target changed".into());
+    }
+    Ok(())
+}
+
 fn to_string(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_window_survives_blur_and_use_until_dismissed() {
+        for reason in [HideReason::Blur, HideReason::Use] {
+            assert!(!reason.should_hide(true));
+            assert!(reason.should_hide(false));
+        }
+        assert!(HideReason::Dismiss.should_hide(true));
+        assert!(HideReason::Dismiss.should_hide(false));
+    }
 }

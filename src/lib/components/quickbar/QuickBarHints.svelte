@@ -11,6 +11,7 @@
   import type { Tip } from '$lib/utils/quickbar-tips.svelte';
 
   let {
+    pasteTarget,
     template,
     inActions,
     action,
@@ -23,6 +24,7 @@
     stitchLabel,
     backToList,
   }: {
+    pasteTarget: string | null;
     template: boolean;
     inActions: boolean;
     action: Action | undefined;
@@ -39,6 +41,7 @@
   const t = $derived(i18n.t);
   const enterKey = shortcutLabel('Enter');
   const labels = $derived(quickbarLabels[i18n.locale]);
+  const paste = $derived(pasteTarget ? i18n.format(labels.pasteTo, { app: pasteTarget }) : t.paste);
   const guideText = $derived(guide[i18n.locale]);
   const tipText = $derived.by(() => {
     if (activeTip === 'firstUse')
@@ -56,6 +59,8 @@
 <div class="min-w-0" class:truncate={!activeTip} aria-live="polite">
   {#if clipActions.isUsing}
     {t.loading}
+  {:else if clipboardStore.keepOpen && clipActions.useNotice}
+    {clipActions.useNotice}
   {:else if clipActions.form}
     <span class="inline-flex items-center gap-3">
       <span>
@@ -72,7 +77,7 @@
       {#if action}
         <span>
           <kbd class="kbd-keycap">{enterKey}</kbd>
-          {action.take ? (takesPaste(action) ? t.paste : t.copy) : action.label}
+          {action.take ? (takesPaste(action) ? paste : t.copy) : action.label}
         </span>
         {#if action.take}
           <span>
@@ -117,7 +122,7 @@
       {#if selectedItem}
         <span>
           <kbd class="kbd-keycap">{enterKey}</kbd>
-          {clipboardStore.autoPaste ? t.paste : t.copy}
+          {clipboardStore.autoPaste ? paste : t.copy}
         </span>
         <span>
           <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+K')}</kbd>
@@ -127,7 +132,7 @@
     </span>
   {:else if counts.selected === 1}
     {i18n.format(t.selectedCount, { n: 1 })} · {enterKey}
-    {clipboardStore.autoPaste ? t.paste : t.copy}
+    {clipboardStore.autoPaste ? paste : t.copy}
   {:else if counts.selected >= 2}
     {i18n.format(t.selectedCount, { n: counts.selected })}
     · {enterKey}
@@ -137,14 +142,14 @@
     {/if}
     · Esc {backToList ? labels.backToList : t.cancel}
   {:else}
-    <span class="inline-flex items-center gap-3">
+    <span class="inline-flex items-center gap-3" class:targeted={!!pasteTarget}>
       {#if clipboardStore.searchQuery || clipboardStore.hasFilter}<span>
           ↑↓ {labels.select}
         </span>{/if}
       {#if selectedItem}
-        <span>
+        <span class:truncate={!!pasteTarget} title={pasteTarget ? paste : undefined}>
           <kbd class="kbd-keycap">{enterKey}</kbd>
-          {clipboardStore.autoPaste ? t.paste : t.copy}
+          {clipboardStore.autoPaste ? paste : t.copy}
         </span>
         {#if template || selectedItem.hasHtml}
           <span>
@@ -177,3 +182,19 @@
     </span>
   {/if}
 </div>
+
+<style>
+  .targeted {
+    max-width: 100%;
+  }
+
+  .targeted > span:not(.truncate) {
+    flex: none;
+  }
+
+  @media (max-width: 719px) {
+    .targeted > span:not(.truncate) {
+      display: none;
+    }
+  }
+</style>

@@ -69,6 +69,9 @@ class ClipboardStore {
   labelDrafts = $state<Record<string, string>>({});
   readonly savingLabelIds = new SvelteSet<string>();
 
+  keepOpen = $state(false);
+  private keepOpenRequests = new RequestSequencer();
+  private orderChanged = false;
   autoPaste = $state(true);
   pasteFormat = $state<PasteFormat>('original');
   capturePaused = $state(false);
@@ -172,9 +175,23 @@ class ClipboardStore {
     }).filter((item) => matchesClipFilter(item, this.filter, this.sourceApp))
   );
 
+  async setKeepOpen(enabled: boolean) {
+    const request = this.keepOpenRequests.next();
+    try {
+      await invoke('set_quickbar_keep_open', { enabled });
+      if (this.keepOpenRequests.isCurrent(request)) this.keepOpen = enabled;
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    }
+  }
+
   async initialize() {
     await listen<string>('image-text-ready', ({ payload }) => this.imageTextReady(payload));
     await listen<{ changed: number; removed: string[] } | null>('clips-used', ({ payload }) => {
+      if (!payload && this.keepOpen) {
+        this.orderChanged = true;
+        return;
+      }
       if (payload) {
         clipDetails.clear(true);
         if (payload.removed.length) this.removeClipsLocally(payload.removed, false);
@@ -189,7 +206,7 @@ class ClipboardStore {
       selectionStore.cancelUse();
       clipDetails.invalidate(event.payload.id);
       this.copyHistory?.capture(event.payload);
-      if (this.searchQuery.trim()) {
+      if (this.orderChanged || this.searchQuery.trim()) {
         await this.reloadFromBackend();
         return;
       }
@@ -213,10 +230,12 @@ class ClipboardStore {
     });
 
     await listen('quickbar-hidden', () => {
+      this.keepOpenRequests.next();
+      this.keepOpen = false;
       this.leaveCopyHistory();
       selectionStore.reset();
       clipDetails.clearFileStatus();
-      void this.clearSearch({ resetFilter: true, reload: this.hasFilter });
+      void this.clearSearch({ resetFilter: true, reload: this.hasFilter || this.orderChanged });
       this.resetRecentPagination();
     });
 
@@ -250,6 +269,7 @@ class ClipboardStore {
   async loadHistory(options: { showLoading?: boolean } = {}) {
     const showLoading = options.showLoading ?? true;
     const read = { incoming: [] as ClipItem[], removed: new Set<string>() };
+    this.orderChanged = false;
     this.historyRead = read;
     this.pageRequests.next();
     this.isLoadingMore = false;

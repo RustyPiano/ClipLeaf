@@ -3,6 +3,7 @@
   import { tableContent, type Content } from '$lib/split/model';
   import { getAbortSignal, onDestroy, tick } from 'svelte';
   import {
+    Pin,
     Scissors,
     Columns2,
     Rows2,
@@ -39,6 +40,7 @@
     TextCursorInput,
   } from 'lucide-svelte';
   import {
+    keepOpenAction,
     listActions,
     matchesAction,
     takesPaste,
@@ -78,6 +80,7 @@
     close: () => void;
   } = $props();
   const icons: Record<string, typeof Copy> = {
+    keepOpen: Pin,
     split: Scissors,
     row: Columns2,
     column: Rows2,
@@ -183,13 +186,15 @@
       });
   });
 
-  const actions = $derived(
-    loading || failure
-      ? []
-      : selected.length
-        ? selectionActions(selected, full)
-        : listActions(item, full, host, imageText)
-  );
+  const actions = $derived.by(() => {
+    if (loading || failure) return [];
+    const available = selected.length
+      ? selectionActions(selected, full)
+      : listActions(item, full, host, imageText);
+    const keepOpen = keepOpenAction();
+    if (keepOpen) available.splice(available.length - 1, 0, keepOpen);
+    return available;
+  });
   const matches = $derived(actions.filter((action) => matchesAction(action, query)));
   const current = $derived(matches[index]);
   $effect(() => {

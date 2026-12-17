@@ -216,6 +216,7 @@
 
 ## 平台差异
 
+- Linux 不支持钉住 QuickBar。
 - 图片文字搜索和选字支持 macOS 和 Windows。Linux 没有系统自带的文字识别，3.0 默认不提供，其他图片功能照常。
 - Windows 按系统已安装的识别语言工作，没有中文识别语言时认不出中文。
 - 来源网页取决于浏览器是否写入网址。Chromium 源码已确认会写，Safari 和 Firefox 待测。

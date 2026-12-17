@@ -505,6 +505,8 @@ fn main() {
             sequence::start_paste_sequence,
             sequence::get_paste_progress,
             window::sequence_pointer_inside,
+            window::set_quickbar_keep_open,
+            window::quickbar_target_name,
             paste_clip,
             paste_clips,
             set_clip_label,
