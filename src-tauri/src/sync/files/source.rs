@@ -7,7 +7,7 @@ use crate::sync::{
 use rusqlite::{params, Connection};
 use std::{
     collections::BTreeMap,
-    fs::{self, File, Metadata},
+    fs::{File, Metadata},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},

@@ -300,7 +300,7 @@ async fn changing_and_deleting_a_source_during_a_read() {
         drop(hold);
         assert_eq!(fetch.await.unwrap().unwrap_err(), "remote_file_missing");
         assert_eq!(
-            pair.b.status_for(&id).await.unwrap().unwrap_err(),
+            pair.b.status_for(&id).await.unwrap_err(),
             "remote_file_missing"
         );
         assert!(pair.paths(&id).is_empty());
