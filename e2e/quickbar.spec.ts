@@ -100,7 +100,7 @@ useTauriMock('main', () => {
         isLink: false,
       };
     }
-    w.emitTestEvent('clips-used');
+    w.emitTestEvent('clips-used', null);
   };
   let deleted: { index: number; item: (typeof clips)[number] } | undefined;
   const appIcon = canvas.toDataURL();
