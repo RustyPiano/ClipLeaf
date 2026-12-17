@@ -5,6 +5,8 @@ use super::wire::{Message, Record, INLINE_BYTES, PROTOCOL};
 
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 pub const SMALL_FRAME: usize = 64 * 1024;
+pub const HISTORY_FRAME: usize = 256 * 1024;
+const MORE: u32 = 1 << 31;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -44,6 +46,60 @@ pub async fn read<T: DeserializeOwned>(recv: &mut RecvStream, max: usize) -> Res
         .await
         .map_err(|_| Error::Interrupted)?;
     serde_json::from_slice(&buf).map_err(|_| Error::Invalid)
+}
+
+pub async fn write_history(
+    send: &mut SendStream,
+    after: u64,
+    message: &Message,
+) -> Result<(), Error> {
+    validate(message)?;
+    let data = encode(&(after, message), MAX_FRAME)?;
+    if data.len() <= HISTORY_FRAME
+        || matches!(message, Message::Changes{records,..} if records.len()==1)
+    {
+        return send.write_all(&data).await.map_err(|_| Error::Interrupted);
+    }
+    let mut chunks = data[4..].chunks(HISTORY_FRAME - 4).peekable();
+    while let Some(chunk) = chunks.next() {
+        let mut len = chunk.len() as u32;
+        if chunks.peek().is_some() {
+            len |= MORE;
+        }
+        send.write_all(&len.to_be_bytes())
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        send.write_all(chunk)
+            .await
+            .map_err(|_| Error::Interrupted)?;
+    }
+    Ok(())
+}
+
+pub async fn read_history(recv: &mut RecvStream) -> Result<(u64, Message), Error> {
+    let mut data = Vec::new();
+    loop {
+        let mut header = [0; 4];
+        recv.read_exact(&mut header)
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        let header = u32::from_be_bytes(header);
+        let len = (header & !MORE) as usize;
+        let start = data.len();
+        if len > MAX_FRAME - start {
+            return Err(Error::TooLarge);
+        }
+        if header & MORE != 0 && len != HISTORY_FRAME - 4 {
+            return Err(Error::Invalid);
+        }
+        data.resize(start + len, 0);
+        recv.read_exact(&mut data[start..])
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        if header & MORE == 0 {
+            return serde_json::from_slice(&data).map_err(|_| Error::Invalid);
+        }
+    }
 }
 
 fn valid_record(record: &Record) -> bool {

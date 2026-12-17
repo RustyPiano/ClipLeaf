@@ -15,9 +15,8 @@ use crate::{
     storage::{ClipItem, ClipStorage},
     AppState,
 };
-use clipboard::{Conditions, Question, Time, Tracker};
+use clipboard::{Conditions, Time, Tracker};
 use engine::{Command, Engine, Host, Reply};
-use net::{Link, Peer};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, oneshot};
@@ -78,22 +77,13 @@ impl Host for Desktop {
         &self.tracker
     }
 
-    fn install(
-        &self,
-        item: ClipItem,
-        question: Question,
-        millis: u64,
-        seq: i64,
-        peer: &Peer,
-        link: &Link,
-    ) -> Result<(), String> {
+    fn install(&self, item: ClipItem, job: &engine::Install) -> Result<(), String> {
         let state = self.app.state::<AppState>();
-        let Ok(_guard) = state.clipboard_use_lock.try_lock() else {
-            return Ok(());
-        };
+        let question = job.question;
         if self.sequence() != Some(question.sequence) || self.settings().capture_paused {
             return Ok(());
         }
+        let prepared = crate::paste::PreparedClip::new(&item)?;
         let safe = match self.tracker.known(question.sequence) {
             Some(Some(id)) => state
                 .storage
@@ -104,19 +94,26 @@ impl Host for Desktop {
                 .is_some(),
             known => crate::clipboard::current_in_history(&state, known.is_some())?,
         };
+        if state
+            .storage
+            .lock()
+            .unwrap()
+            .copied_id(&job.key, &job.peer.device, job.seq)
+            .map_err(|e| e.to_string())?
+            .as_ref()
+            != Some(&item.id)
+        {
+            return Ok(());
+        }
         let locked = machine::locked()?;
+        let Ok(_guard) = state.clipboard_use_lock.try_lock() else {
+            return Ok(());
+        };
         let settings = self.settings();
         let conditions = Conditions {
-            origin: (peer.device.clone(), seq),
-            connected: peer.is_current() && link.current(),
-            enabled: state
-                .storage
-                .lock()
-                .unwrap()
-                .sync_options()
-                .map_err(|e| e.to_string())?
-                .clipboard
-                == Some(true),
+            origin: (job.peer.device.clone(), job.seq),
+            connected: job.peer.is_current() && job.link.current(),
+            enabled: job.enabled.strong_count() > 0,
             paused: settings.capture_paused,
             pasting: state.sequence.active(),
             locked,
@@ -124,22 +121,21 @@ impl Host for Desktop {
             sequence: self.sequence(),
         };
         self.tracker
-            .install(&item, question, millis, Time::now(), conditions, || {
-                crate::paste::write_clip_to_system_clipboard(
-                    &item,
+            .install(&item, question, job.age, job.answered, conditions, || {
+                prepared.write(
                     &state.last_copied_by_us,
                     settings.takes_plain_text(),
                     || {
-                        if !peer.is_current()
-                            || !link.current()
+                        if !job.peer.is_current()
+                            || !job.link.current()
+                            || job.enabled.strong_count() == 0
                             || state.sequence.active()
                             || state.settings.get().capture_paused
-                            || machine::locked()?
                             || self.sequence() != Some(question.sequence)
                             || question
                                 .time
                                 .elapsed(Time::now())
-                                .saturating_add(std::time::Duration::from_millis(millis))
+                                .saturating_add(std::time::Duration::from_millis(job.age.max))
                                 > std::time::Duration::from_secs(10)
                         {
                             return Err("Clipboard conditions changed".into());

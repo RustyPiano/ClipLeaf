@@ -14,6 +14,12 @@ struct Handler {
     last_copied_by_us: Arc<Mutex<Option<CopyWrite>>>,
     last_marker: Option<(CopyMarker, Option<u64>)>,
     generation: u64,
+    #[cfg(not(windows))]
+    last_poll: std::cell::Cell<crate::sync::clipboard::Time>,
+    #[cfg(target_os = "linux")]
+    after_capture: std::cell::Cell<bool>,
+    #[cfg(target_os = "macos")]
+    front: std::cell::Cell<Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>>,
 }
 
 struct ProcessedClipboardImage {
@@ -200,10 +206,32 @@ fn record_marker_and_decide_dispatch(
 
 impl ClipboardHandler for Handler {
     fn sleep_interval(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(100)
+        let interval = std::time::Duration::from_millis(100);
+        #[cfg(target_os = "linux")]
+        if self.after_capture.replace(false) {
+            return interval;
+        }
+        #[cfg(not(windows))]
+        self.last_poll.set(crate::sync::clipboard::Time::now());
+        #[cfg(target_os = "macos")]
+        if self
+            .app_handle
+            .state::<AppState>()
+            .settings
+            .has_ignored_apps()
+        {
+            self.front.set(front_application());
+        } else {
+            self.front.set(None);
+        }
+        interval
     }
 
     fn on_clipboard_change(&mut self) -> CallbackResult {
+        #[cfg(target_os = "macos")]
+        let current = front_application();
+        #[cfg(target_os = "macos")]
+        let previous = self.front.replace(current.clone());
         let app_handle = &self.app_handle;
         let state = app_handle.state::<AppState>();
         let generation = state
@@ -214,10 +242,14 @@ impl ClipboardHandler for Handler {
             self.generation = generation;
         }
         let sequence = crate::paste::clipboard_sequence();
-        state
-            .sync
-            .tracker
-            .observe(sequence, crate::sync::clipboard::Time::now());
+        let time = crate::sync::clipboard::Time::now();
+        #[cfg(not(windows))]
+        let earliest = self.last_poll.replace(time);
+        #[cfg(target_os = "linux")]
+        self.after_capture.set(true);
+        #[cfg(windows)]
+        let earliest = time;
+        state.sync.tracker.observe(sequence, time, earliest);
         let settings = state.settings.get();
         if settings.capture_paused {
             return CallbackResult::Next;
@@ -264,13 +296,26 @@ impl ClipboardHandler for Handler {
             return CallbackResult::Next;
         }
 
+        #[cfg(target_os = "macos")]
+        let (source_app, source_id, app_icon) = frontmost_app(current.as_deref());
+        #[cfg(not(target_os = "macos"))]
         let (source_app, source_id, app_icon) = frontmost_app();
-
-        if [source_id.as_deref(), source_app.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(|identity| app_name_matches_ignore_list(identity, &settings.ignored_apps))
-        {
+        #[cfg(target_os = "macos")]
+        let previous = previous
+            .map(|front| {
+                [
+                    front.localizedName().map(|s| s.to_string()),
+                    front.bundleIdentifier().map(|s| s.to_string()),
+                ]
+            })
+            .unwrap_or_default();
+        #[cfg(not(target_os = "macos"))]
+        let previous: [Option<String>; 2] = [None, None];
+        if excluded(
+            previous.each_ref().map(Option::as_deref),
+            [source_id.as_deref(), source_app.as_deref()],
+            &settings.ignored_apps,
+        ) {
             log::debug!("Skipping clipboard change from an excluded application");
             return CallbackResult::Next;
         }
@@ -323,6 +368,12 @@ pub fn start_monitor(
             last_copied_by_us,
             last_marker: None,
             generation: 0,
+            #[cfg(not(windows))]
+            last_poll: std::cell::Cell::new(crate::sync::clipboard::Time::now()),
+            #[cfg(target_os = "linux")]
+            after_capture: std::cell::Cell::new(false),
+            #[cfg(target_os = "macos")]
+            front: std::cell::Cell::new(front_application()),
         };
         let mut master = match Master::new(handler) {
             Ok(master) => master,
@@ -791,6 +842,14 @@ fn capture_text(
     }
 }
 
+fn excluded(previous: [Option<&str>; 2], current: [Option<&str>; 2], ignored: &[String]) -> bool {
+    previous
+        .into_iter()
+        .chain(current)
+        .flatten()
+        .any(|id| app_name_matches_ignore_list(id, ignored))
+}
+
 fn app_name_matches_ignore_list(app_name: &str, ignored_apps: &[String]) -> bool {
     let app_name = app_name.to_lowercase();
     ignored_apps
@@ -1227,10 +1286,15 @@ type FrontApp = (
 );
 
 #[cfg(target_os = "macos")]
-fn frontmost_app() -> FrontApp {
-    use objc2_app_kit::NSWorkspace;
+fn front_application() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
+    objc2::rc::autoreleasepool(|_| {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()
+    })
+}
 
-    let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
+#[cfg(target_os = "macos")]
+fn frontmost_app(front: Option<&objc2_app_kit::NSRunningApplication>) -> FrontApp {
+    let Some(front) = front else {
         return (None, None, None);
     };
     if front.processIdentifier() == std::process::id() as i32 {
@@ -1431,6 +1495,17 @@ mod tests {
 
         assert_eq!(width as u32, content.width());
         assert_eq!(height as u32, content.height());
+    }
+
+    #[test]
+    fn exclusion_covers_both_ends_of_a_poll() {
+        let ignored = vec!["com.secret".into(), "Vault".into()];
+        let notes = [Some("Notes"), None];
+        for secret in [[Some("Vault"), None], [None, Some("com.secret")]] {
+            assert!(excluded(secret, notes, &ignored));
+            assert!(excluded(notes, secret, &ignored));
+        }
+        assert!(!excluded(notes, notes, &ignored));
     }
 
     #[test]

@@ -24,9 +24,11 @@ mod streams;
 use streams::{serve, Outgoing};
 pub use streams::{Reader, Writer};
 
-pub(super) const ALPN: &[u8] = b"clipleaf/sync/1";
+pub(super) const ALPN: &[u8] = b"clipleaf/sync/2";
 pub(super) const HANDSHAKE: Duration = Duration::from_secs(8);
 const RETRY: [u64; 5] = [1, 2, 5, 15, 30];
+const STABLE: Duration = Duration::from_secs(30);
+const MAX_ADDRESSES: usize = 256;
 const REMOVED: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,6 +377,16 @@ impl Link {
             )
     }
 
+    pub(super) async fn open_history(&self) -> Result<SendStream, Error> {
+        let stream = self
+            .connection
+            .open_uni()
+            .await
+            .map_err(|_| Error::Disconnected)?;
+        stream.set_priority(1).map_err(|_| Error::Disconnected)?;
+        Ok(stream)
+    }
+
     pub(super) async fn send(&self, message: &Message) -> Result<(), Error> {
         frame::validate(message).map_err(Error::Frame)?;
         let data = frame::encode(message, MAX_FRAME).map_err(Error::Frame)?;
@@ -410,6 +422,7 @@ impl Network {
 }
 
 struct Active {
+    since: Instant,
     lifetime: Arc<()>,
     peer: Peer,
     remote_round: [u8; 16],
@@ -443,7 +456,13 @@ impl Slot {
             dial.abort();
         }
         self.due = Instant::now();
-        self.retry = 0;
+    }
+
+    fn closed(&mut self, since: Instant) {
+        if since.elapsed() >= STABLE {
+            self.retry = 0;
+        }
+        self.failed();
     }
 
     fn failed(&mut self) {
@@ -461,7 +480,7 @@ struct Candidate {
 }
 
 enum Outcome {
-    Incoming(Connection),
+    Incoming(Connection, OwnedSemaphorePermit),
     Failed,
     Ready(EndpointId, Uuid, bool, Result<Candidate, Error>),
     Closed(EndpointId, Peer, Error),
@@ -598,9 +617,26 @@ async fn negotiate(
     })
 }
 
-async fn accept(incoming: Incoming) -> Outcome {
+pub(super) fn admit(
+    incoming: Incoming,
+    slots: &Arc<Semaphore>,
+) -> Option<(Incoming, OwnedSemaphorePermit)> {
+    let Ok(permit) = slots.clone().try_acquire_owned() else {
+        incoming.refuse();
+        return None;
+    };
+    if !incoming.remote_addr_validated() {
+        if let Err(e) = incoming.retry() {
+            log::warn!("Sync address retry: {e:?}");
+        }
+        return None;
+    }
+    Some((incoming, permit))
+}
+
+async fn accept(incoming: Incoming, permit: OwnedSemaphorePermit) -> Outcome {
     match timeout(HANDSHAKE, async { incoming.await }).await {
-        Ok(Ok(connection)) => Outcome::Incoming(connection),
+        Ok(Ok(connection)) => Outcome::Incoming(connection, permit),
         _ => Outcome::Failed,
     }
 }
@@ -652,11 +688,39 @@ impl Manager {
         }
     }
 
+    fn discovered(&mut self, addr: EndpointAddr) {
+        let id = addr.id;
+        if self.addresses.get(&id) == Some(&addr) {
+            return;
+        }
+        if self.addresses.len() >= MAX_ADDRESSES && !self.addresses.contains_key(&id) {
+            if !self.slots.contains_key(&id) {
+                return;
+            }
+            let Some(evict) = self
+                .addresses
+                .keys()
+                .find(|key| !self.slots.contains_key(*key))
+                .copied()
+            else {
+                return;
+            };
+            self.addresses.remove(&evict);
+        }
+        self.addresses.insert(id, addr);
+        if let Some(slot) = self.slots.get_mut(&id) {
+            if slot.dial.is_none() && slot.active.is_none() {
+                slot.due = Instant::now();
+            }
+        }
+    }
+
     async fn run(
         mut self,
         mut commands: mpsc::Receiver<Command>,
         mut discovery: impl Stream<Item = DiscoveryEvent> + Unpin,
     ) {
+        let handshakes = Arc::new(Semaphore::new(16));
         let mut clock = interval(Duration::from_secs(1));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut previous = (SystemTime::now(), Instant::now());
@@ -682,7 +746,9 @@ impl Manager {
                 _ = self.events.closed() => break,
                 incoming = self.endpoint.accept() => {
                     let Some(incoming) = incoming else { break };
-                    self.tasks.spawn(accept(incoming));
+                    if let Some((incoming, permit)) = admit(incoming, &handshakes) {
+                        self.tasks.spawn(accept(incoming, permit));
+                    }
                 }
                 Some(result) = self.tasks.join_next_with_id(), if !self.tasks.is_empty() => {
                     match result {
@@ -703,11 +769,7 @@ impl Manager {
                 }
                 Some(event) = discovery.next() => match event {
                     DiscoveryEvent::Discovered { endpoint_info, .. } => {
-                        let id = endpoint_info.endpoint_id;
-                        self.addresses.insert(id, endpoint_info.into_endpoint_addr());
-                        if let Some(slot) = self.slots.get_mut(&id) {
-                            slot.retry_now();
-                        }
+                        self.discovered(endpoint_info.into_endpoint_addr());
                     }
                     DiscoveryEvent::Expired { endpoint_id } => {
                         self.addresses.remove(&endpoint_id);
@@ -772,7 +834,7 @@ impl Manager {
     fn complete(&mut self, task: tokio::task::Id, outcome: Outcome) {
         match outcome {
             Outcome::Failed => {}
-            Outcome::Incoming(connection) => {
+            Outcome::Incoming(connection, permit) => {
                 let id = connection.remote_id();
                 let Some(slot) = self.slots.get(&id) else {
                     reject(&connection, self.removed.contains(&id));
@@ -781,6 +843,7 @@ impl Manager {
                 let round = slot.round;
                 let local = self.endpoint.id();
                 self.tasks.spawn(async move {
+                    let _permit = permit;
                     let result = timeout(HANDSHAKE, negotiate(connection, round, local))
                         .await
                         .unwrap_or(Err(Error::Timeout));
@@ -887,6 +950,7 @@ impl Manager {
             Outcome::Closed(id, current, reason)
         });
         slot.active = Some(Active {
+            since: Instant::now(),
             lifetime,
             peer,
             remote_round,
@@ -912,6 +976,7 @@ impl Manager {
                 }
             }
             if let Some(active) = slot.active.take() {
+                slot.closed(active.since);
                 drop(active.lifetime);
                 if removed {
                     reject(&active.link.connection, true);
@@ -929,6 +994,7 @@ impl Manager {
     fn close_all(&mut self) {
         for id in self.slots.keys().copied().collect::<Vec<_>>() {
             self.disconnect(id, Error::Disconnected);
+            self.slots.get_mut(&id).unwrap().due = Instant::now();
         }
     }
 }

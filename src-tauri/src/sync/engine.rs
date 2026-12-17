@@ -6,13 +6,13 @@ use super::{
     ranges::Ranges,
     transfer::{self, Request},
     types::{Computer, Finished, PairingCode, SyncDevice, SyncStatus},
-    wire::{Group, Have, Member, Message, Record, PROTOCOL},
+    wire::{Age, Group, Have, Member, Message, Record, PROTOCOL},
 };
 use crate::{
     settings::Settings,
     storage::{
         current_timestamp,
-        sync::{Applied, Downloaded},
+        sync::{Applied, Changes, Downloaded, SyncOptions},
         ClipItem, ClipStorage, ContentType,
     },
 };
@@ -44,15 +44,18 @@ pub trait Host: Send + Sync + 'static {
     fn now(&self) -> Time {
         Time::now()
     }
-    fn install(
-        &self,
-        item: ClipItem,
-        question: Question,
-        millis: u64,
-        seq: i64,
-        peer: &Peer,
-        link: &Link,
-    ) -> Result<(), String>;
+    fn install(&self, item: ClipItem, job: &Install) -> Result<(), String>;
+}
+
+pub struct Install {
+    pub key: String,
+    pub seq: i64,
+    pub question: Question,
+    pub age: Age,
+    pub answered: Time,
+    pub peer: Peer,
+    pub link: Link,
+    pub enabled: std::sync::Weak<()>,
 }
 
 pub type Reply<T> = oneshot::Sender<Result<T, String>>;
@@ -83,7 +86,12 @@ struct Batch {
 struct Session {
     peer: Peer,
     link: Link,
-    outgoing: mpsc::UnboundedSender<Message>,
+    outgoing: mpsc::Sender<Message>,
+    version: u64,
+    stream: Option<iroh::endpoint::SendStream>,
+    sending: bool,
+    rescan: bool,
+    favorites_due: usize,
     catalog: super::files::Catalog,
     hello: bool,
     remote: Option<Have>,
@@ -96,10 +104,14 @@ struct Session {
 }
 
 impl Session {
-    fn send(&self, message: Message) -> Result<(), String> {
-        self.outgoing
-            .send(message)
-            .map_err(|_| "Disconnected".to_owned())
+    fn send(&mut self, message: Message) -> Result<(), String> {
+        if matches!(message, Message::Have { .. } | Message::Group { .. }) {
+            self.version += 1;
+        }
+        self.outgoing.try_send(message).map_err(|e| {
+            self.link.close();
+            format!("Sync control queue: {e}")
+        })
     }
 }
 
@@ -111,6 +123,8 @@ struct Pending {
 
 type Body = (bool, String, Option<String>);
 type Download = (Body, Result<Downloaded, String>);
+const CONTROL_QUEUE: usize = 64;
+type Sent = (Peer, Result<iroh::endpoint::SendStream, String>);
 type PairResult = Result<Paired, pairing::Error>;
 
 struct FileJob {
@@ -138,12 +152,15 @@ pub struct Engine {
     baseline: bool,
     importing: bool,
     favorites: bool,
-    clipboard: bool,
+    options: SyncOptions,
+    clipboard: Option<Arc<()>>,
+    installs: JoinSet<Result<Install, String>>,
     reject_until: Option<f64>,
     signal: Arc<Notify>,
     requests: mpsc::UnboundedSender<Request>,
     waiting: Vec<Request>,
     writers: JoinSet<()>,
+    history: JoinSet<Sent>,
     pairing: JoinSet<PairResult>,
     input: Option<Reply<SyncDevice>>,
     transfers: JoinSet<Download>,
@@ -206,12 +223,15 @@ impl Engine {
                 baseline: false,
                 importing: false,
                 favorites: false,
-                clipboard: false,
+                options: SyncOptions::default(),
+                clipboard: None,
+                installs: JoinSet::new(),
                 reject_until: None,
                 signal: Arc::default(),
                 requests,
                 waiting: vec![],
                 writers: JoinSet::new(),
+                history: JoinSet::new(),
                 pairing: JoinSet::new(),
                 input: None,
                 transfers: JoinSet::new(),
@@ -273,7 +293,7 @@ impl Engine {
                 platform: std::env::consts::OS.into(),
             }
         };
-        let options = self.store(|db| db.sync_options())?;
+        let options = &self.options;
         let (favorites, kept_favorites) = self.store(|db| db.favorite_counts())?;
         Ok(SyncStatus {
             device,
@@ -297,7 +317,12 @@ impl Engine {
         (self.baseline, self.importing, self.reject_until) = db.sync_session().map_err(error)?;
         let options = db.sync_options().map_err(error)?;
         self.favorites = options.favorites == Some(true);
-        self.clipboard = options.clipboard == Some(true);
+        if options.clipboard == Some(true) {
+            self.clipboard.get_or_insert_with(|| Arc::new(()));
+        } else {
+            self.clipboard = None;
+        }
+        self.options = options;
         if self.group.is_some() {
             self.me = db.saved_identity().map_err(error)?.1;
             db.watch_sync(self.signal.clone()).map_err(error)?;
@@ -329,6 +354,8 @@ impl Engine {
         }
         self.waiting.clear();
         self.writers.abort_all();
+        self.history.abort_all();
+        self.installs.abort_all();
         self.transfers.abort_all();
         self.pending.clear();
         self.forward.clear();
@@ -401,6 +428,7 @@ impl Engine {
         if next == self.group {
             return Ok(());
         }
+        self.cancel_changed_pairing();
         if next
             .as_ref()
             .zip(self.group.as_ref())
@@ -414,17 +442,13 @@ impl Engine {
             return Err(e);
         }
         if let Some(group) = &self.group {
-            for s in self.peers.values().filter(|s| s.peer.is_current()) {
-                if s.send(Message::Group {
+            for s in self.peers.values_mut().filter(|s| s.peer.is_current()) {
+                if let Err(e) = s.send(Message::Group {
                     group: group.clone(),
-                })
-                .is_err()
-                {
-                    s.link.close();
+                }) {
+                    log::warn!("{e}");
                 }
             }
-        } else {
-            self.cancel();
         }
         self.refresh_soon();
         self.publish()?;
@@ -448,8 +472,18 @@ impl Engine {
         self.merge(&group, false).await
     }
 
-    fn leave(&mut self) -> Result<(), String> {
+    fn cancel_changed_pairing(&mut self) {
+        let displaying = !self.pairing.is_empty() && self.input.is_none();
+        if displaying {
+            self.host.paired(Finished::Failure {
+                error: "pairing_cancelled".into(),
+            });
+        }
         self.cancel();
+    }
+
+    fn leave(&mut self) -> Result<(), String> {
+        self.cancel_changed_pairing();
         self.disconnect();
         for job in self.jobs.values_mut() {
             job.cancel.take();
@@ -461,6 +495,13 @@ impl Engine {
     }
 
     async fn depart(&mut self) -> Result<(), String> {
+        if let Err(e) = self.notify_departure().await {
+            log::warn!("Failed to notify peers of departure: {e}");
+        }
+        self.leave()
+    }
+
+    async fn notify_departure(&mut self) -> Result<(), String> {
         if let Some(mut group) = self.group.clone() {
             let own = group
                 .members
@@ -469,13 +510,11 @@ impl Engine {
                 .ok_or("Missing local member")?;
             own.changed = self.store(|db| db.sync_time())?;
             own.removed = true;
-            for s in self.peers.values() {
-                if s.send(Message::Group {
+            for s in self.peers.values_mut() {
+                if let Err(e) = s.send(Message::Group {
                     group: group.clone(),
-                })
-                .is_err()
-                {
-                    s.link.close();
+                }) {
+                    log::warn!("{e}");
                 }
             }
             if let Some(events) = &mut self.events {
@@ -494,7 +533,7 @@ impl Engine {
                 }
             }
         }
-        self.leave()
+        Ok(())
     }
 
     fn identity(&mut self) -> Result<Identity, String> {
@@ -804,12 +843,17 @@ impl Engine {
                     .link(&peer)
                     .await
                     .map_err(net_error)?;
-                let (outgoing, rx) = mpsc::unbounded_channel();
+                let (outgoing, rx) = mpsc::channel(CONTROL_QUEUE);
                 self.writers.spawn(transfer::transmit(link.clone(), rx));
-                let s = Session {
+                let mut s = Session {
                     peer: peer.clone(),
                     link,
                     outgoing,
+                    version: 0,
+                    stream: None,
+                    sending: false,
+                    rescan: false,
+                    favorites_due: 0,
                     catalog: Default::default(),
                     hello: false,
                     remote: None,
@@ -924,7 +968,10 @@ impl Engine {
                     self.host
                         .tracker()
                         .age(&key, seq, self.host.sequence(), self.host.now());
-                self.peers[id].send(Message::Age { key, seq, millis })?;
+                self.peers
+                    .get_mut(id)
+                    .unwrap()
+                    .send(Message::Age { key, seq, millis })?;
             }
             Message::Age { key, seq, millis } => {
                 let question = self
@@ -933,35 +980,76 @@ impl Engine {
                     .unwrap()
                     .questions
                     .remove(&(key.clone(), seq));
-                if let (Some(q), Some(age), true) = (question, millis, self.clipboard) {
-                    if let Some(sequence) = self
-                        .host
-                        .sequence()
-                        .filter(|n| *n != q.sequence && self.host.tracker().received(*n))
-                    {
-                        let session = self.peers.get_mut(id).unwrap();
-                        session.questions.insert(
-                            (key.clone(), seq),
-                            Question {
-                                sequence,
-                                time: self.host.now(),
-                            },
-                        );
-                        return session.send(Message::AskAge { key, seq });
-                    }
-                    if let Some(item) = self.store(|db| match db.copied_id(&key, id, seq)? {
-                        Some(id) => db.get_by_id(&id),
-                        None => Ok(None),
-                    })? {
-                        let link = &self.peers[id].link;
-                        if let Err(e) = self.host.install(item, q, age, seq, peer, link) {
-                            log::error!("Sync clipboard: {e}");
+                if let (Some(question), Some(age), Some(enabled)) =
+                    (question, millis, &self.clipboard)
+                {
+                    let job = Install {
+                        key,
+                        seq,
+                        question,
+                        age,
+                        answered: self.host.now(),
+                        peer: peer.clone(),
+                        link: self.peers[id].link.clone(),
+                        enabled: Arc::downgrade(enabled),
+                    };
+                    let host = self.host.clone();
+                    let db = self.db.clone();
+                    self.installs.spawn_blocking(move || {
+                        if host.sequence() == Some(job.question.sequence) && job.link.current() {
+                            let item = {
+                                let db = db.lock().unwrap();
+                                match db
+                                    .copied_id(&job.key, &job.peer.device, job.seq)
+                                    .map_err(error)?
+                                {
+                                    Some(id) => db.get_by_id(&id).map_err(error)?,
+                                    None => None,
+                                }
+                            };
+                            if let Some(item) = item {
+                                host.install(item, &job)?;
+                            }
                         }
-                    }
+                        Ok(job)
+                    });
                 }
             }
         }
         Ok(())
+    }
+
+    fn recheck(&mut self, job: Install) -> Result<(), String> {
+        if job.enabled.strong_count() == 0 || !job.peer.is_current() || !job.link.current() {
+            return Ok(());
+        }
+        let Some(sequence) = self.host.sequence().filter(|n| {
+            *n != job.question.sequence
+                && self
+                    .host
+                    .tracker()
+                    .received_other(*n, &job.peer.device, job.seq)
+        }) else {
+            return Ok(());
+        };
+        let Some(s) = self
+            .peers
+            .get_mut(&job.peer.device)
+            .filter(|s| s.peer == job.peer)
+        else {
+            return Ok(());
+        };
+        s.questions.insert(
+            (job.key.clone(), job.seq),
+            Question {
+                sequence,
+                time: self.host.now(),
+            },
+        );
+        s.send(Message::AskAge {
+            key: job.key,
+            seq: job.seq,
+        })
     }
 
     fn serve(&mut self, q: Request) {
@@ -1067,6 +1155,17 @@ impl Engine {
             Some(Err(e)) = self.writers.join_next() => {
                 if !e.is_cancelled() { return Err(error(e)); }
             }
+            Some(result) = self.history.join_next() => match result {
+                Ok((peer, result)) => self.sent_history(peer, result)?,
+                Err(e) if e.is_cancelled() => {}
+                Err(e) => return Err(error(e)),
+            },
+            Some(result) = self.installs.join_next() => match result {
+                Ok(Ok(job)) => self.recheck(job)?,
+                Ok(Err(e)) => log::error!("Sync clipboard: {e}"),
+                Err(e) if e.is_cancelled() => {}
+                Err(e) => return Err(error(e)),
+            },
             Some(result) = self.transfers.join_next() => match result {
                 Ok((body, result)) => self.downloaded(body, result)?,
                 Err(e) if e.is_cancelled() => {}

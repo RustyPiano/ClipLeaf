@@ -456,8 +456,13 @@ pub async fn update_clip_content(
     content: String,
 ) -> Result<(), String> {
     validate_edit(&content, state.settings.get().max_text_bytes)?;
+    let tracker = state.sync.tracker.clone();
     let updated = with_storage(state.storage.clone(), move |storage| {
-        storage.update_text_content(&id, &content)
+        let updated = storage.update_text_content(&id, &content)?;
+        if updated {
+            tracker.edited(&id);
+        }
+        Ok(updated)
     })
     .await?;
     if !updated {
