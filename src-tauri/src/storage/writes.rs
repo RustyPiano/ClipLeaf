@@ -131,15 +131,15 @@ impl ClipStorage {
             .conn
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
-        let existing: Option<(ContentType, usize)> = tx
+        let existing: Option<(ContentType, usize, bool)> = tx
             .query_row(
-                "SELECT content_type, length(content) FROM clips WHERE id = ?1",
-                params![id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                "SELECT content_type, length(content), content = ?2 FROM clips WHERE id = ?1",
+                params![id, bytes],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        let Some((content_type, existing_bytes)) = existing else {
+        let Some((content_type, existing_bytes, unchanged)) = existing else {
             return Ok(false);
         };
         if content_type != ContentType::Text {
@@ -148,7 +148,11 @@ impl ClipStorage {
         if existing_bytes > MAX_TEXT_DETAIL_BYTES || bytes.len() > MAX_TEXT_DETAIL_BYTES {
             return Err("Clip exceeds the 1 MiB safe editing limit".to_string());
         }
-        let local_only = crate::secrets::detect_secret(text).is_some();
+        if unchanged {
+            return Ok(true);
+        }
+        let local_only = !sync::eligible(&tx, id).map_err(|e| e.to_string())?
+            || crate::secrets::detect_secret(text).is_some();
         if self.paired {
             sync::delete_local(&tx, id).map_err(|e| e.to_string())?;
         }
@@ -856,7 +860,7 @@ mod tests {
         let stored = || storage.get_by_id(&item.id).unwrap().unwrap();
         assert_eq!(stored().local_only, Some(true));
         storage.update_text_content(&item.id, "hello").unwrap();
-        assert_eq!(stored().local_only, Some(false));
+        assert_eq!(stored().local_only, Some(true));
         storage.update_text_content(&item.id, &secret).unwrap();
         assert_eq!(stored().local_only, Some(true));
         assert_eq!(stored().copied_at, item.copied_at);

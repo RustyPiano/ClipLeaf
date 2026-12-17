@@ -57,6 +57,7 @@ impl ClipStorage {
             );
         }
         let storage = Self {
+            metadata: Default::default(),
             conn,
             data_dir,
             deleted: None,

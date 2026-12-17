@@ -10,7 +10,9 @@ use crate::sync::{
 };
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::path::Path;
+
+mod keys;
+pub(super) mod metadata;
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch("
@@ -22,6 +24,13 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
             membership TEXT, received TEXT NOT NULL DEFAULT '{}', excluded TEXT NOT NULL DEFAULT '[]',missing TEXT NOT NULL DEFAULT '[]'
         );
         CREATE TABLE IF NOT EXISTS sync_stamps(key TEXT PRIMARY KEY, state TEXT NOT NULL, authored TEXT NOT NULL DEFAULT '[]');
+        CREATE INDEX IF NOT EXISTS idx_sync_unpinned_hash ON sync_stamps(json_extract(state,'$.hash'))
+            WHERE json_extract(state,'$.copy') IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_sync_favorites ON sync_stamps(key)
+            WHERE json_extract(state,'$.pin') IS NOT NULL OR json_extract(state,'$.label') IS NOT NULL
+            OR json_extract(state,'$.copy.value.favoriteOnly')=1;
+        CREATE TABLE IF NOT EXISTS sync_aliases(alias TEXT PRIMARY KEY, key TEXT NOT NULL, state TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_sync_aliases_key ON sync_aliases(key);
         CREATE TABLE IF NOT EXISTS sync_deleted(author TEXT,seq INTEGER,state TEXT NOT NULL,PRIMARY KEY(author,seq));
         CREATE TABLE IF NOT EXISTS sync_cleared(key TEXT PRIMARY KEY,state TEXT NOT NULL,updated INTEGER NOT NULL DEFAULT (unixepoch()));
         DELETE FROM sync_cleared WHERE updated<unixepoch()-15552000;
@@ -62,7 +71,7 @@ fn binding(hardware: &str, identifier: &str) -> Result<String> {
 fn reset(db: &Connection) -> Result<()> {
     db.execute_batch(
         "DELETE FROM sync_session; DELETE FROM sync_dirty; DELETE FROM sync_seen; DELETE FROM sync_identity; DELETE FROM sync_stamps; DELETE FROM sync_deleted;
-        DELETE FROM sync_cleared; DELETE FROM sync_peers; DELETE FROM sync_pending;
+        DELETE FROM sync_cleared; DELETE FROM sync_peers; DELETE FROM sync_pending; DELETE FROM sync_aliases;
         UPDATE clips SET sync_key=NULL, source_device_id=NULL WHERE sync_key IS NOT NULL OR source_device_id IS NOT NULL;",
     )
 }
@@ -119,6 +128,18 @@ pub struct SyncOptions {
 
 impl ClipStorage {
     pub fn watch_sync(&self, signal: std::sync::Arc<tokio::sync::Notify>) -> Result<()> {
+        let mut worker = self.metadata.borrow_mut();
+        if worker
+            .as_ref()
+            .is_none_or(|w| !std::sync::Arc::ptr_eq(&w.signal, &signal))
+        {
+            *worker = Some(metadata::Worker::new(signal.clone()));
+            self.conn.execute_batch(
+                "INSERT OR IGNORE INTO sync_dirty SELECT s.key FROM sync_stamps s
+                 JOIN clips c ON c.sync_key=s.key WHERE c.content_type='files'
+                 AND c.remote_files IS NULL AND json_array_length(s.state,'$.files')=0",
+            )?;
+        }
         self.conn.create_scalar_function(
             "sync_notify",
             0,
@@ -132,6 +153,9 @@ impl ClipStorage {
     }
 
     pub fn take_sync_keys(&self) -> Result<Vec<String>> {
+        if let Some(worker) = self.metadata.borrow().as_ref() {
+            worker.poll(&self.conn)?;
+        }
         let mut stmt = self.conn.prepare("DELETE FROM sync_dirty RETURNING key")?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         rows.collect()
@@ -197,6 +221,7 @@ impl ClipStorage {
     }
 
     pub fn copied_id(&self, key: &str, author: &str, seq: i64) -> Result<Option<String>> {
+        let key = keys::resolve(&self.conn, key)?;
         self.conn.query_row("SELECT id FROM clips JOIN sync_stamps ON sync_key=key
             WHERE key=?1 AND local_only=0 AND content_type!='files' AND json_extract(state,'$.copy.stamp.device')=?2
             AND json_extract(state,'$.copy.stamp.seq')=?3 AND json_extract(state,'$.copy.value.favoriteOnly')=0",
@@ -285,6 +310,7 @@ impl ClipStorage {
         reset(&tx)?;
         tx.commit()?;
         self.paired = false;
+        self.metadata.take();
         if let Some(deleted) = &mut self.deleted {
             if let Some(origin) = &mut deleted.origin {
                 origin.key = None;
@@ -422,9 +448,14 @@ impl ClipStorage {
             tx.execute("UPDATE sync_identity SET favorites=1", [])?;
             tx.execute("UPDATE sync_session SET importing=1", [])?;
             tx.execute(
+                "INSERT OR IGNORE INTO sync_dirty SELECT key FROM sync_stamps
+                 WHERE json_extract(state,'$.pin') IS NOT NULL OR json_extract(state,'$.label') IS NOT NULL",[]
+            )?;
+            tx.execute(
                 "INSERT INTO sync_pending(id,position)
                  SELECT id,row_number() OVER (ORDER BY pin_order IS NULL,pin_order,timestamp DESC,id)
-                 FROM clips WHERE is_pinned=1",[]
+                 FROM clips c LEFT JOIN sync_stamps s ON s.key=c.sync_key
+                 WHERE is_pinned=1 AND json_extract(s.state,'$.pin.value') IS NULL",[]
             )?;
         }
         let mut private = 0;
@@ -494,7 +525,7 @@ impl ClipStorage {
     }
 }
 
-fn eligible(db: &Connection, id: &str) -> Result<bool> {
+pub(super) fn eligible(db: &Connection, id: &str) -> Result<bool> {
     let local: Option<bool> =
         db.query_row("SELECT local_only FROM clips WHERE id=?1", [id], |r| {
             r.get(0)
@@ -555,12 +586,19 @@ pub(super) fn origin(db: &Connection, id: &str) -> Result<Origin> {
 }
 
 pub(super) fn restore(db: &Connection, id: &str, origin: &Origin, paired: bool) -> Result<()> {
+    let key = origin
+        .key
+        .as_deref()
+        .map(|key| keys::resolve(db, key))
+        .transpose()?;
     db.execute(
         "UPDATE clips SET sync_key=?1,source_device_id=?2,source_device=?3,remote_files=?4,download=?6 WHERE id=?5",
-        params![origin.key,origin.device,origin.name,origin.files,id,origin.download])?;
-    if paired && origin.key.is_some() {
+        params![key,origin.device,origin.name,origin.files,id,origin.download])?;
+    if let Some(key) = key.filter(|_| paired) {
         if let Some(record) = &origin.snapshot {
-            save(db, record)?;
+            let mut record = record.clone();
+            record.key = key;
+            save(db, &record)?;
         }
         stamp_local(db, id, Change::Undo)?;
     }
@@ -569,42 +607,6 @@ pub(super) fn restore(db: &Connection, id: &str, origin: &Origin, paired: bool) 
 
 fn safe(value: Option<String>) -> Option<String> {
     value.filter(|v| crate::secrets::detect_secret(v).is_none())
-}
-
-fn file_list(bytes: &[u8]) -> Result<Vec<RemoteFile>> {
-    let paths: Vec<String> = serde_json::from_slice(bytes).map_err(error)?;
-    paths
-        .into_iter()
-        .map(|path| {
-            let path = Path::new(&path);
-            let name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| error("Invalid file name"))?
-                .to_owned();
-            match path.metadata() {
-                Ok(meta) => Ok(RemoteFile {
-                    name,
-                    bytes: meta.len(),
-                    modified: Some(
-                        meta.modified()
-                            .map_err(error)?
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map_err(error)?
-                            .as_secs_f64(),
-                    ),
-                    directory: meta.is_dir(),
-                }),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(RemoteFile {
-                    name,
-                    bytes: 0,
-                    modified: None,
-                    directory: false,
-                }),
-                Err(e) => Err(error(e)),
-            }
-        })
-        .collect()
 }
 
 fn filenames(files: &[RemoteFile]) -> Result<Vec<u8>> {
@@ -643,6 +645,7 @@ fn stamp<T>(value: &Option<Stamped<T>>) -> Option<&Stamp> {
 
 fn stamps(record: &Record) -> impl Iterator<Item = &Stamp> {
     [
+        stamp(&record.alias),
         stamp(&record.copy),
         stamp(&record.label),
         stamp(&record.pin),
@@ -669,27 +672,6 @@ pub(super) enum Change {
 }
 
 pub(super) fn stamp_local(db: &Connection, id: &str, change: Change) -> Result<()> {
-    let share = favorites(db)?;
-    if !share
-        && matches!(
-            change,
-            Change::Pin | Change::Label | Change::Create | Change::Order | Change::Start
-        )
-    {
-        if let Some(mut r) = origin(db, id)?.snapshot {
-            match change {
-                Change::Label => r.label = None,
-                Change::Pin | Change::Order => r.pin = None,
-                Change::Create => {
-                    r.label = None;
-                    r.pin = None;
-                }
-                _ => return Ok(()),
-            }
-            save(db, &r)?;
-        }
-        return Ok(());
-    }
     let row = db.query_row(
         "SELECT sync_key,content_type,content_hash,length(content),label,pin_order,is_pinned,
          remote_files IS NOT NULL FROM clips WHERE id=?1",
@@ -708,7 +690,7 @@ pub(super) fn stamp_local(db: &Connection, id: &str, change: Change) -> Result<(
         },
     )?;
     let (key, kind, hash, bytes, label, pin, is_pin, remote) = row;
-    if (remote && key.is_none()) || (!share && is_pin && change == Change::Edit) {
+    if remote && key.is_none() {
         return Ok(());
     }
     if !eligible(db, id)? {
@@ -726,26 +708,25 @@ pub(super) fn stamp_local(db: &Connection, id: &str, change: Change) -> Result<(
     let key = if let Some(key) = key {
         key
     } else {
-        let file_device = (kind == ContentType::Files).then_some(&author.device);
-        let initial_label = if share && is_pin {
-            label.as_deref()
-        } else {
-            None
-        };
-        let mut key =
-            hash_bytes(json(&(kind.as_db_value(), &hash, file_device, initial_label))?.as_bytes());
+        let file_device = (kind == ContentType::Files).then_some(author.device.as_str());
+        let initial_label = if is_pin { label.as_deref() } else { None };
+        let initial = keys::initial(&kind, &hash, file_device, initial_label)?;
+        let mut key = keys::resolve(db, &initial)?;
         if db.query_row(
             "SELECT EXISTS(SELECT 1 FROM clips WHERE sync_key=?1)",
             [&key],
             |r| r.get::<_, bool>(0),
         )? {
             key = hash_bytes(uuid::Uuid::new_v4().as_bytes());
+        } else if change == Change::Capture && !is_pin && kind != ContentType::Files {
+            key = keys::recopy(db, key, &kind, &hash)?;
         }
         db.execute("UPDATE clips SET sync_key=?1 WHERE id=?2", params![key, id])?;
         key
     };
     let mut record = state(db, &key)?.unwrap_or(Record {
         key,
+        alias: None,
         content_type: kind,
         hash,
         copy: None,
@@ -786,10 +767,10 @@ pub(super) fn stamp_local(db: &Connection, id: &str, change: Change) -> Result<(
             && !remote
             && (fresh || change == Change::Capture)
         {
-            record.files = db.query_row("SELECT content FROM clips WHERE id=?1", [id], |r| {
-                file_list(r.get_ref(0)?.as_blob()?)
+            let names = db.query_row("SELECT content FROM clips WHERE id=?1", [id], |r| {
+                filenames(&metadata::entries(r.get_ref(0)?.as_blob()?)?.1)
             })?;
-            let names = filenames(&record.files)?;
+            record.files.clear();
             record.content_bytes = names.len() as u64;
             record.hash = hash_bytes(&names);
         }
@@ -798,20 +779,14 @@ pub(super) fn stamp_local(db: &Connection, id: &str, change: Change) -> Result<(
             value: info,
         });
     }
-    if share
-        && (rewrite
-            || change == Change::Label
-            || change == Change::Start
-            || (fresh && label.is_some()))
-    {
+    if rewrite || change == Change::Label || change == Change::Start || (fresh && label.is_some()) {
         record.label = Some(Stamped {
             stamp: author.clone(),
             value: label,
         });
     }
-    if share
-        && (change == Change::Pin
-            || (is_pin && (fresh || rewrite || matches!(change, Change::Order | Change::Start))))
+    if change == Change::Pin
+        || (is_pin && (fresh || rewrite || matches!(change, Change::Order | Change::Start)))
     {
         record.pin = Some(Stamped {
             stamp: author,
@@ -954,6 +929,7 @@ pub(super) fn unpin(db: &Connection, id: &str) -> Result<bool> {
 fn remember_delete(db: &Connection, r: &Record, d: &Deletion) -> Result<()> {
     let tombstone = Record {
         key: r.key.clone(),
+        alias: None,
         hash: r.hash.clone(),
         content_type: r.content_type.clone(),
         content_bytes: 0,
@@ -1064,10 +1040,22 @@ fn repair_counter(db: &Connection, peer: &Have) -> Result<()> {
         .query_map([], |r| parse::<Record>(r.get_ref(0)?.as_str()?))?
         .collect::<Result<Vec<_>>>()?;
     let mut deleted = deletions(db)?;
+    let mut stmt = db.prepare(
+        "SELECT alias,state FROM sync_aliases WHERE json_extract(state,'$.alias.stamp.device')=?1",
+    )?;
+    let links = stmt
+        .query_map([&me], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                parse::<Record>(row.get_ref(1)?.as_str()?)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>>>()?;
     let mut ids = std::collections::BTreeMap::new();
     for s in records
         .iter()
         .chain(&deleted)
+        .chain(links.iter().map(|(_, r)| r))
         .flat_map(stamps)
         .filter(|s| s.device == me)
     {
@@ -1107,6 +1095,14 @@ fn repair_counter(db: &Connection, peer: &Have) -> Result<()> {
         }
         save(db, r)?;
     }
+    for (alias, mut link) in links {
+        let stamp = &mut link.alias.as_mut().unwrap().stamp;
+        stamp.seq = ids[&stamp.seq];
+        db.execute(
+            "UPDATE sync_aliases SET state=?1 WHERE alias=?2",
+            params![json(&link)?, alias],
+        )?;
+    }
     db.execute("DELETE FROM sync_deleted WHERE author=?1", [&me])?;
     for r in &mut deleted {
         let mut d = r.deleted.take().unwrap();
@@ -1133,6 +1129,21 @@ pub enum Payload {
 impl ClipStorage {
     pub fn sync_have(&self) -> Result<Have> {
         let mut have = self.known_sequences()?;
+        if !favorites(&self.conn)? {
+            let me = device(&self.conn)?;
+            let mut hidden = Ranges::default();
+            let mut stmt = self.conn.prepare(
+                "SELECT state FROM sync_stamps WHERE json_extract(state,'$.pin') IS NOT NULL
+                 OR json_extract(state,'$.label') IS NOT NULL OR json_extract(state,'$.copy.value.favoriteOnly')=1"
+            )?;
+            let records = stmt.query_map([], |row| parse::<Record>(row.get_ref(0)?.as_str()?))?;
+            for record in records {
+                omit_favorite_stamps(&record?, &me, &mut hidden);
+            }
+            if let Some(local) = have.get_mut(&me) {
+                *local = local.without(&hidden);
+            }
+        }
         let mut stmt = self.conn.prepare(
             "SELECT c.state,s.state FROM sync_cleared c JOIN sync_stamps s ON s.key=c.key
              WHERE json_extract(s.state,'$.copy') IS NOT NULL AND json_extract(c.state,'$.label') IS NOT NULL"
@@ -1234,13 +1245,14 @@ impl ClipStorage {
     }
 
     pub fn sync_payload(&self, key: &str, hash: &str, peer_favorites: bool) -> Result<Payload> {
+        let key = keys::resolve(&self.conn, key)?;
         if !peer_favorites || !favorites(&self.conn)? {
-            let current = state(&self.conn, key)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            let current = state(&self.conn, &key)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
             if current.copy.is_none_or(|c| c.value.favorite_only) {
                 return Err(error("Favorite sharing is disabled"));
             }
         }
-        self.read_payload(key, hash)
+        self.read_payload(&key, hash)
     }
 
     fn read_payload(&self, key: &str, hash: &str) -> Result<Payload> {
@@ -1284,6 +1296,7 @@ impl ClipStorage {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.execute_batch("BEGIN")?;
         Ok(Some(Self {
+            metadata: Default::default(),
             conn,
             data_dir: self.data_dir.clone(),
             deleted: self
@@ -1320,7 +1333,15 @@ impl ClipStorage {
                     Ok((r.get(0)?, parse(r.get_ref(1)?.as_str()?)?))
                 })?;
         let mut records = vec![];
-        let keys = keys.map(json).transpose()?;
+        let keys = keys
+            .map(|keys| {
+                let resolved = keys
+                    .iter()
+                    .map(|key| keys::resolve(&self.conn, key))
+                    .collect::<Result<Vec<_>>>()?;
+                json(&resolved)
+            })
+            .transpose()?;
         let selection = if keys.is_some() {
             "s.key IN (SELECT value FROM json_each(?1))"
         } else {
@@ -1339,6 +1360,12 @@ impl ClipStorage {
         })?;
         for row in rows {
             let (mut r, latest) = row?;
+            if r.content_type == ContentType::Files && r.copy.is_some() && r.files.is_empty() {
+                for s in stamps(&r).filter(|s| s.device == me) {
+                    omitted.insert(s.seq, s.seq);
+                }
+                continue;
+            }
             let pending = latest.filter(|&seq| {
                 pinned(&r)
                     && r.label.is_some()
@@ -1350,17 +1377,7 @@ impl ClipStorage {
                     omitted.insert(seq, seq);
                 }
                 let hidden = r.copy.as_ref().is_some_and(|c| c.value.favorite_only);
-                for s in [
-                    stamp(&r.label),
-                    stamp(&r.pin),
-                    stamp(&r.copy).filter(|_| hidden),
-                ]
-                .into_iter()
-                .flatten()
-                .filter(|s| s.device == me)
-                {
-                    omitted.insert(s.seq, s.seq);
-                }
+                omit_favorite_stamps(&r, &me, &mut omitted);
                 if hidden {
                     continue;
                 }
@@ -1404,7 +1421,22 @@ impl ClipStorage {
                 }
             }
         }
-        records.sort_by_cached_key(|r| std::cmp::Reverse(stamps(r).max().cloned()));
+        let mut aliases = self.conn.prepare(&format!(
+            "SELECT s.state FROM sync_aliases s WHERE {selection}"
+        ))?;
+        let links = aliases.query_map([&keys], |row| parse::<Record>(row.get_ref(0)?.as_str()?))?;
+        for link in links {
+            let link = link?;
+            if all_favorites || !knows(peer, stamp(&link.alias).unwrap()) {
+                records.push(link);
+            }
+        }
+        records.sort_by_cached_key(|r| {
+            (
+                r.alias.is_none(),
+                std::cmp::Reverse(stamps(r).max().cloned()),
+            )
+        });
         Ok(Changes {
             records,
             covers: if keys.is_none() {
@@ -1468,7 +1500,37 @@ pub struct ApplyResult {
     pub trimmed: Vec<String>,
 }
 
+fn omit_favorite_stamps(r: &Record, me: &str, omitted: &mut Ranges) {
+    let hidden = r.copy.as_ref().is_some_and(|c| c.value.favorite_only);
+    for s in [
+        stamp(&r.label),
+        stamp(&r.pin),
+        stamp(&r.copy).filter(|_| hidden),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|s| s.device == me)
+    {
+        omitted.insert(s.seq, s.seq);
+    }
+}
+
 fn validate(record: &Record) -> Result<()> {
+    if let Some(alias) = &record.alias {
+        if alias.value.len() != 64
+            || !alias.value.bytes().all(|b| b.is_ascii_hexdigit())
+            || alias.value == record.key
+            || record.content_type == ContentType::Files
+            || record.copy.is_some()
+            || record.pin.is_some()
+            || record.label.is_some()
+            || record.deleted.is_some()
+            || record.inline.is_some()
+            || record.content_bytes != 0
+        {
+            return Err(error("Invalid sync key alias"));
+        }
+    }
     if record.key.len() != 64
         || record.hash.len() != 64
         || !record
@@ -1544,6 +1606,7 @@ fn merged_record(
     } else {
         Record {
             key: incoming.key.clone(),
+            alias: None,
             content_type: incoming.content_type.clone(),
             hash: incoming.hash.clone(),
             copy: None,
@@ -1588,8 +1651,8 @@ fn matching_row(db: &Connection, r: &Record, share: bool) -> Result<Option<Strin
     db.query_row(
         "SELECT id FROM clips WHERE content_type=?1 AND content_hash=?2
          AND ((?3 AND ((is_pinned=0 AND label IS NULL) OR (is_pinned=1 AND label IS ?4 AND sync_key IS NULL)))
-           OR (NOT ?3 AND (?5 OR sync_key IS NULL)))
-         ORDER BY is_pinned DESC,timestamp DESC LIMIT 1",
+           OR (NOT ?3 AND (is_pinned=0 OR ?5 OR sync_key IS NULL)))
+         ORDER BY is_pinned=?3 DESC,timestamp DESC,id LIMIT 1",
         params![r.content_type.as_db_value(),r.hash,share && pinned(r),label,!share || (r.pin.is_none() && r.label.is_none())],
         |row|row.get(0)
     ).optional()
@@ -1621,8 +1684,13 @@ pub struct Downloaded {
 impl Downloaded {
     pub fn prepare(payload: Payload) -> Result<Self> {
         let thumbnail = if let Payload::Image(bytes) = &payload {
-            let image = image::load_from_memory(bytes).map_err(error)?;
-            Some(crate::clipboard::image_thumbnail(&image, bytes).map_err(error)?)
+            Some(match image::load_from_memory(bytes) {
+                Ok(image) => crate::clipboard::image_thumbnail(&image, bytes).map_err(error)?,
+                Err(e) => {
+                    log::warn!("Cannot decode received image for thumbnail: {e}");
+                    Vec::new()
+                }
+            })
         } else {
             None
         };
@@ -1778,6 +1846,21 @@ impl ClipStorage {
             && incoming.content_bytes > settings.max_text_bytes as u64
             && incoming.copy.is_some();
         let share = favorites(&tx)?;
+        let mut trimmed = vec![];
+        let extra = if incoming.alias.is_some() {
+            keys::unite(&tx, incoming, &mut trimmed)?
+        } else {
+            None
+        };
+        let key = keys::resolve(&tx, &incoming.key)?;
+        let mut resolved;
+        let incoming = if key == incoming.key {
+            incoming
+        } else {
+            resolved = incoming.clone();
+            resolved.key = key;
+            &resolved
+        };
         let mut floor = Floor::load(&tx, &incoming.key)?;
         if let Some(d) = &incoming.deleted {
             if !knows(&have, &d.stamp) || floor.deletion.is_none() {
@@ -1788,6 +1871,9 @@ impl ClipStorage {
         }
         let mut old = state(&tx, &incoming.key)?;
         let mut r = merged_record(old.as_ref(), incoming, share, &floor)?;
+        if let Some(extra) = extra {
+            r = merged_record(Some(&r), &extra, true, &floor)?;
+        }
         let mut id = tx
             .query_row("SELECT id FROM clips WHERE sync_key=?1", [&r.key], |row| {
                 row.get::<_, String>(0)
@@ -1800,14 +1886,11 @@ impl ClipStorage {
             id = matching_row(&tx, &r, share)?;
             if let Some(local_id) = &id {
                 if let Some(previous) = origin(&tx, local_id)?.snapshot {
-                    if pinned(&r) {
-                        clear_one(&tx, local_id)?;
-                        newer(&mut r.copy, &previous.copy);
-                    } else {
-                        floor = Floor::load(&tx, &previous.key)?;
-                        r = merged_record(Some(&previous), &r, share, &floor)?;
-                    }
-                    old = Some(previous);
+                    let link = keys::link(&tx, &r, &previous.key)?;
+                    keys::unite(&tx, &link, &mut trimmed)?;
+                    floor = Floor::load(&tx, &link.key)?;
+                    old = state(&tx, &link.key)?;
+                    r = merged_record(old.as_ref(), &r, share, &floor)?;
                 }
             }
         }
@@ -1816,7 +1899,6 @@ impl ClipStorage {
         let copy = stamp(&r.copy);
         let alive = copy > floor.deletion.as_ref().max(floor.copy.as_ref()) || pinned(&r);
         let mut change = Applied::Ignored;
-        let mut trimmed = vec![];
         let private = existing && !eligible(&tx, &id)?;
         if !private && !alive && existing && old.is_some() {
             let keep_local = !share
@@ -1928,8 +2010,11 @@ impl ClipStorage {
                     Applied::Inserted(id.clone())
                 };
                 if !item.is_pinned {
-                    trimmed =
-                        self.prune_history_with_conn(&tx, settings.max_history_items, None)?;
+                    trimmed.extend(self.prune_history_with_conn(
+                        &tx,
+                        settings.max_history_items,
+                        None,
+                    )?);
                 }
             }
         }
