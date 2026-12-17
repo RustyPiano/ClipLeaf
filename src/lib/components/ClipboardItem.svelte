@@ -182,7 +182,41 @@
     }
   }
 
+  let press: PointerEvent | null = null;
+  let dragged = false;
+
+  function pointerDown(event: PointerEvent) {
+    dragged = false;
+    const target = event.target as Element;
+    if (
+      event.button !== 0 ||
+      event.pointerType !== 'mouse' ||
+      busy ||
+      editing ||
+      target.closest('button:not(.clip-hit), .row-actions, input')
+    )
+      return;
+    event.preventDefault();
+    const source = target.closest('.clip-hit:enabled') ?? (event.currentTarget as Element);
+    source.setPointerCapture(event.pointerId);
+    press = event;
+  }
+
+  function pointerMove(event: PointerEvent) {
+    if (press?.pointerId !== event.pointerId) return;
+    if (!(event.buttons & 1)) {
+      press = null;
+      return;
+    }
+    if (Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) <= 5) return;
+    press = null;
+    dragged = true;
+    (event.target as Element).releasePointerCapture(event.pointerId);
+    void clipActions.drag(item);
+  }
+
   function use(event: MouseEvent) {
+    if (dragged && event.detail) return;
     if (history && (event.shiftKey || event.metaKey || event.ctrlKey)) return;
     if (event.shiftKey) onExtendSelect();
     else if (event.metaKey || event.ctrlKey || multiSelecting) {
@@ -212,6 +246,9 @@
   data-pinned={item.isPinned}
   style:height={`${ROW_HEIGHT_REM}rem`}
   class="clip-row group relative flex w-full items-center gap-2.5 rounded-lg px-2.5"
+  onpointerdown={pointerDown}
+  onpointermove={pointerMove}
+  onlostpointercapture={() => (press = null)}
 >
   <div role="gridcell" class="flex flex-none items-center">
     {#if history}
@@ -303,6 +340,7 @@
         type="button"
         tabindex="-1"
         class="clip-hit flex h-full w-full min-w-0 flex-col justify-center pr-10 text-left"
+        class:pointer-events-none={missing && !multiSelecting}
         disabled={busy || (missing && !multiSelecting)}
         onmousedown={(event) => event.preventDefault()}
         onclick={use}
@@ -357,6 +395,7 @@
                 <span class="relative flex shrink-0">
                   <img
                     src={item.content}
+                    draggable="false"
                     alt={item.label || t.image}
                     class="{item.label
                       ? 'h-4'
@@ -407,7 +446,12 @@
                 <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" aria-hidden="true" />
               {/if}
             {:else if appIcon}
-              <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
+              <img
+                src={appIcon}
+                draggable="false"
+                alt=""
+                class="h-3.5 w-3.5 flex-none rounded-[3px]"
+              />
             {/if}
             <span class="truncate text-[12px] leading-4 text-muted-foreground">
               {@render highlighted(meta, item.sourceDevice ? undefined : marks?.sourceApp)}
