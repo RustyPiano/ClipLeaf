@@ -94,6 +94,23 @@
       </kbd>{:else}<kbd class="kbd-keycap">{enterKey}</kbd>{/if}
     {t.save} <kbd class="kbd-keycap">Esc</kbd>
     {t.cancel}
+  {:else if clipboardStore.copyHistory}
+    <span class="inline-flex items-center gap-3">
+      <span>
+        <kbd class="kbd-keycap">Esc</kbd>
+        {backToList ? labels.backToList : clipboardStore.historyBackLabel}
+      </span>
+      {#if selectedItem}
+        <span>
+          <kbd class="kbd-keycap">{enterKey}</kbd>
+          {clipboardStore.autoPaste ? t.paste : t.copy}
+        </span>
+        <span>
+          <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+K')}</kbd>
+          {t.moreActions}
+        </span>
+      {/if}
+    </span>
   {:else if counts.selected === 1}
     {i18n.format(t.selectedCount, { n: 1 })} · {enterKey}
     {clipboardStore.autoPaste ? t.paste : t.copy}

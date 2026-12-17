@@ -13,6 +13,7 @@
   import { getNow } from '$lib/utils/now.svelte';
   import { ArrowDown, ArrowUp, Star, Check, Copy, Tag, Trash2, X } from 'lucide-svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { copyTime } from '$lib/stores/copy-history.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { userError } from '$lib/utils/user-error';
@@ -63,8 +64,9 @@
   const clip = $derived(describeClip(item, t.emptyContent));
   const { paths, text } = $derived(clip);
   const visiblePaths = $derived(item.label ? paths.slice(0, 1) : paths.slice(0, 2));
+  const history = $derived(clipboardStore.copyHistory);
   const time = $derived(
-    formatClipTime(item.timestamp * 1000, getNow(), i18n.locale, {
+    formatClipTime((history ? copyTime(item) : item.timestamp) * 1000, getNow(), i18n.locale, {
       justNow: t.justNow,
       minutesAgo: (n) => i18n.format(t.minutesAgo, { n }),
       yesterday: t.yesterday,
@@ -130,6 +132,7 @@
   }
 
   function use(event: MouseEvent) {
+    if (history && (event.shiftKey || event.metaKey || event.ctrlKey)) return;
     if (event.shiftKey) onExtendSelect();
     else if (event.metaKey || event.ctrlKey || multiSelecting) {
       onSelect();
@@ -160,37 +163,42 @@
   class="clip-row group relative flex w-full items-center gap-2.5 rounded-lg px-2.5"
 >
   <div role="gridcell" class="flex flex-none items-center">
-    <button
-      type="button"
-      class="clip-glyph flex h-6 w-6 items-center justify-center rounded-md"
-      title={t.toggleSelection}
-      aria-label={selectionPosition
-        ? `${t.toggleSelection} · ${i18n.format(t.selectionPosition, { n: selectionPosition })}`
-        : t.toggleSelection}
-      aria-pressed={multiSelected}
-      tabindex={selected ? 0 : -1}
-      disabled={busy || editing}
-      onmousedown={(event) => event.preventDefault()}
-      onclick={(event) => {
-        if (event.shiftKey) return onExtendSelect();
-        onSelect();
-        onToggleSelect();
-      }}
-    >
-      <span
-        class="clip-check items-center justify-center rounded-full {multiSelected || multiSelecting
-          ? 'flex'
-          : 'hidden group-hover:flex'}"
-        aria-hidden="true"
+    {#if history}
+      <span class="clip-glyph flex h-6 w-6 items-center justify-center"><ClipGlyph {clip} /></span>
+    {:else}
+      <button
+        type="button"
+        class="clip-glyph flex h-6 w-6 items-center justify-center rounded-md"
+        title={t.toggleSelection}
+        aria-label={selectionPosition
+          ? `${t.toggleSelection} · ${i18n.format(t.selectionPosition, { n: selectionPosition })}`
+          : t.toggleSelection}
+        aria-pressed={multiSelected}
+        tabindex={selected ? 0 : -1}
+        disabled={busy || editing}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={(event) => {
+          if (event.shiftKey) return onExtendSelect();
+          onSelect();
+          onToggleSelect();
+        }}
       >
-        {#if selectionPosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums">
-            {selectionPosition}
-          </span>{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
-      </span>
-      <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover:hidden'}>
-        <ClipGlyph {clip} />
-      </span>
-    </button>
+        <span
+          class="clip-check items-center justify-center rounded-full {multiSelected ||
+          multiSelecting
+            ? 'flex'
+            : 'hidden group-hover:flex'}"
+          aria-hidden="true"
+        >
+          {#if selectionPosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums">
+              {selectionPosition}
+            </span>{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
+        </span>
+        <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover:hidden'}>
+          <ClipGlyph {clip} />
+        </span>
+      </button>
+    {/if}
   </div>
 
   {#if editing}

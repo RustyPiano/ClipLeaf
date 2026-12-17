@@ -393,6 +393,13 @@ export function listActions(item: ClipItem, full: ClipDetail | null, host: Actio
       ...contextualActions(item, full)
     );
   }
+  if (store.canShowInHistory)
+    actions.push({
+      id: 'history',
+      label: name('在历史中查看', 'Show in history'),
+      pinyin: 'zai li shi zhong cha kan',
+      run: () => store.showInHistory(item),
+    });
   actions.push({
     id: 'view',
     label: name('完整预览', t.fullPreview),
