@@ -1,7 +1,7 @@
 <script lang="ts">
   import { contextualActions, canShowQr, editAction, type ActionHost } from '$lib/actions';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
-  import { onDestroy, untrack } from 'svelte';
+  import { getAbortSignal, onDestroy, untrack } from 'svelte';
   import type { ClipItem, ClipDetail, RemoteFilesProgress } from '$lib/types';
   import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -9,6 +9,7 @@
   import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
   import TransferProgress from './TransferProgress.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
+  import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
   import { previewLabels } from '$lib/i18n/preview';
@@ -43,6 +44,7 @@
     Trash2,
     WifiOff,
     WrapText,
+    Scissors,
   } from 'lucide-svelte';
 
   const AUTO_LOAD_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -273,9 +275,32 @@
   const textIsPartial = $derived(
     full ? full.truncated : new TextEncoder().encode(text).length < itemBytes
   );
+  let table = $state.raw<ClipDetail | null>(null);
+  $effect(() => {
+    const source = full;
+    table = null;
+    if (
+      !source ||
+      !item ||
+      multi ||
+      source.contentType !== 'text' ||
+      source.truncated ||
+      (!item.hasHtml && !source.text.includes('\t'))
+    )
+      return;
+    const signal = getAbortSignal();
+    void clipDetails
+      .forSplit(source, item.hasHtml)
+      .then((content) => {
+        if (!signal.aborted && content.columns) table = source;
+      })
+      .catch((error) => {
+        if (!signal.aborted) toastStore.add(userError(error, 'loadContentFailed'), 'error');
+      });
+  });
   const contextual = $derived(
     !multi && item && ready && !editingContent
-      ? contextualActions(item, full, onLearn)[0]
+      ? contextualActions(item, full, onLearn, onDetail, table === full)[0]
       : undefined
   );
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
@@ -683,6 +708,7 @@
           >
             {#if contextual.id === 'cleanLinks'}<Eraser class="h-3.5 w-3.5" />
             {:else if contextual.id === 'withoutLocation'}<MapPinOff class="h-3.5 w-3.5" />
+            {:else if contextual.id === 'split'}<Scissors class="h-3.5 w-3.5" />
             {:else}<WrapText class="h-3.5 w-3.5" />{/if}
             {contextual.copy.label}
           </button>

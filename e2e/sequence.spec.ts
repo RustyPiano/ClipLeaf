@@ -71,6 +71,27 @@ test('sequence shows the next item, progress and paste key without focusable con
   await expect(panel).toHaveCount(0);
 });
 
+test('fragment summary includes blank cells in the sequence', async ({ page }) => {
+  await page.goto('/');
+  const panel = page.getByRole('status');
+  await expect(panel).toContainText('First field');
+  for (const [completed, fragment] of ['0012', '', 'name'].entries()) {
+    await page.evaluate(
+      ({ completed, fragment }) =>
+        (window as any).emitTestEvent('paste-progress', {
+          locale: 'zh-CN',
+          completed,
+          total: 3,
+          next: null,
+          fragment,
+        }),
+      { completed, fragment }
+    );
+    await expect(panel).toContainText(fragment || '第 2 格 · 空');
+    await expect(panel).toContainText('Esc');
+  }
+});
+
 test('pointer dimming keeps the panel in place, and a label retains its link preview', async ({
   page,
 }) => {

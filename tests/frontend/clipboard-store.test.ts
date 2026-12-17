@@ -265,7 +265,9 @@ describe('clipboard store races', () => {
         return args?.forActions ? full : limited;
       });
       const signal = new AbortController().signal;
-      expect(await clipDetails.forActions(id, signal)).toEqual(full);
+      expect(await clipDetails.forActions(id, signal)).toEqual(
+        limited.truncated ? { ...full, previewTruncated: true } : full
+      );
       expect(clipDetails.getCachedFullClip(id)).toEqual(limited);
       expect(calls).toEqual([
         { cmd: 'get_clip', args: { id } },
@@ -282,6 +284,38 @@ describe('clipboard store races', () => {
     });
     expect(await clipActions.useDraft('converted', 'opposite')).toBe(true);
     expect(calls).toEqual([{ cmd: 'use_draft', args: { text: 'converted', mode: 'opposite' } }]);
+  });
+
+  test('fragments retain blank cells without consuming the record selection', async () => {
+    const calls: unknown[] = [];
+    installTauriInvoke(async (cmd, args) => {
+      calls.push({ cmd, args });
+    });
+    selectionStore.toggleSelected('retained');
+    const fragments = ['001', '', '001', ' a\nb '];
+    expect(await clipActions.startFragments(fragments)).toBe(true);
+    expect(calls).toEqual([{ cmd: 'start_fragment_sequence', args: { fragments } }]);
+    expect(clipActions.isUsing).toBe(false);
+    expect([...selectionStore.selectedIds]).toEqual(['retained']);
+    selectionStore.clearSelection();
+  });
+
+  test('row and column output use paste_clips and keep the selection order', async () => {
+    const calls: unknown[] = [];
+    installTauriInvoke(async (cmd, args) => {
+      calls.push({ cmd, args });
+      return 'copied';
+    });
+    for (const layout of ['row', 'column'] as const) {
+      selectionStore.toggleSelected('second');
+      selectionStore.toggleSelected('first');
+      await clipActions.useSelectedClips('opposite', layout);
+      expect(calls.at(-1)).toEqual({
+        cmd: 'paste_clips',
+        args: { ids: ['second', 'first'], mode: 'opposite', layout },
+      });
+      expect(selectionStore.selectedIds.size).toBe(0);
+    }
   });
 
   test('replays incoming clipboard events over an older in-flight history response', async () => {

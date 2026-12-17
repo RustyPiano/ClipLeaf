@@ -124,6 +124,7 @@ describe('QuickBar actions', () => {
       'upper',
       'lower',
       'capitalize',
+      'split',
       'copyFile',
       'saveFile',
       'view',
@@ -142,6 +143,25 @@ describe('QuickBar actions', () => {
       listActions(item, { ...detail('abc'), truncated: true }, host).some((a) => a.compareOriginal)
     ).toBe(false);
   });
+  test('split respects the preview limit, pinyin and contextual priorities', () => {
+    const full = detail('Alpha\n\nBravo');
+    const actions = listActions(item, full, host);
+    const split = actions.find((a) => a.id === 'split')!;
+    expect(matchesAction(split, 'chaifenzhantie')).toBe(true);
+    expect(
+      listActions(item, { ...full, previewTruncated: true }, host).some((a) => a.id === 'split')
+    ).toBe(false);
+    const context = (text: string, table = false) =>
+      contextualActions(item, detail(text), undefined, host.detail, table)[0]?.id;
+    expect(context(full.text)).toBe('split');
+    expect(context('Alpha\nBravo')).toBe('joinLines');
+    expect(context('Alpha\nBravo', true)).toBe('split');
+    expect(context('{"foo":\n\n42}')).toBeUndefined();
+    expect(
+      contextualActions(item, { ...full, cleanedText: 'plain' }, undefined, host.detail, true)[0].id
+    ).toBe('cleanLinks');
+  });
+
   test('pinyin matches full names and initials in either locale', () => {
     const previous = i18n.locale;
     try {
@@ -312,6 +332,8 @@ describe('QuickBar actions', () => {
     expect(selectionActions([image, item]).map((a) => a.id)).toEqual([
       'merge',
       'sequence',
+      'row',
+      'column',
       'pin',
       'delete',
     ]);

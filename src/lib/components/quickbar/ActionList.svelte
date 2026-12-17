@@ -1,6 +1,11 @@
 <script lang="ts">
+  import CellGrid from '$lib/split/CellGrid.svelte';
+  import { tableContent, type Content } from '$lib/split/model';
   import { getAbortSignal, onDestroy, tick } from 'svelte';
   import {
+    Scissors,
+    Columns2,
+    Rows2,
     FileDown,
     Files,
     Shrink,
@@ -72,6 +77,9 @@
     close: () => void;
   } = $props();
   const icons: Record<string, typeof Copy> = {
+    split: Scissors,
+    row: Columns2,
+    column: Rows2,
     compress: Shrink,
     stitch: GalleryVerticalEnd,
     copyFile: Files,
@@ -199,6 +207,7 @@
       : 0;
     return current?.options?.[saved] ? saved : 0;
   });
+  let table = $state.raw<Content>();
   let image = $state.raw<ImagePreview | null>(null);
   let retry = $state(0);
   const imageInfo = $derived.by(() => {
@@ -230,14 +239,21 @@
     const action = current;
     const signal = getAbortSignal();
     image = null;
+    table = undefined;
     result = '';
     errorMessage = '';
     request = undefined;
-    pending = !!(action?.preview || action?.imagePreview);
-    if (!action?.preview && !action?.imagePreview) return;
+    pending = !!(action?.preview || action?.imagePreview || action?.tablePreview);
+    if (!action?.preview && !action?.imagePreview && !action?.tablePreview) return;
     const selectedOption = option;
     void retry;
     async function loadPreview(action: Action) {
+      if (action.tablePreview) {
+        const cells = await action.tablePreview();
+        if (!signal.aborted)
+          table = tableContent(cells, action.layout === 'row' ? cells.length : 1);
+        return;
+      }
       if (action.imagePreview) {
         const preview = await action.imagePreview(selectedOption);
         const release = () => clipActions.discardImage(preview.token);
@@ -430,6 +446,8 @@
                       {errorMessage || t.loading}
                     </span>
                   {/if}
+                {:else if !split && active && table}
+                  <span class="block max-h-32 overflow-auto"><CellGrid content={table} /></span>
                 {:else if !split && active && (pending || errorMessage || value)}
                   <span
                     class="block text-xs text-muted-foreground {code
@@ -473,6 +491,7 @@
           >
             {#if errorMessage}<p role="status">{errorMessage}</p>
             {:else if pending}<p class="qb-wait">{t.loading}</p>
+            {:else if table}<CellGrid content={table} />
             {:else if image}
               <figure class="flex h-full flex-col items-center justify-center gap-3">
                 <img
