@@ -47,6 +47,7 @@ impl Stroke {
 }
 
 static SIGNALS: OnceLock<Sender<(u32, Signal)>> = OnceLock::new();
+static ACCEPT_INJECTED: AtomicBool = AtomicBool::new(false);
 static PANEL: AtomicIsize = AtomicIsize::new(0);
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -66,11 +67,13 @@ static REPLAY: AtomicU32 = AtomicU32::new(0);
 static BLOCKED: AtomicBool = AtomicBool::new(false);
 pub static DRAGGING: AtomicBool = AtomicBool::new(false);
 const OWN_INPUT: usize = 0xC11F3001;
+const MASK_INPUT: usize = OWN_INPUT + 1;
 const MASK_WIN: u32 = WM_APP + 1;
 const CLOSING: u32 = u32::MAX;
 pub const TIMEOUT: Duration = Duration::from_millis(1000);
 
-pub fn install(panel: isize, signals: Sender<(u32, Signal)>) -> Result<()> {
+pub fn install(panel: isize, signals: Sender<(u32, Signal)>, accept_injected: bool) -> Result<()> {
+    ACCEPT_INJECTED.store(accept_injected, SeqCst);
     PANEL.store(panel, SeqCst);
     ensure!(SIGNALS.set(signals).is_ok(), "键盘钩子已安装");
     let (tx, rx) = channel();
@@ -99,7 +102,7 @@ pub fn install(panel: isize, signals: Sender<(u32, Signal)>) -> Result<()> {
                 0 => break,
                 _ if message.message == MASK_WIN => {
                     let mask = VIRTUAL_KEY(0xe8);
-                    if !win_held() || !send(&pair(mask, 0, false, OWN_INPUT + 1)) {
+                    if !win_held() || !send(&pair(mask, 0, false, MASK_INPUT)) {
                         signal(0, Signal::Error("未能在 Win 松开前屏蔽开始菜单".into()));
                     }
                 }
@@ -202,7 +205,11 @@ unsafe extern "system" fn on_keyboard(code: i32, message: WPARAM, data: LPARAM) 
                     return LRESULT(1);
                 }
             }
-        } else if !key.flags.contains(LLKHF_INJECTED) && key.vkCode < 256 && swallow(key, down) {
+        } else if key.dwExtraInfo != MASK_INPUT
+            && (!key.flags.contains(LLKHF_INJECTED) || ACCEPT_INJECTED.load(SeqCst))
+            && key.vkCode < 256
+            && swallow(key, down)
+        {
             return LRESULT(1);
         }
     }

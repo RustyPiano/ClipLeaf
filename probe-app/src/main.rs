@@ -7,7 +7,10 @@ mod input;
 mod net;
 mod ocr;
 
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::sync::mpsc::{channel, sync_channel, Receiver};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context, Result};
@@ -24,6 +27,25 @@ const SAMPLES: [&str; 4] = [
 ];
 const SAMPLE_IMAGE: &[u8] = include_bytes!("../sample.png");
 const DRAG_ICON: &[u8] = include_bytes!("../icons/32x32.png");
+static REPORT: OnceLock<Mutex<File>> = OnceLock::new();
+
+fn configure() -> Result<bool> {
+    let mut accept_injected = false;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--accept-injected" {
+            accept_injected = true;
+        } else if arg == "--report" {
+            let path = args.next().context("--report 需要文件路径")?;
+            ensure!(REPORT.get().is_none(), "--report 只能指定一次");
+            let file = OpenOptions::new().create(true).append(true).open(path)?;
+            REPORT.set(Mutex::new(file)).expect("报告文件已打开");
+        } else {
+            anyhow::bail!("未知参数 {arg:?}");
+        }
+    }
+    Ok(accept_injected)
+}
 
 #[derive(Clone, Serialize)]
 struct Report {
@@ -33,16 +55,21 @@ struct Report {
 }
 
 fn report(app: &AppHandle, test: &str, ok: Option<bool>, detail: impl Into<String>) {
-    app.emit_to(
-        "main",
-        "report",
-        Report {
-            test: test.into(),
-            ok,
-            detail: detail.into(),
-        },
-    )
-    .expect("无法发布验证结果");
+    let entry = Report {
+        test: test.into(),
+        ok,
+        detail: detail.into(),
+    };
+    if let Some(file) = REPORT.get() {
+        let mut line = serde_json::to_vec(&entry).expect("无法序列化验证结果");
+        line.push(b'\n');
+        file.lock()
+            .expect("报告文件锁异常")
+            .write_all(&line)
+            .expect("无法追加验证结果");
+    }
+    app.emit_to("main", "report", entry)
+        .expect("无法发布验证结果");
 }
 
 fn on_main<T: Send + 'static>(
@@ -336,14 +363,27 @@ async fn connect_mac(app: AppHandle, code: String) {
     }
 }
 
-fn main() {
+fn main() -> Result<()> {
+    let accept_injected = configure()?;
+    let smoke = accept_injected && REPORT.get().is_some();
     tauri::Builder::default()
-        .setup(|app| {
+        .on_page_load(move |view, page| {
+            if smoke
+                && view.label() == "panel"
+                && matches!(page.event(), tauri::webview::PageLoadEvent::Finished)
+            {
+                view.eval("enableSmoke()").expect("无法初始化自动测试");
+            }
+        })
+        .setup(move |app| {
             let (send, receive) = channel();
             let view = app.get_webview_window("panel").expect("找不到小窗口");
             let panel = view.hwnd()?.0 as isize;
             focus::no_activate(panel, true)?;
-            input::install(panel, send)?;
+            input::install(panel, send, accept_injected)?;
+            if smoke {
+                report(app.handle(), "键盘钩子就绪", None, panel.to_string());
+            }
             let handle = app.handle().clone();
             std::thread::spawn(move || handle_signals(handle, view, panel, receive));
             Ok(())
@@ -367,5 +407,6 @@ fn main() {
             connect_mac
         ])
         .run(tauri::generate_context!())
-        .expect("probe failed to start");
+        .context("验证程序启动失败")?;
+    Ok(())
 }

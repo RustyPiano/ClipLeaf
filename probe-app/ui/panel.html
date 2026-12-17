@@ -27,6 +27,22 @@
   let commits = [];
   let composing = false;
   let readyTimer = 0;
+  let smoke = false;
+
+  function enableSmoke() {
+    smoke = true;
+    invoke('note', { test: '小窗口就绪', ok: null, detail: navigator.userAgent });
+  }
+
+  function reportLayout() {
+    function center(element) {
+      const rect = element.getBoundingClientRect();
+      return [(rect.x + rect.width / 2) / innerWidth, (rect.y + rect.height / 2) / innerHeight];
+    }
+    const row = center(list.children[3]);
+    const image = center(document.querySelector('[data-drag="image"]'));
+    invoke('note', { test: '小窗口布局', ok: null, detail: JSON.stringify({ row, image }) });
+  }
 
   function draw() {
     const id = session;
@@ -53,6 +69,7 @@
     composing = false;
     session = id;
     draw();
+    if (smoke) reportLayout();
   }
 
   function moveSelection(id, step) {
@@ -94,6 +111,10 @@
   function judge() {
     if (!expected && !replayed && !composition.length && !search.value) return;
     const value = search.value;
+    if (smoke && !composition.length) {
+      invoke('note', { test: '英文输入结果', ok: value === expected, detail: value });
+      return;
+    }
     const pinyin = composition.map(text => text.replace(/['’\s]/g, ''))
       .filter(text => /^[a-z]+$/i.test(text));
     const detail = '按键“' + expected + '”，补发 ' + replayed + ' 键，组字 ' +
@@ -125,6 +146,12 @@
     search.blur();
   }
 
+  search.addEventListener('input', () => {
+    if (smoke && session) {
+      const focused = document.hasFocus() && document.activeElement === search;
+      invoke('note', { test: '搜索框内容', ok: focused, detail: search.value });
+    }
+  });
   search.addEventListener('compositionstart', () => { composing = true; });
   search.addEventListener('compositionupdate', event => {
     composing = true;

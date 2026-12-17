@@ -32,7 +32,10 @@
 <script src="drag.js"></script>
 <script>
   const { invoke } = window.__TAURI__.core;
-  window.addEventListener('unhandledrejection', event => add({ test: '操作异常', ok: false, detail: String(event.reason) }));
+  function record(entry) {
+    invoke('note', entry).catch(error => add({ test: '记录失败', ok: false, detail: String(error) }));
+  }
+  window.addEventListener('unhandledrejection', event => record({ test: '操作异常', ok: false, detail: String(event.reason) }));
   const log = document.getElementById('log');
   const lines = [];
   function add({ test, ok, detail }) {
@@ -45,10 +48,10 @@
     log.append(row);
     log.scrollTop = log.scrollHeight;
   }
-  window.__TAURI__.event.listen('report', (event) => add(event.payload));
-  add({ test: '环境', ok: null, detail: navigator.userAgent });
+  window.__TAURI__.event.listen('report', (event) => add(event.payload)).then(() =>
+    record({ test: '环境', ok: null, detail: navigator.userAgent }));
   for (const button of document.querySelectorAll('[data-answer]'))
-    button.onclick = () => add({ test: '管理员窗口前按 Win+V', ok: button.dataset.answer === 'probe', detail: button.textContent });
+    button.onclick = () => record({ test: '管理员窗口前按 Win+V', ok: button.dataset.answer === 'probe', detail: button.textContent });
   document.getElementById('sample').onclick = () => invoke('recognize', { fromClipboard: false });
   document.getElementById('clipboard').onclick = () => invoke('recognize', { fromClipboard: true });
   document.getElementById('connect').onclick = async event => {
