@@ -429,7 +429,7 @@ public class ProbeSmoke
             IsChild(panel, Focus()) && Latest("搜索框取得焦点") != null;
         var layout = Latest("小窗口布局");
         long session = layout == null ? -1 : layout.session;
-        var values = Entries(start).Where(e => e.test == "搜索框内容" && e.session == session).ToArray();
+        var values = Entries(start).Where(e => e.test == "搜索框内容" && e.session == session).OrderBy(e => e.us).ToArray();
         var prefixes = Enumerable.Range(1, expected.Length).Select(n => expected.Substring(0, n));
         bool ordered = values.All(e => e.ok == true) && values.Select(e => e.detail).SequenceEqual(prefixes);
         var latency = values.Length > 0 && values[0].detail == expected.Substring(0, 1)
