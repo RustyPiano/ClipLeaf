@@ -1,8 +1,15 @@
 use std::mem::size_of;
+use std::sync::atomic::Ordering::SeqCst;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, VK_LBUTTON,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::input;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Focus {
@@ -94,19 +101,82 @@ pub fn show(panel: isize) -> Result<()> {
     Ok(())
 }
 
-pub fn activate(window: isize) -> Result<()> {
-    ensure!(
-        foreground() == window || unsafe { SetForegroundWindow(hwnd(window)).as_bool() },
-        "系统拒绝切换前台窗口"
-    );
+fn activate_attached(window: isize) -> Result<()> {
+    let front = foreground();
+    ensure!(front != 0, "没有当前前台窗口");
+    let current = unsafe { GetCurrentThreadId() };
+    let other = unsafe { GetWindowThreadProcessId(hwnd(front), None) };
+    ensure!(other != 0, "无法获取前台窗口线程");
+    ensure!(current != other, "前台窗口属于当前线程，无法连接自身");
+    unsafe {
+        AttachThreadInput(current, other, true)
+            .ok()
+            .context("连接前台线程失败")?;
+        let _ = SetForegroundWindow(hwnd(window));
+        let detached = AttachThreadInput(current, other, false).ok();
+        let activated = foreground() == window;
+        detached.context("解除前台线程连接失败")?;
+        ensure!(activated, "连接后仍未取得前台");
+    }
     Ok(())
 }
 
-pub fn hide(panel: isize, target: isize) -> Result<()> {
-    let restore = if foreground() == panel {
-        activate(target)
+pub fn activate(window: isize) -> Result<&'static str> {
+    ensure!(window != 0, "目标窗口无效");
+    if foreground() == window {
+        return Ok("目标窗口已在前台");
+    }
+    let attempt = || {
+        unsafe {
+            let _ = SetForegroundWindow(hwnd(window));
+        }
+        foreground() == window
+    };
+    if attempt() {
+        return Ok("直接调用 SetForegroundWindow");
+    }
+    let mouse_result = if input::DRAGGING.load(SeqCst) || input::held(VK_LBUTTON) {
+        "拖动中或左键按住，跳过零位移鼠标输入"
     } else {
-        Ok(())
+        let mouse = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    ..Default::default()
+                },
+            },
+        };
+        let sent = unsafe { SendInput(&[mouse], size_of::<INPUT>() as i32) } == 1;
+        if attempt() {
+            return Ok(if sent {
+                "SendInput 零位移鼠标输入后调用 SetForegroundWindow"
+            } else {
+                "SendInput 未送达，重试 SetForegroundWindow 成功"
+            });
+        }
+        if sent {
+            "零位移鼠标输入后仍失败"
+        } else {
+            "SendInput 未送达，重试失败"
+        }
+    };
+    activate_attached(window).with_context(|| format!(
+        "三种方式均未完成前台切换，直接调用 SetForegroundWindow 失败，{mouse_result}，AttachThreadInput 未完成"
+    ))?;
+    Ok("AttachThreadInput 连接前台线程后调用 SetForegroundWindow")
+}
+
+pub fn hide(panel: isize, target: isize) -> Result<&'static str> {
+    let front = foreground();
+    let restore = if front == panel {
+        activate(target)
+    } else if front == target {
+        Ok("原窗口已在前台，无需恢复")
+    } else {
+        Ok("已切换到其他窗口，未恢复原窗口")
     };
     unsafe {
         let _ = ShowWindow(hwnd(panel), SW_HIDE);

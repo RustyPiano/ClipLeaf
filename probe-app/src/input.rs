@@ -54,6 +54,7 @@ static ACTIVE: AtomicU32 = AtomicU32::new(0);
 static SEARCH: AtomicU32 = AtomicU32::new(0);
 static PANEL_ACTIVATED: AtomicU32 = AtomicU32::new(0);
 static PENDING: AtomicUsize = AtomicUsize::new(0);
+static PENDING_SINCE: AtomicU32 = AtomicU32::new(0);
 static CAPS: AtomicBool = AtomicBool::new(false);
 static DOWN: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 static SWALLOWED: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
@@ -244,6 +245,7 @@ fn route(key: VIRTUAL_KEY, event: &KBDLLHOOKSTRUCT) -> bool {
         }
         let target = focus::current();
         let id = NEXT.fetch_add(1, SeqCst);
+        PENDING_SINCE.store(event.time, SeqCst);
         TARGET.store(target.window, SeqCst);
         ACTIVE.store(id, SeqCst);
         if !signal(id, Signal::Open(target, Instant::now())) {
@@ -258,6 +260,13 @@ fn route(key: VIRTUAL_KEY, event: &KBDLLHOOKSTRUCT) -> bool {
     let current = focus::current();
     let panel = PANEL.load(SeqCst);
     let pending = PENDING.load(SeqCst) != 0;
+    if pending && event.time.wrapping_sub(PENDING_SINCE.load(SeqCst)) >= TIMEOUT.as_millis() as u32
+    {
+        if close(id, None) {
+            signal(id, Signal::Error("等待焦点切换超时，已停止拦截按键".into()));
+        }
+        return key == VK_ESCAPE;
+    }
     if current.window == panel {
         PANEL_ACTIVATED.store(id, SeqCst);
     }
@@ -306,7 +315,9 @@ fn route(key: VIRTUAL_KEY, event: &KBDLLHOOKSTRUCT) -> bool {
         signal(id, Signal::Observed(stroke));
         return false;
     }
-    PENDING.fetch_add(1, SeqCst);
+    if PENDING.fetch_add(1, SeqCst) == 0 {
+        PENDING_SINCE.store(event.time, SeqCst);
+    }
     if signal(id, Signal::Type(stroke)) {
         true
     } else {

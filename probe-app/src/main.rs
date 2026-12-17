@@ -7,10 +7,10 @@ mod input;
 mod net;
 mod ocr;
 
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, sync_channel, Receiver};
 use std::time::{Duration, Instant};
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use focus::Focus;
 use input::Signal;
 use serde::Serialize;
@@ -45,15 +45,21 @@ fn report(app: &AppHandle, test: &str, ok: Option<bool>, detail: impl Into<Strin
     .expect("无法发布验证结果");
 }
 
-fn on_main(app: &AppHandle, work: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+fn on_main<T: Send + 'static>(
+    app: &AppHandle,
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (start, started) = sync_channel(0);
     let (send, receive) = channel();
     app.run_on_main_thread(move || {
-        let result = work();
-        if send.send(result).is_err() {
-            eprintln!("主线程操作已超时");
+        if start.send(()).is_ok() {
+            send.send(work()).expect("接收主线程结果的线程已退出");
         }
     })?;
-    receive.recv_timeout(input::TIMEOUT)?
+    started
+        .recv_timeout(input::TIMEOUT)
+        .context("等待主线程开始操作超时")?;
+    receive.recv()?
 }
 
 struct Session {
@@ -103,38 +109,46 @@ impl Session {
         let Self {
             id, panel, target, ..
         } = *self;
-        if !input::ready(id, focus::current()) {
+        let ready = input::ready(id, focus::current());
+        let method = if ready {
+            "无需切换前台窗口"
+        } else {
             let view = self.view.clone();
-            on_main(app, move || {
+            let method = on_main(app, move || {
                 let current = focus::current();
                 ensure!(
                     input::active(id) && (current.window == panel || current == target),
                     "输入目标已变化或已取消"
                 );
                 focus::no_activate(panel, false)?;
-                focus::activate(panel)?;
+                let method = focus::activate(panel)?;
+                ensure!(input::active(id), "已取消补发");
                 view.as_ref().set_focus()?;
                 view.eval(format!("focusSearch({id})"))?;
-                Ok(())
+                Ok(method)
             })?;
             while !input::ready(id, focus::current()) {
                 ensure!(input::active(id), "已取消补发");
                 ensure!(
                     stroke.time.elapsed() < input::TIMEOUT,
-                    "搜索框未取得焦点，已丢弃排队按键"
+                    "{method}，搜索框未取得焦点，已丢弃排队按键"
                 );
                 std::thread::sleep(Duration::from_millis(2));
             }
-        }
-        ensure!(stroke.time.elapsed() < input::TIMEOUT, "补发超时");
-        input::replay(id, stroke)?;
-        if !self.searched {
+            method
+        };
+        ensure!(stroke.time.elapsed() < input::TIMEOUT, "{method}，补发超时");
+        input::replay(id, stroke).context(method)?;
+        if !self.searched || !ready {
             self.searched = true;
             report(
                 app,
                 "搜索框取得焦点",
                 Some(true),
-                format!("首键等待 {} ms", stroke.time.elapsed().as_millis()),
+                format!(
+                    "{method}，按键等待 {} ms",
+                    stroke.time.elapsed().as_millis()
+                ),
             );
         }
         Ok(())
@@ -166,14 +180,23 @@ impl Session {
         } = *self;
         let before = focus::current();
         let view = self.view.clone();
-        on_main(app, move || {
+        let restore = on_main(app, move || {
             let finish = view.eval(format!("finishPanel({id})"));
-            focus::hide(panel, target.window)?;
+            let method = focus::hide(panel, target.window).context("恢复原窗口失败")?;
             finish?;
-            Ok(())
+            Ok(method)
         })?;
-        if !self.searched {
-            let after = focus::current();
+        let after = focus::current();
+        if self.searched {
+            let restored = (before.window == panel || before.window == target.window)
+                .then_some(after.window == target.window);
+            report(
+                app,
+                "关闭小窗口",
+                restored,
+                format!("{restore}，当前前台为 {}", after.describe()),
+            );
+        } else {
             let activated = input::was_activated(id);
             let kept = !activated && target == before && target == after;
             report(
@@ -181,7 +204,7 @@ impl Session {
                 "原输入框焦点检查",
                 (target.control != 0).then_some(kept),
                 format!(
-                    "{} → {} → {}，检测到小窗口激活={activated}",
+                    "{} → {} → {}，检测到小窗口激活={activated}，{restore}",
                     target.describe(),
                     before.describe(),
                     after.describe()
