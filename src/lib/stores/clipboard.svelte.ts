@@ -15,6 +15,7 @@ import type {
   PasteFormat,
   ReorderDirection,
   Settings,
+  SyncStatus,
   UpdateInfo,
 } from '$lib/types';
 import {
@@ -522,16 +523,22 @@ class ClipboardStore {
     }
   }
 
-  async clearNonPinned() {
-    const t = i18n.t;
-    const confirmed = await confirmStore.ask({
-      title: t.clearNonPinned,
-      message: t.confirmClearHistory,
-      confirmLabel: t.clear,
+  async confirmClear(title: string, message: string, confirmLabel: string) {
+    const { devices } = await invoke<SyncStatus>('get_sync_status');
+    return confirmStore.ask({
+      title,
+      message: devices.length
+        ? [message, i18n.t.onlyThisComputer].join(i18n.locale === 'en' ? ' ' : '')
+        : message,
+      confirmLabel,
       destructive: true,
     });
-    if (!confirmed) return;
+  }
+
+  async clearNonPinned() {
+    const t = i18n.t;
     try {
+      if (!(await this.confirmClear(t.clearNonPinned, t.confirmClearHistory, t.clear))) return;
       const warning = await invoke<string | null>('clear_non_pinned_history');
       if (warning) toastStore.add(t.historyCleanupIncomplete, 'info');
     } catch (error) {

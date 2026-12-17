@@ -11,6 +11,7 @@ useTauriMock('main', () => {
     timestamp: Math.floor(Date.now() / 1000) - index * 60,
     copiedAt: null as number | null,
     sourceUrl: null as string | null,
+    sourceDevice: null as string | null,
     isPinned: false,
     pinOrder: null as number | null,
     label: null as string | null,
@@ -222,6 +223,7 @@ useTauriMock('main', () => {
         isPinned: true,
         copiedAt: Math.floor(Date.now() / 1000) + 10,
         sourceUrl: null,
+        sourceDevice: null,
         pinOrder: 99,
         label: args.label,
         sourceApp: 'ClipLeaf',
@@ -276,6 +278,7 @@ useTauriMock('main', () => {
         return {
           id: args.id,
           contentType: 'files',
+          sourceDevice: item.sourceDevice,
           text: filePaths.join('\n'),
           filePaths,
           truncated: false,
@@ -285,6 +288,7 @@ useTauriMock('main', () => {
       return {
         id: args.id,
         contentType: 'text',
+        sourceDevice: item?.sourceDevice ?? null,
         text:
           args.id === 'large' && args.forActions
             ? 'long '.repeat(210000) + 'tail'
@@ -554,12 +558,36 @@ test('image preview opens decoded QR links', async ({ page }) => {
     .toBe('https://clipleaf.app/');
 });
 
+test('remote clips show the computer in the list and keep the source filter in the preview', async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    const w = window as any;
+    w.syncStatus.devices = [w.peer];
+    w.emitTestEvent('clipboard-changed', {
+      ...clipboardStore.recentItems[0],
+      sourceDevice: w.peer.name,
+    });
+  });
+  const row = page.getByRole('row').first().locator('.row-meta');
+  await expect(row).toContainText('Office PC');
+  await expect(row).not.toContainText('Editor');
+  const metadata = page.locator('aside dl');
+  await expect(metadata.getByText('Office PC')).toBeVisible();
+  await expect(metadata.getByRole('button', { name: 'Show clips from Editor' })).toBeVisible();
+  await page.evaluate(() => (window as any).emitTestEvent('confirm-clear-history'));
+  await expect(page.getByRole('alertdialog')).toContainText('Only this computer');
+});
+
 test('tray clear opens the same cancellable confirmation as QuickBar', async ({ page }) => {
   const requestClear = () =>
     page.evaluate(() => (window as any).emitTestEvent('confirm-clear-history'));
   const dialog = page.getByRole('alertdialog');
   await requestClear();
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(dialog).not.toContainText('Only this computer');
   await page.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
   expect(await calls(page, 'clear_non_pinned_history')).toEqual([]);

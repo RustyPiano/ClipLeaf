@@ -9,6 +9,9 @@ export type { SearchHighlights } from './bindings/SearchHighlights';
 export type { ImportResult } from './bindings/ImportResult';
 export type { PasteProgress } from './bindings/PasteProgress';
 export type { Settings } from './bindings/Settings';
+export type { PairingCode } from './bindings/PairingCode';
+export type { SyncDevice } from './bindings/SyncDevice';
+export type { SyncStatus } from './bindings/SyncStatus';
 export type { SettingsUpdateResult } from './bindings/SettingsUpdateResult';
 export type { StorageUsage } from './bindings/StorageUsage';
 export type { UpdateInfo } from './bindings/UpdateInfo';
@@ -36,4 +39,4 @@ export interface Toast {
   undo?: () => void;
 }
 
-export type SettingsTab = 'general' | 'clipboard' | 'storage' | 'about' | 'appearance';
+export type SettingsTab = 'general' | 'clipboard' | 'devices' | 'storage' | 'about' | 'appearance';
