@@ -1391,7 +1391,6 @@ impl ClipStorage {
                 .filter(|d| d.origin.as_ref().is_some_and(Origin::remote))
                 .cloned(),
             paired: self.paired,
-            output_root: None,
         }))
     }
 
