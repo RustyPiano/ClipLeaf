@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::{Local, TimeZone};
+use memchr::memmem::Finder;
 use rusqlite::{params, Result, Row};
 
 use super::query::preview_columns;
@@ -9,10 +10,16 @@ use super::{
     ContentType, SearchHighlights,
 };
 use crate::search::{
-    self, allows_pinyin, basename, first_line, highlight, matches_pinyin, Field, Term,
+    self, allows_pinyin, basename, first_line, highlight, highlight_normalized, matches_pinyin,
+    Field, Term,
 };
 
 const SEARCH_LIMIT: usize = 1001;
+
+pub(super) struct SearchCandidates {
+    terms: Vec<IndexedTerm>,
+    ids: Vec<i64>,
+}
 
 struct IndexedTerm {
     term: Term,
@@ -38,26 +45,36 @@ impl IndexedTerm {
 
 impl ClipStorage {
     fn literal_matches(&self, word: &str) -> Result<HashMap<i64, bool>> {
-        let long = word.chars().nth(2).is_some();
-        let condition = if long {
-            "clips_fts MATCH ?2"
-        } else {
-            "instr(f.search_text, ?1) OR instr(f.label, ?1) OR instr(f.source_app, ?1)
-             OR instr(f.source_url, ?1)"
-        };
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT f.rowid, coalesce(instr(f.label, ?1), 0) > 0
-             FROM clips_fts f JOIN clips c ON f.rowid = c.rowid AND f.clip_id = c.id
-             WHERE {condition}"
-        ))?;
-        let mut args = vec![word.to_owned()];
-        if long {
-            args.push(format!("\"{}\"", word.replace('"', "\"\"")));
+        if word.chars().nth(2).is_some() {
+            let mut stmt = self.conn.prepare(
+                "SELECT f.rowid, coalesce(instr(f.label, ?1), 0) > 0
+                 FROM clips_fts f JOIN clips c ON f.rowid = c.rowid AND f.clip_id = c.id
+                 WHERE clips_fts MATCH ?2",
+            )?;
+            let phrase = format!("\"{}\"", word.replace('"', "\"\""));
+            let rows = stmt.query_map(params![word, phrase], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            return rows.collect();
         }
-        let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-        rows.collect()
+        let finder = Finder::new(word);
+        let mut stmt = self.conn.prepare(
+            "SELECT f.rowid, f.label, f.search_text, f.source_app, f.source_url
+             FROM clips_fts f JOIN clips c ON f.rowid = c.rowid AND f.clip_id = c.id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut matches = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let contains = |col: usize| -> Result<bool> {
+                Ok(row
+                    .get_ref(col)?
+                    .as_bytes_or_null()?
+                    .is_some_and(|bytes| finder.find(bytes).is_some()))
+            };
+            let label = contains(1)?;
+            if label || contains(2)? || contains(3)? || contains(4)? {
+                matches.insert(row.get(0)?, label);
+            }
+        }
+        Ok(matches)
     }
 
     #[cfg(test)]
@@ -72,6 +89,17 @@ impl ClipStorage {
         source_app: Option<&str>,
         pinned_only: bool,
     ) -> Result<Vec<ClipPreviewItem>> {
+        let candidates = self.search_candidates(query, filter, source_app, pinned_only)?;
+        self.search_previews(candidates)
+    }
+
+    pub(super) fn search_candidates(
+        &self,
+        query: &str,
+        filter: ClipFilter,
+        source_app: Option<&str>,
+        pinned_only: bool,
+    ) -> Result<SearchCandidates> {
         let mut terms = Vec::new();
         for term in search::parse(query, Local::now().date_naive()) {
             let literal = term
@@ -82,7 +110,10 @@ impl ClipStorage {
             terms.push(IndexedTerm { term, literal });
         }
         if terms.is_empty() {
-            return Ok(Vec::new());
+            return Ok(SearchCandidates {
+                terms,
+                ids: Vec::new(),
+            });
         }
         let phonetic = if terms
             .iter()
@@ -100,8 +131,18 @@ impl ClipStorage {
         let mut rows = candidates.query(params![source_app, pinned_only])?;
         let mut buckets: [Vec<i64>; 4] = Default::default();
         while let Some(row) = rows.next()? {
+            let pinned = row.get::<_, bool>(1)?;
+            let literal_count = buckets[0].len() + buckets[1].len();
+            if !pinned && literal_count >= SEARCH_LIMIT {
+                continue;
+            }
+            let need_pinyin = if pinned {
+                literal_count + buckets[2].len() < SEARCH_LIMIT
+            } else {
+                literal_count + buckets[2].len() + buckets[3].len() < SEARCH_LIMIT
+            };
             let id = row.get(0)?;
-            if let Some(rank) = rank(row, id, &terms)? {
+            if let Some(rank) = rank(row, id, &terms, pinned, need_pinyin)? {
                 if buckets[rank].len() < SEARCH_LIMIT {
                     buckets[rank].push(id);
                 }
@@ -110,36 +151,65 @@ impl ClipStorage {
                 }
             }
         }
-        let columns = preview_columns("content");
-        let mut preview = self
-            .conn
-            .prepare(&format!("SELECT {columns} FROM clips WHERE rowid = ?1"))?;
+        let ids = buckets.into_iter().flatten().take(SEARCH_LIMIT).collect();
+        Ok(SearchCandidates { terms, ids })
+    }
+
+    pub(super) fn search_previews(
+        &self,
+        candidates: SearchCandidates,
+    ) -> Result<Vec<ClipPreviewItem>> {
+        let SearchCandidates { terms, ids } = candidates;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let columns = preview_columns(
+            "CASE WHEN ?2 THEN content ELSE substr(content, 1, 4 * (200 + 512)) END",
+        );
+        let mut preview = self.conn.prepare(&format!(
+            "SELECT {columns},
+                    CASE WHEN ?2 AND content_type = 'text' THEN
+                      (SELECT search_text FROM clips_fts WHERE rowid = clips.rowid AND clip_id = clips.id)
+                    END
+             FROM clips WHERE rowid = ?1"
+        ))?;
         let mut words = Vec::new();
-        buckets
-            .into_iter()
-            .flatten()
-            .take(SEARCH_LIMIT)
+        ids.into_iter()
             .map(|id| {
-                let mut item = preview.query_row([id], Self::preview_from_row)?;
-                words.clear();
-                for term in &terms {
-                    if !term.date_only(id, item.copied_at.unwrap_or(item.timestamp))? {
-                        words.extend(term.term.words.iter().map(String::as_str));
+                let literal = terms
+                    .iter()
+                    .any(|t| t.literal.iter().any(|hits| hits.contains_key(&id)));
+                preview.query_row(params![id, literal], |row| {
+                    let mut item = Self::preview_from_row(row)?;
+                    words.clear();
+                    for term in &terms {
+                        if !term.date_only(id, item.copied_at.unwrap_or(item.timestamp))? {
+                            words.extend(term.term.words.iter().map(String::as_str));
+                        }
                     }
-                }
-                item.apply_highlights(&words)?;
-                Ok(item)
+                    let indexed = if literal && item.content_type == ContentType::Text {
+                        Some(row.get_ref(15)?.as_str()?)
+                    } else {
+                        None
+                    };
+                    item.apply_highlights(&words, indexed);
+                    Ok(item)
+                })
             })
             .collect()
     }
 }
 
-fn rank(row: &Row<'_>, id: i64, terms: &[IndexedTerm]) -> Result<Option<usize>> {
-    let pinned = row.get::<_, bool>(1)?;
+fn rank(
+    row: &Row<'_>,
+    id: i64,
+    terms: &[IndexedTerm],
+    pinned: bool,
+    need_pinyin: bool,
+) -> Result<Option<usize>> {
     let label = row.get_ref(3)?.as_str_or_null()?.unwrap_or_default();
     let mut used_pinyin = false;
-    let mut literal_label = false;
-    let mut phonetic_label = false;
+    let mut label_hit = false;
     for indexed in terms {
         let term = &indexed.term;
         if term.dates.is_some() && indexed.date_only(id, row.get(2)?)? {
@@ -147,25 +217,38 @@ fn rank(row: &Row<'_>, id: i64, terms: &[IndexedTerm]) -> Result<Option<usize>> 
         }
         for (word, hits) in term.words.iter().zip(&indexed.literal) {
             if let Some(in_label) = hits.get(&id) {
-                literal_label |= *in_label;
-                if pinned && !literal_label && !phonetic_label {
-                    phonetic_label = matches_pinyin(label, word);
-                }
+                label_hit |= *in_label;
                 continue;
             }
-            if !allows_pinyin(word) {
+            if !need_pinyin || !allows_pinyin(word) {
                 return Ok(None);
             }
             if matches_pinyin(label, word) {
-                phonetic_label = true;
+                label_hit = true;
             } else if !body_matches(row, word)? {
                 return Ok(None);
             }
             used_pinyin = true;
         }
     }
-    let favorite_label = pinned && (literal_label || used_pinyin && phonetic_label);
-    Ok(Some(match (used_pinyin, favorite_label) {
+    if pinned && used_pinyin && !label_hit {
+        for indexed in terms {
+            if indexed.date_only(id, row.get(2)?)? {
+                continue;
+            }
+            if indexed
+                .term
+                .words
+                .iter()
+                .zip(&indexed.literal)
+                .any(|(word, hits)| hits.contains_key(&id) && matches_pinyin(label, word))
+            {
+                label_hit = true;
+                break;
+            }
+        }
+    }
+    Ok(Some(match (used_pinyin, pinned && label_hit) {
         (false, true) => 0,
         (false, false) => 1,
         (true, true) => 2,
@@ -197,7 +280,7 @@ fn body_matches(row: &Row<'_>, word: &str) -> Result<bool> {
 }
 
 impl ClipPreviewItem {
-    fn apply_highlights(&mut self, words: &[&str]) -> Result<()> {
+    fn apply_highlights(&mut self, words: &[&str], indexed: Option<&str>) {
         let mut marks = SearchHighlights::default();
         if let Some(label) = &self.label {
             marks.label = highlight(label, words, Field::Name).1;
@@ -205,10 +288,10 @@ impl ClipPreviewItem {
         if let Some(app) = &self.source_app {
             marks.source_app = highlight(app, words, Field::Literal).1;
         }
-        let content = String::from_utf8_lossy(&self.preview_content).into_owned();
+        let content = String::from_utf8_lossy(&self.preview_content);
         match self.content_type {
             ContentType::Text => {
-                let (window, ranges) = highlight(&content, words, Field::Body);
+                let (window, ranges) = highlight_normalized(&content, indexed, words, Field::Body);
                 marks.title = ranges;
                 self.preview_content = content.as_bytes()[window].to_vec();
             }
@@ -228,7 +311,6 @@ impl ClipPreviewItem {
             ContentType::Image => {}
         }
         self.highlights = Some(marks);
-        Ok(())
     }
 }
 
@@ -338,6 +420,59 @@ mod tests {
             [vec![(0, 3)]]
         );
         assert!(storage.search_clip_previews("baojia").unwrap().is_empty());
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    #[test]
+    fn earlier_literal_and_pinned_matches_displace_a_full_phonetic_page() {
+        let path = temp_db_path("search_full_page");
+        let storage = ClipStorage::new(&path).unwrap();
+        let tx = storage.conn.unchecked_transaction().unwrap();
+        for i in 0..SEARCH_LIMIT {
+            let id = format!("clip-{i}");
+            let text = format!("文件名 {i}");
+            let item = test_item(&id, text.as_bytes(), i as i64 + 10, false, None);
+            ClipStorage::insert_with_conn(&tx, &item, 5000).unwrap();
+        }
+        for (id, text, label, time) in [
+            ("phonetic", "a", Some("文件名"), 3),
+            ("literal", "wjm", None, 2),
+            ("tag", "b", Some("wjm"), 1),
+        ] {
+            let mut item = test_item(id, text.as_bytes(), time, label.is_some(), None);
+            item.label = label.map(str::to_owned);
+            ClipStorage::insert_with_conn(&tx, &item, 5000).unwrap();
+        }
+        tx.commit().unwrap();
+        let result = storage.search_clip_previews("wjm").unwrap();
+        assert_eq!(result.len(), SEARCH_LIMIT);
+        assert_eq!(result[0].id, "tag");
+        assert_eq!(result[1].id, "literal");
+        assert_eq!(result[2].id, "phonetic");
+        assert_eq!(result.last().unwrap().id, "clip-3");
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    #[test]
+    fn bounded_and_indexed_previews_keep_original_offsets_in_lossy_text() {
+        let path = temp_db_path("search_lossy");
+        let storage = ClipStorage::new(&path).unwrap();
+        let mut bytes = vec![0xff];
+        bytes.extend_from_slice(format!("文 件名{}ＡＢＣ 中文", "𠮷".repeat(2000)).as_bytes());
+        storage
+            .insert(&test_item("id", &bytes, 1, false, None), 10)
+            .unwrap();
+        let pinyin = storage.search_clip_previews("wjm").unwrap();
+        let excerpt = std::str::from_utf8(&pinyin[0].preview_content).unwrap();
+        assert!(excerpt.starts_with("�文 件名"));
+        assert_eq!(excerpt.chars().count(), 512);
+        assert_eq!(pinyin[0].highlights.as_ref().unwrap().title, [(1, 5)]);
+        let literal = storage.search_clip_previews("abc中文").unwrap();
+        let excerpt = std::str::from_utf8(&literal[0].preview_content).unwrap();
+        assert!(excerpt.ends_with("ＡＢＣ 中文"));
+        assert_eq!(literal[0].highlights.as_ref().unwrap().title, [(128, 134)]);
         drop(storage);
         cleanup_db(&path);
     }

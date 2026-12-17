@@ -44,6 +44,7 @@ unicode-segmentation = "1.13"
 pinyin = { version = "0.10", default-features = false, features = ["plain", "heteronym"] }
 log = "0.4"
 lru = "0.19"
+memchr = "2.8"
 regex = "1"
 
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

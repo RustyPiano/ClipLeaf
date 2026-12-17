@@ -744,35 +744,106 @@ mod tests {
             }
             tx.commit().unwrap();
             previous = total;
-            let count = total;
-            for query in [
-                "中",
-                "zz",
-                "needle-99",
-                "missing",
-                "needle",
-                "needle-99 中文",
-                "wjm",
-                "wenjianm",
-                "昨天",
-                "needle yesterday",
-            ] {
-                let mut samples = Vec::new();
-                for _ in 0..20 {
-                    let start = std::time::Instant::now();
-                    let result = storage.search_clip_previews(query).unwrap();
-                    assert!(result.len() <= 1001);
-                    samples.push(start.elapsed().as_secs_f64() * 1000.0);
-                }
-                samples.sort_by(f64::total_cmp);
-                println!(
-                    "rows={count} query={query:?} p50={:.2}ms p95={:.2}ms",
-                    samples[10], samples[18]
-                );
-            }
+            measure_search(&storage, "original", total);
         }
         drop(storage);
         cleanup_db(&path);
+
+        let path = temp_db_path("search_mixed");
+        let storage = ClipStorage::new(&path).unwrap();
+        let tx = storage.conn.unchecked_transaction().unwrap();
+        for i in 1..=5000 {
+            let text = mixed_text(i);
+            let mut item = test_item(
+                &format!("mixed-{i}"),
+                text.as_bytes(),
+                i as i64,
+                i.is_multiple_of(25),
+                None,
+            );
+            item.copied_at = Some(now - (i % 4) as f64 * 86400.0);
+            item.source_app = Some(["微信", "Safari", "终端", "Notes", "Mail"][i % 5].into());
+            if i % 5 == 1 {
+                item.source_url = Some(format!("https://example.org/docs/{i}"));
+            }
+            if item.is_pinned {
+                item.label = Some(format!("常用回复 {i}"));
+            }
+            ClipStorage::insert_with_conn(&tx, &item, 5000).unwrap();
+        }
+        tx.commit().unwrap();
+        measure_search(&storage, "mixed", 5000);
+        drop(storage);
+        cleanup_db(&path);
+    }
+
+    fn mixed_text(i: usize) -> String {
+        let lines = [
+            "请确认中文版本的文件名和日期，再发给 Alex。",
+            "git push origin main: Permission denied (publickey)\n请检查 SSH 配置。",
+            "项目周报已更新，Review comments 在第二页。\n",
+            "将 PDF 中的图片另存为 PNG，宽度 1280 px。\n",
+            "测试环境返回 HTTP 403，等待管理员确认权限。\n",
+            "会议笔记 Meeting notes：明天上午十点讨论交付时间。\n",
+            "导出文件名包含客户编号，使用 UTF-8 编码。\n",
+            "本月预算已确认，请查收附件 invoice.xlsx。\n",
+        ];
+        let line = lines[(i + i / 40) % lines.len()];
+        let mut text = if i.is_multiple_of(1000) {
+            line.repeat(200 * 1024 / line.len())
+        } else if i.is_multiple_of(40) {
+            line.repeat((5 + (i / 40) % 16) * 1024 / line.len())
+        } else {
+            line.chars().cycle().take(20 + (i * 137) % 460).collect()
+        };
+        if i.is_multiple_of(3) {
+            text.push_str(&format!(" needle-{i}中文"));
+        } else {
+            text.push_str(&format!(" #{i}"));
+        }
+        text
+    }
+
+    fn measure_search(storage: &ClipStorage, dataset: &str, count: i64) {
+        use std::time::Instant;
+
+        assert_eq!(storage.usage().unwrap().total, count as usize);
+        for query in [
+            "中",
+            "zz",
+            "needle-99",
+            "missing",
+            "needle",
+            "needle-99 中文",
+            "wjm",
+            "wenjianm",
+            "昨天",
+            "needle yesterday",
+        ] {
+            let mut total = Vec::new();
+            let mut candidates = Vec::new();
+            let mut previews = Vec::new();
+            for _ in 0..20 {
+                let start = Instant::now();
+                let found = storage
+                    .search_candidates(query, ClipFilter::All, None, false)
+                    .unwrap();
+                let ranked = start.elapsed();
+                let result = storage.search_previews(found).unwrap();
+                let elapsed = start.elapsed();
+                assert!(result.len() <= 1001);
+                total.push(elapsed.as_secs_f64() * 1000.0);
+                candidates.push(ranked.as_secs_f64() * 1000.0);
+                previews.push((elapsed - ranked).as_secs_f64() * 1000.0);
+            }
+            for samples in [&mut total, &mut candidates, &mut previews] {
+                samples.sort_by(f64::total_cmp);
+            }
+            println!(
+                "dataset={dataset} rows={count} query={query:?} p50={:.2}ms p95={:.2}ms candidates_p50={:.2}ms candidates_p95={:.2}ms previews_p50={:.2}ms previews_p95={:.2}ms",
+                total[10], total[18], candidates[10], candidates[18], previews[10], previews[18]
+            );
+        }
     }
 
     #[test]
