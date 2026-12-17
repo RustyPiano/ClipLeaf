@@ -434,9 +434,10 @@ mod tests {
         for word in ["wjm", "wenjianming", "wenjianm", "jianm", "we"] {
             assert!(matches_pinyin("文件名", word), "{word}");
         }
-        for word in ["w", "enjian", "wenm", "w-j", "w1", "wen件"] {
+        for word in ["w", "enjian", "w-j", "w1", "wen件"] {
             assert!(!matches_pinyin("文件名", word), "{word}");
         }
+        assert!(!matches_pinyin("报价单", "baod"));
         assert!(matches_pinyin("重庆", "chongqing"));
         assert!(matches_pinyin("重庆", "zhongq"));
         assert!(matches_pinyin("重庆", "cq"));
