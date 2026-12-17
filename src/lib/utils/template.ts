@@ -49,13 +49,12 @@ export function favoriteTemplate(item: ClipItem, full: ClipDetail | null) {
   return canBeTemplate(item) && full && !full.truncated ? parseTemplate(full.text) : null;
 }
 
-export function templateValues(template: Template, clipboard: string, locale: string, today: Date) {
-  const date = today.toLocaleDateString(locale === 'zh-CN' ? 'zh-CN' : 'en-US', {
-    dateStyle: 'long',
+export function templateValues(template: Template, clipboard: string, today: Date) {
+  return template.fields.map(({ name, automatic }) => {
+    if (automatic === 'clipboard') return clipboard;
+    if (automatic !== 'date') return '';
+    return today.toLocaleDateString(name === '日期' ? 'zh-CN' : 'en-US', { dateStyle: 'long' });
   });
-  return template.fields.map(({ automatic }) =>
-    automatic === 'date' ? date : automatic === 'clipboard' ? clipboard : ''
-  );
 }
 
 export function fillTemplate(template: Template, values: string[]) {

@@ -204,12 +204,12 @@
   onUse={use}
 >
   {#snippet tools()}
-    <div class="flex rounded-lg bg-muted p-0.5">
+    <div class="qb-tabs flex gap-0.5 rounded-lg p-0.5">
       {#each choices as choice}
         <button
           type="button"
           aria-pressed={mode === choice}
-          class="rounded-md px-2.5 py-1.5 font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+          class="rounded-md px-2.5 py-1.5 font-medium"
           onmousedown={(e) => e.preventDefault()}
           onclick={() => (mode = choice)}
         >
