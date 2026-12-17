@@ -46,6 +46,7 @@ impl ClipStorage {
             "CREATE TEMP TRIGGER IF NOT EXISTS replace_image_text AFTER UPDATE OF content_hash,content_type ON clips
              WHEN OLD.content_type='image' AND (OLD.content_hash IS NOT NEW.content_hash OR NEW.content_type!='image')
              BEGIN
+                DELETE FROM annotations WHERE clip_id=OLD.id;
                 DELETE FROM image_text WHERE clip_id=OLD.id;
                 UPDATE clips_fts SET search_text='' WHERE rowid=OLD.rowid AND clip_id=OLD.id;
              END;",

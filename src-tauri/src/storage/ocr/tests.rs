@@ -47,12 +47,57 @@ fn deleted_or_replaced_images_reject_results_and_empty_results_finish() {
     assert!(!save(&storage.conn));
     let current = load(&storage.conn, "first").unwrap().unwrap();
     assert!(matches!(
-        platform::recognize(&current.bytes),
+        platform::recognize(&current.item.content),
         Err(Failure::Decode)
     ));
     assert!(result.save(&storage.conn, "first", &current).unwrap());
     assert!(backlog(&storage.conn).unwrap().is_empty());
     assert!(load(&storage.conn, "first").unwrap().is_none());
+}
+
+#[test]
+fn recognition_tracks_the_current_composite_even_when_the_original_hash_is_unchanged() {
+    use crate::storage::{annotations::Annotation, test_support::annotation_body};
+    let db = memory();
+    let id = "photo";
+    let mut item = image(id, 1);
+    item.content = crate::qr::tests::qr_png("original", false);
+    db.insert(&item, 10).unwrap();
+    let load_current = || load(&db.conn, id).unwrap().unwrap();
+    let original = load_current();
+    let result = Recognition::new(&[ImageTextLine {
+        text: "caption".into(),
+        segments: vec![],
+    }])
+    .unwrap();
+    let save = |pending: &Image| result.save(&db.conn, id, pending).unwrap();
+    let edit = |color| {
+        let pixels = image::RgbaImage::from_pixel(3, 2, image::Rgba(color));
+        let annotation = Annotation::decode(annotation_body("{}", &pixels)).unwrap();
+        db.update_annotation(id, Some(&annotation)).unwrap();
+        let pending = load_current();
+        assert_eq!(
+            crate::output::png(&pending.item).unwrap().as_ref(),
+            annotation.png.as_slice()
+        );
+        pending
+    };
+    let first = edit([255, 0, 0, 255]);
+    assert!(!save(&original));
+    let second = edit([0, 0, 0, 255]);
+    assert!(!save(&first));
+    assert!(save(&second));
+    assert_eq!(db.search_clip_previews("caption").unwrap().len(), 1);
+    db.update_annotation(id, None).unwrap();
+    assert!(!save(&second));
+    assert!(db.search_clip_previews("caption").unwrap().is_empty());
+    assert!(db
+        .get_preview_by_id(id)
+        .unwrap()
+        .unwrap()
+        .thumbnail
+        .is_some());
+    assert!(save(&load_current()));
 }
 
 #[test]

@@ -335,6 +335,29 @@ fn secret_labels_stay_local_on_create_edit_import_and_pairing() {
 }
 
 #[test]
+fn local_annotation_and_use_do_not_publish_edits_or_change_the_copy_stamp() {
+    let [a, b] = devices::<2>();
+    let original = crate::qr::tests::qr_png("original", false);
+    let mut item = test_item("image", &original, 1, false, None);
+    item.content_type = ContentType::Image;
+    a.insert(&item, 100).unwrap();
+    let before = record(&a, "image");
+    let body = crate::storage::test_support::annotation_body("{}", &image::RgbaImage::new(1, 1));
+    let annotation = crate::storage::annotations::Annotation::decode(body).unwrap();
+    a.update_annotation("image", Some(&annotation)).unwrap();
+    a.touch_timestamps(&[item.id], 2.).unwrap();
+    assert_eq!(record(&a, "image"), before);
+    assert_eq!(
+        a.sync_payload(&before.key, &before.hash, true).unwrap(),
+        Payload::Image(original.clone())
+    );
+    transfer(&a, &b);
+    let received = b.get_by_id(&only(&b)).unwrap().unwrap();
+    assert!(received.annotation.is_none());
+    assert_eq!(received.content, original);
+}
+
+#[test]
 fn oversized_images_skip_only_the_image_even_with_a_delete() {
     let [mut a, b] = devices::<2>();
     let mut item = test_item("image", b"bytes", 1, false, None);

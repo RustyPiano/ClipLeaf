@@ -99,7 +99,9 @@ useTauriMock('main', () => {
     }
   );
   clips[9].content = agenda.toDataURL();
-  const imageText = (id: string) => (id === 'clip-9' && !w.recognizing ? agendaLines : []);
+  const annotations = new Map<string, string>();
+  const imageText = (id: string) =>
+    id === 'clip-9' && !w.recognizing && !annotations.has(id) ? agendaLines : [];
   clips[6] = { ...clips[6], label: 'Build gate' };
   clips[7] = {
     ...clips[7],
@@ -138,8 +140,8 @@ useTauriMock('main', () => {
   };
   let deleted: { index: number; item: (typeof clips)[number] } | undefined;
   const appIcon = canvas.toDataURL();
-  const annotations = new Map();
-  const originals = new Map<string, string>();
+  const composites = new Map<string, string>();
+  const originals = new Map([['clip-9', clips[9].content]]);
   w.annotationImage = (width: number, height: number) => {
     const source = document.createElement('canvas');
     source.width = width;
@@ -368,7 +370,8 @@ useTauriMock('main', () => {
         .map((item: (typeof clips)[number]) => decodeContent(item.content))
         .join('\n');
     }
-    if (cmd === 'decode_qr_code') return args.id === 'clip-2' ? 'https://clipleaf.app/' : null;
+    if (cmd === 'decode_qr_code')
+      return args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null;
     if (cmd === 'get_clip' && (args.id === 'tracked' || args.id === 'shared-post')) {
       const text =
         args.id === 'shared-post'
@@ -392,25 +395,40 @@ useTauriMock('main', () => {
     if (cmd === 'get_annotation')
       return {
         original: originals.get(args.id) ?? canvas.toDataURL(),
-        document: structuredClone(annotations.get(args.id) ?? null),
+        document: annotations.get(args.id) ?? null,
       };
     if (cmd === 'save_annotation' || cmd === 'remove_annotation') {
       if (w.failAnnotation) throw new Error('Save failed');
       const clip = clips.find((entry) => entry.id === args.id)!;
-      if (cmd === 'save_annotation') {
-        const reader = new FileReader();
-        clip.content = await new Promise<string>((resolve, reject) => {
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(args.png);
-        });
-        annotations.set(args.id, args.document);
+      const hasAnnotation = cmd === 'save_annotation';
+      let source: HTMLCanvasElement | HTMLImageElement;
+      if (hasAnnotation) {
+        source = document.createElement('canvas');
+        source.width = args.image.width;
+        source.height = args.image.height;
+        source.getContext('2d')!.putImageData(args.image, 0, 0);
+        annotations.set(args.id, args.json);
+        composites.set(args.id, source.toDataURL());
       } else {
         annotations.delete(args.id);
-        clip.content = originals.get(args.id) ?? canvas.toDataURL();
+        composites.delete(args.id);
+        source = new Image();
+        source.src = originals.get(args.id) ?? canvas.toDataURL();
+        await source.decode();
       }
-      Object.assign(clip, { hasAnnotation: annotations.has(args.id) });
-      return null;
+      const full = composites.get(args.id) ?? originals.get(args.id) ?? canvas.toDataURL();
+      const thumb = document.createElement('canvas');
+      const scale = Math.min(1, 256 / Math.max(source.width, source.height));
+      thumb.width = Math.round(source.width * scale);
+      thumb.height = Math.round(source.height * scale);
+      thumb.getContext('2d')!.drawImage(source, 0, 0, thumb.width, thumb.height);
+      const patch = {
+        content: thumb.toDataURL(),
+        contentBytes: atob(full.split(',')[1]).length,
+        hasAnnotation,
+      };
+      Object.assign(clip, patch);
+      return patch;
     }
     if (cmd === 'get_image_text') return imageText(args.id);
     if (cmd === 'get_clip' && (args.id === 'clip-2' || args.id === 'clip-9'))
@@ -419,7 +437,10 @@ useTauriMock('main', () => {
         contentType: 'image',
         text: '',
         filePaths: [],
-        imageUrl: clips.find((entry) => entry.id === args.id)!.content,
+        imageUrl:
+          composites.get(args.id) ??
+          originals.get(args.id) ??
+          clips.find((entry) => entry.id === args.id)!.content,
         imageText: imageText(args.id),
       };
     if (cmd === 'get_clip') {
@@ -2432,6 +2453,8 @@ test.describe('image annotation', () => {
     expect(actions.map((call) => call.cmd)).toEqual(['save_annotation', 'paste_clip']);
     expect(actions[0].args).toMatchObject({
       id: 'clip-2',
+      width: 640,
+      height: 416,
       document: { crop: null, shapes: [{ type: 'rect', color: 'red' }] },
     });
     expect(actions[1].args).toMatchObject({ id: 'clip-2', mode: 'default' });
@@ -2467,8 +2490,33 @@ test.describe('image annotation', () => {
     await expect(page.locator('#action-annotate + #action-restoreImage')).toBeVisible();
     await page.locator('#action-restoreImage button').click();
     await expect.poll(() => calls(page, 'remove_annotation')).toHaveLength(1);
+    expect(await calls(page, 'get_annotation')).toHaveLength(1);
     await expect(page.locator('#clip-item-clip-2 [title="Annotated"]')).toHaveCount(0);
     expect(await calls(page, 'paste_clip')).toEqual([]);
+  });
+
+  test('saving a mask clears the previous QR code and recognized words', async ({ page }) => {
+    const qr = page.locator('aside').getByRole('group', { name: 'QR code in this image' });
+    await expect(qr).toBeVisible();
+    const mask = async () => {
+      await page.keyboard.press('Control+e');
+      await ready(page);
+      await page.keyboard.press('5');
+      await drag(page);
+      await page.keyboard.press('Escape');
+      await expect(editor(page)).toHaveCount(0);
+    };
+    await mask();
+    await expect(qr).toHaveCount(0);
+    const input = page.getByRole('combobox');
+    for (let i = 2; i < 9; i++) await input.press('ArrowDown');
+    const words = page.locator('aside .img-checkerboard span');
+    await expect(words).toHaveCount(8);
+    await mask();
+    await expect(words).toHaveCount(0);
+    await page.keyboard.press('Control+k');
+    await expect(page.locator('#action-restoreImage')).toBeVisible();
+    await expect(page.locator('#action-imageText')).toHaveCount(0);
   });
 
   test('failed save prevents paste and keeps the drawing for retry', async ({ page }) => {

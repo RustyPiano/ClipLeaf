@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { loadAnnotation, saveAnnotation } from '$lib/annotation/canvas';
+import { removeAnnotation } from '$lib/annotation/canvas';
 import { i18n } from '$lib/i18n';
 import { quickbarLabels } from '$lib/i18n/quickbar';
 import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -399,9 +399,7 @@ export function listActions(
         label: t.restoreImage,
         pinyin: 'hui fu yuan tu',
         run: async () => {
-          const { image } = await loadAnnotation(item.id);
-          const patch = await saveAnnotation(item.id, image, { shapes: [], crop: null });
-          store.annotationChanged(item.id, patch);
+          store.annotationChanged(item.id, await removeAnnotation(item.id));
         },
       });
     if (imageText?.some((line) => line.text.trim()))

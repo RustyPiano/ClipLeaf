@@ -59,12 +59,21 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
     invoke: async (cmd: string, args: any = {}, options?: { headers: Record<string, string> }) => {
       if (cmd === 'save_annotation') {
         const id = new Headers(options?.headers).get('clip-id');
-        if (!id || !(args instanceof Uint8Array)) throw new Error('Invalid annotation request');
-        const length = new DataView(args.buffer, args.byteOffset).getUint32(0);
-        const document = JSON.parse(new TextDecoder().decode(args.subarray(4, 4 + length)));
-        const png = new Blob([args.slice(4 + length)], { type: 'image/png' });
-        w.calls.push({ cmd, args: { id, document } });
-        return handleCommand(cmd, { id, document, png });
+        if (!id || !(args instanceof Uint8Array) || !(args.buffer instanceof ArrayBuffer))
+          throw new Error('Invalid annotation request');
+        const header = new DataView(args.buffer, args.byteOffset, args.byteLength);
+        const length = header.getUint32(0);
+        const width = header.getUint32(4);
+        const height = header.getUint32(8);
+        const json = new TextDecoder().decode(args.subarray(12, 12 + length));
+        const pixels = new Uint8ClampedArray(
+          args.buffer,
+          args.byteOffset + 12 + length,
+          args.byteLength - 12 - length
+        );
+        const image = new ImageData(pixels, width, height);
+        w.calls.push({ cmd, args: { id, document: JSON.parse(json), width, height } });
+        return handleCommand(cmd, { id, json, image });
       }
       w.calls.push({ cmd, args });
       if (cmd === 'plugin:event|listen') {

@@ -36,10 +36,10 @@ pub fn decode(image_bytes: &[u8]) -> Result<Option<String>, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn qr_png(text: &str, transparent: bool) -> Vec<u8> {
+    pub(crate) fn qr_png(text: &str, transparent: bool) -> Vec<u8> {
         let code = qrcode::QrCode::new(text.as_bytes()).unwrap();
         let width = code.width();
         let colors = code.to_colors();

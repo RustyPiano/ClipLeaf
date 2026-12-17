@@ -6,7 +6,7 @@ use super::{
 };
 use super::{CopyHistoryCursor, CopyHistoryPage, FrontendClipItem};
 
-const CLIP_COLUMNS: &str =
+pub(super) const CLIP_COLUMNS: &str =
     "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only, remote_files IS NOT NULL";
 pub(super) const TEXT_HEAD_PREVIEW: &str = "substr(content, 1, 4096)";
 
@@ -17,10 +17,10 @@ pub(super) fn preview_columns(text_preview: &str) -> String {
        WHEN content_type='files' THEN CAST((SELECT json_group_array(substr(value, 1, 4096))
          FROM json_each(CAST(content AS TEXT)) WHERE key < 2) AS BLOB)
        ELSE x'' END AS preview_content,
-     thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app,
-     (html IS NOT NULL) AS has_html, length(content) AS content_bytes,
+     output_thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app,
+     (html IS NOT NULL) AS has_html, output_size AS content_bytes,
      CASE WHEN content_type='files' THEN json_array_length(CAST(content AS TEXT)) ELSE 0 END AS file_count,
-     CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url, source_device",
+     CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url, source_device, annotated",
         ClipFilter::Link.sql_clause()
     )
 }
@@ -58,7 +58,7 @@ impl ClipStorage {
         let filter_sql = filter.sql_clause();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {columns}
-             FROM clips
+             FROM clip_outputs
              WHERE is_pinned = 0 AND ({filter_sql}) AND (?2 IS NULL OR source_app = ?2)
              ORDER BY timestamp DESC, id DESC
              LIMIT ?1"
@@ -83,7 +83,7 @@ impl ClipStorage {
         let filter_sql = filter.sql_clause();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {columns}
-             FROM clips
+             FROM clip_outputs
              WHERE is_pinned = 0
                AND ({filter_sql})
                AND (?4 IS NULL OR source_app = ?4)
@@ -114,7 +114,7 @@ impl ClipStorage {
         let columns = preview_columns(TEXT_HEAD_PREVIEW);
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {columns}
-             FROM clips
+             FROM clip_outputs
              WHERE is_pinned = 1
              ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC
              LIMIT ?1"
@@ -138,7 +138,7 @@ impl ClipStorage {
             |time: f64, boundary: &str, newer: bool| -> Result<(Vec<FrontendClipItem>, bool)> {
                 let (op, order) = if newer { (">", "ASC") } else { ("<", "DESC") };
                 let mut stmt = self.conn.prepare(&format!(
-                    "SELECT {columns} FROM clips
+                    "SELECT {columns} FROM clip_outputs
                      WHERE COALESCE(copied_at, timestamp) {op}= ?1
                        AND (COALESCE(copied_at, timestamp), id) {op} (?1, ?2)
                      ORDER BY COALESCE(copied_at, timestamp) {order}, id {order} LIMIT ?3"
@@ -180,7 +180,14 @@ impl ClipStorage {
     }
 
     pub fn get_by_id(&self, id: &str) -> Result<Option<ClipItem>> {
-        self.read_item(id, false)
+        let mut item = self.read_item(id, false)?;
+        if let Some(image) = item
+            .as_mut()
+            .filter(|item| item.content_type == ContentType::Image)
+        {
+            image.annotation = super::annotations::Annotation::load(&self.conn, id)?;
+        }
+        Ok(item)
     }
 
     pub(super) fn read_item(&self, id: &str, allow_remote: bool) -> Result<Option<ClipItem>> {
@@ -221,12 +228,12 @@ impl ClipStorage {
         let result = self
             .conn
             .query_row(
-                "SELECT content_type, length(content), CASE
-                   WHEN content_type='image' THEN CASE WHEN length(content)<=?3 THEN content ELSE x'' END
+                "SELECT content_type, output_size, CASE
+                   WHEN content_type='image' THEN x''
                    WHEN content_type='files' THEN content
                    ELSE substr(content,1,?2) END, substr(original_text,1,?2), copied_at, source_url, source_device, remote_files IS NOT NULL
-                 FROM clips WHERE id=?1",
-                params![id, MAX_TEXT_DETAIL_BYTES, IMAGE_LIMIT],
+                 FROM clip_outputs WHERE id=?1",
+                params![id, MAX_TEXT_DETAIL_BYTES],
                 |row| {
                     Ok((
                         row.get::<_, ContentType>(0)?,
@@ -259,6 +266,10 @@ impl ClipStorage {
                 if size > IMAGE_LIMIT {
                     return Err("Image exceeds the 16 MiB preview limit".into());
                 }
+                let image = self
+                    .get_by_id(id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("Clip not found")?;
                 FrontendClipDetail {
                     id: id.into(),
                     content_type,
@@ -268,7 +279,7 @@ impl ClipStorage {
                     text: String::new(),
                     file_paths: Vec::new(),
                     remote_files: None,
-                    image_url: Some(png_data_url(&bytes)),
+                    image_url: Some(png_data_url(crate::output::image_bytes(&image))),
                     image_text: self.get_image_text(id)?,
                     truncated: false,
                     original_text: None,
@@ -379,7 +390,7 @@ impl ClipStorage {
         let columns = preview_columns(TEXT_HEAD_PREVIEW);
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {columns}
-             FROM clips
+             FROM clip_outputs
              WHERE id = ?1"
         ))?;
 
@@ -398,18 +409,21 @@ impl ClipStorage {
     }
 
     fn clip_from_row(&self, row: &Row<'_>, allow_remote: bool) -> Result<ClipItem> {
-        let id: String = row.get(0)?;
-        let content = if !allow_remote && row.get::<_, bool>(14)? {
+        let mut item = Self::raw_item(row)?;
+        if !allow_remote && row.get::<_, bool>(14)? {
             let paths = self
-                .received_paths(&id)?
+                .received_paths(&item.id)?
                 .ok_or_else(super::sync::remote_file_error)?;
-            super::encode_file_paths(&paths).into_bytes()
-        } else {
-            row.get(1)?
-        };
+            item.content = super::encode_file_paths(&paths).into_bytes();
+        }
+        Ok(item)
+    }
+
+    pub(super) fn raw_item(row: &Row<'_>) -> Result<ClipItem> {
         Ok(ClipItem {
-            id,
-            content,
+            annotation: None,
+            id: row.get(0)?,
+            content: row.get(1)?,
             thumbnail: row.get(2)?,
             content_type: row.get(3)?,
             timestamp: row.get(4)?,
@@ -427,6 +441,7 @@ impl ClipStorage {
 
     pub(super) fn preview_from_row(row: &Row<'_>) -> Result<ClipPreviewItem> {
         Ok(ClipPreviewItem {
+            has_annotation: row.get(16)?,
             id: row.get(0)?,
             preview_content: row.get(1)?,
             thumbnail: row.get(2)?,

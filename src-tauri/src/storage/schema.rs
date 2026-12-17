@@ -149,7 +149,20 @@ impl ClipStorage {
         }
         super::sync::initialize(conn)?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS image_text(
+            "CREATE TABLE IF NOT EXISTS annotations(
+                clip_id TEXT PRIMARY KEY, revision TEXT NOT NULL, document TEXT NOT NULL,
+                png BLOB NOT NULL, preview BLOB NOT NULL
+             );
+             CREATE TRIGGER IF NOT EXISTS delete_annotation AFTER DELETE ON clips
+             WHEN OLD.content_type='image' BEGIN
+                DELETE FROM annotations WHERE clip_id=OLD.id;
+             END;
+             CREATE TEMP VIEW IF NOT EXISTS clip_outputs AS
+             SELECT clips.rowid AS clip_rowid, clips.*, a.clip_id IS NOT NULL AS annotated,
+                    coalesce(a.preview,clips.thumbnail) AS output_thumbnail,
+                    coalesce(length(a.png),length(clips.content)) AS output_size
+             FROM clips LEFT JOIN annotations a ON a.clip_id=clips.id;
+             CREATE TABLE IF NOT EXISTS image_text(
                 clip_id TEXT PRIMARY KEY, body TEXT NOT NULL, lines TEXT NOT NULL
              );
              CREATE TRIGGER IF NOT EXISTS delete_image_text AFTER DELETE ON clips

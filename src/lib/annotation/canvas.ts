@@ -1,3 +1,4 @@
+import type { AnnotationSource, AnnotationUpdate } from '$lib/types';
 import { invoke } from '@tauri-apps/api/core';
 import {
   arrowHead,
@@ -10,14 +11,12 @@ import {
 } from './model';
 
 export async function loadAnnotation(id: string) {
-  const { document, original } = await invoke<{
-    document: AnnotationDocument | null;
-    original: string;
-  }>('get_annotation', { id });
+  const { document, original } = await invoke<AnnotationSource>('get_annotation', { id });
   const image = new Image();
   image.src = original;
   await image.decode();
-  return { image, document };
+  const saved: AnnotationDocument | null = document === null ? null : JSON.parse(document);
+  return { image, document: saved };
 }
 
 export function imageArea(image: HTMLImageElement): Rect {
@@ -73,7 +72,7 @@ export function draw(
   }
 }
 
-export function composite(image: HTMLImageElement, doc: AnnotationDocument) {
+function composite(image: HTMLImageElement, doc: AnnotationDocument) {
   const area = doc.crop ? pixels(doc.crop) : imageArea(image);
   const canvas = document.createElement('canvas');
   canvas.width = area.width;
@@ -84,34 +83,22 @@ export function composite(image: HTMLImageElement, doc: AnnotationDocument) {
   return canvas;
 }
 
-function thumbnail(source: HTMLCanvasElement | HTMLImageElement) {
-  const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 240 / source.width, 120 / source.height);
-  canvas.width = Math.max(1, Math.round(source.width * scale));
-  canvas.height = Math.max(1, Math.round(source.height * scale));
-  canvas.getContext('2d')!.drawImage(source, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL();
+export function removeAnnotation(id: string) {
+  return invoke<AnnotationUpdate>('remove_annotation', { id });
 }
 
 export async function saveAnnotation(id: string, image: HTMLImageElement, doc: AnnotationDocument) {
-  if (!doc.shapes.length && !doc.crop) {
-    const content = thumbnail(image);
-    await invoke('remove_annotation', { id });
-    return { content, hasAnnotation: false };
-  }
+  if (!doc.shapes.length && !doc.crop) return removeAnnotation(id);
   const canvas = composite(image, doc);
-  const content = thumbnail(canvas);
-  const png = await new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error('PNG encoding failed'))),
-      'image/png'
-    )
-  );
+  const { width, height } = canvas;
+  const { data } = canvas.getContext('2d')!.getImageData(0, 0, width, height);
   const json = new TextEncoder().encode(JSON.stringify(doc));
-  const body = new Uint8Array(4 + json.length + png.size);
-  new DataView(body.buffer).setUint32(0, json.length);
-  body.set(json, 4);
-  body.set(new Uint8Array(await png.arrayBuffer()), 4 + json.length);
-  await invoke('save_annotation', body, { headers: { 'clip-id': id } });
-  return { content, hasAnnotation: true };
+  const body = new Uint8Array(12 + json.length + data.byteLength);
+  const header = new DataView(body.buffer);
+  header.setUint32(0, json.length);
+  header.setUint32(4, width);
+  header.setUint32(8, height);
+  body.set(json, 12);
+  body.set(data, 12 + json.length);
+  return invoke<AnnotationUpdate>('save_annotation', body, { headers: { 'clip-id': id } });
 }

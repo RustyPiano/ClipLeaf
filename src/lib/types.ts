@@ -1,5 +1,7 @@
 import type { Settings } from './bindings/Settings';
 
+export type { AnnotationSource } from './bindings/AnnotationSource';
+export type { AnnotationUpdate } from './bindings/AnnotationUpdate';
 export type { BackupFile } from './bindings/BackupFile';
 export type { ClipDetail } from './bindings/ClipDetail';
 export type { ClipItem } from './bindings/ClipItem';

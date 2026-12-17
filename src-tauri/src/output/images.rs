@@ -15,7 +15,7 @@ pub(super) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
     Ok(size)
 }
 
-fn check_size((width, height): (u32, u32)) -> Result<(), String> {
+pub(crate) fn check_size((width, height): (u32, u32)) -> Result<(), String> {
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
         return Err(TOO_LARGE.into());
     }

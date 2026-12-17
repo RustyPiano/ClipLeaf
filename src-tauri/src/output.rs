@@ -1,4 +1,5 @@
 mod images;
+pub(crate) use images::check_size;
 
 use std::{
     borrow::Cow,
@@ -19,14 +20,22 @@ use crate::{
     AppState,
 };
 
+pub(crate) fn image_bytes(item: &ClipItem) -> &[u8] {
+    match &item.annotation {
+        Some(annotation) => &annotation.png,
+        None => &item.content,
+    }
+}
+
 pub(crate) fn png(item: &ClipItem) -> Result<Cow<'_, [u8]>, String> {
     if item.content_type != ContentType::Image {
         return Err("Expected an image".into());
     }
-    if image::guess_format(&item.content).map_err(|e| e.to_string())? == image::ImageFormat::Png {
-        return Ok(Cow::Borrowed(&item.content));
+    let bytes = image_bytes(item);
+    if image::guess_format(bytes).map_err(|e| e.to_string())? == image::ImageFormat::Png {
+        return Ok(Cow::Borrowed(bytes));
     }
-    let image = image::load_from_memory(&item.content).map_err(|e| e.to_string())?;
+    let image = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
     encode_png(&image).map(Cow::Owned)
 }
 
@@ -56,7 +65,11 @@ pub(crate) fn generate_file(
     name: &str,
 ) -> Result<PathBuf, String> {
     let bytes = file_content(item, crate::storage::output_extension(name)?)?;
-    storage.lock().unwrap().write_output(&item.id, name, &bytes)
+    let storage = storage.lock().unwrap();
+    if item.content_type == ContentType::Image {
+        storage.check_annotation(item)?;
+    }
+    storage.write_output(&item.id, name, &bytes)
 }
 
 fn path_name(time: f64) -> Result<String, String> {
@@ -108,6 +121,9 @@ pub async fn save_clip_file(
         let Some(path) = crate::window::save_destination(&app, &name, extension)? else {
             return Ok(false);
         };
+        if item.content_type == ContentType::Image {
+            storage.lock().unwrap().check_annotation(&item)?;
+        }
         std::fs::write(path, bytes).map_err(|e| format!("Could not save file: {e}"))?;
         Ok(true)
     })
@@ -167,6 +183,11 @@ static NEXT: AtomicU32 = AtomicU32::new(0);
 static PROCESSING: Mutex<()> = Mutex::new(());
 static PREVIEW: Mutex<Option<PendingImage>> = Mutex::new(None);
 
+pub(crate) fn invalidate_preview() {
+    NEXT.fetch_add(1, Ordering::Relaxed);
+    *PREVIEW.lock().unwrap() = None;
+}
+
 #[tauri::command]
 pub async fn prepare_image(
     state: State<'_, AppState>,
@@ -190,7 +211,7 @@ pub async fn prepare_image(
         let load = |id: &str| {
             check()?;
             let item = storage.lock().unwrap().processing_source(id)?;
-            images::dimensions(&item.content)?;
+            images::dimensions(image_bytes(&item))?;
             Ok::<_, String>(item)
         };
         let (image, preview) = match (ids.as_slice(), target_kb) {
@@ -236,8 +257,9 @@ pub async fn prepare_image(
             }
             _ => return Err("Invalid image selection".into()),
         };
+        let mut pending = PREVIEW.lock().unwrap();
         check()?;
-        *PREVIEW.lock().unwrap() = Some(PendingImage { token, ids, image });
+        *pending = Some(PendingImage { token, ids, image });
         Ok(preview)
     })
     .await
@@ -301,9 +323,156 @@ pub async fn use_image_result(
 mod tests {
     use super::*;
 
+    use crate::storage::{
+        annotations::Annotation,
+        test_support::{annotation_body, image_text_counts, memory, seed_image_text, test_item},
+        FrontendClipItem,
+    };
+    use data_encoding::BASE64;
+    use image::Rgba;
+    use std::fs;
+
+    const PRIVATE: [u8; 4] = [239, 17, 83, 255];
+
+    fn check_color(bytes: &[u8], visible: bool) {
+        let image = image::load_from_memory(bytes).unwrap().into_rgba8();
+        assert_eq!(image.pixels().any(|p| p.0 == PRIVATE), visible);
+    }
+
+    fn check_url(url: &str, visible: bool) {
+        let encoded = url.strip_prefix("data:image/png;base64,").unwrap();
+        check_color(&BASE64.decode(encoded.as_bytes()).unwrap(), visible);
+    }
+
+    fn check_outputs(storage: &Mutex<ClipStorage>, id: &str, visible: bool) {
+        let item = source(storage, id).unwrap();
+        let png = png(&item).unwrap();
+        check_color(&png, visible);
+        assert_eq!(
+            crate::qr::decode(&png).unwrap().as_deref(),
+            visible.then_some("secret")
+        );
+        let PreparedClip::Image(data, marker) = PreparedClip::new(&item).unwrap() else {
+            panic!("Expected clipboard image");
+        };
+        assert_eq!(data.bytes.chunks_exact(4).any(|p| p == PRIVATE), visible);
+        assert_eq!(
+            marker,
+            crate::storage::CopyMarker::from_normalized_image_parts(
+                data.width,
+                data.height,
+                &data.bytes
+            )
+        );
+        check_color(&file_content(&item, "png").unwrap(), visible);
+        for name in [path_name(item.timestamp).unwrap(), "Screenshot.png".into()] {
+            let path = generate_file(storage, &item, &name).unwrap();
+            check_color(&fs::read(path).unwrap(), visible);
+        }
+        let db = storage.lock().unwrap();
+        let input = db.processing_source(id).unwrap();
+        let compressed =
+            images::compress(super::png(&input).unwrap(), 200 * 1024, || Ok(())).unwrap();
+        check_color(&compressed.bytes, visible);
+        for horizontal in [false, true] {
+            let stitched = images::stitch(&[id.into(), id.into()], horizontal, |key| {
+                db.processing_source(key)
+            })
+            .unwrap();
+            assert_eq!(stitched.pixels().any(|p| p.0 == PRIVATE), visible);
+        }
+        let detail = db.get_detail(id).unwrap().unwrap();
+        check_url(&detail.image_url.unwrap(), visible);
+        let preview =
+            FrontendClipItem::from_preview(db.get_pinned_clip_previews(-1).unwrap().remove(0));
+        assert_eq!(preview.has_annotation.unwrap_or(false), !visible);
+        assert_eq!(preview.content_bytes, png.len());
+        check_url(&preview.content, visible);
+        check_url(
+            &db.get_copy_history(id, 1, None).unwrap().items[0].content,
+            visible,
+        );
+        let favorite = db.export_pinned().unwrap().items.remove(0);
+        check_color(
+            &BASE64.decode(favorite.content.as_bytes()).unwrap(),
+            visible,
+        );
+        check_color(
+            &BASE64
+                .decode(favorite.thumbnail.unwrap().as_bytes())
+                .unwrap(),
+            visible,
+        );
+    }
+
+    #[test]
+    fn masking_and_restoring_change_all_outputs_and_invalidate_text_and_cached_files() {
+        let mut db = memory();
+        let cache = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        db.attach_outputs(cache.clone()).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let qr = image::load_from_memory(&crate::qr::tests::qr_png("secret", false))
+            .unwrap()
+            .into_rgba8();
+        let mut original = RgbaImage::from_pixel(384, 256, Rgba([255; 4]));
+        image::imageops::replace(&mut original, &qr, 0, 0);
+        image::imageops::replace(
+            &mut original,
+            &RgbaImage::from_pixel(64, 64, Rgba(PRIVATE)),
+            256,
+            64,
+        );
+        let image = DynamicImage::ImageRgba8(original);
+        let bytes = encode_png(&image).unwrap();
+        let item = ClipItem {
+            content_type: ContentType::Image,
+            thumbnail: Some(crate::clipboard::image_thumbnail(&image, &bytes).unwrap()),
+            ..test_item(&id, &bytes, 1, true, Some(1))
+        };
+        db.insert(&item, 10).unwrap();
+        #[cfg(any(target_os = "macos", windows))]
+        let queue = {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            crate::storage::ocr::Queue(sender).attach(&db).unwrap();
+            receiver
+        };
+        let storage = Mutex::new(db);
+        check_outputs(&storage, &id, true);
+        let document = r#"{"shapes":[{"type":"mask","color":"black","rect":{"x":0,"y":0,"width":384,"height":256}}],"crop":null}"#;
+        let mask = RgbaImage::from_pixel(384, 256, Rgba([23, 23, 23, 255]));
+        let annotation = Annotation::decode(annotation_body(document, &mask)).unwrap();
+        for edit in [Some(&annotation), None] {
+            let visible = edit.is_none();
+            let folder = cache.join("exports").join(&id);
+            assert!(folder.exists());
+            let db = storage.lock().unwrap();
+            seed_image_text(&db, &id);
+            let update = db.update_annotation(&id, edit).unwrap();
+            assert_eq!(image_text_counts(&db, &id), (0, 0));
+            #[cfg(any(target_os = "macos", windows))]
+            assert_eq!(queue.try_recv().unwrap(), id);
+            assert!(!folder.exists());
+            assert_eq!(update.has_annotation, !visible);
+            assert_eq!(
+                update.content_bytes,
+                edit.map_or(bytes.len(), |a| a.png.len())
+            );
+            check_url(&update.content, visible);
+            let source = db.annotation_source(&id).unwrap();
+            assert_eq!(source.original, png_data_url(&bytes));
+            assert_eq!(source.document.as_deref(), edit.map(|_| document));
+            drop(db);
+            if !visible {
+                assert!(generate_file(&storage, &item, "stale.png").is_err());
+                assert!(!folder.exists());
+            }
+            check_outputs(&storage, &id, visible);
+        }
+        fs::remove_dir_all(cache).unwrap();
+    }
+
     #[test]
     fn exports_text_as_utf8_and_converts_imported_jpeg_to_png() {
-        use crate::storage::test_support::test_item;
         let text = test_item("text", "第一行\nSecond".as_bytes(), 1, false, None);
         assert_eq!(
             file_content(&text, "txt").unwrap().as_ref(),
