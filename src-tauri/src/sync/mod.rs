@@ -1,5 +1,6 @@
 pub mod clipboard;
 mod engine;
+pub(crate) mod files;
 mod frame;
 pub(crate) mod machine;
 mod net;
@@ -35,6 +36,15 @@ impl Host for Desktop {
     fn status(&self, status: SyncStatus) {
         if let Err(e) = self.app.emit("sync-status", status) {
             log::error!("Sync status: {e}");
+        }
+    }
+
+    fn progress(&self, id: &str, received: u64, total: u64) {
+        if let Err(e) = self.app.emit(
+            "remote-files-progress",
+            serde_json::json!({"id":id,"received":received,"total":total}),
+        ) {
+            log::error!("Remote files progress: {e}");
         }
     }
 
@@ -227,6 +237,21 @@ async fn request<T>(app: AppHandle, build: impl FnOnce(Reply<T>) -> Command) -> 
             .map_err(|_| "Sync unavailable")?;
     }
     rx.await.map_err(|_| "Sync stopped".to_owned())?
+}
+
+#[tauri::command]
+pub async fn get_remote_file_status(app: AppHandle, id: String) -> Result<files::Status, String> {
+    request(app, |reply| Command::FileStatus(id, reply)).await
+}
+
+#[tauri::command]
+pub async fn fetch_remote_files(app: AppHandle, id: String) -> Result<(), String> {
+    request(app, |reply| Command::FetchFiles(id, reply)).await
+}
+
+#[tauri::command]
+pub async fn cancel_remote_files(app: AppHandle, id: String) -> Result<(), String> {
+    request(app, |reply| Command::CancelFiles(id, reply)).await
 }
 
 #[tauri::command]

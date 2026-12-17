@@ -24,6 +24,10 @@ pub(crate) fn memory() -> super::ClipStorage {
     db
 }
 
+pub(crate) fn set_directory(db: &mut super::ClipStorage, path: &Path) {
+    db.data_dir = path.to_owned();
+}
+
 pub(crate) fn test_item(
     id: &str,
     content: &[u8],

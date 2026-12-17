@@ -2,6 +2,7 @@ mod favorites;
 mod fts;
 mod maintenance;
 mod query;
+pub(crate) mod received;
 mod schema;
 mod search;
 pub mod sync;
@@ -219,6 +220,7 @@ pub struct FrontendClipDetail {
     pub source_device: Option<String>,
     pub text: String,
     pub file_paths: Vec<String>,
+    pub remote_files: Option<Vec<received::RemoteFileInfo>>,
     pub image_url: Option<String>,
     pub truncated: bool,
     pub original_text: Option<String>,
@@ -274,6 +276,7 @@ pub struct ExportedClip {
 
 pub const UNDO_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
 
+#[derive(Clone)]
 pub(crate) struct DeletedClip {
     pub(crate) at: std::time::Instant,
     item: ClipItem,

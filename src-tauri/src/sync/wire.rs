@@ -142,6 +142,7 @@ pub enum FetchRequest {
     },
     FileList {
         key: String,
+        expand: bool,
     },
     File {
         key: String,

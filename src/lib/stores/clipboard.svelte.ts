@@ -173,7 +173,7 @@ class ClipboardStore {
   async initialize() {
     await listen<{ changed: number; removed: string[] } | null>('clips-used', ({ payload }) => {
       if (payload) {
-        clipDetails.clear();
+        clipDetails.clear(true);
         if (payload.removed.length) this.removeClipsLocally(payload.removed, false);
         this.syncChanges += payload.changed;
       }

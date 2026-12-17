@@ -222,11 +222,12 @@ pub async fn delete_clip(
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(crate::storage::UNDO_DURATION).await;
         tauri::async_runtime::spawn_blocking(move || {
-            storage
-                .lock()
-                .unwrap()
-                .deleted
-                .take_if(|deleted| deleted.at == deleted_at);
+            let mut storage = storage.lock().unwrap();
+            if storage.deleted.as_ref().is_some_and(|d| d.at == deleted_at) {
+                if let Err(e) = storage.expire_delete() {
+                    log::error!("Discard deleted files: {e}");
+                }
+            }
         });
     });
     update_tray_menu(&app);
@@ -304,7 +305,7 @@ pub async fn clear_non_pinned_history(
     let generation = state.capture_generation.clone();
     let wal_truncated = with_storage(state.storage.clone(), move |storage| {
         generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        storage.deleted = None;
+        storage.expire_delete().map_err(|e| e.to_string())?;
         storage.clear_non_pinned().map_err(|e| e.to_string())
     })
     .await?;
@@ -790,12 +791,23 @@ pub async fn delete_old_backups(state: State<'_, AppState>) -> Result<usize, Str
     .await
 }
 
+#[derive(serde::Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct ExportResult {
+    exported: usize,
+    skipped: usize,
+}
+
 #[tauri::command]
-pub async fn export_favorites(state: State<'_, AppState>, path: String) -> Result<usize, String> {
-    with_storage(state.storage.clone(), move |storage| {
+pub async fn export_favorites(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<ExportResult, String> {
+    let (exported, skipped) = with_storage(state.storage.clone(), move |storage| {
         storage.export_pinned_to(std::path::Path::new(&path))
     })
-    .await
+    .await?;
+    Ok(ExportResult { exported, skipped })
 }
 
 #[derive(serde::Serialize, ts_rs::TS)]

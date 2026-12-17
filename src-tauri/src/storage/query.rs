@@ -190,7 +190,7 @@ impl ClipStorage {
              WHERE id = ?1"
         ))?;
 
-        stmt.query_row([id], |r| Self::clip_from_row(r, allow_remote))
+        stmt.query_row([id], |r| self.clip_from_row(r, allow_remote))
             .optional()
     }
 
@@ -232,9 +232,6 @@ impl ClipStorage {
         else {
             return Ok(None);
         };
-        if remote {
-            return Err(super::sync::remote_file_error().to_string());
-        }
         let detail = match content_type {
             ContentType::Image => {
                 if size > IMAGE_LIMIT {
@@ -248,6 +245,7 @@ impl ClipStorage {
                     source_device,
                     text: String::new(),
                     file_paths: Vec::new(),
+                    remote_files: None,
                     image_url: Some(png_data_url(&bytes)),
                     truncated: false,
                     original_text: None,
@@ -259,7 +257,18 @@ impl ClipStorage {
                 }
             }
             ContentType::Files => {
-                let paths = split_file_paths(&String::from_utf8_lossy(&bytes));
+                let (paths, remote_files) = if remote {
+                    let target = self.file_target(id).map_err(|e| e.to_string())?;
+                    (
+                        target
+                            .ready_paths()
+                            .map_err(|e| e.to_string())?
+                            .unwrap_or_default(),
+                        Some(target.files.into_iter().map(Into::into).collect()),
+                    )
+                } else {
+                    (split_file_paths(&String::from_utf8_lossy(&bytes)), None)
+                };
                 let total = paths.len();
                 let has_photos =
                     !paths.is_empty() && paths.iter().all(|path| crate::photos::is_photo(path));
@@ -282,6 +291,7 @@ impl ClipStorage {
                     text: join_file_paths(&file_paths),
                     truncated: file_paths.len() < total,
                     file_paths,
+                    remote_files,
                     image_url: None,
                     original_text: None,
                     removed_tracking: Vec::new(),
@@ -306,6 +316,7 @@ impl ClipStorage {
                     source_device,
                     text: String::from_utf8_lossy(&bytes[..end]).into_owned(),
                     file_paths: Vec::new(),
+                    remote_files: None,
                     image_url: None,
                     truncated,
                     original_text,
@@ -335,7 +346,7 @@ impl ClipStorage {
                         content_type, timestamp, is_pinned, pin_order, NULL, NULL, NULL, NULL, copied_at, source_url, local_only, remote_files IS NOT NULL
                  FROM clips WHERE id = ?1",
             )?
-            .query_row([id], |r| Self::clip_from_row(r,false))
+            .query_row([id], |r| self.clip_from_row(r,false))
             .optional()
     }
 
@@ -361,13 +372,19 @@ impl ClipStorage {
             .map(|png| png.as_deref().map(png_data_url))
     }
 
-    fn clip_from_row(row: &Row<'_>, allow_remote: bool) -> Result<ClipItem> {
-        if !allow_remote && row.get::<_, bool>(14)? {
-            return Err(super::sync::remote_file_error());
-        }
+    fn clip_from_row(&self, row: &Row<'_>, allow_remote: bool) -> Result<ClipItem> {
+        let id: String = row.get(0)?;
+        let content = if !allow_remote && row.get::<_, bool>(14)? {
+            let paths = self
+                .received_paths(&id)?
+                .ok_or_else(super::sync::remote_file_error)?;
+            super::encode_file_paths(&paths).into_bytes()
+        } else {
+            row.get(1)?
+        };
         Ok(ClipItem {
-            id: row.get(0)?,
-            content: row.get(1)?,
+            id,
+            content,
             thumbnail: row.get(2)?,
             content_type: row.get(3)?,
             timestamp: row.get(4)?,

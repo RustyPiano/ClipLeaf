@@ -6,6 +6,7 @@ export type { ClipItem } from './bindings/ClipItem';
 export type { CopyHistoryCursor } from './bindings/CopyHistoryCursor';
 export type { CopyHistoryPage } from './bindings/CopyHistoryPage';
 export type { SearchHighlights } from './bindings/SearchHighlights';
+export type { ExportResult } from './bindings/ExportResult';
 export type { ImportResult } from './bindings/ImportResult';
 export type { PasteProgress } from './bindings/PasteProgress';
 export type { RemoteFileInfo } from './bindings/RemoteFileInfo';

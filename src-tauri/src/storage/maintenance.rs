@@ -44,16 +44,16 @@ impl ClipStorage {
     }
 
     pub fn usage(&self) -> Result<StorageUsage> {
-        let (total, pinned, images) = self.conn.query_row(
+        let (total, pinned, images, received) = self.conn.query_row(
             "SELECT COUNT(*),
                     COALESCE(SUM(is_pinned = 1), 0),
-                    COALESCE(SUM(content_type = 'image'), 0)
+                    COALESCE(SUM(content_type = 'image'), 0), COALESCE(SUM(json_extract(download,'$.received')),0)
              FROM clips",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?,row.get::<_,u64>(3)?)),
         )?;
         let db_path = self.data_dir.join(crate::identity::DATABASE_FILE);
-        let mut database_bytes = 0;
+        let mut database_bytes = received;
         for suffix in ["", "-wal"] {
             match fs::metadata(sqlite_sidecar_path(&db_path, suffix)) {
                 Ok(metadata) => database_bytes += metadata.len(),

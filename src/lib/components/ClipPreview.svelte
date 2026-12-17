@@ -147,7 +147,7 @@
         fileMessage === i18n.format(labels.offline, { name: item.sourceDevice })
       )
         return { kind: 'offline', tone: 'neutral', text: fileMessage };
-      if (remoteResumable && fileMessage === labels.interrupted)
+      if (remoteResumable && (fileMessage === labels.interrupted || fileMessage === labels.paused))
         return { kind: 'interrupted', tone: 'warn', text: fileMessage };
       return { kind: 'error', tone: 'danger', text: fileMessage };
     }

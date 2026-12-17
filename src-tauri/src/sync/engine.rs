@@ -1,5 +1,6 @@
 use super::{
     clipboard::{Question, Time, Tracker},
+    files,
     net::{self, Event, Link, Network, Peer},
     pairing::{self, Identity, Join, Paired},
     ranges::Ranges,
@@ -33,6 +34,9 @@ mod tests;
 pub trait Host: Send + Sync + 'static {
     fn settings(&self) -> Settings;
     fn status(&self, status: SyncStatus);
+    #[cfg(test)]
+    fn sent_first_chunk(&self, _offset: u64) {}
+    fn progress(&self, id: &str, received: u64, total: u64);
     fn paired(&self, result: Finished);
     fn refresh(&self, added: usize, removed: Vec<String>);
     fn sequence(&self) -> Option<u64>;
@@ -53,6 +57,9 @@ pub trait Host: Send + Sync + 'static {
 
 pub type Reply<T> = oneshot::Sender<Result<T, String>>;
 pub enum Command {
+    FileStatus(String, Reply<files::Status>),
+    FetchFiles(String, Reply<()>),
+    CancelFiles(String, Reply<()>),
     Status(Reply<SyncStatus>),
     Choices(bool, bool, Reply<SyncStatus>),
     Rename(Option<String>, String, Reply<()>),
@@ -77,6 +84,7 @@ struct Session {
     peer: Peer,
     link: Link,
     outgoing: mpsc::UnboundedSender<Message>,
+    catalog: super::files::Catalog,
     hello: bool,
     remote: Option<Have>,
     favorites: bool,
@@ -105,7 +113,20 @@ type Body = (bool, String, Option<String>);
 type Download = (Body, Result<Downloaded, String>);
 type PairResult = Result<Paired, pairing::Error>;
 
+struct FileJob {
+    device: Option<String>,
+    link: tokio::sync::watch::Sender<Option<Link>>,
+    cancel: Option<oneshot::Sender<()>>,
+    waiting: Vec<Reply<()>>,
+    cancelling: Vec<Reply<()>>,
+    progress: tokio::sync::watch::Receiver<(u64, u64)>,
+}
+
 pub struct Engine {
+    jobs: BTreeMap<String, FileJob>,
+    downloads: JoinSet<(String, Result<(), String>)>,
+    probes: JoinSet<()>,
+    file_slots: Arc<Semaphore>,
     db: Arc<Mutex<ClipStorage>>,
     host: Arc<dyn Host>,
     identifier: String,
@@ -173,6 +194,10 @@ impl Engine {
                 db,
                 host,
                 identifier,
+                jobs: Default::default(),
+                downloads: JoinSet::new(),
+                probes: JoinSet::new(),
+                file_slots: Arc::new(Semaphore::new(4)),
                 me: String::new(),
                 group: None,
                 network: None,
@@ -288,6 +313,12 @@ impl Engine {
             session.link.close();
         }
         self.peers.clear();
+        for job in self.jobs.values_mut() {
+            if self.group.is_none() {
+                job.cancel.take();
+            }
+            job.link.send_replace(None);
+        }
         self.events = None;
         if let Some(network) = self.network.take() {
             tokio::spawn(async move {
@@ -420,6 +451,9 @@ impl Engine {
     fn leave(&mut self) -> Result<(), String> {
         self.cancel();
         self.disconnect();
+        for job in self.jobs.values_mut() {
+            job.cancel.take();
+        }
         self.store(|db| db.leave_group())?;
         self.reload()?;
         self.publish()?;
@@ -583,8 +617,113 @@ impl Engine {
         self.publish()
     }
 
+    fn file_link(&self, device: Option<&str>) -> Option<Link> {
+        self.peers
+            .get(device?)
+            .filter(|s| s.remote.is_some() && s.peer.is_current() && s.link.current())
+            .map(|s| s.link.clone())
+    }
+
+    fn finish_files(
+        &mut self,
+        result: Result<(String, Result<(), String>), tokio::task::JoinError>,
+    ) {
+        let (id, outcome) = match result {
+            Ok(done) => done,
+            Err(e) => {
+                log::error!("File receiver: {e}");
+                self.jobs.clear();
+                return;
+            }
+        };
+        if let Some(job) = self.jobs.remove(&id) {
+            for waiter in job.waiting {
+                let _ = waiter.send(outcome.clone());
+            }
+            for reply in job.cancelling {
+                let _ = reply.send(Ok(()));
+            }
+        }
+    }
+
     async fn command(&mut self, cmd: Command) -> Result<(), String> {
         match cmd {
+            Command::FileStatus(id, reply) => {
+                let Ok(target) = self.store(|db| db.file_target(&id)) else {
+                    let _ = reply.send(Err("remote_file_missing".into()));
+                    return Ok(());
+                };
+                let link = self.file_link(target.device.as_deref());
+                let db = self.db.clone();
+                let progress = self.jobs.get(&id).map(|job| job.progress.clone());
+                self.probes.spawn(async move {
+                    let mut result = files::status(db, target, link).await;
+                    if let (Some(progress), Ok(status)) = (progress, &mut result) {
+                        if !status.ready {
+                            (status.received, status.total) = *progress.borrow();
+                        }
+                    }
+                    let _ = reply.send(result);
+                });
+            }
+            Command::FetchFiles(id, reply) => {
+                if let Some(job) = self.jobs.get_mut(&id) {
+                    job.waiting.push(reply);
+                    return Ok(());
+                }
+                let Ok(target) = self.store(|db| db.file_target(&id)) else {
+                    let _ = reply.send(Err("remote_file_missing".into()));
+                    return Ok(());
+                };
+                let device = target.device.clone();
+                let (link, links) = tokio::sync::watch::channel(self.file_link(device.as_deref()));
+                let (stop, cancel) = oneshot::channel();
+                let (updates, progress) =
+                    tokio::sync::watch::channel((target.download.received, target.download.total));
+                self.jobs.insert(
+                    id.clone(),
+                    FileJob {
+                        device,
+                        link,
+                        cancel: Some(stop),
+                        waiting: vec![reply],
+                        cancelling: vec![],
+                        progress,
+                    },
+                );
+                let mut receiver = files::Receiver {
+                    db: self.db.clone(),
+                    host: self.host.clone(),
+                    target,
+                    links,
+                    updates,
+                    cancel,
+                };
+                let slots = self.file_slots.clone();
+                self.downloads.spawn(async move {
+                    let _permit = tokio::select! {
+                        permit=slots.acquire_owned()=>permit.unwrap(),
+                        _=&mut receiver.cancel=>return (id,Err("remote_cancelled".into())),
+                    };
+                    let result = tokio::task::spawn_blocking(move || receiver.run())
+                        .await
+                        .unwrap_or_else(|e| {
+                            log::error!("Receive files: {e}");
+                            Err("remote_transfer_interrupted".into())
+                        });
+                    (id, result)
+                });
+            }
+            Command::CancelFiles(id, reply) => {
+                if let Some(job) = self.jobs.get_mut(&id) {
+                    if let Some(stop) = job.cancel.take() {
+                        let _ = stop.send(());
+                    }
+                    job.cancelling.push(reply);
+                } else {
+                    let _ = reply.send(Ok(()));
+                }
+            }
             Command::Status(reply) => {
                 let _ = reply.send(self.status());
             }
@@ -671,6 +810,7 @@ impl Engine {
                     peer: peer.clone(),
                     link,
                     outgoing,
+                    catalog: Default::default(),
                     hello: false,
                     remote: None,
                     favorites: false,
@@ -836,13 +976,39 @@ impl Engine {
             self.waiting.push(q);
             return;
         };
-        let payload = self
-            .store(|db| db.sync_reader())
-            .and_then(|reader| match reader {
-                Some(db) => db.sync_payload(&q.key, &q.hash, s.favorites).map_err(error),
-                None => self.store(|db| db.sync_payload(&q.key, &q.hash, s.favorites)),
-            })
-            .map_err(net::Error::Endpoint);
+        use super::wire::FetchRequest;
+        let payload = match q.request {
+            FetchRequest::Content { key, hash } => self
+                .store(|db| db.sync_reader())
+                .and_then(|reader| match reader {
+                    Some(db) => db.sync_payload(&key, &hash, s.favorites).map_err(error),
+                    None => self.store(|db| db.sync_payload(&key, &hash, s.favorites)),
+                })
+                .map(transfer::Response::Content)
+                .map_err(net::Error::Endpoint),
+            FetchRequest::FileList { ref key, .. } | FetchRequest::File { ref key, .. } => {
+                let list = matches!(&q.request, FetchRequest::FileList { .. });
+                let links = self.group.as_ref().is_some_and(|g| {
+                    g.members
+                        .iter()
+                        .any(|m| m.device == q.peer.device && m.platform != "windows")
+                });
+                self.db
+                    .lock()
+                    .unwrap()
+                    .source_paths(key, s.favorites, list)
+                    .map(|paths| {
+                        transfer::Response::Files(paths.map(|paths| files::Source {
+                            paths,
+                            catalog: s.catalog.clone(),
+                            links,
+                            #[cfg(test)]
+                            host: self.host.clone(),
+                        }))
+                    })
+                    .map_err(|e| net::Error::Endpoint(error(e)))
+            }
+        };
         let _ = q.reply.send(payload);
     }
 
@@ -871,6 +1037,9 @@ impl Engine {
                             log::error!("Sync last seen: {e}");
                         }
                     }
+                    self.probes.shutdown().await;
+                    for job in self.jobs.values_mut(){job.cancel.take();}
+                    while let Some(result)=self.downloads.join_next().await{self.finish_files(result);}
                     self.disconnect();
                     let _ = done.send(());
                     return Ok(false);
@@ -880,6 +1049,8 @@ impl Engine {
             event = async { self.events.as_mut().unwrap().recv().await }, if self.events.is_some() => {
                 self.event(event.ok_or("Sync network stopped")?).await?;
             }
+            Some(result)=self.downloads.join_next()=>self.finish_files(result),
+            Some(result)=self.probes.join_next()=>result.map_err(error)?,
             Some(request) = requests.recv() => self.serve(request),
             Some(result) = self.pairing.join_next() => {
                 let input = self.input.take();

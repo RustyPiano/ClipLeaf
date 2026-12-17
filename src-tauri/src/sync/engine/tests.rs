@@ -9,6 +9,8 @@ struct Mock {
     tracker: Tracker,
     sequence: AtomicU64,
     text: Mutex<Vec<u8>>,
+    offsets: Mutex<Vec<u64>>,
+    hold: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Host for Mock {
@@ -23,6 +25,14 @@ impl Host for Mock {
     }
     fn sequence(&self) -> Option<u64> {
         Some(self.sequence.load(Ordering::SeqCst))
+    }
+    fn progress(&self, _: &str, _: u64, _: u64) {}
+    fn sent_first_chunk(&self, offset: u64) {
+        self.offsets.lock().unwrap().push(offset);
+        let hold = self.hold.lock().unwrap().take();
+        if let Some(rx) = hold {
+            let _ = rx.recv_timeout(Duration::from_secs(5));
+        }
     }
     fn refresh(&self, _: usize, _: Vec<String>) {}
     fn status(&self, _: SyncStatus) {}
@@ -95,6 +105,8 @@ impl Node {
             tracker: Tracker::default(),
             sequence: AtomicU64::new(1),
             text: Mutex::new(vec![]),
+            offsets: Default::default(),
+            hold: Default::default(),
         });
         let (mut engine, requests) = Engine::new(db.clone(), host.clone(), "test".into());
         engine.local = Some((endpoint, vec![]));
@@ -420,3 +432,5 @@ async fn nearly_simultaneous_copies_converge_on_three_clipboards() {
     .await
     .unwrap();
 }
+
+mod remote;

@@ -4,7 +4,7 @@
 
 ## 决定
 
-- v4 新增可空的 `copied_at REAL`、`source_url TEXT` 和 `local_only INTEGER`。同步所需的 `sync_key`、`source_device_id`、`source_device`、`remote_files` 和独立表在同一事务中按需补齐，版本号保持为 4。旧记录的复制时间、来源网址和仅本机标记都留空，避免把最近使用时间当成复制时间，或把未经检查的内容当成可同步。
+- v4 新增可空的 `copied_at REAL`、`source_url TEXT` 和 `local_only INTEGER`。同步所需的 `sync_key`、`source_device_id`、`source_device`、`remote_files`、`download` 和独立表在同一事务中按需补齐，版本号保持为 4。旧记录的复制时间、来源网址和仅本机标记都留空，避免把最近使用时间当成复制时间，或把未经检查的内容当成可同步。
 - 先用 SQLite backup 保存 `clipleaf.pre-v4-<UUID>.db`。v1 以前的加密库同时备份密钥，沿用原有的加密历史重置逻辑，提交后才删除原密钥。
 - WAL 和增量回收所需的 PRAGMA、VACUUM 单独执行。表结构、旧数据转换、索引重建和写入 `user_version` 共用一个事务，失败时回滚并报错。
 - 为避免一条坏记录阻止打开整个历史，旧图片无法生成缩略图时保留原图、写入空缩略图并记录警告。旧文件列表中的无效 UTF-8 用替换字符表示。数据库读写错误仍回滚整个事务。
