@@ -1,0 +1,10 @@
+{
+  "identifier": "default",
+  "windows": [
+    "main",
+    "panel"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

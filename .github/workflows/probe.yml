@@ -8,44 +8,19 @@ concurrency:
   group: probe-3.0
   cancel-in-progress: true
 jobs:
-  ocr:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: probe-cli
-      - run: cargo build --release
-        working-directory: probe-cli
-      - name: OCR with the languages already installed
-        shell: pwsh
-        run: |
-          Invoke-WebRequest https://raw.githubusercontent.com/RustyPiano/ClipLeaf/main/docs/images/quickbar-zh.png -OutFile $env:RUNNER_TEMP/zh.png
-          probe-cli/target/release/clipleaf-probe-cli.exe ocr $env:RUNNER_TEMP/zh.png
-      - name: OCR after adding Chinese
-        shell: pwsh
-        run: |
-          [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          Get-WindowsCapability -Online -Name 'Language.OCR*zh-CN*' | Format-List Name, State
-          Add-WindowsCapability -Online -Name 'Language.OCR~~~zh-CN~0.0.1.0' | Out-String
-          probe-cli/target/release/clipleaf-probe-cli.exe ocr $env:RUNNER_TEMP/zh.png
-  network:
+  build:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            command: serve
-            clients: 4
+            crate: probe-app
+            binary: clipleaf-probe.exe
+            artifact: clipleaf-probe-windows
           - os: macos-latest
-            command: connect
-            clients: ''
-          - os: ubuntu-latest
-            command: connect
-            clients: ''
+            crate: probe-cli
+            binary: clipleaf-probe-cli
+            artifact: clipleaf-probe-cli-macos
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -54,8 +29,12 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: probe-cli
+          workspaces: ${{ matrix.crate }}
       - run: cargo build --release
-        working-directory: probe-cli
-      - shell: bash
-        run: probe-cli/target/release/clipleaf-probe-cli ${{ matrix.command }} "${{ github.run_id }}-${{ github.run_attempt }}" ${{ matrix.clients }}
+        working-directory: ${{ matrix.crate }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.crate }}/target/release/${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 14

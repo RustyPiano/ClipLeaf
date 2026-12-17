@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 14px/1.6 'Segoe UI', 'Microsoft YaHei', sans-serif; color: #171717; background: #f8f8f8; padding: 22px 26px; }
+  h1 { font-size: 18px; margin-bottom: 12px; }
+  ol { padding-left: 22px; }
+  li { margin: 7px 0; }
+  button, .drag { font: inherit; font-size: 13px; border: 1px solid #cfcfd3; background: #fff; border-radius: 6px; padding: 4px 12px; margin-right: 6px; display: inline-block; cursor: default; }
+  #copy { background: #171717; color: #fff; border-color: #171717; }
+  input[type='text'] { font: inherit; font-size: 13px; border: 1px solid #cfcfd3; border-radius: 6px; padding: 4px 10px; width: 150px; }
+  #log { margin-top: 14px; background: #fff; border: 1px solid #e2e2e5; border-radius: 8px; padding: 12px 14px; height: 290px; overflow: auto; font-size: 12.5px; white-space: pre-wrap; user-select: text; }
+  .ok { color: #059669; } .bad { color: #dc2626; } .info { color: #64646a; }
+  kbd { font: inherit; font-size: 12px; background: #ececee; border-radius: 4px; padding: 1px 6px; }
+</style>
+<h1>ClipLeaf 3.0 验证</h1>
+<ol>
+  <li>打开记事本，在里面点一下，按 <kbd>Win+V</kbd>，用方向键选一条，按回车。</li>
+  <li>记事本切到中文输入法，按 <kbd>Win+V</kbd>，马上连续输入 <kbd>nihao</kbd>，按空格选字，等 3 秒，再按 Esc。重复 3 次，越快越好。</li>
+  <li>在资源管理器里按 <kbd>F2</kbd> 重命名一个文件，按 <kbd>Win+V</kbd>，再按 <kbd>Ctrl+3</kbd>。</li>
+  <li>在记事本里按 <kbd>Win+V</kbd>，用鼠标点一条。</li>
+  <li>打开任务管理器并点一下它，按 <kbd>Win+V</kbd>。<button data-answer="probe">出现的是验证窗口</button><button data-answer="system">出现的是系统剪贴板</button><button data-answer="nothing">没反应</button></li>
+  <li>识别图片文字：<button id="sample">示例图片</button><button id="clipboard">剪贴板里的图片</button></li>
+  <li>按住拖到桌面、微信和浏览器的上传区：<span class="drag" data-drag="image">图片</span><span class="drag" data-drag="text">文字</span>再按 <kbd>Win+V</kbd>，从小窗口里拖一次。</li>
+  <li>连接 Mac：<input type="text" id="code" placeholder="连接码" /> <button id="connect">连接</button></li>
+  <li><button id="copy">复制结果</button>发给我，然后关闭这个窗口，按 <kbd>Win+V</kbd>，确认系统剪贴板恢复正常。</li>
+</ol>
+<div id="log"></div>
+<script src="drag.js"></script>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const log = document.getElementById('log');
+  const lines = [];
+  function add({ test, ok, detail }) {
+    const mark = ok === true ? '通过' : ok === false ? '失败' : '信息';
+    const line = '[' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + '] ' + mark + ' ' + test + '：' + detail;
+    lines.push(line);
+    const row = document.createElement('div');
+    row.className = ok === true ? 'ok' : ok === false ? 'bad' : 'info';
+    row.textContent = line;
+    log.append(row);
+    log.scrollTop = log.scrollHeight;
+  }
+  window.__TAURI__.event.listen('report', (event) => add(event.payload));
+  add({ test: '环境', ok: null, detail: navigator.userAgent });
+  for (const button of document.querySelectorAll('[data-answer]'))
+    button.onclick = () => add({ test: '管理员窗口前按 Win+V', ok: button.dataset.answer === 'probe', detail: button.textContent });
+  document.getElementById('sample').onclick = () => invoke('recognize', { fromClipboard: false });
+  document.getElementById('clipboard').onclick = () => invoke('recognize', { fromClipboard: true });
+  document.getElementById('connect').onclick = () => invoke('connect_mac', { code: document.getElementById('code').value.trim() });
+  document.getElementById('copy').onclick = async (event) => {
+    await navigator.clipboard.writeText(lines.join('\n'));
+    event.target.textContent = '已复制';
+  };
+</script>
+</html>

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 14px/1.5 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #fff; color: #171717; border: 1px solid #d5d5d8; height: 100vh; user-select: none; cursor: default; }
+  input { width: 100%; height: 52px; border: 0; border-bottom: 1px solid #e6e6e8; padding: 0 18px; font: inherit; font-size: 16px; outline: none; }
+  .row { margin: 4px 8px; padding: 12px 14px; border-radius: 8px; }
+  .row.on { background: #eeeeef; }
+  .drag { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #e6e6e8; color: #64646a; align-items: center; }
+  .drag span { border: 1px solid #d5d5d8; border-radius: 6px; padding: 6px 12px; color: #171717; }
+</style>
+<input id="search" placeholder="直接输入即可搜索" autocomplete="off" spellcheck="false" />
+<div id="list"></div>
+<div class="drag">按住拖出去：<span data-drag="image">图片</span><span data-drag="text">文字</span></div>
+<script src="drag.js"></script>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+  const samples = ['周四下午三点改到 402 会议室。', 'https://clipleaf.app/', '王小明', '20260001'];
+  const search = document.getElementById('search');
+  const list = document.getElementById('list');
+  let selected = 0;
+  let replayed = null;
+  let composition = [];
+  let readyTimer = 0;
+
+  function draw() {
+    list.replaceChildren(
+      ...samples.map((text, index) => {
+        const row = document.createElement('div');
+        row.className = index === selected ? 'row on' : 'row';
+        row.textContent = text;
+        row.onclick = () => invoke('pick', { index, way: '鼠标' });
+        return row;
+      })
+    );
+  }
+  function move(step) {
+    selected = (selected + step + samples.length) % samples.length;
+    draw();
+  }
+  function focusSearch() {
+    const started = performance.now();
+    clearInterval(readyTimer);
+    readyTimer = setInterval(() => {
+      window.focus();
+      search.focus();
+      const ready = document.hasFocus() && document.activeElement === search;
+      if (ready) invoke('search_focused');
+      if (ready || performance.now() - started > 1000) clearInterval(readyTimer);
+    }, 2);
+  }
+  function judge() {
+    if (replayed === null) return;
+    const shown = composition.length ? composition[0] : search.value;
+    const first = replayed[0] ?? '';
+    const ok = shown.toLowerCase().replaceAll("'", '').startsWith(first);
+    invoke('note', {
+      test: '首字不丢',
+      ok,
+      detail: (composition.length ? '输入法组字 ' + composition.slice(0, 8).join(' → ') : '直接输入') + '，最终为“' + search.value + '”',
+    });
+    replayed = null;
+  }
+  let judgeTimer = 0;
+  function judgeLater() {
+    clearTimeout(judgeTimer);
+    judgeTimer = setTimeout(judge, 2500);
+  }
+  search.addEventListener('compositionupdate', (event) => {
+    if (event.data) composition.push(event.data);
+    judgeLater();
+  });
+  search.addEventListener('input', judgeLater);
+  window.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'ArrowDown') move(1);
+    else if (event.key === 'ArrowUp') move(-1);
+    else if (event.key === 'Enter') invoke('pick', { index: selected, way: '搜索后回车' });
+    else if (event.key === 'Escape') invoke('cancel');
+    else return;
+    event.preventDefault();
+  });
+  listen('move', (event) => move(event.payload));
+  listen('enter', () => invoke('pick', { index: selected, way: '方向键和回车' }));
+  listen('replayed', (event) => { replayed = event.payload; judgeLater(); });
+  listen('reset', () => { search.value = ''; selected = 0; composition = []; replayed = null; clearTimeout(judgeTimer); draw(); });
+  draw();
+</script>
+</html>
