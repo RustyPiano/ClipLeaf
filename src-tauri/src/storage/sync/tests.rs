@@ -72,7 +72,7 @@ fn apply(db: &ClipStorage, r: &Record) -> Applied {
         .change
 }
 
-fn send(from: &ClipStorage, to: &ClipStorage, limit: usize, settings: &Settings) -> usize {
+fn send(from: &ClipStorage, to: &ClipStorage, limit: usize, settings: &Settings) -> Vec<Record> {
     let have = to.sync_have().unwrap();
     from.save_peer_have(&device(&to.conn).unwrap(), &have)
         .unwrap();
@@ -95,7 +95,7 @@ fn send(from: &ClipStorage, to: &ClipStorage, limit: usize, settings: &Settings)
         to.confirm_received(&device(&from.conn).unwrap(), &changes.covers)
             .unwrap();
     }
-    count
+    changes.records
 }
 
 fn transfer(from: &ClipStorage, to: &ClipStorage) {
@@ -673,6 +673,97 @@ fn failed_unpin_rolls_back_sequences_together_with_clips() {
     assert_eq!(db.usage().unwrap().pinned, 2);
 }
 
+#[test]
+fn undoing_and_clearing_history_does_not_cancel_an_unseen_favorite() {
+    let [a, mut b] = devices::<2>();
+    let id = copy(&a, "shared", 1);
+    transfer(&a, &b);
+    pin(&a, &id, true);
+    let favorite = record(&a, &id);
+    observe(&b.conn, stamp(&favorite.pin).unwrap().time).unwrap();
+    let other = only(&b);
+    b.delete(&other).unwrap();
+    b.undo_delete(&other, 100).unwrap();
+    b.clear_non_pinned().unwrap();
+
+    transfer(&a, &b);
+    transfer(&b, &a);
+    assert_eq!(record(&a, &id).pin, favorite.pin);
+    assert_eq!(record(&b, &only(&b)).pin, favorite.pin);
+}
+
+#[test]
+fn clearing_a_recopy_does_not_acknowledge_the_original_edit_for_a_third_peer() {
+    let [a, b, c] = devices::<3>();
+    let id = copy(&a, "old", 1);
+    a.update_text_content(&id, "edited").unwrap();
+    let edited = record(&a, &id);
+    transfer(&a, &b);
+    copy(&b, "edited", 2);
+    b.clear_non_pinned().unwrap();
+
+    transfer(&b, &c);
+    assert!(!knows(
+        &c.sync_have().unwrap(),
+        stamp(&edited.copy).unwrap()
+    ));
+    transfer(&a, &c);
+    assert_eq!(record(&c, &only(&c)), edited);
+}
+
+#[test]
+fn joining_with_a_label_in_the_baseline_still_receives_the_merged_favorite() {
+    let [a, b, c] = devices::<3>();
+    let id = copy(&a, "shared", 1);
+    transfer(&a, &b);
+    a.set_clip_label(&id, Some("title".into())).unwrap();
+    c.adopt_have(&a.sync_have().unwrap()).unwrap();
+    pin(&b, &only(&b), true);
+    transfer(&b, &c);
+    assert!(record(&c, &only(&c)).label.is_none());
+    transfer(&b, &a);
+
+    let merged = record(&a, &id);
+    let have = c.sync_have().unwrap();
+    assert!(stamps(&merged).all(|s| knows(&have, s)));
+    let changes = a.export_changes(&have, true, false).unwrap();
+    assert_eq!(changes.records.as_slice(), std::slice::from_ref(&merged));
+    assert!(a
+        .export_changes(&have, false, false)
+        .unwrap()
+        .records
+        .is_empty());
+    assert_eq!(apply(&c, &merged), Applied::Updated(only(&c)));
+    assert_eq!(record(&c, &only(&c)), merged);
+    transfer(&a, &c);
+    assert!(a
+        .export_changes(&c.sync_have().unwrap(), true, false)
+        .unwrap()
+        .records
+        .is_empty());
+}
+
+#[test]
+fn a_lost_newer_label_does_not_hide_a_retained_label_on_an_unseen_favorite() {
+    let [mut a, b, c] = devices::<3>();
+    let id = copy(&a, "shared", 1);
+    transfer(&a, &b);
+    transfer(&a, &c);
+    b.set_clip_label(&only(&b), Some("retained".into()))
+        .unwrap();
+    transfer(&b, &a);
+    a.set_clip_label(&id, Some("deleted".into())).unwrap();
+    a.delete(&id).unwrap();
+    pin(&c, &only(&c), true);
+    transfer(&c, &a);
+    transfer(&c, &b);
+    transfer(&b, &a);
+    assert_eq!(
+        record(&a, &only(&a)).label.unwrap().value.as_deref(),
+        Some("retained")
+    );
+}
+
 struct Random(u64);
 impl Random {
     fn pick(&mut self, n: usize) -> usize {
@@ -694,7 +785,7 @@ fn snapshots(db: &ClipStorage) -> Vec<Record> {
         .unwrap()
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 struct Expected {
     copy: Option<Stamp>,
     pin: Option<Stamped<Option<i32>>>,
@@ -702,7 +793,93 @@ struct Expected {
     seen: Option<Stamp>,
 }
 
-fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
+#[derive(Default)]
+struct Replay {
+    key: Option<String>,
+    previous: Vec<String>,
+    log: String,
+}
+
+impl Replay {
+    fn capture(&mut self, db: &[ClipStorage], operation: impl FnOnce() -> String) {
+        let Some(key) = self.key.as_deref() else {
+            return;
+        };
+        use std::fmt::Write;
+        writeln!(self.log, "{}", operation()).unwrap();
+        for (i, device) in db.iter().enumerate() {
+            let current = snapshot(device, key);
+            if let Some(before) = self.previous.get_mut(i) {
+                if *before != current {
+                    writeln!(self.log, "  {i} before {before}\n  {i} after  {current}").unwrap();
+                    *before = current;
+                }
+            } else {
+                writeln!(self.log, "  {i} initial {current}").unwrap();
+                self.previous.push(current);
+            }
+        }
+    }
+
+    fn delivery(
+        &mut self,
+        db: &[ClipStorage],
+        operation: impl FnOnce() -> String,
+        records: &[Record],
+        limit: usize,
+    ) {
+        let Some(key) = self.key.as_deref() else {
+            return;
+        };
+        let mut description = operation();
+        for (index, record) in records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| key.is_empty() || r.key == key)
+        {
+            let action = if index < limit { "sent" } else { "interrupted" };
+            description.push_str(&format!(" {action}[{index}]={}", json(record).unwrap()));
+        }
+        self.capture(db, || description);
+    }
+}
+
+fn snapshot(db: &ClipStorage, key: &str) -> String {
+    let have = if db.paired {
+        json(&db.sync_have().unwrap()).unwrap()
+    } else {
+        "unpaired".into()
+    };
+    db.conn.query_row(
+        "SELECT
+         (SELECT json_group_array(json_object('id',id,'key',sync_key,'text',CAST(content AS TEXT),
+                 'label',label,'pinned',is_pinned,'order',pin_order,'copied_at',copied_at,
+                 'timestamp',timestamp,'source',source_device_id))
+          FROM clips WHERE sync_key=?1 OR ?1='' OR ?2),
+         (SELECT json_group_array(json_object('state',json(state),'authored',json(authored)))
+          FROM sync_stamps WHERE key=?1 OR ?1=''),
+         (SELECT json_group_array(json_object('key',key,'state',json(state),'updated',updated))
+          FROM sync_cleared WHERE key=?1 OR ?1=''),
+         (SELECT json_group_array(json(state)) FROM sync_deleted
+          WHERE json_extract(state,'$.key')=?1 OR ?1=''),
+         (SELECT excluded FROM sync_identity)",
+        params![key, !db.paired],
+        |row| {
+            let clips: String = row.get(0)?;
+            let stamps: String = row.get(1)?;
+            let cleared: String = row.get(2)?;
+            let deleted: String = row.get(3)?;
+            let excluded: Option<String> = row.get(4)?;
+            Ok(format!(
+                "clips={clips} sync_stamps={stamps} sync_cleared={cleared} sync_deleted={deleted} have={have} excluded={excluded:?}"
+            ))
+        }
+    ).unwrap()
+}
+
+type Failure = (String, String);
+
+fn simulate(seed: u64, n: usize, trace: &mut Replay) -> std::result::Result<(), Failure> {
     let mut rng = Random(seed);
     let settings = Settings::default();
     let mut db = (0..n).map(|_| empty()).collect::<Vec<_>>();
@@ -714,6 +891,7 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
         observe(&db[i].conn, 1 << 60).unwrap();
         copy(&db[i], "shared", 1);
     }
+    trace.capture(&db, || "initial copies".into());
     let mut baseline = vec![Have::new(); n];
     let mut cleared = vec![BTreeMap::<String, Stamp>::new(); n];
     let add = 2 + rng.pick(5);
@@ -721,7 +899,6 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
     for step in 0..40 {
         let who = active[rng.pick(active.len())];
         if step == add {
-            trace.push(format!("join {} via {who}", n - 1));
             group = roster(n);
             for &i in &active {
                 db[i].merge_group(&group).unwrap();
@@ -733,20 +910,26 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
             let initial = db[who]
                 .export_changes(&baseline[n - 1], true, true)
                 .unwrap();
-            for r in initial.records {
-                db[n - 1].apply_record(&r, None, &settings).unwrap();
+            for r in &initial.records {
+                db[n - 1].apply_record(r, None, &settings).unwrap();
             }
             active.push(n - 1);
+            trace.delivery(
+                &db,
+                || format!("{step}: join {} via {who}", n - 1),
+                &initial.records,
+                usize::MAX,
+            );
             continue;
         }
         if step == remove && seed.is_multiple_of(2) {
-            trace.push(format!("remove {who}"));
             group.members[who].changed = 2;
             group.members[who].removed = true;
             let kept = ids(&db[who]);
             for &i in &active {
                 db[i].merge_group(&group).unwrap();
             }
+            trace.capture(&db, || format!("{step}: remove {who}"));
             assert_eq!(kept, ids(&db[who]));
             active.retain(|i| *i != who);
             continue;
@@ -761,18 +944,28 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
         let op = rng.pick(14);
         let index = rng.pick(rows.len().max(1));
         let text = format!("text-{}", rng.pick(6));
-        trace.push(format!(
-            "{step}: device {who}, op {op}, row {index}, {text}, peer {other}"
-        ));
         let local = &db[who];
+        let target = if trace.key.is_some() && !rows.is_empty() && (2..=7).contains(&op) {
+            Some(record(local, &rows[index]).key)
+        } else {
+            None
+        };
         observe(&local.conn, (1 << 61) + (step as i64) * 16).unwrap();
         match op {
             9..=13 => {
                 let limit = if op < 12 { usize::MAX } else { rng.pick(3) };
-                send(local, &db[other], limit, &settings);
+                let records = send(local, &db[other], limit, &settings);
+                trace.delivery(
+                    &db,
+                    || format!("{step}: {who} -> {other} limit={limit}"),
+                    &records,
+                    limit,
+                );
                 if op == 10 {
-                    send(&db[other], local, limit, &settings);
+                    let records = send(&db[other], local, limit, &settings);
+                    trace.delivery(&db, || format!("{step}: {other} -> {who}"), &records, limit);
                 }
+                continue;
             }
             8 => {
                 for r in snapshots(local) {
@@ -804,6 +997,8 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
                     3 | 4 => {
                         db[who].delete(id).unwrap();
                         if op == 4 {
+                            trace
+                                .capture(&db, || format!("{step}: device {who} delete {target:?}"));
                             db[who].undo_delete(id, 100).unwrap();
                         }
                     }
@@ -820,6 +1015,21 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
                 }
             }
         }
+        trace.capture(&db, || {
+            let action = match op {
+                8 => "clear",
+                0 | 1 => return format!("{step}: device {who} copy {text}"),
+                _ if rows.is_empty() => return format!("{step}: device {who} copy {text}"),
+                2 => "recopy",
+                3 => "delete",
+                4 => "undo",
+                5 => "toggle pin",
+                6 => "label",
+                7 => "edit",
+                _ => unreachable!(),
+            };
+            format!("{step}: device {who} {action} row={index} key={target:?}")
+        });
     }
 
     let mut expected = BTreeMap::<String, Expected>::new();
@@ -850,22 +1060,32 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
             entry.seen = entry.seen.take().max(floor.seen_pin);
         }
     }
-    let mut stable = false;
-    for _ in 0..6 {
-        let mut sent = 0;
+    let mut pending = None;
+    for round in 0..6 {
+        pending = None;
         for &i in &active {
             for &j in &active {
                 if i != j {
-                    sent += send(&db[i], &db[j], usize::MAX, &settings);
+                    let records = send(&db[i], &db[j], usize::MAX, &settings);
+                    if let Some(r) = records.first() {
+                        pending = Some(r.key.clone());
+                    }
+                    trace.delivery(
+                        &db,
+                        || format!("round {round}: {i} -> {j}"),
+                        &records,
+                        usize::MAX,
+                    );
                 }
             }
         }
-        if sent == 0 {
-            stable = true;
+        if pending.is_none() {
             break;
         }
     }
-    assert!(stable, "not converged");
+    if let Some(key) = pending {
+        return Err((key, "not converged".into()));
+    }
     let mut favorites = None;
     for &i in &active {
         let mut unique = BTreeSet::new();
@@ -874,25 +1094,42 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
         for id in ids(&db[i]) {
             let item = db[i].get_by_id(&id).unwrap().unwrap();
             let r = record(&db[i], &id);
-            assert!(unique.insert(item.content.clone()), "duplicate on {i}");
-            assert_eq!(r.hash, hash_bytes(&item.content));
-            assert!(actual.insert(r.key.clone()));
+            if !unique.insert(item.content.clone()) || !actual.insert(r.key.clone()) {
+                return Err((r.key, format!("duplicate on {i}")));
+            }
+            if r.hash != hash_bytes(&item.content) {
+                return Err((r.key, format!("hash mismatch on {i}")));
+            }
             let e = &expected[&r.key];
             if item.is_pinned {
                 pinned_items.insert(r.key.clone(), (item.content, item.label, item.pin_order));
-                assert!(stamp(&r.pin) > e.seen.as_ref());
+                if stamp(&r.pin) <= e.seen.as_ref() {
+                    return Err((r.key, format!("deleted favorite on {i}")));
+                }
             } else {
-                assert!(stamp(&r.copy) > e.deleted.as_ref(), "deleted row on {i}");
-                assert!(
-                    stamp(&r.copy) > cleared[i].get(&r.key),
-                    "cleared row on {i}"
-                );
+                if stamp(&r.copy) <= e.deleted.as_ref() {
+                    return Err((r.key, format!("deleted row on {i}")));
+                }
+                if stamp(&r.copy) <= cleared[i].get(&r.key) {
+                    return Err((r.key, format!("cleared row on {i}")));
+                }
             }
         }
-        if let Some(reference) = &favorites {
-            assert_eq!(reference, &pinned_items, "favorites on {i}");
-        } else {
-            favorites = Some(pinned_items);
+        let reference = favorites.get_or_insert_with(|| pinned_items.clone());
+        if let Some(key) = reference
+            .keys()
+            .chain(pinned_items.keys())
+            .find(|k| reference.get(*k) != pinned_items.get(*k))
+        {
+            return Err((
+                key.clone(),
+                format!(
+                    "favorites on {} vs {i}: {:?} vs {:?}",
+                    active[0],
+                    reference.get(key),
+                    pinned_items.get(key)
+                ),
+            ));
         }
         for (key, e) in &expected {
             let is_pin = e
@@ -904,46 +1141,72 @@ fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
                     && Some(c) > cleared[i].get(key)
                     && !knows(&baseline[i], c)
             });
-            if is_pin || history {
-                assert!(actual.contains(key), "missing {key} on {i}");
+            if (is_pin || history) && !actual.contains(key) {
+                let reason = format!(
+                    "missing on {i}, pin={is_pin}, history={history}, expected={e:?}, baseline={:?}, cleared={:?}",
+                    baseline[i], cleared[i].get(key)
+                );
+                return Err((key.clone(), reason));
             }
         }
     }
+    Ok(())
 }
 
-fn run_seeds(n: usize, start: u64) {
-    for seed in start..start + 80 {
-        let mut trace = vec![];
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            simulate(seed, n, &mut trace)
-        }));
-        if result.is_err() {
-            panic!(
-                "seed={seed}, devices={n}, recent operations={:?}",
-                &trace[trace.len().saturating_sub(24)..]
-            );
+fn run_seed(seed: u64, n: usize, trace: &mut Replay) -> std::result::Result<(), Failure> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| simulate(seed, n, trace)))
+        .unwrap_or_else(|cause| {
+            let reason = cause
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| cause.downcast_ref::<&str>().copied())
+                .unwrap_or("unexpected panic");
+            Err((trace.key.clone().unwrap_or_default(), reason.to_owned()))
+        })
+}
+
+#[test]
+fn multi_device_convergence() {
+    use std::fmt::Write;
+    let groups = [(3, 0), (3, 80), (4, 160), (4, 240)].map(|(n, start)| {
+        std::thread::spawn(move || {
+            let mut failures = vec![];
+            for seed in start..start + 80 {
+                if let Err((key, reason)) = run_seed(seed, n, &mut Replay::default()) {
+                    failures.push((seed, n, key, reason));
+                }
+            }
+            failures
+        })
+    });
+    let failures = groups
+        .into_iter()
+        .flat_map(|worker| worker.join().unwrap())
+        .collect::<Vec<_>>();
+    if failures.is_empty() {
+        return;
+    }
+    let mut report = String::new();
+    for (seed, n, key, _) in &failures {
+        writeln!(report, "seed={seed} devices={n} key={key}").unwrap();
+    }
+    for (seed, n, key, reason) in failures.iter().take(2) {
+        let mut trace = Replay {
+            key: Some(key.clone()),
+            ..Default::default()
+        };
+        let result = run_seed(*seed, *n, &mut trace);
+        writeln!(
+            report,
+            "seed={seed} devices={n} key={key} {reason} replay={result:?}\n{}",
+            trace.log
+        )
+        .unwrap();
+        for (i, state) in trace.previous.iter().enumerate() {
+            writeln!(report, "  {i} final {state}").unwrap();
         }
     }
-}
-
-#[test]
-fn three_devices_first() {
-    run_seeds(3, 0);
-}
-
-#[test]
-fn three_devices_second() {
-    run_seeds(3, 80);
-}
-
-#[test]
-fn four_devices_first() {
-    run_seeds(4, 160);
-}
-
-#[test]
-fn four_devices_second() {
-    run_seeds(4, 240);
+    panic!("{report}");
 }
 
 #[test]
