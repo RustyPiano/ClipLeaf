@@ -60,6 +60,7 @@ impl ClipStorage {
             metadata: Default::default(),
             conn,
             data_dir,
+            output_root: None,
             deleted: None,
             paired: false,
         };

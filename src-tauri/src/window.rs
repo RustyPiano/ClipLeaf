@@ -11,6 +11,33 @@ const QUICKBAR_MAX_HEIGHT: f64 = 600.0;
 pub const QUICKBAR_HIDDEN_EVENT: &str = "quickbar-hidden";
 const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 
+static SAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn save_destination(
+    app: &AppHandle,
+    name: &str,
+    extension: &str,
+) -> Result<Option<std::path::PathBuf>, String> {
+    use std::sync::atomic::Ordering;
+    use tauri_plugin_dialog::DialogExt;
+    let window = get_window(app, QUICKBAR_WINDOW_LABEL)?;
+    if SAVING.swap(true, Ordering::SeqCst) {
+        return Err("Save dialog already open".into());
+    }
+    let file = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(name)
+        .add_filter(extension.to_uppercase(), &[extension])
+        .blocking_save_file();
+    let focused = run_action_on_main_thread(app, "focus_quickbar", move || focus_quickbar(&window));
+    SAVING.store(false, Ordering::SeqCst);
+    focused?;
+    file.map(|file| file.into_path().map_err(|e| e.to_string()))
+        .transpose()
+}
+
 static QUICKBAR_BLURRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 #[cfg(windows)]
 static LAST_EXTERNAL_FOREGROUND: std::sync::atomic::AtomicIsize =
@@ -198,7 +225,7 @@ fn register_quickbar_events(window: &WebviewWindow) {
                 log::error!("Failed to hide QuickBar on close: {}", e);
             }
         }
-        tauri::WindowEvent::Focused(false) => {
+        tauri::WindowEvent::Focused(false) if !SAVING.load(std::sync::atomic::Ordering::SeqCst) => {
             *QUICKBAR_BLURRED_AT.lock().unwrap() = Some(Instant::now());
             if let Err(e) = hide_quickbar_window(&window_for_event) {
                 log::error!("Failed to hide QuickBar on blur: {}", e);

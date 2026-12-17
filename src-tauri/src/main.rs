@@ -9,6 +9,7 @@ mod file_preview;
 mod identity;
 mod links;
 mod migration;
+mod output;
 mod paste;
 mod photos;
 mod qr;
@@ -143,6 +144,7 @@ fn resolve_storage(
         .verify_sync_identity(&app.config().identifier)
         .map_err(|e| e.to_string())?;
     storage.clean_received().map_err(|e| e.to_string())?;
+    storage.attach_outputs(app.path().app_cache_dir().map_err(|e| e.to_string())?)?;
     Ok(storage)
 }
 
@@ -503,6 +505,12 @@ fn main() {
             copy_plain_text,
             copy_to_system_clipboard,
             decode_qr_code,
+            output::image_path,
+            output::save_clip_file,
+            output::use_clip_file,
+            output::prepare_image,
+            output::discard_image,
+            output::use_image_result,
             commands::preview_clip_text,
             commands::use_draft,
             sequence::start_paste_sequence,

@@ -138,19 +138,17 @@ pub async fn decode_qr_code(
     id: String,
 ) -> Result<Option<String>, String> {
     let image = with_storage(state.storage.clone(), move |storage| {
-        let item = storage
+        storage
             .get_by_id(&id)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "Clip not found".to_string())?;
-        if item.content_type != ContentType::Image {
-            return Err("Only image clips can contain QR codes".to_string());
-        }
-        Ok(item.content)
+            .ok_or_else(|| "Clip not found".to_string())
     })
     .await?;
-    let content = tauri::async_runtime::spawn_blocking(move || crate::qr::decode(&image))
-        .await
-        .map_err(|e| e.to_string())??;
+    let content = tauri::async_runtime::spawn_blocking(move || {
+        crate::qr::decode(&crate::output::png(&image)?)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let settings = state.settings.get();
     if !settings.clean_tracking_links {
         return Ok(content);
