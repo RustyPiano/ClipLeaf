@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+const RELEASE_IDENTIFIER: &str = "app.clipleaf.desktop";
 pub const LEGACY_IDENTIFIER: &str = "com.clipman.manager";
 pub const DATABASE_FILE: &str = "clipleaf.db";
 const LEGACY_DATABASE_FILE: &str = "clipman.db";
@@ -8,6 +9,9 @@ const DATABASE_SUFFIXES: [&str; 4] = ["-wal", "-shm", "-journal", ""];
 const SETTINGS_FILE: &str = "settings.json";
 
 pub fn migrate_legacy_identity(identifier: &str) -> Result<bool, String> {
+    if identifier != RELEASE_IDENTIFIER {
+        return Ok(false);
+    }
     let data_root =
         dirs::data_dir().ok_or_else(|| "Failed to resolve the data directory".to_string())?;
     let migrated = migrate_app_data_dir(
