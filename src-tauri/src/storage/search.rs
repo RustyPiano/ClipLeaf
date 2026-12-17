@@ -332,6 +332,8 @@ impl ClipPreviewItem {
                     if !ranges.is_empty() {
                         marks.image_excerpt = Some(text[window].to_owned());
                         marks.title = ranges;
+                        marks.image_ranges =
+                            Some(highlight_normalized(text, indexed, words, Field::Literal).1);
                     }
                 }
             }

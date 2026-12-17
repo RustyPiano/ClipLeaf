@@ -9,6 +9,7 @@ import type { ClipDetail, ClipItem, CopyAction, PasteMode } from '$lib/types';
 import { isMac } from '$lib/utils/platform';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 import { isSingleUrl, parseColorValue } from '$lib/utils/clip-items';
+import { imageTextBody } from '$lib/utils/image-text';
 import {
   canJoin,
   capitalizeWords,
@@ -248,7 +249,12 @@ function reportCleaningIssue(cleaned: ClipDetail) {
   );
 }
 
-export function listActions(item: ClipItem, full: ClipDetail | null, host: ActionHost) {
+export function listActions(
+  item: ClipItem,
+  full: ClipDetail | null,
+  host: ActionHost,
+  imageText = full?.imageText
+) {
   const t = i18n.t;
   const labels = quickbarLabels[i18n.locale];
   const actions: Action[] = [];
@@ -364,12 +370,24 @@ export function listActions(item: ClipItem, full: ClipDetail | null, host: Actio
         );
     }
   }
-  if (item.contentType === 'image')
+  if (item.contentType === 'image') {
+    if (imageText?.some((line) => line.text.trim()))
+      actions.push(
+        textResult(
+          'imageText',
+          store.autoPaste
+            ? name('粘贴图中文字', 'Paste text in image')
+            : name('复制图中文字', 'Copy text in image'),
+          store.autoPaste ? 'zhan tie tu zhong wen zi' : 'fu zhi tu zhong wen zi',
+          () => imageTextBody(imageText)
+        )
+      );
     actions.push(
       textResult('scan', name('识别二维码', 'Read QR code'), 'shi bie er wei ma', () =>
         clipActions.decodeQrCode(item.id)
       )
     );
+  }
   if (
     full?.contentType === 'files' &&
     !clipDetails.needsDownload(item) &&

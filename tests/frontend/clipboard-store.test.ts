@@ -112,6 +112,31 @@ describe('clipboard store races', () => {
     selectionStore.resetSelection();
   });
 
+  test('image recognition overtakes an old detail response without reading the image again', async () => {
+    const id = 'in-flight-photo';
+    let finish!: (detail: unknown) => void;
+    const calls: string[] = [];
+    const lines = [{ text: 'Ready', segments: [] }];
+    installTauriInvoke((cmd) => {
+      calls.push(cmd);
+      if (cmd === 'get_clip') return new Promise((resolve) => (finish = resolve));
+      if (cmd === 'get_image_text') return lines;
+      throw new Error(cmd);
+    });
+    const pending = clipDetails.fetchFullClip(id);
+    let received!: (value: unknown) => void;
+    const result = new Promise((resolve) => (received = resolve));
+    const stop = clipDetails.watchImageText(id, false, received);
+    await clipDetails.imageTextReady('unrelated');
+    const ready = clipDetails.imageTextReady(id);
+    finish({ id, contentType: 'image', imageUrl: 'data:image/png;base64,eA==', imageText: [] });
+    await Promise.all([pending, ready]);
+    expect(await result).toEqual(lines);
+    stop();
+    await clipDetails.imageTextReady(id);
+    expect(calls).toEqual(['get_clip', 'get_image_text']);
+  });
+
   test('ignores a stale debounced search after the query was externally cleared', async () => {
     const invoked: string[] = [];
     installTauriInvoke((cmd) => {

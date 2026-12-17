@@ -45,7 +45,7 @@
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
-  import type { ClipDetail, ClipItem, PasteMode } from '$lib/types';
+  import type { ClipDetail, ClipItem, ImageTextLine, PasteMode } from '$lib/types';
   import { highlightSegments, looksLikeCode } from '$lib/utils/clip-items';
   import { createQuickbarHover } from '$lib/utils/quickbar-hover';
   import { shortcutLabel } from '$lib/utils/shortcut';
@@ -106,6 +106,7 @@
   const labels = $derived(quickbarLabels[i18n.locale]);
   const tag = $derived(clipTag(item, selected.length));
   let full = $state.raw<ClipDetail | null>(null);
+  let imageText = $state.raw<ImageTextLine[]>([]);
   let loading = $state(true);
   let failure = $state('');
   let input: HTMLInputElement;
@@ -120,11 +121,29 @@
     const signal = getAbortSignal();
     full = null;
     failure = '';
-    if (selected.length || item.contentType === 'image' || clipDetails.needsDownload(item)) {
+    if (selected.length || clipDetails.needsDownload(item)) {
       loading = false;
       return;
     }
     loading = true;
+    if (item.contentType === 'image') {
+      imageText = [];
+      return clipDetails.watchImageText(
+        id,
+        true,
+        (lines) => {
+          const active = current?.id;
+          imageText = lines;
+          failure = '';
+          loading = false;
+          if (active) index = matches.findIndex((action) => action.id === active);
+        },
+        (error) => {
+          failure = userError(error, 'loadContentFailed');
+          loading = false;
+        }
+      );
+    }
     async function load() {
       const result = await clipDetails.forActions(id, signal);
       if (signal.aborted) return;
@@ -145,7 +164,7 @@
       ? []
       : selected.length
         ? selectionActions(selected)
-        : listActions(item, full, host)
+        : listActions(item, full, host, imageText)
   );
   const matches = $derived(actions.filter((action) => matchesAction(action, query)));
   const current = $derived(matches[index]);
@@ -170,7 +189,9 @@
   let request: Promise<void> | undefined;
   const original = $derived(full?.text ?? '');
   const value = $derived(current?.options?.[option] ?? result);
+  const inlineResult = $derived(current?.id === 'imageText' ? value : value.slice(0, 512));
   const previewText = $derived(value || original || tag.summary);
+  const previewLimit = $derived(current?.id === 'imageText' ? previewText.length : 1048576);
   const code = $derived(looksLikeCode(previewText));
   const primary = $derived(current && takesPaste(current) ? t.paste : t.copy);
   const alternate = $derived(current && takesPaste(current) ? t.copy : t.paste);
@@ -360,9 +381,13 @@
                 </span>
                 {#if !split && active && (pending || errorMessage || value)}
                   <span
-                    class="block truncate text-xs text-muted-foreground {code ? 'font-mono' : ''}"
+                    class="block text-xs text-muted-foreground {code
+                      ? 'font-mono'
+                      : ''} {action.id === 'imageText'
+                      ? 'max-h-32 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]'
+                      : 'truncate'}"
                   >
-                    {pending ? t.loading : errorMessage || value.slice(0, 512)}
+                    {pending ? t.loading : errorMessage || inlineResult}
                   </span>
                 {/if}
               </span>
@@ -405,8 +430,8 @@
               <pre
                 class="m-0 whitespace-pre-wrap {code
                   ? CODE_PREVIEW_CLASS
-                  : 'font-sans text-[15px] font-medium'}">{previewText.slice(0, 1048576)}</pre>
-              {#if previewText.length > 1048576}<p class="mt-2 text-xs text-muted-foreground">
+                  : 'font-sans text-[15px] font-medium'}">{previewText.slice(0, previewLimit)}</pre>
+              {#if previewText.length > previewLimit}<p class="mt-2 text-xs text-muted-foreground">
                   {t.previewTruncated}
                 </p>{/if}
               {#if current.compareOriginal && original && value && original !== value}
