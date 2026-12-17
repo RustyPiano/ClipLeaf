@@ -437,6 +437,7 @@ fn main() -> Result<()> {
         trace::start();
     }
     tauri::Builder::default()
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .on_page_load(move |view, page| {
             if smoke
                 && view.label() == "panel"
