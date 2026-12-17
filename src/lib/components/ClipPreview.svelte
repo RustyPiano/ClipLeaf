@@ -2,11 +2,12 @@
   import { contextualActions, canShowQr } from '$lib/actions';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
   import { onDestroy, untrack } from 'svelte';
-  import type { ClipItem, ClipDetail } from '$lib/types';
+  import type { ClipItem, ClipDetail, RemoteFilesProgress } from '$lib/types';
   import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { clipDetails } from '$lib/stores/clip-details.svelte';
+  import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
+  import TransferProgress from './TransferProgress.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
@@ -46,6 +47,7 @@
     onFilterSource,
     multiCount,
     mergeCount,
+    previewTransfer,
     onUseSelection,
     narrow,
     onBack,
@@ -57,6 +59,7 @@
     onFilterSource: (app: string) => void;
     multiCount: number;
     mergeCount: number;
+    previewTransfer?: RemoteFilesProgress;
     onUseSelection: () => void;
     narrow: boolean;
     onBack: () => void;
@@ -112,6 +115,9 @@
   const itemType = $derived(item?.contentType ?? null);
   const itemBytes = $derived(item?.contentBytes ?? 0);
   const itemTimestamp = $derived(item?.timestamp ?? 0);
+  const remote = $derived(item && isRemoteFileClip(item));
+  const ready = $derived(item && !clipDetails.needsDownload(item));
+  const fileMessage = $derived(remote && item ? clipDetails.message(item) : '');
   const editingContent = $derived(!multi && !!itemId && itemId === clipboardStore.editingClipId);
   const fileMissing = $derived(itemId !== null && clipDetails.fileMissing(itemId));
   const canUseSelection = $derived.by(() => {
@@ -128,6 +134,7 @@
     const type = itemType;
     const bytes = itemBytes;
     void itemTimestamp;
+    void ready;
     detailRequest = undefined;
     imageDimensions = null;
     copied = null;
@@ -139,6 +146,7 @@
     if (!id || !type || cached) return;
 
     const shouldAutoLoad =
+      remote ||
       (type !== 'image' && bytes <= 256 * 1024) ||
       (type === 'image' && bytes <= AUTO_LOAD_IMAGE_BYTES);
     if (!shouldAutoLoad) return;
@@ -184,7 +192,9 @@
     full ? full.truncated : new TextEncoder().encode(text).length < itemBytes
   );
   const contextual = $derived(
-    !multi && item && !editingContent ? contextualActions(item, full, onLearn)[0] : undefined
+    !multi && item && ready && !editingContent
+      ? contextualActions(item, full, onLearn)[0]
+      : undefined
   );
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
@@ -284,6 +294,7 @@
       sourceDevice: item.sourceDevice,
       text: nextContent,
       filePaths: [],
+      remoteFiles: null,
       imageUrl: null,
       truncated: false,
       originalText: null,
@@ -453,6 +464,12 @@
 
     {#if !editingContent}
       <div class="flex-none border-t border-border px-4 py-2 text-xs">
+        {#if remote && clipDetails.remote.get(item.id)?.changed}
+          <p class="mb-1">{labels.changed}</p>
+        {/if}
+        {#if fileMessage && !previewTransfer}
+          <p role="status" class="mb-1 [overflow-wrap:anywhere]">{fileMessage}</p>
+        {/if}
         <ClipMetadata
           {item}
           {full}
@@ -484,37 +501,55 @@
       <footer
         class="flex flex-none flex-wrap items-center justify-end gap-1.5 border-t border-border px-3 py-2"
       >
-        {#if !multi}
+        {#if previewTransfer}
+          <TransferProgress progress={previewTransfer} />
           <button
             type="button"
-            class="preview-ghost-btn mr-auto gap-1 {clipboardStore.autoPaste && copied === 'item'
-              ? 'qb-success-text'
-              : ''}"
-            disabled={clipActions.isUsing || fileMissing}
+            class="preview-ghost-btn"
             onmousedown={(event) => event.preventDefault()}
-            onclick={() =>
-              clipboardStore.autoPaste
-                ? void handleCopy()
-                : void clipActions.useClip(item, 'opposite')}
+            onclick={() => previewTransfer && clipDetails.cancel(previewTransfer.id)}
           >
-            {#if clipboardStore.autoPaste && copied === 'item'}
-              <Check class="h-3.5 w-3.5" />
-              {t.copied}
-            {:else}
-              {clipboardStore.autoPaste ? t.copy : t.paste}
-            {/if}
+            {t.cancel}
+          </button>
+        {:else}
+          {#if !multi}
+            <button
+              type="button"
+              class="preview-ghost-btn mr-auto gap-1 {clipboardStore.autoPaste && copied === 'item'
+                ? 'qb-success-text'
+                : ''}"
+              disabled={clipActions.isUsing || fileMissing}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() =>
+                clipboardStore.autoPaste
+                  ? void handleCopy()
+                  : void clipActions.useClip(item, 'opposite')}
+            >
+              {#if clipboardStore.autoPaste && copied === 'item'}
+                <Check class="h-3.5 w-3.5" />
+                {t.copied}
+              {:else}
+                {clipboardStore.autoPaste ? t.copy : t.paste}
+              {/if}
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
+            disabled={clipActions.isUsing || !canUseSelection}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => onUseSelection()}
+          >
+            {multi
+              ? selectionAction
+              : remote && clipDetails.resumable(item.id)
+                ? labels.resume
+                : clipboardStore.autoPaste
+                  ? t.paste
+                  : t.copy}
+            <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
           </button>
         {/if}
-        <button
-          type="button"
-          class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
-          disabled={clipActions.isUsing || !canUseSelection}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => onUseSelection()}
-        >
-          {multi ? selectionAction : clipboardStore.autoPaste ? t.paste : t.copy}
-          <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
-        </button>
       </footer>
     {/if}
   </fieldset>

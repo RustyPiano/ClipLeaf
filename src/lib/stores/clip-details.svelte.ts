@@ -2,20 +2,161 @@ import { SvelteMap } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from './toast.svelte';
 import { userError } from '$lib/utils/user-error';
-import type { ClipDetail } from '$lib/types';
+import { i18n } from '$lib/i18n';
+import { previewLabels } from '$lib/i18n/preview';
+import type { ClipDetail, ClipItem, RemoteFileStatus, RemoteFilesProgress } from '$lib/types';
 
 const FULL_CLIP_CACHE_LIMIT = 16;
 const IMAGE_DETAIL_CACHE_LIMIT = 4;
 const MAX_CACHEABLE_CONTENT_LENGTH = 256 * 1024;
 
+export function isRemoteFileClip(item: ClipItem) {
+  return item.contentType === 'files' && !!item.sourceDevice;
+}
+
+type Transfer = {
+  controller: AbortController;
+  done: Promise<boolean | null>;
+};
+
 class ClipDetails {
+  readonly remote = new SvelteMap<string, RemoteFileStatus>();
+  readonly progress = new SvelteMap<string, RemoteFilesProgress>();
+  private errors = new SvelteMap<string, string>();
+  private transfers = new SvelteMap<string, Transfer>();
   private missingFiles = new SvelteMap<string, ReadonlySet<number>>();
   private pendingDetails = new Map<string, Promise<ClipDetail | null>>();
   private fullClipCache = new Map<string, ClipDetail>();
   private imageDetailCache = new Map<string, ClipDetail>();
 
   fileMissing(id: string) {
-    return this.missingFiles.has(id);
+    const status = this.remote.get(id);
+    const error = this.errors.get(id);
+    return (
+      this.missingFiles.has(id) ||
+      (status && !status.ready && !status.online) ||
+      error === 'remote_file_missing' ||
+      error === 'remote_device_offline'
+    );
+  }
+
+  needsDownload(item: ClipItem) {
+    return isRemoteFileClip(item) && !this.remote.get(item.id)?.ready;
+  }
+
+  resumable(id: string) {
+    const status = this.remote.get(id);
+    return (
+      !this.transfers.has(id) &&
+      !status?.ready &&
+      (!!status?.received || this.errors.get(id) === 'remote_transfer_interrupted')
+    );
+  }
+
+  message(item: ClipItem) {
+    const labels = previewLabels[i18n.locale];
+    const status = this.remote.get(item.id);
+    const error = this.errors.get(item.id);
+    if (error === 'remote_file_missing') return labels.deleted;
+    if (error === 'remote_device_offline' || (status && !status.ready && !status.online))
+      return i18n.format(labels.offline, { name: item.sourceDevice! });
+    if (error === 'remote_no_space') return labels.noSpace;
+    if (error && error !== 'remote_transfer_interrupted') return error;
+    if (this.resumable(item.id)) return labels.interrupted;
+    return '';
+  }
+
+  private remoteError(item: ClipItem, error: unknown) {
+    const code = error instanceof Error ? error.message : String(error);
+    if (code === 'remote_cancelled') return;
+    if (this.remote.get(item.id)?.ready) {
+      this.remote.delete(item.id);
+      this.invalidate(item.id);
+    }
+    const known = [
+      'remote_device_offline',
+      'remote_file_missing',
+      'remote_no_space',
+      'remote_transfer_interrupted',
+    ];
+    this.errors.set(item.id, known.includes(code) ? code : userError(error));
+  }
+
+  private setStatus(id: string, status: RemoteFileStatus) {
+    if (!!this.remote.get(id)?.ready !== status.ready) {
+      this.invalidate(id);
+      this.missingFiles.delete(id);
+    }
+    this.remote.set(id, status);
+    this.errors.delete(id);
+  }
+
+  ensureFiles(item: ClipItem) {
+    const id = item.id;
+    const active = this.transfers.get(id);
+    if (active) return active.done;
+    const controller = new AbortController();
+    const done = this.download(item, controller.signal).finally(() => {
+      this.transfers.delete(id);
+      this.progress.delete(id);
+    });
+    this.transfers.set(id, { controller, done });
+    return done;
+  }
+
+  private async download(item: ClipItem, signal: AbortSignal) {
+    const id = item.id;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const status = await invoke<RemoteFileStatus>('get_remote_file_status', { id });
+      if (signal.aborted) return null;
+      this.setStatus(id, status);
+      if (status.ready) return true;
+      if (!status.online) return false;
+      timer = setTimeout(() => {
+        const latest = this.remote.get(id);
+        if (latest && !signal.aborted)
+          this.progress.set(id, { id, received: latest.received, total: latest.total });
+      }, 300);
+      await invoke('fetch_remote_files', { id });
+      const latest = this.remote.get(id);
+      if (!latest) return null;
+      this.setStatus(id, { ...latest, ready: true, received: latest.total });
+      return signal.aborted ? null : true;
+    } catch (error) {
+      if (signal.aborted || error === 'remote_cancelled') return null;
+      this.remoteError(item, error);
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  updateProgress(event: RemoteFilesProgress) {
+    const status = this.remote.get(event.id);
+    if (!status || status.ready || !this.transfers.has(event.id)) return;
+    this.remote.set(event.id, { ...status, received: event.received, total: event.total });
+    if (this.progress.has(event.id)) this.progress.set(event.id, event);
+  }
+
+  cancelActive(preferred?: string) {
+    const id =
+      preferred && this.transfers.has(preferred) ? preferred : [...this.transfers.keys()].pop();
+    if (!id) return false;
+    this.cancel(id);
+    return true;
+  }
+
+  cancel(id: string) {
+    const transfer = this.transfers.get(id);
+    if (!transfer) return;
+    const { controller } = transfer;
+    if (!controller.signal.aborted) {
+      controller.abort();
+      void invoke('cancel_remote_files', { id }).catch((error) =>
+        toastStore.add(userError(error), 'error')
+      );
+    }
   }
 
   missingIndices(id: string) {
@@ -26,7 +167,28 @@ class ClipDetails {
     this.missingFiles.clear();
   }
 
-  async checkFiles(id: string, signal: AbortSignal) {
+  async checkFiles(item: ClipItem, signal: AbortSignal) {
+    const id = item.id;
+    if (isRemoteFileClip(item)) {
+      const transfer = this.transfers.get(id);
+      const before = this.remote.get(id);
+      const stale = () =>
+        signal.aborted || transfer !== this.transfers.get(id) || before !== this.remote.get(id);
+      try {
+        const status = await invoke<RemoteFileStatus>('get_remote_file_status', { id });
+        if (stale()) return;
+        if (transfer) {
+          if (before)
+            this.remote.set(id, { ...before, online: status.online, changed: status.changed });
+          return;
+        }
+        this.setStatus(id, status);
+        if (!status.ready) return;
+      } catch (error) {
+        if (!stale()) this.remoteError(item, error);
+        return;
+      }
+    }
     try {
       const indices = await invoke<number[]>('missing_file_indices', { id });
       if (signal.aborted) return;
@@ -84,12 +246,18 @@ class ClipDetails {
   }
 
   remove(id: string) {
+    this.transfers.get(id)?.controller.abort();
+    this.remote.delete(id);
+    this.errors.delete(id);
     this.invalidate(id);
     this.imageDetailCache.delete(id);
     this.missingFiles.delete(id);
   }
 
   clear() {
+    for (const transfer of this.transfers.values()) transfer.controller.abort();
+    this.remote.clear();
+    this.errors.clear();
     this.pendingDetails.clear();
     this.fullClipCache.clear();
     this.imageDetailCache.clear();

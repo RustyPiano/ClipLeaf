@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { ClipItem, ClipDetail } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { clipDetails } from '$lib/stores/clip-details.svelte';
+  import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
+  import { formatBytes } from '$lib/utils/format-bytes';
   import { i18n } from '$lib/i18n';
   import { previewLabels } from '$lib/i18n/preview';
   import { isMac } from '$lib/utils/platform';
@@ -29,13 +30,18 @@
 
   const t = $derived(i18n.t);
   const labels = $derived(previewLabels[i18n.locale]);
-  const filePaths = $derived(full?.filePaths ?? decodeFilePaths(item));
+  const remote = $derived(isRemoteFileClip(item));
+  const filePaths = $derived(
+    full?.remoteFiles?.map((file) => file.name) ?? full?.filePaths ?? decodeFilePaths(item)
+  );
   const missingFiles = $derived(clipDetails.missingIndices(item.id));
 </script>
 
 <ul class="divide-y divide-border">
-  {#each filePaths as path, index (`${path}-${index}`)}
-    {@const isDir = looksLikeDirectory(path)}
+  {#each filePaths as name, index (`${name}-${index}`)}
+    {@const info = full?.remoteFiles?.[index]}
+    {@const path = full?.filePaths[index] ?? name}
+    {@const isDir = info?.directory ?? looksLikeDirectory(name)}
     {@const unavailable = missingFiles.has(index)}
     <li class="group flex items-center gap-2.5 py-2 first:pt-0">
       {#if isDir}
@@ -45,17 +51,21 @@
       {/if}
       <div class="min-w-0 flex-1 cursor-text select-text">
         <div class="truncate text-[13px] font-medium text-foreground">
-          {fileBasename(path) || path}
+          {info?.name ?? (fileBasename(path) || path)}
         </div>
         {#if unavailable}
           <span class="text-xs text-destructive" title={path}>{labels.missing}</span>
+        {:else if info}
+          <span class="text-xs text-muted-foreground">
+            {isDir ? labels.folder + ' · ' : ''}{formatBytes(info.bytes)}
+          </span>
         {:else if fileDirname(path)}
           <div class="truncate font-mono text-[11px] text-muted-foreground/80">
             {fileDirname(path)}
           </div>
         {/if}
       </div>
-      {#if !multi}
+      {#if !multi && (!remote || (!clipDetails.needsDownload(item) && full?.filePaths[index]))}
         <button
           type="button"
           class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100"
