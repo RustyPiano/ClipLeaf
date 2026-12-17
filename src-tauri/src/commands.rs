@@ -336,14 +336,7 @@ pub async fn check_clipboard_permission(state: State<'_, AppState>) -> Result<()
     if state.settings.get().capture_paused {
         return Ok(());
     }
-    use arboard::{Clipboard, Error};
-
-    let mut clipboard =
-        Clipboard::new().map_err(|e| format!("Failed to create clipboard: {}", e))?;
-    match clipboard.get_text() {
-        Ok(_) | Err(Error::ContentNotAvailable) => Ok(()),
-        Err(e) => Err(e.to_string()),
-    }
+    read_clipboard_text().await.map(|_| ())
 }
 
 #[tauri::command]
@@ -406,6 +399,21 @@ pub async fn copy_to_system_clipboard(
 }
 
 #[tauri::command]
+pub async fn read_clipboard_text() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|e| format!("Failed to create clipboard: {e}"))?;
+        match clipboard.get_text() {
+            Ok(text) => Ok(text),
+            Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn copy_plain_text(state: State<'_, AppState>, text: String) -> Result<(), String> {
     let _operation = state
         .clipboard_use_lock
@@ -446,6 +454,7 @@ pub async fn paste_clip(
     mode: String,
     plain: bool,
     action: Option<String>,
+    template_text: Option<String>,
 ) -> Result<crate::paste::UseOutcome, String> {
     crate::paste::use_clips(
         &app,
@@ -454,7 +463,10 @@ pub async fn paste_clip(
             ids: vec![id],
             mode,
             plain,
-            action: crate::paste::ClipAction::try_from(action.as_deref().unwrap_or("copy"))?,
+            action: match template_text {
+                Some(text) => crate::paste::ClipAction::Template(text),
+                None => crate::paste::ClipAction::try_from(action.as_deref().unwrap_or("copy"))?,
+            },
             hide: true,
         },
     )
@@ -819,7 +831,7 @@ pub async fn disable_global_shortcut(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    crate::shortcuts::disable_quickbar_shortcuts(&app, state.settings.get())
+    crate::shortcuts::disable_shortcuts(&app, state.settings.get())
 }
 
 #[tauri::command]
@@ -827,7 +839,7 @@ pub async fn enable_global_shortcut(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    crate::shortcuts::enable_quickbar_shortcuts(
+    crate::shortcuts::enable_shortcuts(
         &app,
         state.settings.get(),
         state.quickbar_foreground_window.clone(),

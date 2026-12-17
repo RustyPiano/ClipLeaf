@@ -53,7 +53,7 @@
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
 
-  const shortcutFields = ['globalShortcut', 'pinnedShortcut'] as const;
+  const shortcutFields = ['globalShortcut', 'pinnedShortcut', 'previousShortcut'] as const;
   type ShortcutField = (typeof shortcutFields)[number];
 
   let recording = $state<ShortcutField | null>(null);
@@ -71,11 +71,14 @@
     needsModifier = false;
     shortcutTask = shortcutTask
       .then(() => invoke<void>('disable_global_shortcut'))
-      .catch((error) => {
+      .catch(async (error) => {
+        toastStore.add(userError(error), 'error');
         if (revision === recordingRevision) {
           recording = null;
+          await invoke<void>('enable_global_shortcut').catch((restoreError) =>
+            toastStore.add(userError(restoreError), 'error')
+          );
         }
-        toastStore.add(userError(error), 'error');
       });
     return shortcutTask;
   }
@@ -189,15 +192,15 @@
       >
         <div class="flex items-center justify-between gap-3">
           <span id={field + '-label'} class="text-sm font-medium">
-            {field === 'globalShortcut' ? t.openClipLeaf : t.pinnedShortcut}
+            {field === 'globalShortcut' ? t.openClipLeaf : t[field]}
           </span>
           <div class="flex items-center gap-2">
-            {#if field === 'pinnedShortcut' && value && !active}
+            {#if field !== 'globalShortcut' && value && !active}
               <Button
                 variant="ghost"
                 size="sm"
                 disabled={!!recording}
-                onclick={() => (settings.pinnedShortcut = null)}
+                onclick={() => (settings[field] = null)}
               >
                 {t.clear}
               </Button>
@@ -217,6 +220,9 @@
           class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
           aria-live="polite"
         >
+          {#if field === 'previousShortcut' && !active}<span class="mr-auto">
+              {t.previousShortcutHint}
+            </span>{/if}
           {#each active ? recordedKeys : formatShortcut(value ?? '') as key, index (index)}
             <kbd class="kbd-keycap">{key}</kbd>
           {/each}

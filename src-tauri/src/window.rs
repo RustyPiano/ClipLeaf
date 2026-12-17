@@ -567,6 +567,20 @@ fn setup_quickbar_windows(_window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+pub fn previous_quickbar_focused(app: &AppHandle) -> Result<Option<bool>, String> {
+    if KEEP_OPEN.load(Ordering::SeqCst)
+        || get_window(app, SETTINGS_WINDOW_LABEL)?
+            .is_focused()
+            .map_err(to_string)?
+    {
+        return Ok(None);
+    }
+    get_window(app, QUICKBAR_WINDOW_LABEL)?
+        .is_focused()
+        .map(Some)
+        .map_err(to_string)
+}
+
 pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
     if get_window(app, QUICKBAR_WINDOW_LABEL)?
         .is_visible()

@@ -75,6 +75,7 @@ class ClipboardStore {
   onboardingCompleted = $state(true);
   globalShortcut = $state('');
   pinnedShortcut = $state<string | null>(null);
+  previousShortcut = $state<string | null>(null);
   ignoredApps = $state.raw<string[]>([]);
   firstLaunch = $state(false);
   settingsLoaded = $state(false);
@@ -381,6 +382,7 @@ class ClipboardStore {
       if (!this.settingsLoaded) this.firstLaunch = !settings.onboardingCompleted;
       this.settingsLoaded = true;
       this.pinnedShortcut = settings.pinnedShortcut;
+      this.previousShortcut = settings.previousShortcut;
       this.ignoredApps = settings.ignoredApps;
       this.autoPaste = settings.autoPaste;
       this.capturePaused = settings.capturePaused;

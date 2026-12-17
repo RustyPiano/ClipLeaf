@@ -41,7 +41,6 @@ use commands::{
 };
 use paste::CopyWrite;
 use settings::SettingsManager;
-use shortcuts::register_quickbar_shortcut;
 use storage::ClipStorage;
 use tray::{build_tray_menu, TrayIconCache, TRAY_ID};
 
@@ -430,30 +429,10 @@ fn main() {
             }
             log::info!("Clipboard monitoring started");
 
-            let current_shortcut = settings.global_shortcut;
-
-            if let Err(e) = register_quickbar_shortcut(
-                app.handle(),
-                current_shortcut.as_str(),
-                quickbar_foreground_window.clone(),
-                quickbar_panel.clone(),
-                window::QuickBarPanel::Recent,
+            if let Err(e) = shortcuts::enable_shortcuts(
+                app.handle(), settings, quickbar_foreground_window, quickbar_panel,
             ) {
-                log::error!("{}", e);
-            }
-
-            if let Some(pinned_shortcut) = settings.pinned_shortcut {
-                if let Err(e) = register_quickbar_shortcut(
-                    app.handle(),
-                    pinned_shortcut.as_str(),
-                    quickbar_foreground_window,
-                    quickbar_panel,
-                    window::QuickBarPanel::Pinned,
-                ) {
-                    log::warn!("{}", e);
-                } else {
-                    log::info!("Pinned shortcut registered: {}", pinned_shortcut);
-                }
+                log::error!("{e}");
             }
 
             if !shortcuts::shortcut_failures_for(app.handle()).is_empty() {
@@ -507,6 +486,7 @@ fn main() {
             check_accessibility_permission,
             open_accessibility_settings,
             clear_non_pinned_history,
+            commands::read_clipboard_text,
             copy_plain_text,
             copy_to_system_clipboard,
             decode_qr_code,

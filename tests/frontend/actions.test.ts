@@ -70,6 +70,29 @@ function ids(text: string) {
 }
 
 describe('QuickBar actions', () => {
+  test('only complete favorites offer literal use immediately after paste', () => {
+    const favorite = { ...item, isPinned: true, hasHtml: true };
+    const full = detail('const message = "{{称呼}}";');
+    const actions = listActions(favorite, full, host);
+    const paste = actions.findIndex((action) => action.id === 'paste');
+    expect(actions[paste + 1].id).toBe('literal');
+    expect(selectionActions([favorite], full).map((action) => action.id)).toContain('literal');
+    expect(matchesAction(actions[paste + 1], 'yyzt')).toBe(true);
+    expect(actions.filter((action) => action.shortcut === 'Alt+Enter')).toHaveLength(1);
+    expect(menuActions(favorite, host).some((action) => action.id === 'literal')).toBe(false);
+    expect(
+      listActions(favorite, { ...full, truncated: true }, host).some(
+        (action) => action.id === 'literal'
+      )
+    ).toBe(false);
+    expect(
+      listActions({ ...favorite, contentBytes: 1048577 }, full, host).some(
+        (action) => action.id === 'literal'
+      )
+    ).toBe(false);
+    expect(ids(full.text)).not.toContain('literal');
+  });
+
   test('menu has at most eight commands and hides inapplicable formats and edits', () => {
     expect(menuActions({ ...item, hasHtml: true }, host).map((a) => a.id)).toEqual([
       'paste',

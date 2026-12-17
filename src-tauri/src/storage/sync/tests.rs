@@ -1053,6 +1053,7 @@ fn remote_files_never_become_paths_even_after_leave_or_undo() {
     assert_eq!(ids(&c).len(), 2);
     pin(&b, &id, true);
     b.create_pinned_text("available", None).unwrap();
+    assert_eq!(b.previous_id().unwrap(), None);
     let export = temp_db_path("skip-remote");
     assert_eq!(b.export_pinned_to(&export).unwrap(), (1, 1));
     std::fs::remove_file(export).unwrap();

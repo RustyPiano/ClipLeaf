@@ -46,6 +46,7 @@
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { clipboardStore as store } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { canBeTemplate } from '$lib/utils/template';
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
@@ -127,17 +128,19 @@
   let composing = false;
 
   $effect(() => {
-    const id = item.id;
-    void item.timestamp;
+    const singleFavorite = selected.length === 1 && canBeTemplate(selected[0]);
+    const target = singleFavorite ? selected[0] : item;
+    const id = target.id;
+    void target.timestamp;
     const signal = getAbortSignal();
     full = null;
     failure = '';
-    if (selected.length || clipDetails.needsDownload(item)) {
+    if ((selected.length && !singleFavorite) || clipDetails.needsDownload(target)) {
       loading = false;
       return;
     }
     loading = true;
-    if (item.contentType === 'image') {
+    if (target.contentType === 'image') {
       imageText = [];
       return clipDetails.watchImageText(
         id,
@@ -156,7 +159,9 @@
       );
     }
     async function load() {
-      const result = await clipDetails.forActions(id, signal);
+      const result = singleFavorite
+        ? await clipDetails.fetchFullClip(id)
+        : await clipDetails.forActions(id, signal);
       if (signal.aborted) return;
       if (result) full = result;
       else failure = t.loadContentFailed;
@@ -174,7 +179,7 @@
     loading || failure
       ? []
       : selected.length
-        ? selectionActions(selected)
+        ? selectionActions(selected, full)
         : listActions(item, full, host, imageText)
   );
   const matches = $derived(actions.filter((action) => matchesAction(action, query)));

@@ -35,13 +35,7 @@ impl SettingsEffects for AppSettingsEffects<'_> {
             foreground_store: self.state.quickbar_foreground_window.clone(),
             panel_store: self.state.quickbar_panel.clone(),
         };
-        apply_shortcut_changes(
-            &registry,
-            &from.global_shortcut,
-            from.pinned_shortcut.as_deref(),
-            &to.global_shortcut,
-            to.pinned_shortcut.as_deref(),
-        )
+        apply_shortcut_changes(&registry, from, to)
     }
 
     fn save(&self, settings: &Settings) -> Result<(), String> {

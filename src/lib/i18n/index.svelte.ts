@@ -71,6 +71,10 @@ const zh = {
   shortcutUnset: '未设置',
   recordingHint: '按下快捷键组合，按 Esc 取消',
   pinnedShortcut: '打开收藏',
+  previousShortcut: '粘贴上一条',
+  previousShortcutHint: '再按一次换回原来那条',
+  pasteLiteral: '原样粘贴',
+  copyLiteral: '原样复制',
   shortcutModifierRequired:
     '请按住 Ctrl、Alt、Command 或 Windows 键，再按其他键。F1 至 F24 可单独使用。',
 
@@ -420,6 +424,10 @@ const en: Translations = {
   shortcutUnset: 'Not set',
   recordingHint: 'Press a key combination, or Esc to cancel',
   pinnedShortcut: 'Open favorites',
+  previousShortcut: 'Paste previous item',
+  previousShortcutHint: 'Press again to switch back',
+  pasteLiteral: 'Paste as is',
+  copyLiteral: 'Copy as is',
   shortcutModifierRequired:
     'Hold Ctrl, Alt, Command, or the Windows key and press another key. F1 through F24 can be used on their own.',
 
@@ -691,7 +699,7 @@ const en: Translations = {
   fileSaveFailed: 'Could not save the file. Check the location and write permissions.',
   mergeTooLarge: 'Merged content cannot exceed 50 MB.',
   shortcutUnavailable: 'Could not set this shortcut. Try another combination.',
-  shortcutConflict: 'Choose different shortcuts for ClipLeaf and Favorites.',
+  shortcutConflict: 'Choose a different shortcut for each action.',
   historyCleanupFailed: 'Settings saved, but history cleanup failed.',
   clipboardUnavailable: 'Could not access the clipboard. Try again.',
   historyCleanupIncomplete:

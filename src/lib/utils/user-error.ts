@@ -10,7 +10,7 @@ function errorKey(message: string, fallback: MessageKey): MessageKey {
   if (message === 'Shortcut requires a modifier or function key') return 'shortcutModifierRequired';
   if (message.startsWith('Invalid shortcut:') || message.startsWith('Failed to register shortcut'))
     return 'shortcutUnavailable';
-  if (message.startsWith('Pinned shortcut cannot match')) return 'shortcutConflict';
+  if (message === 'Shortcut cannot match another shortcut') return 'shortcutConflict';
   if (message.startsWith('Failed to create clipboard')) return 'clipboardUnavailable';
   if (message.startsWith('Destination already contains ClipLeaf data'))
     return 'migrationFolderInUse';

@@ -11,6 +11,7 @@
   import type { Tip } from '$lib/utils/quickbar-tips.svelte';
 
   let {
+    template,
     inActions,
     action,
     activeTip,
@@ -22,6 +23,7 @@
     stitchLabel,
     backToList,
   }: {
+    template: boolean;
     inActions: boolean;
     action: Action | undefined;
     activeTip: Tip | null;
@@ -54,6 +56,16 @@
 <div class="min-w-0" class:truncate={!activeTip} aria-live="polite">
   {#if clipActions.isUsing}
     {t.loading}
+  {:else if clipActions.form}
+    <span class="inline-flex items-center gap-3">
+      <span>
+        <kbd class="kbd-keycap">{shortcutLabel('Alt+Enter')}</kbd>
+        {(clipActions.form.mode === 'default') === clipboardStore.autoPaste
+          ? t.pasteLiteral
+          : t.copyLiteral}
+      </span>
+      <span><kbd class="kbd-keycap">Esc</kbd> {labels.backToList}</span>
+    </span>
   {:else if inActions}
     <span class="inline-flex items-center gap-3">
       <span><kbd class="kbd-keycap">↑↓</kbd> {labels.select}</span>
@@ -134,10 +146,14 @@
           <kbd class="kbd-keycap">{enterKey}</kbd>
           {clipboardStore.autoPaste ? t.paste : t.copy}
         </span>
-        {#if selectedItem.hasHtml}
+        {#if template || selectedItem.hasHtml}
           <span>
             <kbd class="kbd-keycap">{shortcutLabel('Alt+Enter')}</kbd>
-            {clipActions.alternateFormatLabel}
+            {template
+              ? clipboardStore.autoPaste
+                ? t.pasteLiteral
+                : t.copyLiteral
+              : clipActions.alternateFormatLabel}
           </span>
         {:else}
           <span>

@@ -346,6 +346,78 @@ describe('clipboard store races', () => {
     expect(clipboardStore.isSearchPending).toBe(false);
   });
 
+  test('a template reads once, honors explicit copy and never saves the result', async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const saved: string[] = [];
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: { setItem: (key: string, value: string) => saved.push(key + '=' + value) },
+    });
+    const item = clip({ id: 'auto-template', isPinned: true, hasHtml: true });
+    const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+    let clipboard = 'private';
+    installTauriInvoke(async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === 'get_clip')
+        return { ...item, text: '{{clipboard}} / {{剪贴板}}', truncated: false };
+      if (cmd === 'read_clipboard_text') return clipboard;
+      return 'copied';
+    });
+    try {
+      expect(await clipActions.copyToClipboard(item)).toBe(true);
+      expect(calls).toEqual([
+        ['get_clip', { id: item.id }],
+        ['read_clipboard_text', {}],
+        [
+          'paste_clip',
+          { id: item.id, mode: 'opposite', plain: true, templateText: 'private / private' },
+        ],
+      ]);
+      expect(saved).toEqual(['learned-favorite=3']);
+      clipboard = '';
+      calls.length = 0;
+      await clipActions.useClip(item, 'default', { plain: false });
+      expect(clipActions.form?.values).toEqual(['', '']);
+      expect(calls.map(([cmd]) => cmd)).toEqual(['read_clipboard_text']);
+      clipActions.form = null;
+      await clipActions.useClip(item, 'default', { literal: true });
+      expect(calls.map(([cmd]) => cmd)).toEqual(['read_clipboard_text', 'paste_clip']);
+      expect(calls.at(-1)?.[1]?.templateText).toBeUndefined();
+    } finally {
+      clipActions.form = null;
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  });
+
+  test('incomplete favorites bypass templates and cancelled clipboard reads cannot paste', async () => {
+    const calls: string[] = [];
+    installTauriInvoke(async (cmd, args) => {
+      calls.push(cmd);
+      if (cmd === 'get_clip')
+        return {
+          id: args?.id,
+          contentType: 'text',
+          text: '{{clipboard}}',
+          truncated: args?.id === 'partial',
+        };
+      if (cmd === 'read_clipboard_text') {
+        selectionStore.cancelUse();
+        return 'private';
+      }
+      return 'copied';
+    });
+    await clipActions.copyToClipboard(clip({ id: 'partial', isPinned: true }));
+    await clipActions.useClip(clip({ id: 'cancelled', isPinned: true }));
+    expect(calls).toEqual([
+      'get_clip',
+      'copy_to_system_clipboard',
+      'get_clip',
+      'read_clipboard_text',
+    ]);
+    expect(clipActions.form).toBeNull();
+  });
+
   test('useClip forwards the plain flag, defaulting to the paste format', async () => {
     const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
     installTauriInvoke((cmd, args) => {
