@@ -12,7 +12,19 @@ pub(super) fn cleanup_db(path: &Path) {
     let _ = remove_sqlite_database_files(path);
 }
 
-pub(super) fn test_item(
+pub(crate) fn memory() -> super::ClipStorage {
+    let db = super::ClipStorage {
+        conn: rusqlite::Connection::open_in_memory().unwrap(),
+        data_dir: Default::default(),
+        deleted: None,
+        paired: false,
+    };
+    super::ClipStorage::initialize_schema(&db.conn).unwrap();
+    super::ClipStorage::initialize_fts(&db.conn).unwrap();
+    db
+}
+
+pub(crate) fn test_item(
     id: &str,
     content: &[u8],
     timestamp: i64,

@@ -26,11 +26,16 @@ struct CaptureSource {
     app: Option<String>,
     url: Option<String>,
     concealed: bool,
+    universal: bool,
+    sequence: Option<u64>,
 }
 
 impl CaptureSource {
     fn from_clipboard(sequence: Option<u64>, settings: &Settings) -> Option<Self> {
-        let mut source = Self::default();
+        let mut source = Self {
+            sequence,
+            ..Default::default()
+        };
         let marker = read_clipboard_metadata(&mut source);
         source.checked(marker, sequence, settings)
     }
@@ -99,6 +104,64 @@ fn read_clipboard_snapshot(clipboard: &mut Clipboard) -> Option<ClipboardSnapsho
     None
 }
 
+pub(crate) fn current_in_history(state: &AppState, empty_only: bool) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    let empty = objc2_app_kit::NSPasteboard::generalPasteboard()
+        .types()
+        .is_some_and(|types| types.is_empty());
+    #[cfg(windows)]
+    let empty = unsafe {
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, CountClipboardFormats, OpenClipboard,
+        };
+        OpenClipboard(windows::Win32::Foundation::HWND(std::ptr::null_mut()))
+            .map_err(|e| e.to_string())?;
+        let empty = CountClipboardFormats() == 0;
+        CloseClipboard().map_err(|e| e.to_string())?;
+        empty
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let empty = {
+        use x11rb::protocol::xproto::ConnectionExt;
+        let watch = X11_SELECTION_WATCH.lock().unwrap();
+        let watch = watch.as_ref().ok_or("Missing X11 sequence")?;
+        watch
+            .connection
+            .get_selection_owner(watch.clipboard)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?
+            .owner
+            == x11rb::NONE
+    };
+    if empty || empty_only {
+        return Ok(empty);
+    }
+    let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
+    let Some(snapshot) = read_clipboard_snapshot(&mut clipboard) else {
+        return Ok(false);
+    };
+    let marker = match snapshot {
+        ClipboardSnapshot::Image(image) => {
+            let processed = process_clipboard_image(
+                image.width,
+                image.height,
+                image.bytes.into_owned(),
+                state.settings.get().max_image_dimension,
+            )?;
+            CopyMarker::from_payload(ContentType::Image, &processed.content_png)
+        }
+        other => snapshot_marker(&other),
+    };
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .matches_history(&marker, false)
+        .map(|id| id.is_some())
+        .map_err(|e| e.to_string())
+}
+
 fn snapshot_marker(snapshot: &ClipboardSnapshot) -> CopyMarker {
     match snapshot {
         ClipboardSnapshot::Files(paths) => {
@@ -150,11 +213,15 @@ impl ClipboardHandler for Handler {
             self.last_marker = None;
             self.generation = generation;
         }
+        let sequence = crate::paste::clipboard_sequence();
+        state
+            .sync
+            .tracker
+            .observe(sequence, crate::sync::clipboard::Time::now());
         let settings = state.settings.get();
         if settings.capture_paused {
             return CallbackResult::Next;
         }
-        let sequence = crate::paste::clipboard_sequence();
         let Some(mut source) = CaptureSource::from_clipboard(sequence, &settings) else {
             return CallbackResult::Next;
         };
@@ -183,11 +250,15 @@ impl ClipboardHandler for Handler {
             }
             _ => None,
         };
+        let own = is_self_copied(&self.last_copied_by_us, &marker, sequence);
+        if own {
+            state.sync.tracker.self_write(sequence);
+        }
         if !record_marker_and_decide_dispatch(
             &marker,
             &mut self.last_marker,
             capture_rich_text || cleaned_text.is_some(),
-            is_self_copied(&self.last_copied_by_us, &marker, sequence),
+            own,
             sequence,
         ) {
             return CallbackResult::Next;
@@ -213,9 +284,10 @@ impl ClipboardHandler for Handler {
                 process_files_change(app_handle, paths, source, &settings, generation)
             }
             ClipboardSnapshot::Text { text, html } => {
+                let universal = source.universal;
                 if let Some(rewrite) =
                     capture_text(&text, html, cleaned_text, source, &settings, |item| {
-                        save_to_storage(app_handle, item, generation)
+                        save_to_storage(app_handle, item, generation, sequence, universal)
                     })
                 {
                     rewrite_live_text(app_handle, &text, rewrite, sequence);
@@ -336,6 +408,14 @@ fn rewrite_live_text(
         crate::paste::write_plain_text_to_system_clipboard(&rewrite.text, &state.last_copied_by_us)
     {
         log::warn!("Failed to rewrite the clipboard as plain text: {}", e);
+    } else {
+        let next = state
+            .last_copied_by_us
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(CopyWrite::sequence);
+        state.sync.tracker.rewritten(sequence, next);
     }
 }
 
@@ -378,7 +458,13 @@ fn process_files_change(
         html: None,
         original_text: None,
     };
-    save_to_storage(app_handle, item, generation);
+    save_to_storage(
+        app_handle,
+        item,
+        generation,
+        source.sequence,
+        source.universal,
+    );
 }
 
 fn process_image_change(
@@ -419,7 +505,13 @@ fn process_image_change(
                     html: None,
                     original_text: None,
                 };
-                save_to_storage(&app_handle, item, generation);
+                save_to_storage(
+                    &app_handle,
+                    item,
+                    generation,
+                    source.sequence,
+                    source.universal,
+                );
             }
             Err(e) => log::error!("Failed to process clipboard image: {}", e),
         }
@@ -447,7 +539,13 @@ pub(crate) fn emit_history_trimmed(app: &AppHandle, removed: Vec<String>) {
     }
 }
 
-fn save_to_storage(app_handle: &AppHandle, item: ClipItem, generation: u64) -> bool {
+fn save_to_storage(
+    app_handle: &AppHandle,
+    item: ClipItem,
+    generation: u64,
+    sequence: Option<u64>,
+    universal: bool,
+) -> bool {
     use crate::storage::FrontendClipItem;
     use crate::tray::update_tray_menu;
 
@@ -463,11 +561,32 @@ fn save_to_storage(app_handle: &AppHandle, item: ClipItem, generation: u64) -> b
         }
         let max_history_items = state.settings.get().max_history_items;
 
-        storage
-            .insert(&item, max_history_items)
+        let insert = || {
+            if universal && item.local_only == Some(false) {
+                let marker = CopyMarker::from_payload(item.content_type.clone(), &item.content);
+                if let Some(id) = storage.matches_history(&marker, true)? {
+                    return Ok((Some(id), Vec::new()));
+                }
+            }
+            storage.insert(&item, max_history_items)
+        };
+        insert()
             .and_then(|(existing_id, removed)| {
                 emit_history_trimmed(app_handle, removed);
-                storage.get_preview_by_id(existing_id.as_deref().unwrap_or(&item.id))
+                let id = existing_id.as_deref().unwrap_or(&item.id);
+                let preview = storage.get_preview_by_id(id)?;
+                if let Some(sequence) = sequence.filter(|_| preview.is_some()) {
+                    let author = if !universal
+                        && item.content_type != ContentType::Files
+                        && storage.is_paired()
+                    {
+                        storage.captured_stamp(id)?
+                    } else {
+                        None
+                    };
+                    state.sync.tracker.saved(sequence, id.to_owned(), author);
+                }
+                Ok(preview)
             })
             .map(|preview| {
                 if let Some(item) = preview {
@@ -606,7 +725,7 @@ pub async fn copy_example(app: AppHandle, state: tauri::State<'_, AppState>) -> 
             },
             &settings,
             |item| {
-                saved = save_to_storage(&app, item, generation);
+                saved = save_to_storage(&app, item, generation, None, false);
                 saved
             },
         );
@@ -705,6 +824,7 @@ fn read_clipboard_metadata(source: &mut CaptureSource) -> Result<bool, String> {
     let mut sensitive = false;
     for kind in types.iter() {
         let name = kind.to_string();
+        source.universal |= name == "com.apple.is-remote-clipboard";
         sensitive |= IGNORED_PASTEBOARD_TYPES.contains(&name.as_str());
         if name == "org.chromium.source-url" {
             source.url = pasteboard

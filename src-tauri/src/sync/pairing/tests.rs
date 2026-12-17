@@ -60,28 +60,9 @@ fn join_only_an_existing_group_with_another_active_member() {
 
 #[tokio::test]
 async fn pairing_returns_both_identities_after_discovery_stops() {
-    let code = Code::generate(1).unwrap();
-    let parsed = Code::parse(&code.formatted()).unwrap();
-    let (left, right) = tokio::join!(code.derive(), parsed.derive());
-    let (left, right) = (left.unwrap(), right.unwrap());
-    let (server, addr) = net::loopback(left.secret, ALPN).await;
-    assert_eq!(addr.id, right.secret.public());
-    let (client, _) = net::loopback(SecretKey::generate(), ALPN).await;
     let a = identity("显示");
     let b = identity("输入");
-    let display = launch(
-        server.clone(),
-        display(server, a.clone(), left.auth, stream::empty()),
-    );
-    let input = launch(
-        client.clone(),
-        input(client, addr, b.clone(), right.auth, stream::empty()),
-    );
-    let (shown, entered) = timeout(Duration::from_secs(12), async {
-        tokio::join!(display.wait(), input.wait())
-    })
-    .await
-    .unwrap();
+    let (shown, entered) = loopback_pair(a.clone(), b.clone()).await;
     let paired = shown.unwrap();
     assert_eq!(paired.display, a);
     assert_eq!(paired.input, b);
@@ -142,4 +123,30 @@ async fn expires_at_ten_minutes() {
     let start = Instant::now();
     expiry().await;
     assert!((LIFETIME..LIFETIME + Duration::from_secs(1)).contains(&start.elapsed()));
+}
+
+pub(crate) async fn loopback_pair(
+    a: Identity,
+    b: Identity,
+) -> (Result<Paired, Error>, Result<Paired, Error>) {
+    let code = Code::generate(1).unwrap();
+    let parsed = Code::parse(&code.formatted()).unwrap();
+    let (left, right) = tokio::join!(code.derive(), parsed.derive());
+    let (left, right) = (left.unwrap(), right.unwrap());
+    let (server, addr) = net::loopback(left.secret, ALPN).await;
+    assert_eq!(addr.id, right.secret.public());
+    let (client, _) = net::loopback(SecretKey::generate(), ALPN).await;
+    let display = launch(
+        server.clone(),
+        display(server, a, left.auth, stream::empty()),
+    );
+    let input = launch(
+        client.clone(),
+        input(client, addr, b, right.auth, stream::empty()),
+    );
+    timeout(Duration::from_secs(10), async {
+        tokio::join!(display.wait(), input.wait())
+    })
+    .await
+    .unwrap()
 }

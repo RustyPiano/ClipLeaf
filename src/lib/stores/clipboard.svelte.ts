@@ -41,6 +41,7 @@ class ClipboardStore {
   private historyRead: { incoming: ClipItem[]; removed: Set<string> } | null = null;
   private pendingReload: Promise<void> | null = null;
   private reloadNeeded = false;
+  private syncChanges = 0;
   private pendingPinIds = new Set<string>();
 
   searchResults = $state.raw<ClipItem[]>([]);
@@ -170,7 +171,12 @@ class ClipboardStore {
   );
 
   async initialize() {
-    await listen('clips-used', () => {
+    await listen<{ changed: number; removed: string[] } | null>('clips-used', ({ payload }) => {
+      if (payload) {
+        clipDetails.clear();
+        if (payload.removed.length) this.removeClipsLocally(payload.removed, false);
+        this.syncChanges += payload.changed;
+      }
       void this.reloadFromBackend();
     });
     await listen('settings-changed', () => {
@@ -249,7 +255,17 @@ class ClipboardStore {
     }
     this.historyError = null;
 
-    const pageLimit = Math.max(ClipboardStore.PAGE_SIZE, this.recentItems.length);
+    let pageLimit = Math.max(ClipboardStore.PAGE_SIZE, this.recentItems.length);
+    if (this.syncChanges) {
+      for (let i = this.recentItems.length - 1; i >= 0; i--) {
+        const { id } = this.recentItems[i];
+        if (selectionStore.selectedId === id || selectionStore.selectedIds.has(id)) {
+          pageLimit = Math.max(pageLimit, i + 1 + this.syncChanges);
+          break;
+        }
+      }
+      this.syncChanges = 0;
+    }
 
     try {
       const [recentRaw, pinned] = await Promise.all([
@@ -806,9 +822,9 @@ class ClipboardStore {
     );
   }
 
-  private removeClipsLocally(ids: string[]) {
+  private removeClipsLocally(ids: string[], cancelUse = true) {
     const idSet = new Set(ids);
-    if (!this.interactionPending) selectionStore.cancelUse();
+    if (cancelUse && !this.interactionPending) selectionStore.cancelUse();
     this.pageRequests.next();
     this.isLoadingMore = false;
     for (const id of ids) {
