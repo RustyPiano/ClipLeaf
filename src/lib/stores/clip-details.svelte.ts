@@ -1,3 +1,4 @@
+import { splitContent, type Content } from '$lib/split/model';
 import { SvelteMap } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from './toast.svelte';
@@ -250,13 +251,30 @@ class ClipDetails {
     return request;
   }
 
-  async forActions(id: string, signal: AbortSignal) {
+  private splitTables = new WeakMap<ClipDetail, Promise<Content>>();
+
+  forSplit(detail: ClipDetail, hasHtml: boolean) {
+    const cached = this.splitTables.get(detail);
+    if (cached) return cached;
+    const html = hasHtml
+      ? invoke<string | null>('get_clip_html', { id: detail.id })
+      : Promise.resolve(null);
+    const pending = html.then((value) => splitContent(detail.text, value));
+    this.splitTables.set(detail, pending);
+    void pending.catch(() => this.splitTables.delete(detail));
+    return pending;
+  }
+
+  async forActions(
+    id: string,
+    signal: AbortSignal
+  ): Promise<(ClipDetail & { previewTruncated?: boolean }) | null> {
     const detail = await this.fetchFullClip(id);
     if (!detail || signal.aborted) return null;
     if (!detail.truncated && !detail.originalText) return detail;
     const complete = await invoke<ClipDetail | null>('get_clip', { id, forActions: true });
     if (!complete || complete.truncated) throw new Error('Incomplete clip');
-    return complete;
+    return detail.truncated ? { ...complete, previewTruncated: true } : complete;
   }
 
   watchImageText(

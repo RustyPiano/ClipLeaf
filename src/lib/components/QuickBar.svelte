@@ -4,6 +4,7 @@
   import { guide } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
   import ClipMenu from './ClipMenu.svelte';
+  import SplitEditor from '$lib/split/SplitEditor.svelte';
   import AnnotationEditor from '$lib/annotation/AnnotationEditor.svelte';
   import { getAbortSignal, onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -22,7 +23,7 @@
   import { createQuickbarTips, finishTip } from '$lib/utils/quickbar-tips.svelte';
   import { acknowledgeFeatures, recordLaunch } from '$lib/utils/feature-history';
   import { SEARCH_INPUT_ID, ONBOARDING_START_ID } from '$lib/constants';
-  import type { ClipItem, PasteMode, RemoteFilesProgress } from '$lib/types';
+  import type { ClipDetail, ClipItem, PasteMode, RemoteFilesProgress } from '$lib/types';
   import { createQuickbarHover } from '$lib/utils/quickbar-hover';
   import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
   import QuickBarHints from './quickbar/QuickBarHints.svelte';
@@ -47,6 +48,8 @@
   let actionList = $state<ActionList>();
   let actionTarget = $state<string | null>(null);
   let annotation = $state.raw<ClipItem>();
+  let splitting = $state.raw<{ full: ClipDetail; hasHtml: boolean }>();
+  const editorOpen = $derived(!!annotation || !!splitting);
   let editor = $state<AnnotationEditor>();
   const selectedClips = $derived(selectionStore.selectedItems(displayItems));
   let actionsOpen = $state(false);
@@ -299,7 +302,7 @@
     selectionStore.cancelUse();
     actionTarget = null;
     void tick().then(() => {
-      if (!annotation && !document.activeElement?.closest('[data-row-editor]')) focusSearch();
+      if (!editorOpen && !document.activeElement?.closest('[data-row-editor]')) focusSearch();
     });
   }
 
@@ -347,15 +350,19 @@
     clipboardStore.startLabelEdit(selectedItem);
   }
 
-  async function showDetail(action: 'edit' | 'qr' | 'view') {
+  async function showDetail(action: 'edit' | 'qr' | 'view' | 'split', full?: ClipDetail) {
     const id = selectedItem?.id;
-    if (action === 'edit' && selectedItem?.contentType === 'image') {
+    if (
+      (action === 'edit' && selectedItem?.contentType === 'image') ||
+      (action === 'split' && full && selectedItem?.contentType === 'text')
+    ) {
       if (multiCount || clipboardStore.interactionPending || clipActions.isUsing) return;
       hover.disarm();
       selectionStore.cancelUse();
       selectionStore.selectedId = id;
       narrowOpen = false;
-      annotation = selectedItem;
+      if (action === 'split' && full) splitting = { full, hasHtml: selectedItem.hasHtml };
+      else annotation = selectedItem;
       return;
     }
     if (narrow) narrowOpen = true;
@@ -390,7 +397,7 @@
       selectedIndex,
       showPreview,
       menuOpen: actionsOpen || !!menu || !!actionTarget,
-      blocked: clipboardStore.interactionPending || editing || !!annotation || clipActions.dragging,
+      blocked: clipboardStore.interactionPending || editing || editorOpen || clipActions.dragging,
     }),
     (index) => selectionStore.setSelectedIndex(index, displayItems)
   );
@@ -472,7 +479,7 @@
   }
 
   function handleKey(event: KeyboardEvent) {
-    if (annotation || clipActions.dragging) return;
+    if (editorOpen || clipActions.dragging) return;
     if (form) return templateEditor?.handleKey(event);
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (
@@ -730,6 +737,7 @@
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-hidden', () => {
         clipActions.form = null;
+        splitting = undefined;
         editor?.hide();
         preview?.clearImageSelection();
         selectionStore.cancelUse();
@@ -769,7 +777,7 @@
 
 <div
   bind:this={quickbar}
-  inert={!!annotation}
+  inert={editorOpen}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
   <div class="contents" inert={!!form}>
@@ -1007,7 +1015,16 @@
     </div>
   </footer>
 </div>
-{#if annotation}
+{#if splitting}
+  <SplitEditor
+    {...splitting}
+    close={() => {
+      splitting = undefined;
+      hover.disarm();
+      void tick().then(focusSearch);
+    }}
+  />
+{:else if annotation}
   <AnnotationEditor
     bind:this={editor}
     item={annotation}

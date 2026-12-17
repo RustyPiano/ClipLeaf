@@ -145,6 +145,17 @@ pub async fn get_image_text(
 }
 
 #[tauri::command]
+pub async fn get_clip_html(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<String>, String> {
+    with_storage(state.storage.clone(), move |storage| {
+        storage.get_clip_html(&id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_clip(
     state: State<'_, AppState>,
     id: String,
@@ -474,11 +485,20 @@ pub async fn paste_clip(
 }
 
 #[tauri::command]
+pub async fn preview_table_cells(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    crate::paste::preview_table_cells(state.inner(), ids).await
+}
+
+#[tauri::command]
 pub async fn paste_clips(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
     mode: String,
+    layout: Option<crate::paste::TableLayout>,
 ) -> Result<crate::paste::UseOutcome, String> {
     crate::paste::use_clips(
         &app,
@@ -487,7 +507,7 @@ pub async fn paste_clips(
             ids,
             mode,
             plain: true,
-            action: crate::paste::ClipAction::Merge,
+            action: crate::paste::ClipAction::Merge(layout),
             hide: true,
         },
     )

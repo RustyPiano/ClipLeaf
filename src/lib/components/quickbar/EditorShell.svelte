@@ -8,6 +8,8 @@
 
   let {
     label,
+    primaryLabel,
+    disabled = false,
     children,
     tools,
     busy,
@@ -18,6 +20,8 @@
     onKey,
   }: {
     label: string;
+    primaryLabel?: string;
+    disabled?: boolean;
     children: Snippet;
     tools: Snippet;
     busy: boolean;
@@ -27,7 +31,7 @@
     onUse: (mode: PasteMode) => void;
     onKey: (event: KeyboardEvent) => void;
   } = $props();
-  const primary = $derived(clipboardStore.autoPaste ? i18n.t.paste : i18n.t.copy);
+  const primary = $derived(primaryLabel ?? (clipboardStore.autoPaste ? i18n.t.paste : i18n.t.copy));
   const alternate = $derived(clipboardStore.autoPaste ? i18n.t.copy : i18n.t.paste);
 
   function handleKey(event: KeyboardEvent) {
@@ -43,7 +47,8 @@
       !(event.target instanceof HTMLButtonElement)
     ) {
       event.preventDefault();
-      if (!event.repeat && ready) onUse(event.metaKey || event.ctrlKey ? 'opposite' : 'default');
+      if (!event.repeat && ready && !disabled)
+        onUse(event.metaKey || event.ctrlKey ? 'opposite' : 'default');
     }
   }
 </script>
@@ -68,23 +73,32 @@
     inert={busy || !ready}
   >
     {@render tools()}
+    {#if !primaryLabel}
+      <button
+        type="button"
+        class="ml-auto rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent"
+        title={alternate + ' · ' + shortcutLabel('CommandOrControl+Enter')}
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => onUse('opposite')}
+      >
+        {alternate}
+      </button>
+    {/if}
     <button
       type="button"
-      class="ml-auto rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent"
-      title={alternate + ' · ' + shortcutLabel('CommandOrControl+Enter')}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={() => onUse('opposite')}
-    >
-      {alternate}
-    </button>
-    <button
-      type="button"
-      class="ml-1 flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90"
+      {disabled}
+      class="{primaryLabel
+        ? 'ml-auto'
+        : 'ml-1'} disabled:opacity-55 flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90"
       title={primary + ' · ' + shortcutLabel('Enter')}
       onmousedown={(e) => e.preventDefault()}
       onclick={() => onUse('default')}
     >
-      {primary}<CornerDownLeft size={12} class="opacity-65" aria-hidden="true" />
+      {primary}{#if !disabled}<CornerDownLeft
+          size={12}
+          class="opacity-65"
+          aria-hidden="true"
+        />{/if}
     </button>
   </footer>
 </section>

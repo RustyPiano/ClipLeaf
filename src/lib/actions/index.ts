@@ -7,10 +7,17 @@ import { clipActions } from '$lib/stores/clip-actions.svelte';
 import { clipboardStore as store } from '$lib/stores/clipboard.svelte';
 import { clipDetails } from '$lib/stores/clip-details.svelte';
 import { toastStore } from '$lib/stores/toast.svelte';
-import type { ClipDetail, ClipItem, CopyAction, ImagePreview, PasteMode } from '$lib/types';
+import type {
+  ClipDetail,
+  ClipItem,
+  CopyAction,
+  ImagePreview,
+  PasteMode,
+  TableLayout,
+} from '$lib/types';
 import { isMac } from '$lib/utils/platform';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
-import { isSingleUrl, parseColorValue } from '$lib/utils/clip-items';
+import { isSingleUrl, looksLikeCode, parseColorValue } from '$lib/utils/clip-items';
 import { imageTextBody } from '$lib/utils/image-text';
 import {
   canJoin,
@@ -30,6 +37,8 @@ export interface Action {
   label: string;
   pinyin: string;
   run: (mode: PasteMode, result: string, image?: ImagePreview) => unknown;
+  tablePreview?: () => Promise<string[]>;
+  layout?: TableLayout;
   imagePreview?: (option: number) => Promise<ImagePreview>;
   keepOpen?: boolean;
   preview?: () => string | Promise<string | null>;
@@ -42,7 +51,7 @@ export interface Action {
 }
 
 export interface ActionHost {
-  detail: (action: 'view' | 'edit' | 'qr') => void;
+  detail: (action: 'view' | 'edit' | 'qr' | 'split', full?: ClipDetail) => void;
   editLabel: () => void;
   more: () => void;
   filter: (app: string) => void;
@@ -198,10 +207,23 @@ function transform(
   return { ...textResult(id, label, pinyin, preview), compareOriginal: true };
 }
 
+function splitAction(full: ClipDetail, detail: ActionHost['detail']): Action {
+  const run = () => detail('split', full);
+  return {
+    id: 'split',
+    label: i18n.t.splitPaste,
+    pinyin: 'chai fen zhan tie',
+    run,
+    copy: { label: name('拆分', 'Split'), run },
+  };
+}
+
 export function contextualActions(
   item: ClipItem,
   full: ClipDetail | null,
-  learn: (tip: 'clean' | 'join') => void = finishTip
+  learn: (tip: 'clean' | 'join') => void = finishTip,
+  detail?: ActionHost['detail'],
+  table = false
 ) {
   const actions: Action[] = [];
   if (!full || full.truncated) return actions;
@@ -236,13 +258,18 @@ export function contextualActions(
       run: (mode) => clipActions.useClip(item, mode, { action: 'withoutLocation' }),
       copy: copy('withoutLocation', t.copyWithoutLocation),
     });
-  if (
+  const ordinary =
     full.contentType === 'text' &&
     !item.isLink &&
-    canJoin(full.text) &&
+    !isSingleUrl(full.text) &&
     !isJsonContainer(full.text) &&
-    !parseColorValue(full.text)
+    !parseColorValue(full.text);
+  if (
+    detail &&
+    (table || (ordinary && hasLines(full.text) && !looksLikeCode(full.text) && !canJoin(full.text)))
   )
+    actions.push(splitAction(full, detail));
+  if (ordinary && canJoin(full.text))
     actions.push({
       ...transform(
         'joinLines',
@@ -287,7 +314,7 @@ function pathsAction(preview: NonNullable<Action['preview']>): Action {
 
 export function listActions(
   item: ClipItem,
-  full: ClipDetail | null,
+  full: (ClipDetail & { previewTruncated?: boolean }) | null,
   host: ActionHost,
   imageText = full?.imageText
 ) {
@@ -404,6 +431,7 @@ export function listActions(
             () => capitalizeWords(text)
           )
         );
+      if (!full.previewTruncated) actions.push(splitAction(full, host.detail));
     }
   }
   if (item.contentType === 'image') {
@@ -577,6 +605,24 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
         if (await clipActions.startSequence()) finishTip('sequence');
       },
     });
+    if (items.some((item) => item.contentType !== 'image')) {
+      for (const layout of ['row', 'column'] as const) {
+        const row = layout === 'row';
+        actions.push({
+          id: layout,
+          layout,
+          label: row
+            ? name('粘贴为一行', 'Paste as a row')
+            : name('粘贴为一列', 'Paste as a column'),
+          pinyin: row ? 'zhan tie wei yi hang' : 'zhan tie wei yi lie',
+          take: 'default',
+          tablePreview: items.some((item) => clipDetails.needsDownload(item))
+            ? undefined
+            : () => invoke<string[]>('preview_table_cells', { ids }),
+          run: (mode) => clipActions.useSelectedClips(mode, layout),
+        });
+      }
+    }
   }
   const pinned = items.every((item) => item.isPinned);
   actions.push(
