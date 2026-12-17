@@ -57,7 +57,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            browsers: chromium webkit
+          - os: macos-latest
+            browsers: webkit
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -76,17 +80,6 @@ jobs:
         run: |
           cargo build --release
           cp target/release/clipleaf-probe-web ../target/dist/
-      - uses: actions/setup-node@v4
-        if: runner.os == 'Linux'
-        with:
-          node-version: 24
-      - name: 浏览器互传验证
-        if: runner.os == 'Linux'
-        working-directory: probe-web/e2e
-        run: |
-          npm install --no-audit --no-fund
-          npx playwright install --with-deps chromium webkit
-          npm test
       - name: 打包程序与网页
         if: runner.os == 'macOS'
         working-directory: probe-web/target/dist
@@ -98,3 +91,12 @@ jobs:
           path: probe-web/target/clipleaf-probe-web-macos.tar.gz
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 浏览器互传验证
+        working-directory: probe-web/e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps ${{ matrix.browsers }}
+          npm test -- ${{ matrix.browsers }}

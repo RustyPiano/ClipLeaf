@@ -5,6 +5,7 @@ import { once } from "node:events"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 import { chromium, webkit, devices } from "playwright"
+import { category, compareSockets, observe } from "./diagnostics.mjs"
 import { samples } from "./samples.mjs"
 
 const binary = fileURLToPath(new URL("../target/dist/clipleaf-probe-web", import.meta.url))
@@ -37,27 +38,53 @@ async function deadline(promise, ms, description) {
   }
 }
 
-async function status(page, expected) {
+async function connectionResult(page, control = false) {
   try {
-    await page.waitForFunction(() => {
+    await page.waitForFunction(control => {
       const value = document.querySelector("#status").textContent
-      return ["已连接", "口令错误", "口令已使用"].includes(value) || value.startsWith("无法连接")
-    }, null, { timeout: 150_000 })
+      return ["已连接", "口令错误", "口令已使用"].includes(value) ||
+        value.startsWith("无法连接") || (control && value.includes("正在重试"))
+    }, control, { timeout: control ? 75_000 : 150_000 })
   } catch (error) {
-    console.error(await page.locator("#status").textContent())
+    const result = category(await page.locator("#status").textContent())
+    if (control && error.name === "TimeoutError") return `等待超时（${result}）`
+    console.error("等待连接超时", result)
     throw error
   }
-  assert.equal(await page.locator("#status").textContent(), expected)
-  assert.equal(new URL(page.url()).hash, "")
+  assert.ok(!new URL(page.url()).hash, "地址栏仍含二维码片段")
+  return category(await page.locator("#status").textContent())
 }
 
 async function open(browser, url, expected) {
   const page = await browser.newPage(phone)
-  page.on("pageerror", error => console.error("网页异常", error))
+  observe(page)
   await page.goto(url.href)
   assert.equal(await page.evaluate(() => window.isSecureContext), false)
-  await status(page, expected)
+  assert.equal(await connectionResult(page), expected)
   return page
+}
+
+async function diagnose(browser, wrong) {
+  const fragment = new URLSearchParams(wrong.hash.slice(1))
+  const relay = new URL(fragment.get("relay"))
+  assert.ok(!relay.hostname.endsWith("."), "二维码中的中继主机仍带尾点")
+  const page = await browser.newPage(phone)
+  try {
+    observe(page)
+    await page.goto(new URL("/index.html", wrong).href)
+    await deadline(compareSockets(page, relay), 20_000, "直接 WebSocket 对照超时")
+    relay.hostname += "."
+    fragment.set("relay", relay.href)
+    const original = new URL(wrong)
+    original.hash = fragment.toString()
+    const start = performance.now()
+    await page.goto(original.href)
+    const result = await connectionResult(page, true)
+    console.log(`    ${relay.hostname}（带尾点） iroh 对照  ${result}  ${Math.round(performance.now() - start)} ms`)
+    assert.notEqual(result, "已连接", "电脑接受了错误口令")
+  } finally {
+    await page.close()
+  }
 }
 
 async function denied(browser, url, reason) {
@@ -104,10 +131,11 @@ async function verify(browser, url, reports) {
   const wrong = new URL(url)
   const fragment = new URLSearchParams(wrong.hash.slice(1))
   const token = fragment.get("token")
-  assert.match(token, /^[0-9a-f]{32}$/)
+  assert.ok(/^[0-9a-f]{32}$/.test(token), "扫码口令格式错误")
   fragment.set("token", (token[0] === "0" ? "1" : "0") + token.slice(1))
   wrong.hash = fragment.toString()
-  await timed("拒绝错误口令", () => denied(browser, wrong, "口令错误"))
+  await diagnose(browser, wrong)
+  await timed("拒绝错误口令（无尾点）", () => denied(browser, wrong, "口令错误"))
   const page = await timed("扫码连接", () => open(browser, url, "已连接"))
   await timed("收到电脑文字", () => checkMessage(page))
   await timed("拒绝第二个浏览器复用口令", async () => {
@@ -126,9 +154,21 @@ async function verify(browser, url, reports) {
     assert.equal(await page.evaluate(value =>
       Object.values(sessionStorage).some(item => item.includes(value)), token), false)
     await page.reload()
-    await status(page, "已连接")
+    assert.equal(await connectionResult(page), "已连接")
     await checkMessage(page)
   })
+}
+
+async function readHost(host, ready, reports) {
+  for await (const line of createInterface({ input: host.stdout })) {
+    if (line.startsWith("扫码地址 ")) ready.resolve(new URL(line.slice(5)))
+    if (line.startsWith("{")) {
+      const record = JSON.parse(line)
+      assert.ok(reports.has(record.name), "电脑收到的文件名不符")
+      reports.get(record.name).resolve(record)
+    }
+  }
+  throw new Error("电脑端输出提前结束")
 }
 
 async function run(engine) {
@@ -137,18 +177,11 @@ async function run(engine) {
   const host = spawn(binary, ["--port", "0", "--text", message], { stdio: ["ignore", "pipe", "inherit"] })
   const ready = Promise.withResolvers()
   const reports = new Map(samples.map(sample => [sample.name, Promise.withResolvers()]))
-  const lines = createInterface({ input: host.stdout })
-  lines.on("line", line => {
-    if (line.startsWith("扫码地址 ")) ready.resolve(new URL(line.slice(5)))
-    if (line.startsWith("{")) {
-      const record = JSON.parse(line)
-      reports.get(record.name).resolve(record)
-    }
-  })
   const exit = once(host, "exit")
-  const stopped = exit.then(([code, signal]) => {
-    throw new Error(`电脑端提前退出（${signal ?? code}）`)
-  })
+  const stopped = Promise.race([
+    readHost(host, ready, reports),
+    exit.then(([code, signal]) => { throw new Error(`电脑端提前退出（${signal ?? code}）`) })
+  ])
   try {
     const url = await timed("启动电脑端并连接中继", () =>
       deadline(Promise.race([ready.promise, stopped]), 110_000, "电脑端启动超时"))
@@ -159,11 +192,17 @@ async function run(engine) {
   }
 }
 
-for (const engine of [chromium, webkit]) {
+const engines = { chromium, webkit }
+const requested = process.argv.slice(2)
+const selection = requested.length ? requested : Object.keys(engines)
+for (const name of selection) {
+  if (!Object.hasOwn(engines, name)) throw new Error("浏览器参数应为 chromium 或 webkit")
+}
+for (const name of selection) {
   try {
-    await run(engine)
+    await run(engines[name])
   } catch (error) {
-    console.error(error)
+    console.error(String(error.stack ?? error).replace(/(?:https?|wss?):\/\/\S+|[0-9a-f]{32,}/gi, "[已隐藏]"))
     process.exitCode = 1
   }
 }

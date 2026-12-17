@@ -92,9 +92,13 @@ pub fn print_invite(
     let mut url = base_url
         .or_else(|| addresses.into_iter().next())
         .context("没有可用的局域网 IPv4 地址，请指定 --base-url")?;
+    let mut browser_relay = Url::from(relay.clone());
+    if let Some(domain) = relay.domain().and_then(|name| name.strip_suffix('.')) {
+        browser_relay.set_host(Some(domain))?;
+    }
     let fragment = form_urlencoded::Serializer::new(String::new())
         .append_pair("id", &id.to_string())
-        .append_pair("relay", relay.as_str())
+        .append_pair("relay", browser_relay.as_str())
         .append_pair("token", token)
         .finish();
     url.set_fragment(Some(&fragment));

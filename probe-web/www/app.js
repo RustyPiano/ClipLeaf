@@ -40,15 +40,22 @@ async function main() {
   const { default: init, connect } = await import("./pkg/page.js")
   await init()
   for (;;) {
+    let stage = "初始化连接"
+    const report = value => {
+      stage = value
+      status.textContent = stage + "…"
+    }
     try {
-      session = await connect(login.id, login.relay, login.key, login.token)
+      session = await connect(login.id, login.relay, login.key, report, login.token)
     } catch (error) {
       if (error === "口令错误" || error === "口令已使用") {
         sessionStorage.removeItem(storageKey)
         status.textContent = error
         return
       }
-      status.textContent = `连接失败，正在重试（${error}）`
+      const failure = stage + (error === "超时" ? "超时" : "失败")
+      console.warn(failure)
+      status.textContent = error === "超时" ? `${failure}，正在重试` : `${failure}，正在重试（${error}）`
       await new Promise(resolve => setTimeout(resolve, 3000))
       continue
     }

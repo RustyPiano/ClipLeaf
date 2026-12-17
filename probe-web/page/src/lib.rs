@@ -27,12 +27,14 @@ pub async fn connect(
     id: String,
     relay: String,
     key: String,
+    progress: Function,
     token: Option<String>,
 ) -> Result<Session, JsValue> {
     let id = id.parse::<EndpointId>().map_err(error)?;
     let relay = relay.parse::<RelayUrl>().map_err(error)?;
     let key = key.parse::<SecretKey>().map_err(error)?;
     let address = EndpointAddr::new(id).with_relay_url(relay.clone());
+    let report = |stage: &str| progress.call1(&JsValue::UNDEFINED, &JsValue::from_str(stage));
     let handshake = async {
         let transport = QuicTransportConfig::builder()
             .send_window(256 * 1024)
@@ -44,8 +46,11 @@ pub async fn connect(
             .bind()
             .await
             .map_err(error)?;
+        report("连接中继")?;
         endpoint.online().await;
+        report("已连接中继，连接电脑")?;
         let connection = endpoint.connect(address, ALPN).await.map_err(error)?;
+        report("已连接电脑，验证口令")?;
         let (mut request, mut reply) = connection.open_bi().await.map_err(error)?;
         let credential = match &token {
             Some(value) => value.as_bytes(),
@@ -65,7 +70,7 @@ pub async fn connect(
     };
     timeout(Duration::from_secs(60), handshake)
         .await
-        .map_err(|_| error("连接超时"))?
+        .map_err(|_| error("超时"))?
 }
 
 #[wasm_bindgen]
