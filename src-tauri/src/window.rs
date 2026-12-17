@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -11,31 +12,51 @@ const QUICKBAR_MAX_HEIGHT: f64 = 600.0;
 pub const QUICKBAR_HIDDEN_EVENT: &str = "quickbar-hidden";
 const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 
-static SAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static KEEP_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn with_quickbar_open<T>(
+    app: &AppHandle,
+    action: impl FnOnce(&WebviewWindow) -> Result<T, String>,
+    hide_on: impl FnOnce(&T) -> bool,
+) -> Result<T, String> {
+    let window = get_window(app, QUICKBAR_WINDOW_LABEL)?;
+    if KEEP_OPEN.swap(true, Ordering::SeqCst) {
+        return Err("QuickBar is busy".into());
+    }
+    let result = action(&window);
+    let hide = result.as_ref().is_ok_and(hide_on);
+    let finished = run_action_on_main_thread(app, "finish_quickbar_action", move || {
+        if hide {
+            hide_quickbar_window(&window)
+        } else {
+            focus_quickbar(&window)
+        }
+    });
+    KEEP_OPEN.store(false, Ordering::SeqCst);
+    finished?;
+    result
+}
 
 pub fn save_destination(
     app: &AppHandle,
     name: &str,
     extension: &str,
 ) -> Result<Option<std::path::PathBuf>, String> {
-    use std::sync::atomic::Ordering;
     use tauri_plugin_dialog::DialogExt;
-    let window = get_window(app, QUICKBAR_WINDOW_LABEL)?;
-    if SAVING.swap(true, Ordering::SeqCst) {
-        return Err("Save dialog already open".into());
-    }
-    let file = app
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .set_file_name(name)
-        .add_filter(extension.to_uppercase(), &[extension])
-        .blocking_save_file();
-    let focused = run_action_on_main_thread(app, "focus_quickbar", move || focus_quickbar(&window));
-    SAVING.store(false, Ordering::SeqCst);
-    focused?;
-    file.map(|file| file.into_path().map_err(|e| e.to_string()))
-        .transpose()
+    with_quickbar_open(
+        app,
+        |window| {
+            app.dialog()
+                .file()
+                .set_parent(window)
+                .set_file_name(name)
+                .add_filter(extension.to_uppercase(), &[extension])
+                .blocking_save_file()
+                .map(|file| file.into_path().map_err(|e| e.to_string()))
+                .transpose()
+        },
+        |_| false,
+    )
 }
 
 static QUICKBAR_BLURRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
@@ -94,6 +115,9 @@ pub fn toggle_quickbar_with_panel(
     panel_store: &QuickBarPanelStore,
     panel: QuickBarPanel,
 ) -> Result<(), String> {
+    if KEEP_OPEN.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
     let visible = quickbar.is_visible().map_err(to_string)?;
     let focused = quickbar.is_focused().map_err(to_string)?;
@@ -221,11 +245,14 @@ fn register_quickbar_events(window: &WebviewWindow) {
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
+            if KEEP_OPEN.load(Ordering::SeqCst) {
+                return;
+            }
             if let Err(e) = hide_quickbar_window(&window_for_event) {
                 log::error!("Failed to hide QuickBar on close: {}", e);
             }
         }
-        tauri::WindowEvent::Focused(false) if !SAVING.load(std::sync::atomic::Ordering::SeqCst) => {
+        tauri::WindowEvent::Focused(false) if !KEEP_OPEN.load(Ordering::SeqCst) => {
             *QUICKBAR_BLURRED_AT.lock().unwrap() = Some(Instant::now());
             if let Err(e) = hide_quickbar_window(&window_for_event) {
                 log::error!("Failed to hide QuickBar on blur: {}", e);
