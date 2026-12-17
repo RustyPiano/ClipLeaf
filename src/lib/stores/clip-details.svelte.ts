@@ -69,6 +69,15 @@ class ClipDetails {
     return request;
   }
 
+  async forActions(id: string, signal: AbortSignal) {
+    const detail = await this.fetchFullClip(id);
+    if (!detail || signal.aborted) return null;
+    if (!detail.truncated && !detail.originalText) return detail;
+    const complete = await invoke<ClipDetail | null>('get_clip', { id, forActions: true });
+    if (!complete || complete.truncated) throw new Error('Incomplete clip');
+    return complete;
+  }
+
   invalidate(id: string) {
     this.pendingDetails.delete(id);
     this.fullClipCache.delete(id);

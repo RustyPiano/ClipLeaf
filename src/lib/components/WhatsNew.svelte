@@ -13,6 +13,7 @@
   const updates = featuresSince(localStorage.getItem('upgrade-from'));
   const releases = updates.length ? updates : featuresSince(null);
   const shortcuts = {
+    actions: shortcutLabel('CommandOrControl+K'),
     key: shortcutLabel('CommandOrControl+V'),
     pause: shortcutLabel('CommandOrControl+Shift+P'),
     preview: shortcutLabel('CommandOrControl+Shift+I'),

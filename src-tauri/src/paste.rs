@@ -83,7 +83,6 @@ pub enum ClipAction {
     Merge,
     JoinLines,
     CleanLinks,
-    Original,
     WithoutLocation,
 }
 
@@ -95,7 +94,6 @@ impl TryFrom<&str> for ClipAction {
             "copy" => Ok(Self::Single),
             "joinLines" => Ok(Self::JoinLines),
             "cleanLinks" => Ok(Self::CleanLinks),
-            "original" => Ok(Self::Original),
             "withoutLocation" => Ok(Self::WithoutLocation),
             _ => Err(format!("Invalid copy action '{action}'")),
         }
@@ -108,6 +106,75 @@ pub struct UseRequest {
     pub plain: bool,
     pub action: ClipAction,
     pub hide: bool,
+}
+
+async fn load_items(
+    state: &AppState,
+    ids: Vec<String>,
+    action: ClipAction,
+) -> Result<Vec<ClipItem>, String> {
+    if ids.is_empty() || ids.len() > 10_000 {
+        return Err("Select between 1 and 10000 clips".to_string());
+    }
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let storage = storage.lock().unwrap();
+        let mut remaining = MAX_MERGE_BYTES;
+        ids.iter()
+            .map(|id| {
+                let item = (if action == ClipAction::Merge {
+                    storage.get_for_merge(id, remaining)
+                } else {
+                    storage.get_by_id(id)
+                })
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "Clip not found".to_string())?;
+                if action == ClipAction::Merge {
+                    remaining -= item.content.len();
+                }
+                Ok::<_, String>(item)
+            })
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn merge_items(items: &mut Vec<ClipItem>) -> Result<String, String> {
+    items.retain(|item| item.content_type != ContentType::Image);
+    if items.is_empty() {
+        return Err("Merge paste had no text or file clips to merge".into());
+    }
+    merge_clip_texts(
+        items
+            .iter()
+            .map(|item| (&item.content_type, item.content.as_slice())),
+    )
+}
+
+pub async fn preview_clip_text(
+    state: &AppState,
+    ids: Vec<String>,
+    join_lines: bool,
+) -> Result<String, String> {
+    let action = if join_lines {
+        ClipAction::JoinLines
+    } else {
+        ClipAction::Merge
+    };
+    let mut items = load_items(state, ids, action).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if join_lines {
+            let [item] = items.as_slice() else {
+                return Err("Joining lines requires one clip".into());
+            };
+            Ok(join_wrapped_lines(clip_text(item)?))
+        } else {
+            merge_items(&mut items)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub async fn use_clips(
@@ -138,31 +205,7 @@ pub async fn use_clips(
             *state.quickbar_foreground_window.lock().unwrap(),
         )
     };
-    if ids.is_empty() || ids.len() > 10_000 {
-        return Err("Select between 1 and 10000 clips".to_string());
-    }
-    let storage = state.storage.clone();
-    let mut items = tauri::async_runtime::spawn_blocking(move || {
-        let storage = storage.lock().unwrap();
-        let mut remaining = MAX_MERGE_BYTES;
-        ids.iter()
-            .map(|id| {
-                let item = (if action == ClipAction::Merge {
-                    storage.get_for_merge(id, remaining)
-                } else {
-                    storage.get_by_id(id)
-                })
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| "Clip not found".to_string())?;
-                if action == ClipAction::Merge {
-                    remaining -= item.content.len();
-                }
-                Ok::<_, String>(item)
-            })
-            .collect::<Result<Vec<_>, _>>()
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let mut items = load_items(state, ids, action).await?;
 
     let marker = state.last_copied_by_us.clone();
     let rules = state.link_rules.lock().unwrap().clone();
@@ -177,15 +220,7 @@ pub async fn use_clips(
     };
     let ids = tauri::async_runtime::spawn_blocking(move || {
         if action == ClipAction::Merge {
-            items.retain(|item| item.content_type != ContentType::Image);
-            if items.is_empty() {
-                return Err("Merge paste had no text or file clips to merge".into());
-            }
-            let merged = merge_clip_texts(
-                items
-                    .iter()
-                    .map(|item| (&item.content_type, item.content.as_slice())),
-            )?;
+            let merged = merge_items(&mut items)?;
             write_plain_text_to_system_clipboard(&merged, &marker)?;
         } else {
             if items.len() != 1 {
@@ -204,14 +239,6 @@ pub async fn use_clips(
                         return Err("This clip has no tracking parameters to remove".into());
                     }
                     write_plain_text_to_system_clipboard(&cleaned, &marker)?;
-                }
-                ClipAction::Original => {
-                    clip_text(item)?;
-                    let original = item
-                        .original_text
-                        .as_deref()
-                        .ok_or("This clip has no original text before link cleaning")?;
-                    write_plain_text_to_system_clipboard(original, &marker)?;
                 }
                 ClipAction::WithoutLocation => {
                     if item.content_type != ContentType::Files {
@@ -260,6 +287,7 @@ pub async fn use_draft(
     app: &AppHandle,
     state: &AppState,
     text: String,
+    mode: &str,
 ) -> Result<UseOutcome, String> {
     if text.trim().is_empty() {
         return Err("Content cannot be empty".into());
@@ -269,7 +297,8 @@ pub async fn use_draft(
         .try_lock()
         .map_err(|_| "A clipboard operation is already running".to_string())?;
     let foreground = *state.quickbar_foreground_window.lock().unwrap();
-    let simulate = state.settings.get().auto_paste;
+    let simulate =
+        should_simulate_paste(PasteMode::try_from(mode)?, state.settings.get().auto_paste);
     let marker = state.last_copied_by_us.clone();
     tauri::async_runtime::spawn_blocking(move || {
         write_plain_text_to_system_clipboard(&text, &marker)

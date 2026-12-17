@@ -16,7 +16,7 @@ export type PasteFormat = Settings['pasteFormat'];
 
 export type PasteMode = 'default' | 'opposite';
 
-export type CopyAction = 'copy' | 'joinLines' | 'cleanLinks' | 'original' | 'withoutLocation';
+export type CopyAction = 'copy' | 'joinLines' | 'cleanLinks' | 'withoutLocation';
 
 export type ReorderDirection = 'up' | 'down';
 

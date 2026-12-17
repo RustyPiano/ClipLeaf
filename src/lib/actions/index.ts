@@ -1,0 +1,470 @@
+import { invoke } from '@tauri-apps/api/core';
+import { i18n } from '$lib/i18n';
+import { quickbarLabels } from '$lib/i18n/quickbar';
+import { clipActions } from '$lib/stores/clip-actions.svelte';
+import { clipboardStore as store } from '$lib/stores/clipboard.svelte';
+import { clipDetails } from '$lib/stores/clip-details.svelte';
+import { toastStore } from '$lib/stores/toast.svelte';
+import type { ClipDetail, ClipItem, CopyAction, PasteMode } from '$lib/types';
+import { isMac } from '$lib/utils/platform';
+import { finishTip } from '$lib/utils/quickbar-tips.svelte';
+import { isSingleUrl, parseColorValue } from '$lib/utils/clip-items';
+import {
+  canJoin,
+  capitalizeWords,
+  fileName,
+  formatJson,
+  hasLatin,
+  hasLines,
+  isJsonContainer,
+  timestampDate,
+  transformLines,
+} from './text';
+
+export interface Action {
+  id: string;
+  label: string;
+  pinyin: string;
+  run: (mode: PasteMode, result: string) => unknown;
+  preview?: () => string | Promise<string | null>;
+  compareOriginal?: boolean;
+  options?: string[];
+  take?: 'paste' | 'copy' | 'default';
+  shortcut?: string;
+  disabled?: boolean;
+  copy?: { label: string; run: () => void };
+}
+
+export interface ActionHost {
+  detail: (action: 'view' | 'edit' | 'qr') => void;
+  editLabel: () => void;
+  more: () => void;
+  filter: (app: string) => void;
+}
+
+export function matchesAction(action: Action, query: string) {
+  const needle = query.trim().toLowerCase();
+  if (action.label.toLowerCase().includes(needle)) return true;
+  const syllables = action.pinyin.split(' ');
+  return (
+    syllables.join('').includes(needle) ||
+    syllables
+      .map((word) => word[0])
+      .join('')
+      .includes(needle)
+  );
+}
+
+export function takesPaste(action: Action) {
+  return action.take === 'paste' || (action.take === 'default' && store.autoPaste);
+}
+
+function standardActions(item: ClipItem) {
+  const t = i18n.t;
+  const disabled = clipDetails.fileMissing(item.id);
+  const pasteMode = store.autoPaste ? 'default' : 'opposite';
+  const copyMode = store.autoPaste ? 'opposite' : 'default';
+  const options: Action[] = [
+    {
+      id: 'paste',
+      take: 'paste',
+      label: t.paste,
+      pinyin: 'zhan tie',
+      disabled,
+      shortcut: store.autoPaste ? 'Enter' : 'CommandOrControl+Enter',
+      run: (mode) => clipActions.useClip(item, mode === 'default' ? pasteMode : copyMode),
+    },
+    {
+      id: 'copy',
+      take: 'copy',
+      label: t.copy,
+      pinyin: 'fu zhi',
+      disabled,
+      shortcut: store.autoPaste ? 'CommandOrControl+Enter' : 'Enter',
+      run: (mode) => clipActions.useClip(item, mode === 'default' ? copyMode : pasteMode),
+    },
+  ];
+  if (item.hasHtml) {
+    const plain = !clipActions.takesPlainText;
+    const format = plain ? 'chun wen ben' : 'fu wen ben';
+    options.push({
+      id: 'format',
+      label: clipActions.alternateFormatLabel,
+      pinyin: store.autoPaste ? format + ' zhan tie' : 'fu zhi wei ' + format,
+      shortcut: 'Alt+Enter',
+      take: 'default',
+      run: (mode) => clipActions.useClip(item, mode, { plain }),
+    });
+  }
+  return options;
+}
+
+export function menuActions(item: ClipItem, host: ActionHost) {
+  const t = i18n.t;
+  const options = standardActions(item);
+  options.push({
+    id: 'pin',
+    label: item.isPinned ? t.unpin : t.pin,
+    pinyin: item.isPinned ? 'qu xiao shou cang' : 'shou cang',
+    shortcut: 'CommandOrControl+P',
+    run: () => store.togglePin(item.id),
+  });
+  if (item.contentType === 'text' && item.contentBytes <= 1048576)
+    options.push({
+      id: 'edit',
+      label: t.editContent,
+      pinyin: 'bian ji nei rong',
+      run: () => host.detail('edit'),
+    });
+  options.push(
+    { id: 'label', label: t.editLabel, pinyin: 'bian ji biao qian', run: host.editLabel },
+    {
+      id: 'more',
+      label: t.moreActions,
+      pinyin: 'geng duo cao zuo',
+      shortcut: 'CommandOrControl+K',
+      run: host.more,
+    },
+    {
+      id: 'delete',
+      label: t.delete,
+      pinyin: 'shan chu',
+      shortcut: 'CommandOrControl+Backspace',
+      run: () => store.deleteItem(item.id),
+    }
+  );
+  return options;
+}
+
+function name(zh: string, en: string) {
+  return i18n.locale === 'zh-CN' ? zh : en;
+}
+
+function learnTransformation(id: string, learn: (tip: 'clean' | 'join') => void = finishTip) {
+  if (id === 'joinLines') learn('join');
+  if (id === 'cleanLinks') learn('clean');
+}
+
+function textResult(
+  id: string,
+  label: string,
+  pinyin: string,
+  preview: NonNullable<Action['preview']>
+): Action {
+  return {
+    id,
+    label,
+    pinyin,
+    preview,
+    take: 'default',
+    run: async (mode, result) => {
+      if (await clipActions.useDraft(result, mode)) learnTransformation(id);
+    },
+  };
+}
+
+function transform(
+  id: string,
+  label: string,
+  pinyin: string,
+  preview: NonNullable<Action['preview']>
+): Action {
+  return { ...textResult(id, label, pinyin, preview), compareOriginal: true };
+}
+
+export function contextualActions(
+  item: ClipItem,
+  full: ClipDetail | null,
+  learn: (tip: 'clean' | 'join') => void = finishTip
+) {
+  const actions: Action[] = [];
+  if (!full || full.truncated) return actions;
+  const t = i18n.t;
+  function copy(id: CopyAction, label: string) {
+    return {
+      label,
+      run: async () => {
+        if (await clipActions.copyToClipboard(item, id)) learnTransformation(id, learn);
+      },
+    };
+  }
+  if (full.cleanedText && !full.originalText) {
+    const cleaned = full.cleanedText;
+    actions.push({
+      ...transform(
+        'cleanLinks',
+        name('清理跟踪参数', 'Remove tracking parameters'),
+        'qing li gen zong can shu',
+        () => cleaned
+      ),
+      copy: copy('cleanLinks', item.isLink ? t.copyCleanedLinks : t.copyCleanedText),
+    });
+  }
+  if (full.hasPhotos && !clipDetails.fileMissing(item.id))
+    actions.push({
+      id: 'withoutLocation',
+      label: name('去掉位置信息', 'Remove location data'),
+      pinyin: 'qu diao wei zhi xin xi',
+      take: 'default',
+      preview: () => full.text,
+      run: (mode) => clipActions.useClip(item, mode, { action: 'withoutLocation' }),
+      copy: copy('withoutLocation', t.copyWithoutLocation),
+    });
+  if (
+    full.contentType === 'text' &&
+    !item.isLink &&
+    canJoin(full.text) &&
+    !isJsonContainer(full.text) &&
+    !parseColorValue(full.text)
+  )
+    actions.push({
+      ...transform(
+        'joinLines',
+        name('合并段内换行', 'Join wrapped lines'),
+        'he bing duan nei huan hang',
+        () => invoke<string>('preview_clip_text', { ids: [item.id], joinLines: true })
+      ),
+      copy: copy('joinLines', t.copyJoinedLines),
+    });
+  return actions;
+}
+
+export function canShowQr(text: string) {
+  return isSingleUrl(text) && new TextEncoder().encode(text.trim()).length <= 2000;
+}
+
+function reportCleaningIssue(cleaned: ClipDetail) {
+  const t = i18n.t;
+  const host = cleaned.reportSites.join(', ');
+  const body = [
+    t.reportCleaningHint,
+    '',
+    `**${t.reportSite}**: ${host || '-'}`,
+    `**${t.reportRemoved}**: ${cleaned.reportParams.join(', ') || '-'}`,
+  ].join('\n');
+  const title = host ? i18n.format(t.reportCleaningTitle, { host }) : t.reportCleaningIssue;
+  return clipActions.openUrl(
+    `https://github.com/RustyPiano/ClipLeaf/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
+  );
+}
+
+export function listActions(item: ClipItem, full: ClipDetail | null, host: ActionHost) {
+  const t = i18n.t;
+  const labels = quickbarLabels[i18n.locale];
+  const actions: Action[] = [];
+  if (full?.contentType === 'text' && !full.truncated) {
+    const text = full.text;
+    const link = item.isLink || isSingleUrl(text);
+    const color = parseColorValue(text);
+    const date = timestampDate(text);
+    const json = isJsonContainer(text);
+    const ordinary = !link && !json && !color && !date;
+    const context = contextualActions(item, full);
+    if (link) {
+      actions.push({
+        id: 'open',
+        label: t.openLink,
+        pinyin: 'da kai lian jie',
+        preview: () => text,
+        run: () => clipActions.openClipUrl(item.id),
+      });
+      if (canShowQr(text))
+        actions.push({
+          id: 'qr',
+          label: t.showQrCode,
+          pinyin: 'xian shi er wei ma',
+          preview: () => text,
+          run: () => host.detail('qr'),
+        });
+    } else if (json) {
+      actions.push(
+        transform('formatJson', name('JSON 格式化', 'Format JSON'), 'json ge shi hua', () =>
+          formatJson(text, true)
+        ),
+        transform('compactJson', name('JSON 压缩', 'Minify JSON'), 'json ya suo', () =>
+          formatJson(text, false)
+        )
+      );
+    } else if (color) {
+      for (const key of ['hex', 'rgb', 'hsl'] as const)
+        actions.push(transform(key, key.toUpperCase(), key, () => color[key]));
+    } else if (date) {
+      actions.push(
+        transform(
+          'date',
+          name('时间戳转日期', 'Timestamp to date'),
+          'shi jian chuo zhuan ri qi',
+          () => date
+        )
+      );
+    } else {
+      actions.push(...context.filter((action) => action.id === 'joinLines'));
+      const filename = fileName(text);
+      if (filename)
+        actions.push(
+          transform(
+            'filename',
+            name('转成文件名', 'Convert to filename'),
+            'zhuan cheng wen jian ming',
+            () => filename
+          )
+        );
+    }
+
+    const url = item.sourceUrl;
+    const source = url
+      ? transform(
+          'sourceUrl',
+          name('附上来源网页', 'Append source URL'),
+          'fu shang lai yuan wang ye',
+          () => text + '\n' + url
+        )
+      : null;
+    if (source && !link) actions.push(source);
+    actions.push(...context.filter((action) => action.id === 'cleanLinks'));
+    const original = full.originalText;
+    if (original)
+      actions.push(
+        textResult(
+          'original',
+          name('取用清理前的原文', 'Use original text'),
+          'qu yong qing li qian de yuan wen',
+          () => original
+        ),
+        {
+          id: 'report',
+          label: t.reportCleaningIssue,
+          pinyin: 'fan kui lian jie qing li wen ti',
+          run: () => reportCleaningIssue(full),
+        }
+      );
+    if (source && link) actions.push(source);
+    if (ordinary) {
+      if (hasLines(text))
+        actions.push(
+          transform('unique', name('按行去重', 'Remove duplicate lines'), 'an hang qu chong', () =>
+            transformLines(text, false)
+          ),
+          transform('sort', name('按行排序', 'Sort lines'), 'an hang pai xu', () =>
+            transformLines(text, true)
+          )
+        );
+      if (hasLatin(text))
+        actions.push(
+          transform('upper', name('转大写', 'Uppercase'), 'zhuan da xie', () => text.toUpperCase()),
+          transform('lower', name('转小写', 'Lowercase'), 'zhuan xiao xie', () =>
+            text.toLowerCase()
+          ),
+          transform(
+            'capitalize',
+            name('单词首字母大写', 'Capitalize words'),
+            'dan ci shou zi mu da xie',
+            () => capitalizeWords(text)
+          )
+        );
+    }
+  }
+  if (item.contentType === 'image')
+    actions.push(
+      textResult('scan', name('识别二维码', 'Read QR code'), 'shi bie er wei ma', () =>
+        clipActions.decodeQrCode(item.id)
+      )
+    );
+  if (full?.contentType === 'files' && !full.truncated && full.filePaths.length) {
+    const missing = clipDetails.missingIndices(item.id);
+    const available = full.filePaths.filter((_, index) => !missing.has(index));
+    if (available.length)
+      actions.push({
+        id: 'reveal',
+        label: isMac ? t.revealInFinder : t.revealInFolder,
+        pinyin: isMac ? 'zai fang da zhong xian shi' : 'zai wen jian jia zhong xian shi',
+        options: available,
+        run: (_, path) => clipActions.revealInFolder(path),
+      });
+    actions.push(
+      textResult(
+        'paths',
+        store.autoPaste
+          ? name('粘贴文件路径', 'Paste file paths')
+          : name('复制文件路径', 'Copy file paths'),
+        store.autoPaste ? 'zhan tie wen jian lu jing' : 'fu zhi wen jian lu jing',
+        () => full.filePaths.join('\n')
+      ),
+      ...contextualActions(item, full)
+    );
+  }
+  actions.push({
+    id: 'view',
+    label: name('完整预览', t.fullPreview),
+    pinyin: 'wan zheng yu lan',
+    run: () => host.detail('view'),
+  });
+  const app = item.sourceApp;
+  if (app) {
+    actions.push({
+      id: 'filter',
+      label: i18n.format(t.filterSource, { app }),
+      pinyin: 'zhi kan lai zi ' + app.toLowerCase() + ' de ji lu',
+      run: () => host.filter(app),
+    });
+    if (isMac && !store.ignoredApps.some((x) => x.toLowerCase() === app.toLowerCase()))
+      actions.push({
+        id: 'exclude',
+        label: i18n.format(labels.exclude, { app }),
+        pinyin: 'bu zai ji lu lai zi ' + app.toLowerCase() + ' de nei rong',
+        run: async () => {
+          await invoke('exclude_source', { sourceApp: app });
+          toastStore.add(labels.excluded, 'success');
+        },
+      });
+  }
+  actions.push(
+    ...menuActions(item, host).filter((action) => action.id !== 'more' && !action.disabled)
+  );
+  return actions;
+}
+
+export function selectionActions(items: ClipItem[]) {
+  const actions: Action[] = [];
+  const t = i18n.t;
+  const ids = items.map((item) => item.id);
+  if (items.length === 1)
+    actions.push(...standardActions(items[0]).filter((action) => !action.disabled));
+  if (items.length >= 2) {
+    if (items.some((item) => item.contentType !== 'image'))
+      actions.push({
+        id: 'merge',
+        label: name('合并', 'Merge'),
+        pinyin: 'he bing',
+        take: 'default',
+        preview: () => invoke<string>('preview_clip_text', { ids, joinLines: false }),
+        run: (mode) => clipActions.useSelectedClips(mode),
+      });
+    actions.push({
+      id: 'sequence',
+      label: t.sequence,
+      pinyin: 'lian xu zhan tie',
+      run: async () => {
+        if (await clipActions.startSequence()) finishTip('sequence');
+      },
+    });
+  }
+  const pinned = items.every((item) => item.isPinned);
+  actions.push(
+    {
+      id: 'pin',
+      label: pinned ? t.batchUnpin : t.batchPin,
+      shortcut: 'CommandOrControl+P',
+      pinyin: pinned ? 'qu xiao shou cang' : 'shou cang xuan zhong',
+      run: () => store.batchTogglePin(ids),
+    },
+    {
+      id: 'delete',
+      label: t.deleteSelected,
+      shortcut: 'CommandOrControl+Backspace',
+      pinyin: 'shan chu xuan zhong',
+      run: () => store.batchDeleteItems(ids),
+    }
+  );
+  return actions;
+}

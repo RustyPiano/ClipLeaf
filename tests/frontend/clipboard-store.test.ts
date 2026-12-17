@@ -195,26 +195,44 @@ describe('clipboard store races', () => {
     expect(clipboardStore.recentItems).toEqual([kept]);
   });
 
-  test('late QR decoding cannot overwrite a subsequent copy or write after dismissal', async () => {
-    let finish!: (value: string) => void;
-    const writes: unknown[] = [];
-    installTauriInvoke((cmd, args) => {
-      if (cmd === 'decode_qr_code') return new Promise<string>((resolve) => (finish = resolve));
-      if (cmd === 'copy_plain_text') writes.push(args?.text);
-      return null;
+  test('actions read unabridged text and cleaning originals without expanding the detail cache', async () => {
+    for (const id of ['limited', 'cleaned']) {
+      const calls: unknown[] = [];
+      const limited = {
+        id,
+        contentType: 'text',
+        text: 'prefix',
+        truncated: id === 'limited',
+        originalText: id === 'cleaned' ? 'before' : null,
+      };
+      const full = {
+        ...limited,
+        text: 'prefix and tail',
+        truncated: false,
+        originalText: 'before cleaning',
+      };
+      installTauriInvoke(async (cmd, args) => {
+        calls.push({ cmd, args });
+        return args?.forActions ? full : limited;
+      });
+      const signal = new AbortController().signal;
+      expect(await clipDetails.forActions(id, signal)).toEqual(full);
+      expect(clipDetails.getCachedFullClip(id)).toEqual(limited);
+      expect(calls).toEqual([
+        { cmd: 'get_clip', args: { id } },
+        { cmd: 'get_clip', args: { id, forActions: true } },
+      ]);
+    }
+  });
+
+  test('action results use the requested paste mode and never save the draft', async () => {
+    const calls: unknown[] = [];
+    installTauriInvoke(async (cmd, args) => {
+      calls.push({ cmd, args });
+      return 'copied';
     });
-    const first = clipActions.copyQrContent('image');
-    await clipActions.copyPlainText('newer');
-    finish('old');
-    await first;
-    const second = clipActions.copyQrContent('image');
-    await clipboardStore.hideQuickbar();
-    finish('closed');
-    await second;
-    const third = clipActions.copyQrContent('image');
-    finish('current');
-    await third;
-    expect(writes).toEqual(['newer', 'current']);
+    expect(await clipActions.useDraft('converted', 'opposite')).toBe(true);
+    expect(calls).toEqual([{ cmd: 'use_draft', args: { text: 'converted', mode: 'opposite' } }]);
   });
 
   test('replays incoming clipboard events over an older in-flight history response', async () => {

@@ -6,10 +6,13 @@
   import { i18n } from '$lib/i18n';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { Lightbulb } from 'lucide-svelte';
+  import { takesPaste, type Action } from '$lib/actions';
   import type { ClipItem } from '$lib/types';
   import type { Tip } from '$lib/utils/quickbar-tips.svelte';
 
   let {
+    inActions,
+    action,
     activeTip,
     onLearn,
     editing,
@@ -18,6 +21,8 @@
     counts,
     backToList,
   }: {
+    inActions: boolean;
+    action: Action | undefined;
     activeTip: Tip | null;
     onLearn: (tip: Tip) => void;
     editing: boolean;
@@ -36,6 +41,8 @@
       return clipboardStore.autoPaste ? labels.firstPaste : labels.firstCopy;
     if (activeTip === 'format')
       return shortcutLabel('Alt+Enter') + ' ' + clipActions.alternateFormatLabel;
+    if (activeTip === 'qr')
+      return i18n.format(labels.qr, { key: shortcutLabel('CommandOrControl+K') });
     if (activeTip === 'sequence')
       return i18n.format(labels.sequence, { key: shortcutLabel('CommandOrControl+V') });
     return activeTip ? labels[activeTip] : '';
@@ -45,6 +52,23 @@
 <div class="min-w-0" class:truncate={!activeTip} aria-live="polite">
   {#if clipActions.isUsing}
     {t.loading}
+  {:else if inActions}
+    <span class="inline-flex items-center gap-3">
+      <span><kbd class="kbd-keycap">↑↓</kbd> {labels.select}</span>
+      {#if action}
+        <span>
+          <kbd class="kbd-keycap">{enterKey}</kbd>
+          {action.take ? (takesPaste(action) ? t.paste : t.copy) : action.label}
+        </span>
+        {#if action.take}
+          <span>
+            <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+Enter')}</kbd>
+            {takesPaste(action) ? t.copy : t.paste}
+          </span>
+        {/if}
+      {/if}
+      <span><kbd class="kbd-keycap">Esc</kbd> {labels.backToList}</span>
+    </span>
   {:else if activeTip}
     {@const tip = activeTip}
     <div class="flex items-center gap-2 text-xs text-foreground">
@@ -104,8 +128,8 @@
           </span>
         {/if}
         {#if !clipboardStore.searchQuery && !clipboardStore.hasFilter}<span>
-            <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+P')}</kbd>
-            {selectedItem.isPinned ? t.unpin : t.pin}
+            <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+K')}</kbd>
+            {t.moreActions}
           </span>{/if}
       {/if}
       <span>
