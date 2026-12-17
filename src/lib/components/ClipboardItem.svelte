@@ -83,10 +83,7 @@
   );
 
   const appIcon = $derived(item.sourceApp ? appIconStore.get(item.sourceApp) : null);
-  const textSegments = $derived(highlightSegments(text, searchQuery, MATCH_LEADING_CHARS));
-  const labelSegments = $derived(
-    item.label ? highlightSegments(item.label, searchQuery, MATCH_LEADING_CHARS) : []
-  );
+  const marks = $derived(searchQuery ? item.highlights : undefined);
 
   const editing = $derived(clipboardStore.editingLabelId === item.id);
   const missing = $derived(clipDetails.fileMissing(item.id));
@@ -143,6 +140,12 @@
     }
   }
 </script>
+
+{#snippet highlighted(value: string, ranges?: [number, number][])}
+  {#each highlightSegments(value, ranges ?? [], MATCH_LEADING_CHARS) as seg, i (i)}
+    {#if seg.match}<mark class="qb-mark">{seg.text}</mark>{:else}{seg.text}{/if}
+  {/each}
+{/snippet}
 
 <div
   role="row"
@@ -248,9 +251,7 @@
         <span class="flex min-w-0 flex-col justify-center">
           {#if item.label}
             <span class="truncate text-[13px] font-medium leading-[1.3] text-foreground">
-              {#each labelSegments as seg, i (i)}
-                {#if seg.match}<mark class="qb-mark">{seg.text}</mark>{:else}{seg.text}{/if}
-              {/each}
+              {@render highlighted(item.label, marks?.label)}
             </span>
           {/if}
           {#if item.contentType === 'text'}
@@ -263,9 +264,7 @@
                   ? 'qb-link-text'
                   : ''}"
             >
-              {#each textSegments as seg, i (i)}
-                {#if seg.match}<mark class="qb-mark">{seg.text}</mark>{:else}{seg.text}{/if}
-              {/each}
+              {@render highlighted(text, marks?.title)}
             </span>
           {:else if item.contentType === 'files'}
             <span class="flex min-w-0 items-center gap-1">
@@ -276,7 +275,7 @@
                   </span>
                 {/if}
                 <span class="truncate text-[13px] leading-[1.35] text-foreground">
-                  {fileBasename(path) || path}
+                  {@render highlighted(fileBasename(path) || path, marks?.filenames[index])}
                 </span>
               {/each}
               {#if item.fileCount > visiblePaths.length}
@@ -290,7 +289,7 @@
             </span>
             {#if item.fileCount === 1 && !item.label && fileDirname(paths[0])}
               <span class="truncate text-[11px] leading-[1.25] text-muted-foreground">
-                {fileDirname(paths[0])}
+                {@render highlighted(fileDirname(paths[0]), marks?.directory)}
               </span>
             {/if}
           {:else if item.content}
@@ -307,7 +306,9 @@
 
         <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
           {#if appIcon}<img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />{/if}
-          <span class="truncate text-[12px] leading-4 text-muted-foreground">{meta}</span>
+          <span class="truncate text-[12px] leading-4 text-muted-foreground">
+            {@render highlighted(meta, marks?.sourceApp)}
+          </span>
         </span>
       </button>
     </div>

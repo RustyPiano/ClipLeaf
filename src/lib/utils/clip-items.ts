@@ -19,11 +19,8 @@ export function getRecentDisplayItems({
   recentItems,
   pinnedItems,
 }: DisplayItemsOptions) {
-  const items = activeSearchQuery.trim()
-    ? searchResults
-    : mergeItemsById([...recentItems, ...pinnedItems]);
-
-  return [...items].sort(compareTimestampDesc);
+  if (activeSearchQuery.trim()) return [...searchResults];
+  return mergeItemsById([...recentItems, ...pinnedItems]).sort(compareTimestampDesc);
 }
 
 export function getPinnedDisplayItems({
@@ -31,11 +28,8 @@ export function getPinnedDisplayItems({
   searchResults,
   pinnedItems,
 }: DisplayItemsOptions) {
-  const items = activeSearchQuery.trim()
-    ? searchResults.filter((item) => item.isPinned)
-    : pinnedItems;
-
-  return [...items].sort(comparePinOrder);
+  if (activeSearchQuery.trim()) return searchResults.filter((item) => item.isPinned);
+  return [...pinnedItems].sort(comparePinOrder);
 }
 
 function compareTimestampDesc(a: ClipItem, b: ClipItem) {
@@ -240,22 +234,26 @@ export function firstTextMatch(text: string, query: string) {
 
 export function highlightSegments(
   text: string,
-  query: string,
+  query: string | readonly [number, number][],
   maxLeadingChars = Infinity
 ): TextSegment[] {
-  const needle = query.trim();
-  if (!needle) return [{ text, match: false }];
-  const regex = new RegExp(escapeRegExp(needle), 'gi');
+  let ranges: readonly [number, number][];
+  if (typeof query === 'string') {
+    const needle = query.trim();
+    if (!needle) return [{ text, match: false }];
+    ranges = Array.from(text.matchAll(new RegExp(escapeRegExp(needle), 'gi')), (match) => [
+      match.index,
+      match.index + match[0].length,
+    ]);
+  } else {
+    ranges = query;
+  }
   const segments: TextSegment[] = [];
   let cursor = 0;
-  for (const match of text.matchAll(regex)) {
-    const index = match.index ?? -1;
-    if (index < 0 || !match[0].length) continue;
-    if (index > cursor) {
-      segments.push({ text: text.slice(cursor, index), match: false });
-    }
-    segments.push({ text: match[0], match: true });
-    cursor = index + match[0].length;
+  for (const [start, end] of ranges) {
+    if (start > cursor) segments.push({ text: text.slice(cursor, start), match: false });
+    segments.push({ text: text.slice(start, end), match: true });
+    cursor = end;
   }
   if (cursor < text.length) {
     segments.push({ text: text.slice(cursor), match: false });

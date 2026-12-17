@@ -88,6 +88,7 @@ impl ClipStorage {
         if existing && upgrading {
             crate::migration::upgrade_clip_database_to_current(&tx, version, encrypted)
                 .map_err(string_to_rusqlite_error)?;
+            tx.execute("DROP TABLE IF EXISTS clips_fts", [])?;
         }
         Self::initialize_fts(&tx)?;
         if upgrading || self.fts_needs_rebuild()? {
@@ -139,8 +140,14 @@ impl ClipStorage {
             [],
         )?;
 
+        conn.execute("DROP INDEX IF EXISTS idx_timestamp", [])?;
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_timestamp ON clips(timestamp DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_timestamp_id ON clips(timestamp DESC, id DESC)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_copy_history
+             ON clips(COALESCE(copied_at, timestamp) DESC, id DESC)",
             [],
         )?;
         conn.execute(
@@ -212,12 +219,13 @@ mod tests {
         let path = root.join("clipleaf.db");
         legacy_database(&path, 2);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("CREATE TABLE clips_fts(clips_fts TEXT, rank INTEGER, clip_id TEXT, search_text TEXT, label TEXT);
-            CREATE TRIGGER fail_rebuild BEFORE INSERT ON clips_fts WHEN NEW.clip_id IS NOT NULL
-            BEGIN SELECT RAISE(ABORT, 'failed rebuild'); END;").unwrap();
+        conn.execute_batch("CREATE TABLE clips_fts_data(value TEXT)")
+            .unwrap();
         drop(conn);
         let error = ClipStorage::new(&path).err().unwrap();
-        assert!(error.to_string().contains("failed rebuild"));
+        assert!(error
+            .to_string()
+            .contains("Failed to upgrade database from v2"));
         let conn = Connection::open(&path).unwrap();
         assert_eq!(ClipStorage::schema_version(&conn).unwrap(), 2);
         assert!(conn.prepare("SELECT copied_at FROM clips").is_err());
@@ -229,12 +237,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(content, b"/first.txt\n/second.txt");
-        assert_eq!(
-            conn.query_row("SELECT COUNT(*) FROM clips_fts", [], |row| row
-                .get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
+        assert!(conn.prepare("SELECT rowid FROM clips_fts").is_err());
         drop(conn);
         fs::remove_dir_all(root).unwrap();
     }
@@ -246,6 +249,12 @@ mod tests {
         let path = root.join("clipleaf.db");
         legacy_database(&path, 3);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE clips_fts USING fts5(clip_id UNINDEXED, search_text, label, tokenize='trigram');
+             INSERT INTO clips_fts(clip_id,search_text) VALUES ('legacy','stale');
+             ALTER TABLE clips ADD COLUMN source_app TEXT;
+             UPDATE clips SET source_app='Ｓａｆａｒｉ';"
+        ).unwrap();
         let json = encode_file_paths(&["/one\ntwo".into()]);
         conn.execute(
             "INSERT INTO clips(id,content,content_type,timestamp) VALUES('json',?1,'files',2)",
@@ -266,6 +275,11 @@ mod tests {
             json.as_bytes()
         );
         assert_eq!(storage.search_clip_previews("second.txt").unwrap().len(), 1);
+        assert_eq!(
+            storage.search_clip_previews("safari second").unwrap().len(),
+            1
+        );
+        assert!(storage.search_clip_previews("stale").unwrap().is_empty());
         storage
             .conn
             .execute(

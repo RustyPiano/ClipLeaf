@@ -124,6 +124,11 @@ jobs:
           git status --porcelain src/lib/bindings
           test -z "$(git status --porcelain src/lib/bindings)"
 
+      - name: search latency
+        if: contains(github.event.head_commit.message, '[bench]')
+        working-directory: src-tauri
+        run: cargo test --release search_latency_baseline -- --ignored --nocapture
+
   rust-linux:
     runs-on: ubuntu-latest
     steps:

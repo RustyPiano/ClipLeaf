@@ -12,6 +12,7 @@ mod migration;
 mod paste;
 mod photos;
 mod qr;
+mod search;
 mod secrets;
 mod sequence;
 mod settings;
@@ -459,6 +460,7 @@ fn main() {
             clipboard::copy_example,
             shortcuts::shortcut_failures,
             get_recent_clips,
+            commands::get_copy_history,
             get_pinned_clips,
             get_app_icon,
             get_clip,

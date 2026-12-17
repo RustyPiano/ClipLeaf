@@ -3,6 +3,7 @@ mod fts;
 mod maintenance;
 mod query;
 mod schema;
+mod search;
 #[cfg(test)]
 mod test_support;
 mod writes;
@@ -112,6 +113,35 @@ pub struct ClipPreviewItem {
     pub content_bytes: usize,
     pub file_count: usize,
     pub is_link: bool,
+    pub highlights: Option<SearchHighlights>,
+}
+
+#[derive(Debug, Default, Clone, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SearchHighlights {
+    pub title: Vec<(usize, usize)>,
+    pub label: Vec<(usize, usize)>,
+    pub source_app: Vec<(usize, usize)>,
+    pub filenames: Vec<Vec<(usize, usize)>>,
+    pub directory: Vec<(usize, usize)>,
+}
+
+#[derive(serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CopyHistoryCursor {
+    Newer { time: f64, id: String },
+    Older { time: f64, id: String },
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CopyHistoryPage {
+    pub items: Vec<FrontendClipItem>,
+    pub has_newer: bool,
+    pub has_older: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -132,6 +162,9 @@ pub struct FrontendClipItem {
     pub content_bytes: usize,
     pub file_count: usize,
     pub is_link: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub highlights: Option<SearchHighlights>,
 }
 
 impl FrontendClipItem {
@@ -166,6 +199,7 @@ impl FrontendClipItem {
             content_bytes: item.content_bytes,
             file_count: item.file_count,
             is_link: item.is_link,
+            highlights: item.highlights,
         }
     }
 }

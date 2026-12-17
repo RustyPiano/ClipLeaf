@@ -1,25 +1,38 @@
-use rusqlite::{params, Connection, Result};
+use rusqlite::{functions::FunctionFlags, params, Connection, Result};
 
 use super::ClipStorage;
 
-pub(super) const FILES_TEXT_SQL: &str = "CASE WHEN content_type='files'
-    THEN CAST(COALESCE((SELECT group_concat(value, char(10)) FROM json_each(CAST(content AS TEXT))), '') AS BLOB) ELSE content END";
-
 fn fts_insert_sql(filter: &str) -> String {
     format!(
-        "INSERT INTO clips_fts(rowid, clip_id, search_text, label)
+        "INSERT INTO clips_fts(rowid, clip_id, search_text, label, source_app, source_url)
      SELECT rowid, id,
-       CASE WHEN content_type IN ('text','files') THEN CAST(({FILES_TEXT_SQL}) AS TEXT) ELSE '' END,
-       label
+       CASE content_type
+         WHEN 'text' THEN search_normalize(CAST(content AS TEXT))
+         WHEN 'files' THEN (SELECT group_concat(search_normalize(value), char(10))
+                            FROM json_each(CAST(content AS TEXT)))
+         ELSE '' END,
+       search_normalize(label), search_normalize(source_app), search_normalize(source_url)
      FROM clips {filter}"
     )
 }
 
 impl ClipStorage {
     pub(super) fn initialize_fts(conn: &Connection) -> Result<()> {
+        conn.create_scalar_function(
+            "search_normalize",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| {
+                Ok(ctx
+                    .get_raw(0)
+                    .as_bytes_or_null()?
+                    .map(|text| crate::search::normalize(&String::from_utf8_lossy(text))))
+            },
+        )?;
         conn.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS clips_fts
-             USING fts5(clip_id UNINDEXED, search_text, label, tokenize='trigram')",
+             USING fts5(clip_id UNINDEXED, search_text, label, source_app, source_url,
+                        tokenize='trigram case_sensitive 1')",
             [],
         )?;
         conn.execute(

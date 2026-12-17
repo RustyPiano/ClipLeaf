@@ -44,6 +44,24 @@ pub async fn get_recent_clips(
 }
 
 #[tauri::command]
+pub async fn get_copy_history(
+    state: State<'_, AppState>,
+    id: String,
+    limit: usize,
+    cursor: Option<crate::storage::CopyHistoryCursor>,
+) -> Result<crate::storage::CopyHistoryPage, String> {
+    if limit == 0 || limit > MAX_BATCH_IDS {
+        return Err("Invalid history page size".into());
+    }
+    with_storage(state.storage.clone(), move |storage| {
+        storage
+            .get_copy_history(&id, limit, cursor)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_pinned_clips(state: State<'_, AppState>) -> Result<Vec<FrontendClipItem>, String> {
     with_storage(state.storage.clone(), |storage| {
         let items = storage
