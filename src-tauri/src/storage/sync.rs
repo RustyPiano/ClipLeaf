@@ -1390,6 +1390,7 @@ impl ClipStorage {
                 .filter(|d| d.origin.as_ref().is_some_and(Origin::remote))
                 .cloned(),
             paired: self.paired,
+            output_root: None,
         }))
     }
 
@@ -2093,6 +2094,7 @@ impl ClipStorage {
                         .ok_or(rusqlite::Error::QueryReturnedNoRows)?
                 } else {
                     ClipItem {
+                        annotation: None,
                         id: id.clone(),
                         content: vec![],
                         thumbnail: None,

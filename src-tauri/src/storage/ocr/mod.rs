@@ -29,7 +29,7 @@ impl From<&'static str> for Failure {
     }
 }
 
-pub(crate) struct Queue(Sender<String>);
+pub(crate) struct Queue(pub(crate) Sender<String>);
 
 impl Queue {
     pub(crate) fn attach(&self, storage: &ClipStorage) -> rusqlite::Result<()> {
@@ -46,7 +46,12 @@ impl Queue {
              CREATE TEMP TRIGGER queue_updated_image AFTER UPDATE OF copied_at,content_hash ON clips
              WHEN NEW.content_type='image' AND (OLD.content_hash IS NOT NEW.content_hash
                   OR NOT EXISTS (SELECT 1 FROM image_text WHERE clip_id=NEW.id))
-             BEGIN SELECT queue_image(NEW.id); END;",
+             BEGIN SELECT queue_image(NEW.id); END;
+             CREATE TEMP TRIGGER queue_annotation AFTER INSERT ON annotations
+             BEGIN SELECT queue_image(NEW.clip_id); END;
+             CREATE TEMP TRIGGER queue_original AFTER DELETE ON annotations
+             WHEN EXISTS (SELECT 1 FROM clips WHERE id=OLD.clip_id AND content_type='image')
+             BEGIN SELECT queue_image(OLD.clip_id); END;",
         )
     }
 }
@@ -116,18 +121,23 @@ fn next_image(
 
 struct Image {
     hash: Option<String>,
-    bytes: Vec<u8>,
+    item: super::ClipItem,
 }
 
 fn load(db: &Connection, id: &str) -> rusqlite::Result<Option<Image>> {
+    let columns = super::query::CLIP_COLUMNS;
     db.query_row(
-        "SELECT content_hash,content FROM clips WHERE id=?1 AND content_type='image'
-         AND NOT EXISTS (SELECT 1 FROM image_text WHERE clip_id=?1)",
+        &format!(
+            "SELECT {columns},content_hash FROM clips WHERE id=?1 AND content_type='image'
+         AND NOT EXISTS (SELECT 1 FROM image_text WHERE clip_id=?1)"
+        ),
         [id],
         |row| {
+            let mut item = ClipStorage::raw_item(row)?;
+            item.annotation = super::annotations::Annotation::load(db, id)?;
             Ok(Image {
-                hash: row.get(0)?,
-                bytes: row.get(1)?,
+                hash: row.get("content_hash")?,
+                item,
             })
         },
     )
@@ -159,14 +169,16 @@ impl Recognition {
             .hash
             .as_deref()
             .is_none_or(str::is_empty)
-            .then_some(image.bytes.as_slice());
+            .then_some(image.item.content.as_slice());
+        let revision = image.item.annotation.as_ref().map(|a| a.revision.as_str());
         let tx = db.unchecked_transaction()?;
         let inserted = tx.execute(
             "INSERT INTO image_text(clip_id,body,lines)
              SELECT id,?3,?4 FROM clips WHERE id=?1 AND content_type='image' AND content_hash IS ?2
              AND (?5 IS NULL OR content=?5)
+             AND (SELECT revision FROM annotations WHERE clip_id=?1) IS ?6
              AND NOT EXISTS (SELECT 1 FROM image_text WHERE clip_id=?1)",
-            params![id, image.hash, self.body, self.lines, unhashed],
+            params![id, image.hash, self.body, self.lines, unhashed, revision],
         )?;
         if inserted == 0 {
             return Ok(false);
@@ -198,7 +210,10 @@ fn run(app: &AppHandle, incoming: Receiver<String>) -> Result<(), Box<dyn std::e
         let Some(image) = read(&state, |db| load(db, &id))? else {
             continue;
         };
-        let lines = match platform::recognize(&image.bytes) {
+        let lines = match crate::output::png(&image.item)
+            .map_err(|_| Failure::Decode)
+            .and_then(|bytes| platform::recognize(&bytes))
+        {
             Ok(lines) => lines,
             Err(Failure::Decode) => {
                 log::warn!("Image recognition skipped an undecodable image");

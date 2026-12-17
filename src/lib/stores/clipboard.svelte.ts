@@ -10,6 +10,7 @@ import { i18n } from '$lib/i18n';
 import { CopyHistory } from './copy-history.svelte';
 import { clipDetails } from './clip-details.svelte';
 import type {
+  AnnotationUpdate,
   ClipFilter,
   ClipItem,
   PasteFormat,
@@ -694,7 +695,10 @@ class ClipboardStore {
     if (this.copyHistory) this.copyHistory.items = this.copyHistory.items.map(patch);
   }
 
-  annotationChanged(id: string, patch: { content: string; hasAnnotation: boolean }) {
+  imageRevision = $state(0);
+
+  annotationChanged(id: string, patch: AnnotationUpdate) {
+    this.imageRevision++;
     clipDetails.remove(id);
     this.patchItem(id, { ...patch, highlights: undefined });
     if (this.searchQuery.trim()) void this.imageTextReady(id);

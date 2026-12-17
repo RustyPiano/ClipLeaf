@@ -203,7 +203,9 @@
 
   $effect(() => {
     void itemId;
+    void clipboardStore.imageRevision;
     imageDimensions = null;
+    decodedQrCode = null;
   });
 
   $effect(() => {
@@ -211,7 +213,10 @@
     const type = itemType;
     const bytes = itemBytes;
     void itemTimestamp;
-    if (type === 'image') void item?.content;
+    if (type === 'image') {
+      void item?.content;
+      void clipboardStore.imageRevision;
+    }
     void ready;
     detailRequest = undefined;
     copied = null;
@@ -528,7 +533,7 @@
       {:else if showQrCode && canShowQrCode}
         <QrCodePreview {text} />
       {:else if item.contentType === 'image'}
-        {#key item.id}
+        {#key item.id + ':' + clipboardStore.imageRevision}
           <ImagePreview
             bind:this={imagePreview}
             loadTextOnly={itemBytes > AUTO_LOAD_IMAGE_BYTES}

@@ -494,6 +494,7 @@ fn process_files_change(
     let timestamp = crate::storage::current_timestamp();
     log::info!("Files clipboard changed: {} path(s)", paths.len());
     let item = ClipItem {
+        annotation: None,
         id: Uuid::new_v4().to_string(),
         content: content.into_bytes(),
         thumbnail: None,
@@ -541,6 +542,7 @@ fn process_image_change(
         match process_clipboard_image(width, height, rgba_bytes, max_image_dimension) {
             Ok(processed) => {
                 let item = ClipItem {
+                    annotation: None,
                     id: Uuid::new_v4().to_string(),
                     content: processed.content_png,
                     thumbnail: Some(processed.thumbnail_png),
@@ -819,6 +821,7 @@ fn capture_text(
             && (!settings.skip_secrets || crate::secrets::detect_secret(value).is_none())
     });
     let item = ClipItem {
+        annotation: None,
         id: Uuid::new_v4().to_string(),
         content: cleaned_text.as_deref().unwrap_or(text).as_bytes().to_vec(),
         thumbnail: None,

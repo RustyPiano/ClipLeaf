@@ -1,3 +1,4 @@
+pub(crate) mod annotations;
 mod favorites;
 mod fts;
 mod maintenance;
@@ -86,6 +87,7 @@ impl CopyMarker {
 
 #[derive(Debug, Clone)]
 pub struct ClipItem {
+    pub(crate) annotation: Option<annotations::Annotation>,
     pub id: String,
     pub content: Vec<u8>,
     pub thumbnail: Option<Vec<u8>>,
@@ -104,6 +106,7 @@ pub struct ClipItem {
 
 #[derive(Debug, Clone)]
 pub struct ClipPreviewItem {
+    pub has_annotation: bool,
     pub id: String,
     pub preview_content: Vec<u8>,
     pub thumbnail: Option<Vec<u8>>,
@@ -217,7 +220,7 @@ impl FrontendClipItem {
             content_bytes: item.content_bytes,
             file_count: item.file_count,
             is_link: item.is_link,
-            has_annotation: None,
+            has_annotation: item.has_annotation.then_some(true),
             highlights: item.highlights,
         }
     }

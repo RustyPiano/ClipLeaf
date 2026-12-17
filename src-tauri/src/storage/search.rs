@@ -180,12 +180,12 @@ impl ClipStorage {
         let mut preview = self.conn.prepare(&format!(
             "SELECT {columns},
                     CASE WHEN ?2 AND (content_type='text' OR ({IMAGE_TEXT} AND content_type='image')) THEN
-                      (SELECT search_text FROM clips_fts WHERE rowid = clips.rowid AND clip_id = clips.id)
+                      (SELECT search_text FROM clips_fts WHERE rowid = clips.clip_rowid AND clip_id = clips.id)
                     END,
                     CASE WHEN {IMAGE_TEXT} AND ?2 AND content_type = 'image' THEN
                       (SELECT body FROM image_text WHERE clip_id = clips.id)
                     END
-             FROM clips WHERE rowid = ?1"
+             FROM clip_outputs clips WHERE clip_rowid = ?1"
         ))?;
         let mut words = Vec::new();
         ids.into_iter()
@@ -203,8 +203,8 @@ impl ClipStorage {
                     }
                     item.apply_highlights(
                         &words,
-                        row.get_ref(16)?.as_str_or_null()?,
                         row.get_ref(17)?.as_str_or_null()?,
+                        row.get_ref(18)?.as_str_or_null()?,
                     );
                     Ok(item)
                 })

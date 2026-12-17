@@ -30,6 +30,36 @@ pub(crate) fn set_directory(db: &mut super::ClipStorage, path: &Path) {
     db.data_dir = path.to_owned();
 }
 
+pub(crate) fn seed_image_text(db: &super::ClipStorage, id: &str) {
+    db.conn.execute(
+        "INSERT INTO image_text VALUES(?1,'classified','[{\"text\":\"classified\",\"segments\":[]}]')",
+        [id],
+    ).unwrap();
+    super::ClipStorage::sync_fts_for_clip_id_with_conn(&db.conn, id).unwrap();
+    assert_eq!(image_text_counts(db, id), (1, 1));
+}
+
+pub(crate) fn image_text_counts(db: &super::ClipStorage, id: &str) -> (usize, usize) {
+    db.conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM image_text WHERE clip_id=?1),
+                (SELECT count(*) FROM clips_fts WHERE clip_id=?1 AND clips_fts MATCH 'classified')",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+pub(crate) fn annotation_body(document: &str, image: &image::RgbaImage) -> Vec<u8> {
+    let mut body = Vec::new();
+    for n in [document.len() as u32, image.width(), image.height()] {
+        body.extend_from_slice(&n.to_be_bytes());
+    }
+    body.extend_from_slice(document.as_bytes());
+    body.extend_from_slice(image.as_raw());
+    body
+}
+
 pub(crate) fn test_item(
     id: &str,
     content: &[u8],
@@ -38,6 +68,7 @@ pub(crate) fn test_item(
     pin_order: Option<i32>,
 ) -> ClipItem {
     ClipItem {
+        annotation: None,
         id: id.to_string(),
         content: content.to_vec(),
         thumbnail: None,

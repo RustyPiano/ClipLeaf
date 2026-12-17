@@ -394,9 +394,12 @@ impl ClipStorage {
     }
 
     pub fn delete(&mut self, id: &str) -> Result<std::time::Instant> {
-        let item = self
+        let mut item = self
             .read_item(id, true)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        if item.content_type == ContentType::Image {
+            item.annotation = super::annotations::Annotation::load(&self.conn, id)?;
+        }
         let had_duplicate = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM clips WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2 AND id != ?3)",
             params![hash_bytes(&item.content), item.content_type.as_db_value(), id],
@@ -465,6 +468,9 @@ impl ClipStorage {
             ));
         }
         Self::insert_row(&tx, item, &hash)?;
+        if let Some(annotation) = &item.annotation {
+            annotation.write(&tx, id)?;
+        }
         if let Some(origin) = &deleted.origin {
             sync::restore(&tx, id, origin, self.paired)?;
         }

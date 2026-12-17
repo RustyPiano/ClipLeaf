@@ -4,6 +4,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::links::LinkRules;
 use crate::settings::Settings;
+use crate::storage::annotations::{Annotation, AnnotationSource, AnnotationUpdate};
 use crate::storage::{ClipFilter, ClipStorage, ContentType, FrontendClipDetail, FrontendClipItem};
 use crate::tray::update_tray_menu;
 use crate::AppState;
@@ -73,6 +74,63 @@ pub async fn get_pinned_clips(state: State<'_, AppState>) -> Result<Vec<Frontend
             .collect())
     })
     .await
+}
+
+#[tauri::command]
+pub async fn get_annotation(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AnnotationSource, String> {
+    with_storage(state.storage.clone(), move |storage| {
+        storage.annotation_source(&id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+async fn update_annotation(
+    state: &AppState,
+    id: String,
+    annotation: Option<Annotation>,
+) -> Result<AnnotationUpdate, String> {
+    let _operation = state.clipboard_use_lock.lock().await;
+    with_storage(state.storage.clone(), move |storage| {
+        let update = storage
+            .update_annotation(&id, annotation.as_ref())
+            .map_err(|e| e.to_string())?;
+        crate::output::invalidate_preview();
+        Ok(update)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_annotation(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<AnnotationUpdate, String> {
+    let id = request
+        .headers()
+        .get("clip-id")
+        .ok_or("Missing clip ID")?
+        .to_str()
+        .map_err(|e| e.to_string())?
+        .to_owned();
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
+        return Err("Expected annotation pixels".into());
+    };
+    let bytes = body.clone();
+    let annotation = tauri::async_runtime::spawn_blocking(move || Annotation::decode(bytes))
+        .await
+        .map_err(|e| e.to_string())??;
+    update_annotation(&state, id, Some(annotation)).await
+}
+
+#[tauri::command]
+pub async fn remove_annotation(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AnnotationUpdate, String> {
+    update_annotation(&state, id, None).await
 }
 
 #[tauri::command]

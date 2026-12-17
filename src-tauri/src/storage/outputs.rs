@@ -57,7 +57,7 @@ impl ClipStorage {
         let bytes: usize = self
             .conn
             .query_row(
-                "SELECT length(content) FROM clips WHERE id=?1 AND content_type='image'",
+                "SELECT output_size FROM clip_outputs WHERE id=?1 AND content_type='image'",
                 [id],
                 |row| row.get(0),
             )
@@ -68,6 +68,20 @@ impl ClipStorage {
         self.get_by_id(id)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Clip not found".into())
+    }
+
+    pub(super) fn remove_image_outputs(&self, id: &str) -> io::Result<()> {
+        let Some(root) = &self.output_root else {
+            return Ok(());
+        };
+        if !valid_id(id) || !directory(root)? {
+            return Ok(());
+        }
+        let path = root.join(id);
+        if directory(&path)? {
+            fs::remove_dir_all(path)?;
+        }
+        Ok(())
     }
 
     pub(super) fn discard_outputs(&self) -> rusqlite::Result<()> {

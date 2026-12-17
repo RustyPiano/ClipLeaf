@@ -46,34 +46,37 @@ impl ClipStorage {
         use data_encoding::BASE64;
 
         let mut stmt = self.conn.prepare(
-            "SELECT content_type, content, thumbnail, label, html, original_text, copied_at, source_url,remote_files IS NOT NULL,id
-             FROM clips WHERE is_pinned = 1
+            "SELECT content_type, CASE WHEN content_type!='image' THEN content END, output_thumbnail, label, html, original_text, copied_at, source_url,remote_files IS NOT NULL,id
+             FROM clip_outputs WHERE is_pinned = 1
              ORDER BY pin_order IS NULL, pin_order, timestamp DESC",
         )?;
         let items = stmt
             .query_map([], |row| {
                 let content_type: ContentType = row.get(0)?;
-                let content: Vec<u8> = if row.get::<_, bool>(8)? {
-                    let Some(paths) = self.received_paths(row.get_ref(9)?.as_str()?)? else {
-                        *skipped += 1;
-                        return Ok(None);
-                    };
-                    super::encode_file_paths(&paths).into_bytes()
-                } else {
-                    row.get(1)?
-                };
                 let thumbnail: Option<Vec<u8>> = row.get(2)?;
+                let id = row.get_ref(9)?.as_str()?;
                 let content = match content_type {
-                    ContentType::Image => BASE64.encode(&content),
-                    ContentType::Text | ContentType::Files => {
-                        String::from_utf8(content).map_err(|e| {
+                    ContentType::Image => {
+                        let image = self
+                            .get_by_id(id)?
+                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                        BASE64.encode(crate::output::image_bytes(&image))
+                    }
+                    ContentType::Files if row.get::<_, bool>(8)? => {
+                        let Some(paths) = self.received_paths(id)? else {
+                            *skipped += 1;
+                            return Ok(None);
+                        };
+                        super::encode_file_paths(&paths)
+                    }
+                    ContentType::Text | ContentType::Files => String::from_utf8(row.get(1)?)
+                        .map_err(|e| {
                             rusqlite::Error::FromSqlConversionFailure(
                                 1,
                                 rusqlite::types::Type::Blob,
                                 Box::new(e),
                             )
-                        })?
-                    }
+                        })?,
                 };
                 Ok(Some(ExportedClip {
                     content_type: content_type.as_db_value().to_string(),
@@ -161,6 +164,7 @@ impl ClipStorage {
                     ));
                 }
                 Ok(ClipItem {
+                    annotation: None,
                     id: uuid::Uuid::new_v4().to_string(),
                     content_type,
                     content,
