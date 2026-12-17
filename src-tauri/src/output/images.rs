@@ -5,7 +5,7 @@ use std::{borrow::Cow, io::Cursor};
 const MAX_PIXELS: u64 = 32_000_000;
 const TOO_LARGE: &str = "Image exceeds pixel limit";
 
-pub(super) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
+pub(crate) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
     let size = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?

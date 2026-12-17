@@ -390,6 +390,65 @@ describe('clipboard store races', () => {
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
   });
 
+  test('dragging follows selection order, leaves unselected rows independent and preserves cancelled selections', async () => {
+    selectionStore.reset();
+    const panel = clipboardStore.panelItems;
+    const text = clip({ id: 'text', label: 'Notes' });
+    const image = clip({ id: 'image', label: 'Photo', contentType: 'image' });
+    const files = clip({ id: 'files', contentType: 'files' });
+    panel.push(text, image, files);
+    const calls: unknown[] = [];
+    installTauriInvoke((cmd, args) => {
+      calls.push([cmd, args]);
+    });
+    try {
+      selectionStore.toggleSelected(files.id);
+      selectionStore.toggleSelected(text.id);
+      const pending = clipActions.drag(text);
+      expect(clipActions.dragging).toBe(true);
+      await clipActions.drag(image);
+      await pending;
+      expect(clipActions.dragging).toBe(false);
+      await clipActions.drag(image);
+      expect(calls).toEqual([
+        [
+          'drag_clips',
+          {
+            sourceId: 'text',
+            items: [
+              ['files', null],
+              ['text', 'Notes.txt'],
+            ],
+          },
+        ],
+        ['drag_clips', { sourceId: 'image', items: [['image', 'Photo.png']] }],
+      ]);
+      expect([...selectionStore.selectedIds]).toEqual(['files', 'text']);
+    } finally {
+      panel.splice(-3);
+      selectionStore.reset();
+    }
+  });
+
+  test('drag errors explain unavailable files without downloading or pasting', async () => {
+    const item = clip({ contentType: 'files', sourceDevice: 'Office PC' });
+    for (const [reason, message] of [
+      ['remote_files_not_ready', i18n.t.filesNotReady],
+      ['File or folder no longer exists', i18n.t.fileMissing],
+    ]) {
+      const commands: string[] = [];
+      installTauriInvoke(async (cmd) => {
+        if (cmd.startsWith('plugin:log')) return;
+        commands.push(cmd);
+        throw new Error(reason);
+      });
+      await clipActions.drag(item);
+      expect(commands).toEqual(['drag_clips']);
+      expect(toastStore.toasts.at(-1)?.message).toBe(message);
+      expect(clipActions.isUsing).toBe(false);
+    }
+  });
+
   test('stitching follows the last direction and drops the image after selection changes', async () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
     Object.defineProperty(globalThis, 'localStorage', {

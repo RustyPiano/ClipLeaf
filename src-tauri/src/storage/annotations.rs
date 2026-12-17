@@ -9,7 +9,7 @@ pub(crate) struct Annotation {
     pub revision: String,
     document: String,
     pub png: Vec<u8>,
-    thumbnail: Vec<u8>,
+    pub thumbnail: Vec<u8>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -89,18 +89,21 @@ impl Annotation {
 }
 
 impl ClipStorage {
-    pub(crate) fn annotation_source(&self, id: &str) -> rusqlite::Result<AnnotationSource> {
-        self.conn.query_row(
-            "SELECT content,document FROM clips LEFT JOIN annotations ON clip_id=id
-             WHERE id=?1 AND content_type='image'",
-            [id],
-            |row| {
-                Ok(AnnotationSource {
-                    original: png_data_url(row.get_ref(0)?.as_blob()?),
-                    document: row.get(1)?,
-                })
-            },
-        )
+    pub(crate) fn annotation_source(&self, id: &str) -> Result<AnnotationSource, String> {
+        let (content, document): (Vec<u8>, Option<String>) = self
+            .conn
+            .query_row(
+                "SELECT content,document FROM clips LEFT JOIN annotations ON clip_id=id
+                 WHERE id=?1 AND content_type='image'",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        crate::output::dimensions(&content)?;
+        Ok(AnnotationSource {
+            original: png_data_url(&content),
+            document,
+        })
     }
 
     pub(crate) fn update_annotation(

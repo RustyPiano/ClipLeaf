@@ -82,7 +82,7 @@ pub async fn get_annotation(
     id: String,
 ) -> Result<AnnotationSource, String> {
     with_storage(state.storage.clone(), move |storage| {
-        storage.annotation_source(&id).map_err(|e| e.to_string())
+        storage.annotation_source(&id)
     })
     .await
 }

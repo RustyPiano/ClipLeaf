@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { calls, useTauriMock } from './tauri-mock';
 
 useTauriMock('main', () => {
@@ -342,6 +342,15 @@ useTauriMock('main', () => {
       return structuredClone(created);
     }
     if (cmd === 'image_path') return '/cache/' + args.id + '/clipleaf-20261217-1402.png';
+    if (cmd === 'drag_clips') {
+      for (const [id, name] of args.items) {
+        if (name !== null) continue;
+        if (w.remote[id] && !w.remote[id].ready) throw 'remote_files_not_ready';
+        if (w.missingFiles?.length) throw 'File or folder no longer exists';
+      }
+      if (w.holdDrag) await new Promise<void>((resolve) => (w.cancelDrag = resolve));
+      return null;
+    }
     if (cmd === 'save_clip_file') {
       window.dispatchEvent(new Event('blur'));
       if (w.saveFails) throw new Error('Permission denied');
@@ -502,6 +511,102 @@ useTauriMock('main', () => {
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('row').first()).toBeVisible();
+});
+
+async function pressCenter(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded();
+  const box = (await target.boundingBox())!;
+  const x = Math.floor(box.x + box.width / 2);
+  const y = Math.floor(box.y + box.height / 2);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  return { x, y };
+}
+
+test('row drag starts beyond five pixels and cancellation preserves focus and selection', async ({
+  page,
+}) => {
+  const search = page.getByRole('combobox');
+  await page.evaluate(() => ((window as any).holdDrag = true));
+  await page.locator('#clip-item-clip-4 .clip-glyph').click();
+  await page.locator('#clip-item-clip-0 .clip-glyph').click();
+  await page.locator('#clip-item-clip-2 .clip-glyph').click();
+  await search.focus();
+  const image = page.locator('#clip-item-clip-2 .clip-hit img').first();
+  const { x, y } = await pressCenter(page, image);
+  await page.mouse.move(x + 3, y + 4);
+  expect(await calls(page, 'drag_clips')).toEqual([]);
+  await page.mouse.move(x + 4, y + 4);
+  await page.mouse.move(x + 12, y);
+  await expect
+    .poll(() => calls(page, 'drag_clips'))
+    .toEqual([
+      {
+        cmd: 'drag_clips',
+        args: {
+          sourceId: 'clip-2',
+          items: [
+            ['clip-4', null],
+            ['clip-0', expect.stringMatching(/^Text .*\.txt$/)],
+            ['clip-2', expect.stringMatching(/^Screenshot .*\.png$/)],
+          ],
+        },
+      },
+    ]);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => (window as any).cancelDrag());
+  await page.mouse.up();
+  await expect(search).toBeFocused();
+  await expect(page.locator('.clip-row[data-multi=true]')).toHaveCount(3);
+  expect(
+    await calls(page, 'hide_quickbar', 'paste_clip', 'paste_clips', 'copy_to_system_clipboard')
+  ).toEqual([]);
+});
+
+test('row drag excludes controls and label input and leaves small movements as clicks', async ({
+  page,
+}) => {
+  const row = page.locator('#clip-item-clip-0');
+  await row.hover();
+  for (const target of [
+    row.locator('.clip-glyph'),
+    row.getByRole('button', { name: 'Copy', exact: true }),
+  ]) {
+    const { x, y } = await pressCenter(page, target);
+    await page.mouse.move(x + 30, y + 36);
+    await page.mouse.up();
+    await row.hover();
+  }
+  await row.getByRole('button', { name: 'Edit label' }).click();
+  const input = row.getByRole('textbox');
+  const start = await pressCenter(page, input);
+  await page.mouse.move(start.x + 30, start.y);
+  await page.mouse.up();
+  await input.press('Escape');
+  const { x, y } = await pressCenter(page, row.locator('.clip-hit'));
+  await page.mouse.move(x + 5, y);
+  await page.mouse.up();
+  await expect.poll(async () => (await calls(page, 'paste_clip')).length).toBe(1);
+  expect(await calls(page, 'drag_clips')).toEqual([]);
+});
+
+test('row drag reports missing and unreceived files without starting a transfer', async ({
+  page,
+}) => {
+  await page.evaluate(() => ((window as any).missingFiles = [0]));
+  await page.locator('#clip-item-clip-4').hover();
+  const local = page.locator('#clip-item-clip-4 .clip-hit');
+  await expect(local).toBeDisabled();
+  const first = await pressCenter(page, local);
+  await page.mouse.move(first.x + 10, first.y);
+  await page.mouse.up();
+  await expect(page.getByText('The file or folder no longer exists.').first()).toBeVisible();
+  await page.evaluate(() => (window as any).loadRemoteFiles());
+  const second = await pressCenter(page, page.locator('#clip-item-remote-0 .clip-hit'));
+  await page.mouse.move(second.x + 10, second.y);
+  await page.mouse.up();
+  await expect(page.getByText('Receive the files first.')).toBeVisible();
+  expect(await calls(page, 'fetch_remote_files', 'paste_clip')).toEqual([]);
 });
 
 test.describe('remote files', () => {

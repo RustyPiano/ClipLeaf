@@ -1384,6 +1384,7 @@ impl ClipStorage {
             metadata: Default::default(),
             conn,
             data_dir: self.data_dir.clone(),
+            output_root: None,
             deleted: self
                 .deleted
                 .as_ref()
