@@ -2529,10 +2529,7 @@ test('copy history is available from filters and favorites, with no nested or un
 test.describe('image annotation', () => {
   const editor = (page: Page) => page.getByRole('region', { name: 'Annotate' });
   const ready = async (page: Page) => {
-    await expect(editor(page).getByRole('button', { name: 'Rectangle' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
+    await expect(editor(page).locator('footer')).not.toHaveAttribute('inert');
   };
   async function drag(page: Page, x = 200, y = 170, right = 400, bottom = 300) {
     await page.mouse.move(x, y);
