@@ -365,7 +365,9 @@ test.describe('remote files', () => {
     const input = page.getByRole('combobox');
     await expect(preview).toContainText('2.0 KB');
     await expect(preview).toContainText('Archive.zip');
-    await expect(preview).toContainText('Folder · 0 B');
+    await expect(preview).toContainText('Folder');
+    await expect(preview).not.toContainText('0 B');
+    await expect(preview.locator('dl')).toContainText('2.0 KB');
     await expect(preview.getByRole('button', { name: 'Copy path' })).toHaveCount(0);
     await page.evaluate(() => {
       const w = window as any;
@@ -373,8 +375,8 @@ test.describe('remote files', () => {
       w.emitTestEvent('sync-status', w.syncStatus);
     });
     await expect(preview).toContainText('Changed since copying');
-    await expect(preview).toContainText('Connect Office PC');
-    await expect(page.locator('#clip-item-remote-0')).not.toContainText('Connect Office PC');
+    await expect(preview).toContainText('Office PC is offline');
+    await expect(page.locator('#clip-item-remote-0')).not.toContainText('Office PC is offline');
     await expect(preview.locator('footer button:enabled')).toHaveCount(0);
     await input.press('Shift+F10');
     await expect(page.getByRole('menuitem').first()).toBeDisabled();
@@ -461,7 +463,7 @@ test.describe('remote files', () => {
       w.statusError = 'remote_file_missing';
       w.emitTestEvent('sync-status', w.syncStatus);
     });
-    await expect(page.locator('aside')).toContainText('original file was deleted');
+    await expect(page.locator('aside')).toContainText('Original file was deleted');
     await expect(page.locator('aside footer button').last()).toBeDisabled();
     expect(await calls(page, 'missing_file_indices', 'fetch_remote_files')).toEqual([]);
   });
@@ -572,9 +574,9 @@ test.describe('remote files', () => {
   });
 
   for (const [code, reason] of [
-    ['remote_file_missing', 'original file was deleted'],
-    ['remote_no_space', 'not enough space'],
-    ['remote_device_offline', 'Connect Office PC'],
+    ['remote_file_missing', 'Original file was deleted'],
+    ['remote_no_space', 'Not enough space'],
+    ['remote_device_offline', 'Office PC is offline'],
   ]) {
     test(code + ' stops use with a specific reason', async ({ page }) => {
       await page.keyboard.press('Enter');
@@ -600,7 +602,7 @@ test.describe('remote files', () => {
       await expect.poll(() => fetched(page)).toEqual(['remote-0', 'remote-1']);
       expect(await calls(page, command)).toEqual([]);
       await finish(page, 'remote-1', 'remote_no_space');
-      await expect(page.locator('.qb-toast-pill')).toContainText('not enough space');
+      await expect(page.locator('.qb-toast-pill')).toContainText('Not enough space');
       expect(await calls(page, command)).toEqual([]);
       await expect(page.getByRole('row', { selected: true })).toHaveCount(2);
       if (command === 'paste_clips') await input.press('Enter');
