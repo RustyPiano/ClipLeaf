@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::storage::ClipStorage;
 use crate::tray::update_tray_menu;
@@ -330,12 +330,12 @@ pub fn migrate_data_location(
         let mut new_storage = ClipStorage::new(&new_db_path).map_err(|e| e.to_string())?;
         #[cfg(any(target_os = "macos", windows))]
         {
-            use tauri::Manager;
             app.state::<crate::storage::ocr::Queue>()
                 .attach(&new_storage)
                 .map_err(|e| e.to_string())?;
         }
         new_storage.clean_received().map_err(|e| e.to_string())?;
+        new_storage.attach_outputs(app.path().app_cache_dir().map_err(|e| e.to_string())?)?;
         new_storage
             .verify_sync_identity(&app.config().identifier)
             .map_err(|e| e.to_string())?;

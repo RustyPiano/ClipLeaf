@@ -1,3 +1,25 @@
+import type { ClipItem } from '$lib/types';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+function localDate(date: Date) {
+  return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-');
+}
+
+export function outputName(item: ClipItem, chinese: boolean, jpeg = false) {
+  const image = item.contentType === 'image';
+  const suffix = image ? (jpeg ? '.jpg' : '.png') : '.txt';
+  const label = cleanName(item.label ?? '', 255 - suffix.length);
+  if (label)
+    return label.toLowerCase().endsWith(suffix)
+      ? label.slice(0, -suffix.length) + suffix
+      : label + suffix;
+  const date = new Date((item.copiedAt ?? item.timestamp) * 1000);
+  const title = image ? (chinese ? '截图' : 'Screenshot') : chinese ? '文本' : 'Text';
+  const time = pad(date.getHours()) + '.' + pad(date.getMinutes());
+  return `${title} ${localDate(date)} ${time}${suffix}`;
+}
+
 const newline = /\r\n|[\r\n\u2028\u2029]/;
 const latin = /\p{Script=Latin}/u;
 
@@ -70,8 +92,7 @@ export function capitalizeWords(text: string) {
 export function timestampDate(text: string) {
   if (!/^(?:\d{10}|\d{13})$/.test(text)) return null;
   const date = new Date(Number(text) * (text.length === 10 ? 1000 : 1));
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-');
+  const day = localDate(date);
   const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(':');
   return (
     day +
@@ -83,6 +104,10 @@ export function timestampDate(text: string) {
 
 export function fileName(text: string) {
   if (!/^.{1,500}$/su.test(text)) return '';
+  return cleanName(text, 255);
+}
+
+function cleanName(text: string, limit: number) {
   const name = text
     .replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')
     .replace(/:/g, ' - ')
@@ -94,7 +119,7 @@ export function fileName(text: string) {
   let prefix = '';
   for (const char of name) {
     bytes += encoder.encode(char).length;
-    if (bytes > 255) {
+    if (bytes > limit) {
       const lastSpace = prefix.lastIndexOf(' ');
       if (char !== ' ' && lastSpace > 0) prefix = prefix.slice(0, lastSpace);
       break;

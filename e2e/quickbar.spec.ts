@@ -4,6 +4,7 @@ import { calls, useTauriMock } from './tauri-mock';
 useTauriMock('main', () => {
   const w = window as any;
   let initialHistory = true;
+  let imageToken = 0;
   const clips = Array.from({ length: 1001 }, (_, index) => ({
     id: `clip-${index}`,
     contentType: 'text',
@@ -309,6 +310,28 @@ useTauriMock('main', () => {
       clips.unshift(created);
       return structuredClone(created);
     }
+    if (cmd === 'image_path') return '/cache/' + args.id + '/clipleaf-20261217-1402.png';
+    if (cmd === 'save_clip_file') {
+      window.dispatchEvent(new Event('blur'));
+      if (w.saveFails) throw new Error('Permission denied');
+      return false;
+    }
+    if (cmd === 'discard_image') return null;
+    if (cmd === 'prepare_image') {
+      const result = {
+        token: ++imageToken,
+        url: canvas.toDataURL(),
+        bytes: args.targetKb ? (args.targetKb - 1) * 1024 : 0,
+        originalWidth: 80,
+        originalHeight: 40,
+        width: args.targetKb ? 40 : args.horizontal ? 160 : 80,
+        height: args.targetKb ? 20 : args.horizontal ? 40 : 80,
+        jpeg: !!args.targetKb,
+      };
+      if (w.deferImage === args.targetKb && args.targetKb)
+        return new Promise((resolve) => (w.finishImage = () => resolve(result)));
+      return result;
+    }
     if (cmd === 'preview_clip_text') {
       const items = args.ids.map((id: string) => clips.find((entry) => entry.id === id));
       return items
@@ -386,9 +409,15 @@ useTauriMock('main', () => {
       };
     }
     if (
-      ['paste_clip', 'paste_clips', 'hide_quickbar', 'use_draft', 'start_paste_sequence'].includes(
-        cmd
-      )
+      [
+        'paste_clip',
+        'paste_clips',
+        'hide_quickbar',
+        'use_draft',
+        'start_paste_sequence',
+        'use_image_result',
+        'use_clip_file',
+      ].includes(cmd)
     ) {
       w.emitTestEvent('quickbar-hidden');
       return 'pasteRequested';
@@ -1034,7 +1063,7 @@ for (const [autoPaste, alternate] of [
   });
 }
 
-test('image-only selections disable merging by button and keyboard', async ({ page }) => {
+test('image-only selections enable merging and mixed selections skip images', async ({ page }) => {
   await page.evaluate(() => {
     (window as any).autoPaste = false;
     (window as any).emitTestEvent('settings-changed');
@@ -1045,9 +1074,10 @@ test('image-only selections disable merging by button and keyboard', async ({ pa
     await row.getByRole('button', { name: 'Select / deselect' }).click();
   }
   const merge = page.locator('.qb-filter-bar').getByRole('button', { name: 'Merge and copy' });
-  await expect(merge).toBeDisabled();
-  await page.getByRole('combobox').press('Enter');
-  expect(await calls(page, 'paste_clips')).toEqual([]);
+  const stitch = page.locator('.qb-filter-bar').getByRole('button', { name: 'Stitch and copy' });
+  await expect(stitch).toBeEnabled();
+  await expect(page.locator('.quickbar-panel > footer')).toContainText('Stitch and copy');
+  await expect(page.locator('.quickbar-panel > footer')).not.toContainText(/Merge|newline/);
   const textRow = page.locator('#clip-item-clip-3');
   await textRow.hover();
   await textRow.getByRole('button', { name: 'Select / deselect' }).click();
@@ -1059,6 +1089,94 @@ test('image-only selections disable merging by button and keyboard', async ({ pa
       ids: ['clip-2', 'clip-9', 'clip-3'],
       mode: 'default',
     });
+});
+
+for (const key of ['Enter', 'Control+Enter']) {
+  test('stitching keeps selection order and direction on ' + key, async ({ page }, testInfo) => {
+    for (const id of [9, 2]) {
+      const row = page.locator('#clip-item-clip-' + id);
+      await row.hover();
+      await row.getByRole('button', { name: 'Select / deselect' }).click();
+    }
+    const input = page.getByRole('combobox');
+    await input.press('Control+k');
+    await expect(page.locator('#action-stitch')).toBeVisible();
+    await expect(page.locator('aside figcaption')).toHaveText('80 × 80');
+    await input.press('ArrowLeft');
+    await expect(page.locator('aside header')).toContainText('Horizontal');
+    await expect(page.locator('aside figcaption')).toHaveText('160 × 40');
+    await page.screenshot({ path: testInfo.outputPath('stitch.png') });
+    await input.press('Escape');
+    await input.press(key);
+    await expect
+      .poll(async () => (await calls(page, 'use_image_result')).at(-1)?.args.mode)
+      .toBe(key === 'Enter' ? 'default' : 'opposite');
+    expect((await calls(page, 'prepare_image')).at(-1)?.args).toMatchObject({
+      ids: ['clip-9', 'clip-2'],
+      horizontal: true,
+    });
+    expect(await calls(page, 'paste_clips')).toEqual([]);
+  });
+}
+
+test('old compression results cannot replace or paste a new choice', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    (window as any).deferImage = 200;
+  });
+  const input = page.getByRole('combobox');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await input.press('Control+k');
+  await expect(page.locator('aside pre')).toHaveText('/cache/clip-2/clipleaf-20261217-1402.png');
+  await input.press('ArrowDown');
+  await page.waitForFunction(() => !!(window as any).finishImage);
+  await input.press('Enter');
+  await input.press('ArrowRight');
+  await expect(page.locator('aside figcaption')).toHaveText('JPEG · 499.0 KB · 80 × 40 → 40 × 20');
+  await page.evaluate(() => (window as any).finishImage());
+  await expect.poll(async () => (await calls(page, 'discard_image'))[0]?.args.token).toBe(1);
+  expect(await calls(page, 'use_image_result')).toEqual([]);
+  await expect(page.locator('aside figcaption')).toContainText('499.0 KB');
+  await input.press('Escape');
+  await page.setViewportSize({ width: 510, height: 450 });
+  await input.press('Control+k');
+  await input.fill('compress');
+  await expect(page.locator('#action-compress img')).toBeVisible();
+  await expect(page.locator('#action-compress')).toContainText('500 KB');
+  await page.screenshot({ path: testInfo.outputPath('compress-narrow.png') });
+  await input.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'use_image_result'))[0]?.args)
+    .toMatchObject({
+      token: 3,
+      mode: 'default',
+      name: expect.stringMatching(/^Screenshot .*\.jpg$/),
+    });
+});
+
+test('saving preserves the action and query on cancel and error and copying uses the same filename', async ({
+  page,
+}) => {
+  const input = page.getByRole('combobox');
+  await input.press('Control+k');
+  await input.fill('Save as file');
+  await expect(page.locator('#action-saveFile')).toBeVisible();
+  await input.press('Enter');
+  await expect.poll(async () => (await calls(page, 'save_clip_file')).length).toBe(1);
+  await expect(input).toHaveValue('Save as file');
+  await expect(input).toBeFocused();
+  await page.evaluate(() => {
+    (window as any).saveFails = true;
+  });
+  await input.press('Enter');
+  await expect(page.getByText(/Could not save the file/)).toBeVisible();
+  const filename = (await calls(page, 'save_clip_file'))[0].args.name;
+  expect(filename).toMatch(/^Text .*\.txt$/);
+  await input.fill('Copy as file');
+  await input.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'use_clip_file'))[0]?.args)
+    .toEqual({ id: 'clip-0', mode: 'opposite', name: filename });
 });
 
 test('normal images auto-load original preview while huge images require manual expand', async ({
@@ -1927,7 +2045,7 @@ test('actions filter by name, pinyin and initials, preview results, and restore 
   await expect(page.locator('.qb-header')).toContainText('Clipboard entry 22');
   for (const term of ['file', 'wenjianming', 'zcwjm']) {
     await input.fill(term);
-    await expect(page.getByRole('row')).toHaveCount(1);
+    await expect(page.getByRole('row')).toHaveCount(term === 'file' ? 3 : 1);
     await expect(page.locator('#action-filename')).toHaveAttribute('aria-selected', 'true');
   }
   await input.fill('case');
@@ -2039,6 +2157,7 @@ test('late QR preview cannot take a result after leaving the action list', async
   await input.press('ArrowDown');
   await input.press('ArrowDown');
   await input.press('Control+k');
+  await input.fill('Read QR code');
   await page.waitForFunction(() => !!(window as any).finishQr);
   await input.press('Enter');
   await input.press('Escape');
@@ -2338,7 +2457,7 @@ test.describe('image text', () => {
     await expect(preview.locator('.selected')).toHaveCount(0);
     await page.keyboard.press('Control+k');
     await expect(page.locator('#action-imageText')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#action-imageText + #action-scan')).toHaveCount(1);
+    await expect(page.locator('#action-imageText + #action-paths')).toHaveCount(1);
     const text = 'Team meeting\nReview  design notes\nReview launch dates';
     await expect(page.locator('aside pre').first()).toHaveText(text);
     await page.keyboard.press('Enter');

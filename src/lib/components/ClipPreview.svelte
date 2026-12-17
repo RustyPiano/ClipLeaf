@@ -52,6 +52,7 @@
     onFilterSource,
     multiCount,
     mergeCount,
+    mergeLabel,
     previewTransfer,
     onUseSelection,
     narrow,
@@ -64,6 +65,7 @@
     onFilterSource: (app: string) => void;
     multiCount: number;
     mergeCount: number;
+    mergeLabel: string;
     previewTransfer?: RemoteFilesProgress;
     onUseSelection: () => void;
     narrow: boolean;
@@ -78,9 +80,7 @@
   const selectionAction = $derived.by(() => {
     if (multiCount === 1)
       return clipboardStore.autoPaste ? labels.pasteSelection : labels.copySelection;
-    const action = clipboardStore.autoPaste ? t.mergePaste : t.mergeCopy;
-    if (!mergeCount) return action;
-    return i18n.format(labels.merge, { action, n: mergeCount });
+    return i18n.format(labels.merge, { action: mergeLabel, n: mergeCount });
   });
   let detail = $state.raw<ClipDetail | null>(null);
   let loading = $state(false);
@@ -191,7 +191,7 @@
     }
   });
   const canUseSelection = $derived.by(() => {
-    if (multiCount > 1) return mergeCount > 0;
+    if (multiCount > 1) return true;
     if (multiCount === 1) {
       const id = selectionStore.selectedIds.values().next().value;
       return !!id && !clipDetails.fileMissing(id);
