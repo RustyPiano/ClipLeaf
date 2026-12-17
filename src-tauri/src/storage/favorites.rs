@@ -9,8 +9,9 @@ use super::{
 };
 
 impl ClipStorage {
-    pub fn export_pinned_to(&self, path: &Path) -> std::result::Result<usize, String> {
-        let file = self.export_pinned().map_err(|e| e.to_string())?;
+    pub fn export_pinned_to(&self, path: &Path) -> std::result::Result<(usize, usize), String> {
+        let mut skipped = 0;
+        let file = self.export_items(&mut skipped).map_err(|e| e.to_string())?;
         let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
         let file_name = path
             .file_name()
@@ -33,24 +34,34 @@ impl ClipStorage {
             }
             return Err(format!("Failed to write {}: {error}", path.display()));
         }
-        Ok(file.items.len())
+        Ok((file.items.len(), skipped))
     }
 
+    #[cfg(test)]
     pub fn export_pinned(&self) -> Result<FavoritesFile> {
+        self.export_items(&mut 0)
+    }
+
+    fn export_items(&self, skipped: &mut usize) -> Result<FavoritesFile> {
         use data_encoding::BASE64;
 
         let mut stmt = self.conn.prepare(
-            "SELECT content_type, content, thumbnail, label, html, original_text, copied_at, source_url,remote_files IS NOT NULL
+            "SELECT content_type, content, thumbnail, label, html, original_text, copied_at, source_url,remote_files IS NOT NULL,id
              FROM clips WHERE is_pinned = 1
              ORDER BY pin_order IS NULL, pin_order, timestamp DESC",
         )?;
         let items = stmt
             .query_map([], |row| {
-                if row.get::<_, bool>(8)? {
-                    return Err(super::sync::remote_file_error());
-                }
                 let content_type: ContentType = row.get(0)?;
-                let content: Vec<u8> = row.get(1)?;
+                let content: Vec<u8> = if row.get::<_, bool>(8)? {
+                    let Some(paths) = self.received_paths(row.get_ref(9)?.as_str()?)? else {
+                        *skipped += 1;
+                        return Ok(None);
+                    };
+                    super::encode_file_paths(&paths).into_bytes()
+                } else {
+                    row.get(1)?
+                };
                 let thumbnail: Option<Vec<u8>> = row.get(2)?;
                 let content = match content_type {
                     ContentType::Image => BASE64.encode(&content),
@@ -64,7 +75,7 @@ impl ClipStorage {
                         })?
                     }
                 };
-                Ok(ExportedClip {
+                Ok(Some(ExportedClip {
                     content_type: content_type.as_db_value().to_string(),
                     content,
                     thumbnail: thumbnail.map(|bytes| BASE64.encode(&bytes)),
@@ -73,8 +84,9 @@ impl ClipStorage {
                     original_text: row.get(5)?,
                     copied_at: row.get(6)?,
                     source_url: row.get(7)?,
-                })
+                }))
             })?
+            .filter_map(std::result::Result::transpose)
             .collect::<Result<Vec<_>>>()?;
         Ok(FavoritesFile {
             version: FAVORITES_FILE_VERSION,
@@ -293,7 +305,7 @@ mod tests {
 
         let export_path = source_root.join("favorites.json");
         fs::write(&export_path, b"previous backup").unwrap();
-        assert_eq!(4, source.export_pinned_to(&export_path).unwrap());
+        assert_eq!((4, 0), source.export_pinned_to(&export_path).unwrap());
         let json = fs::read(&export_path).unwrap();
         let exported: FavoritesFile = serde_json::from_slice(&json).unwrap();
         assert_eq!("https://example.org/article", exported.items[0].content);

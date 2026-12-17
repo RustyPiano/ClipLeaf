@@ -15,6 +15,7 @@ impl ClipStorage {
         let tx = self.conn.unchecked_transaction()?;
         let result = self.insert_with_conn(&tx, item, max_history_items)?;
         tx.commit()?;
+        self.discard_files()?;
         self.reclaim_space();
         Ok(result)
     }
@@ -273,10 +274,16 @@ impl ClipStorage {
         };
         removed.extend(self.prune_history_with_conn(&tx, limit, None)?);
         tx.commit()?;
+        self.discard_files()?;
         Ok((changed_total, removed))
     }
 
     pub fn batch_delete(&self, ids: &[String]) -> Result<()> {
+        self.delete_batch(ids)?;
+        self.discard_files()
+    }
+
+    fn delete_batch(&self, ids: &[String]) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
         }
@@ -369,7 +376,8 @@ impl ClipStorage {
         } else {
             None
         };
-        self.batch_delete(&[id.to_owned()])?;
+        self.expire_delete()?;
+        self.delete_batch(&[id.to_owned()])?;
         let deleted_at = std::time::Instant::now();
         self.deleted = Some(super::DeletedClip {
             at: deleted_at,
@@ -377,6 +385,7 @@ impl ClipStorage {
             had_duplicate,
             origin,
         });
+        self.discard_files()?;
         Ok(deleted_at)
     }
 
@@ -428,6 +437,7 @@ impl ClipStorage {
         if let Some(origin) = &deleted.origin {
             sync::restore(&tx, id, origin, self.paired)?;
         }
+        tx.execute("DELETE FROM discarded_files WHERE id=?1", [id])?;
         tx.commit()?;
         self.deleted = None;
         Ok(())
@@ -447,6 +457,7 @@ impl ClipStorage {
         tx.execute("DELETE FROM clips WHERE is_pinned = 0", [])?;
         tx.execute("INSERT INTO clips_fts(clips_fts) VALUES('optimize')", [])?;
         tx.commit()?;
+        self.discard_files()?;
         self.reclaim_space();
         let busy: i64 = self
             .conn
@@ -492,6 +503,7 @@ impl ClipStorage {
         let removed = self.prune_history_with_conn(&tx, limit, cutoff)?;
         tx.commit()?;
         if !removed.is_empty() {
+            self.discard_files()?;
             self.reclaim_space();
         }
         Ok(removed)

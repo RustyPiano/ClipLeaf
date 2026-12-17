@@ -142,6 +142,7 @@ fn resolve_storage(
     storage
         .verify_sync_identity(&app.config().identifier)
         .map_err(|e| e.to_string())?;
+    storage.clean_received().map_err(|e| e.to_string())?;
     Ok(storage)
 }
 
@@ -463,6 +464,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             sync::get_sync_status,
+            sync::get_remote_file_status,
+            sync::fetch_remote_files,
+            sync::cancel_remote_files,
             sync::start_pairing,
             sync::cancel_pairing,
             sync::join_with_code,

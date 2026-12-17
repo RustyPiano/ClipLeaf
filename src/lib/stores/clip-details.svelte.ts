@@ -49,7 +49,9 @@ class ClipDetails {
     return (
       !this.transfers.has(id) &&
       !status?.ready &&
-      (!!status?.received || this.errors.get(id) === 'remote_transfer_interrupted')
+      (!!status?.received ||
+        this.errors.get(id) === 'remote_cancelled' ||
+        this.errors.get(id) === 'remote_transfer_interrupted')
     );
   }
 
@@ -61,12 +63,13 @@ class ClipDetails {
     if (error === 'remote_device_offline' || (status && !status.ready && !status.online))
       return i18n.format(labels.offline, { name: item.sourceDevice! });
     if (error === 'remote_no_space') return labels.noSpace;
+    if (error === 'remote_cancelled') return labels.paused;
     if (error && error !== 'remote_transfer_interrupted') return error;
     if (this.resumable(item.id)) return labels.interrupted;
     return '';
   }
 
-  private remoteError(item: ClipItem, error: unknown) {
+  remoteError(item: ClipItem, error: unknown) {
     const code = error instanceof Error ? error.message : String(error);
     if (code === 'remote_cancelled') return;
     if (this.remote.get(item.id)?.ready) {
@@ -88,13 +91,20 @@ class ClipDetails {
       this.missingFiles.delete(id);
     }
     this.remote.set(id, status);
-    this.errors.delete(id);
+    if (
+      status.ready ||
+      !['remote_cancelled', 'remote_no_space', 'remote_transfer_interrupted'].includes(
+        this.errors.get(id) ?? ''
+      )
+    )
+      this.errors.delete(id);
   }
 
   ensureFiles(item: ClipItem) {
     const id = item.id;
     const active = this.transfers.get(id);
     if (active) return active.done;
+    this.errors.delete(id);
     const controller = new AbortController();
     const done = this.download(item, controller.signal).finally(() => {
       this.transfers.delete(id);
@@ -153,6 +163,7 @@ class ClipDetails {
     const { controller } = transfer;
     if (!controller.signal.aborted) {
       controller.abort();
+      this.errors.set(id, 'remote_cancelled');
       void invoke('cancel_remote_files', { id }).catch((error) =>
         toastStore.add(userError(error), 'error')
       );
@@ -254,10 +265,13 @@ class ClipDetails {
     this.missingFiles.delete(id);
   }
 
-  clear() {
-    for (const transfer of this.transfers.values()) transfer.controller.abort();
-    this.remote.clear();
-    this.errors.clear();
+  clear(keepActive = false) {
+    if (!keepActive) {
+      for (const transfer of this.transfers.values()) transfer.controller.abort();
+      this.errors.clear();
+    }
+    for (const id of this.remote.keys())
+      if (!keepActive || !this.transfers.has(id)) this.remote.delete(id);
     this.pendingDetails.clear();
     this.fullClipCache.clear();
     this.imageDetailCache.clear();

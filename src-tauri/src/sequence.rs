@@ -170,6 +170,17 @@ pub async fn start_paste_sequence(
     {
         return Err("Paste simulation unavailable".into());
     }
+    let storage = state.storage.clone();
+    let selected = ids.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        storage
+            .lock()
+            .unwrap()
+            .check_sequence_files(&selected)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let mut progress = PasteProgress {
         completed: 0,
         total,

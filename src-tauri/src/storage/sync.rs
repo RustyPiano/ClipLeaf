@@ -41,7 +41,7 @@ fn error(e: impl ToString) -> rusqlite::Error {
 }
 
 pub(super) fn remote_file_error() -> rusqlite::Error {
-    error("Remote files must be retrieved from the source computer first")
+    error("remote_files_not_ready")
 }
 
 fn json<T: Serialize + ?Sized>(v: &T) -> Result<String> {
@@ -520,13 +520,14 @@ fn eligible(db: &Connection, id: &str) -> Result<bool> {
     Ok(!private)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Origin {
     pub key: Option<String>,
     device: Option<String>,
     name: Option<String>,
     files: Option<String>,
     snapshot: Option<Record>,
+    download: Option<String>,
 }
 
 impl Origin {
@@ -537,7 +538,7 @@ impl Origin {
 
 pub(super) fn origin(db: &Connection, id: &str) -> Result<Origin> {
     db.query_row(
-        "SELECT sync_key,source_device_id,source_device,remote_files,s.state
+        "SELECT sync_key,source_device_id,source_device,remote_files,s.state,download
          FROM clips c LEFT JOIN sync_stamps s ON c.sync_key=s.key WHERE id=?1",
         [id],
         |r| {
@@ -546,6 +547,7 @@ pub(super) fn origin(db: &Connection, id: &str) -> Result<Origin> {
                 device: r.get(1)?,
                 name: r.get(2)?,
                 files: r.get(3)?,
+                download: r.get(5)?,
                 snapshot: r.get_ref(4)?.as_str_or_null()?.map(parse).transpose()?,
             })
         },
@@ -554,8 +556,8 @@ pub(super) fn origin(db: &Connection, id: &str) -> Result<Origin> {
 
 pub(super) fn restore(db: &Connection, id: &str, origin: &Origin, paired: bool) -> Result<()> {
     db.execute(
-        "UPDATE clips SET sync_key=?1,source_device_id=?2,source_device=?3,remote_files=?4 WHERE id=?5",
-        params![origin.key,origin.device,origin.name,origin.files,id])?;
+        "UPDATE clips SET sync_key=?1,source_device_id=?2,source_device=?3,remote_files=?4,download=?6 WHERE id=?5",
+        params![origin.key,origin.device,origin.name,origin.files,id,origin.download])?;
     if paired && origin.key.is_some() {
         if let Some(record) = &origin.snapshot {
             save(db, record)?;
@@ -1284,7 +1286,11 @@ impl ClipStorage {
         Ok(Some(Self {
             conn,
             data_dir: self.data_dir.clone(),
-            deleted: None,
+            deleted: self
+                .deleted
+                .as_ref()
+                .filter(|d| d.origin.as_ref().is_some_and(Origin::remote))
+                .cloned(),
             paired: self.paired,
         }))
     }
@@ -1375,8 +1381,18 @@ impl ClipStorage {
         } else {
             deletions(&self.conn)?
         };
+        let held = self
+            .deleted
+            .as_ref()
+            .and_then(|d| d.origin.as_ref())
+            .filter(|o| o.remote())
+            .and_then(|o| o.key.as_ref());
         for tombstone in deleted {
             let d = tombstone.deleted.as_ref().unwrap();
+            if held == Some(&tombstone.key) && d.stamp.device == me {
+                omitted.insert(d.stamp.seq, d.stamp.seq);
+                continue;
+            }
             if all_favorites || !knows(peer, &d.stamp) {
                 if let Some(live) = records
                     .iter_mut()
@@ -1399,7 +1415,36 @@ impl ClipStorage {
         })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn expire_delete(&mut self) -> Result<()> {
+        if let Some(key) = self
+            .deleted
+            .as_ref()
+            .and_then(|d| d.origin.as_ref())
+            .filter(|o| o.remote())
+            .and_then(|o| o.key.as_deref())
+        {
+            mark_dirty(&self.conn, key)?;
+        }
+        self.deleted = None;
+        self.discard_files()
+    }
+
+    pub(crate) fn source_paths(
+        &self,
+        key: &str,
+        share: bool,
+        list: bool,
+    ) -> Result<Option<Vec<std::path::PathBuf>>> {
+        self.conn.query_row(
+            "SELECT CASE WHEN ?3 THEN content END FROM clips c JOIN sync_stamps s ON c.sync_key=s.key JOIN sync_identity i ON i.singleton=1
+             WHERE c.sync_key=?1 AND content_type='files' AND local_only=0 AND source_device_id IS NULL AND remote_files IS NULL
+             AND json_extract(s.state,'$.copy.value.device')=i.device
+             AND ((?2 AND i.favorites=1) OR json_extract(s.state,'$.copy.value.favoriteOnly')=0)",
+            params![key,share,list],
+            |r| if list {serde_json::from_slice(r.get_ref(0)?.as_blob()?).map_err(error)}else{Ok(vec![])},
+        ).optional()
+    }
+
     pub fn remote_files(&self, id: &str) -> Result<Option<Vec<RemoteFile>>> {
         self.conn
             .query_row("SELECT remote_files FROM clips WHERE id=?1", [id], |r| {
@@ -1862,6 +1907,14 @@ impl ClipStorage {
                         item.is_pinned = item.pin_order.is_some();
                     }
                 }
+                if existing
+                    && r.content_type == ContentType::Files
+                    && info.device != device(&tx)?
+                    && copy != old.as_ref().and_then(|v| stamp(&v.copy))
+                {
+                    tx.execute("UPDATE clips SET download=NULL WHERE id=?1", [&id])?;
+                    tx.execute("INSERT OR IGNORE INTO discarded_files VALUES(?1)", [&id])?;
+                }
                 write_item(&tx, &item, &r, existing)?;
                 if share && pinned(&r) && r.label.is_some() {
                     let same_pair = |other: &Record| r.pin == other.pin && r.label == other.label;
@@ -1913,6 +1966,7 @@ impl ClipStorage {
         }
         store_received(&tx, &have)?;
         tx.commit()?;
+        self.discard_files()?;
         Ok(ApplyResult { change, trimmed })
     }
 }

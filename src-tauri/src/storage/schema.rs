@@ -141,10 +141,14 @@ impl ClipStorage {
             "source_device_id",
             "source_device",
             "remote_files",
+            "download",
         ] {
             Self::add_column_if_missing(conn, column, "TEXT")?;
         }
         super::sync::initialize(conn)?;
+        conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS discarded_files(id TEXT PRIMARY KEY);
+            CREATE TEMP TRIGGER IF NOT EXISTS discard_files AFTER DELETE ON clips WHEN OLD.remote_files IS NOT NULL
+            BEGIN INSERT OR IGNORE INTO discarded_files VALUES(OLD.id); END;")?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS app_icons (name TEXT PRIMARY KEY, png BLOB NOT NULL)",
             [],

@@ -11,7 +11,7 @@
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { formatBytes } from '$lib/utils/format-bytes';
-  import type { BackupFile, ImportResult, StorageUsage } from '$lib/types';
+  import type { BackupFile, ExportResult, ImportResult, StorageUsage } from '$lib/types';
 
   let {
     currentDataPath,
@@ -79,8 +79,11 @@
         filters: FAVORITES_FILTERS,
       });
       if (!path) return;
-      const count = await invoke<number>('export_favorites', { path });
-      toastStore.add(i18n.format(t.exportedFavorites, { n: count }), 'success');
+      const { exported, skipped } = await invoke<ExportResult>('export_favorites', { path });
+      toastStore.add(
+        i18n.format(skipped ? t.partialExport : t.exportedFavorites, { n: exported, skipped }),
+        'success'
+      );
     }, 'exportFavoritesFailed');
   }
 

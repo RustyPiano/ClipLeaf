@@ -71,6 +71,11 @@ impl Engine {
                             .is_none_or(|next| known.without(next).last() > 0)
                 })
             });
+        if s.remote.is_none() {
+            for job in self.jobs.values().filter(|j| j.device.as_ref() == Some(id)) {
+                job.link.send_replace(Some(s.link.clone()));
+            }
+        }
         s.remote = Some(have);
         s.favorites = favorites;
         if !favorites {

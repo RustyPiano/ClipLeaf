@@ -561,6 +561,7 @@ test.describe('remote files', () => {
     await expect(preview.getByRole('progressbar')).toBeVisible();
     await page.evaluate(() => (window as any).progressFiles('remote-0', 512, 2048));
     await preview.getByRole('button', { name: 'Cancel' }).click();
+    await expect(preview).toContainText('Paused. Resume to finish.');
     const resume = preview.getByRole('button', { name: /Resume/ });
     await resume.click();
     await expect(preview).toContainText('512 B / 2.0 KB');

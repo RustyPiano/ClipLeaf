@@ -178,7 +178,7 @@ async fn respond(
     })
     .await
     .map_err(|_| Error::Timeout)??;
-    if matches!(request, FetchRequest::File { .. }) {
+    if !matches!(request, FetchRequest::Content { .. }) {
         writer.budget = Some(budget);
     }
     writer

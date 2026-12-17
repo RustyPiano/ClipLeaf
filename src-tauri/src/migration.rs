@@ -180,13 +180,13 @@ pub fn prepare_destination_directory(from: &Path, to: &Path) -> Result<(), Strin
         .map_err(|e| format!("Failed to canonicalize source directory: {}", e))?;
     let canonical_to = fs::canonicalize(to)
         .map_err(|e| format!("Failed to canonicalize destination directory: {}", e))?;
-    if canonical_from == canonical_to {
+    if canonical_from == canonical_to || canonical_to.starts_with(canonical_from.join("received")) {
         return Err("Source and destination are the same".to_string());
     }
 
     if let Some(filename) = DATA_FILES
         .iter()
-        .chain(["clipman.db"].iter())
+        .chain(["clipman.db", "received"].iter())
         .find(|filename| to.join(filename).exists())
     {
         return Err(format!(
@@ -204,8 +204,74 @@ pub fn prepare_destination_directory(from: &Path, to: &Path) -> Result<(), Strin
     Ok(())
 }
 
+fn copy_tree(source: &Path, dest: &Path) -> std::io::Result<()> {
+    let meta = source.symlink_metadata()?;
+    if meta.is_symlink() {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(fs::read_link(source)?, dest);
+        #[cfg(windows)]
+        return Err(ErrorKind::InvalidData.into());
+    }
+    if meta.is_dir() {
+        fs::create_dir(dest)?;
+        for child in source.read_dir()? {
+            let child = child?;
+            copy_tree(&child.path(), &dest.join(child.file_name()))?;
+        }
+    } else if meta.is_file() {
+        fs::copy(source, dest)?;
+    } else {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    crate::sync::files::set_modified(dest, meta.modified()?)
+}
+
+pub(crate) fn migrate_received(from: &Path, to: &Path) -> std::io::Result<()> {
+    let source = from.join("received");
+    if !crate::storage::received::directory(&source)? {
+        return Ok(());
+    }
+    let dest = to.join("received");
+    fs::create_dir(&dest)?;
+    for entry in source.read_dir()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str() else { continue };
+        if crate::storage::received::valid_id(id.strip_suffix(".part").unwrap_or(id))
+            && entry.file_type()?.is_dir()
+        {
+            copy_tree(&entry.path(), &dest.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_received(dir: &Path) -> std::io::Result<()> {
+    let root = dir.join("received");
+    if !crate::storage::received::directory(&root)? {
+        return Ok(());
+    }
+    for entry in root.read_dir()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str() else { continue };
+        if crate::storage::received::valid_id(id.strip_suffix(".part").unwrap_or(id))
+            && entry.file_type()?.is_dir()
+        {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    match fs::remove_dir(root) {
+        Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => Ok(()),
+        result => result,
+    }
+}
+
 pub fn remove_data_files(dir: &Path) -> Result<(), String> {
     let mut failures = Vec::new();
+    if let Err(e) = remove_received(dir) {
+        failures.push(e.to_string());
+    }
     for filename in DATA_FILES {
         let path = dir.join(filename);
         match fs::remove_file(&path) {
@@ -257,10 +323,12 @@ pub fn migrate_data_location(
 
     {
         let mut storage = state.storage.lock().unwrap();
+        migrate_received(&old_path, &new_path_buf).map_err(|e| e.to_string())?;
         storage
             .backup_to_path(&new_db_path)
             .map_err(|e| format!("Failed to back up database: {}", e))?;
         let mut new_storage = ClipStorage::new(&new_db_path).map_err(|e| e.to_string())?;
+        new_storage.clean_received().map_err(|e| e.to_string())?;
         new_storage
             .verify_sync_identity(&app.config().identifier)
             .map_err(|e| e.to_string())?;
@@ -285,6 +353,9 @@ pub fn migrate_data_location(
         log::warn!("{warning}");
     } else {
         log::info!("Data migration completed successfully");
+    }
+    if let Err(e) = tauri::Emitter::emit(app, "received-moved", ()) {
+        log::error!("Notify data migration: {e}");
     }
     update_tray_menu(app);
     Ok(warning)

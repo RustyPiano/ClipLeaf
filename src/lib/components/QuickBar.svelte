@@ -21,7 +21,7 @@
   import { createQuickbarTips, finishTip } from '$lib/utils/quickbar-tips.svelte';
   import { acknowledgeFeatures, recordLaunch } from '$lib/utils/feature-history';
   import { SEARCH_INPUT_ID, ONBOARDING_START_ID } from '$lib/constants';
-  import type { PasteMode, RemoteFilesProgress } from '$lib/types';
+  import type { ClipItem, PasteMode, RemoteFilesProgress } from '$lib/types';
   import { createQuickbarHover } from '$lib/utils/quickbar-hover';
   import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
   import QuickBarHints from './quickbar/QuickBarHints.svelte';
@@ -583,6 +583,27 @@
     for (const subscription of [
       listen<RemoteFilesProgress>('remote-files-progress', ({ payload }) =>
         clipDetails.updateProgress(payload)
+      ),
+      listen('received-moved', () => {
+        clipDetails.clear();
+        fileRefresh++;
+      }),
+      listen<{ item: ClipItem; error: string }>(
+        'remote-files-failed',
+        async ({ payload: { item, error } }) => {
+          const panel = item.isPinned ? 'pinned' : 'recent';
+          resetPanel(panel);
+          await clipboardStore.clearSearch({ resetFilter: true });
+          if (!quickbarOpen) return;
+          if (clipboardStore.panelItems.some((row) => row.id === item.id))
+            selectionStore.selectedId = item.id;
+          else await clipboardStore.showInHistory(item);
+          clipDetails.remoteError(item, error);
+          if (narrow) narrowOpen = true;
+          else previewEnabled = true;
+          await tick();
+          list?.revealSelection();
+        }
       ),
       listen('sync-status', () => {
         if (fileItem?.sourceDevice) fileRefresh++;

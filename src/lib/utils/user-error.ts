@@ -17,6 +17,7 @@ function errorKey(message: string, fallback: MessageKey): MessageKey {
   if (message.startsWith('Destination directory is not writable')) return 'migrationFolderReadOnly';
   if (message.startsWith('trackingExcludedDomains contains an invalid domain'))
     return 'invalidDomain';
+  if (message.includes('remote_files_not_ready')) return 'filesNotReady';
   if (message === 'File or folder no longer exists') return 'fileMissing';
   if (message.startsWith('Found a QR code but could not read its content')) return 'qrUnreadable';
   if (message === 'Paste sequence shortcut unavailable') return 'sequenceUnavailable';

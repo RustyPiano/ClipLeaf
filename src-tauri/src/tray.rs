@@ -321,14 +321,59 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
 
             let app_clone = app.clone();
             tauri::async_runtime::spawn(async move {
-                match crate::paste::copy_clip_to_clipboard_internal(
-                    &app_clone,
-                    &clip_id,
-                    crate::paste::ClipAction::Single,
-                )
-                .await
-                {
+                let preview = app_clone
+                    .state::<AppState>()
+                    .storage
+                    .lock()
+                    .unwrap()
+                    .get_preview_by_id(&clip_id);
+                let item = match preview {
+                    Ok(Some(item)) => item,
+                    Ok(None) => return,
+                    Err(e) => {
+                        log::error!("Read tray item: {e}");
+                        return;
+                    }
+                };
+                let remote =
+                    item.content_type == ContentType::Files && item.source_device.is_some();
+                let result = async {
+                    if remote {
+                        let status =
+                            crate::sync::get_remote_file_status(app_clone.clone(), clip_id.clone())
+                                .await?;
+                        if !status.ready {
+                            crate::sync::fetch_remote_files(app_clone.clone(), clip_id.clone())
+                                .await?;
+                        }
+                    }
+                    crate::paste::copy_clip_to_clipboard_internal(
+                        &app_clone,
+                        &clip_id,
+                        crate::paste::ClipAction::Single,
+                    )
+                    .await
+                }
+                .await;
+                match result {
                     Ok(_) => notify_copied(&app_clone),
+                    Err(error) if remote => {
+                        if let Err(e) =
+                            crate::commands::show_quickbar(app_clone.clone(), app_clone.state())
+                                .await
+                        {
+                            log::error!("Open QuickBar for tray file: {e}");
+                            return;
+                        }
+                        let item = crate::storage::FrontendClipItem::from_preview(item);
+                        if let Err(e) = app_clone.emit_to(
+                            crate::window::QUICKBAR_WINDOW_LABEL,
+                            "remote-files-failed",
+                            serde_json::json!({"item":item,"error":error}),
+                        ) {
+                            log::error!("Show tray file failure: {e}");
+                        }
+                    }
                     Err(_) => log::error!("Failed to copy the selected tray item"),
                 }
             });

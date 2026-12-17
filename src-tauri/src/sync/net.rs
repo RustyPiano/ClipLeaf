@@ -33,7 +33,6 @@ const REMOVED: u32 = 2;
 pub enum Error {
     InvalidDevice,
     InvalidRelay,
-    Unsupported,
     Endpoint(String),
     Disconnected,
     Removed,

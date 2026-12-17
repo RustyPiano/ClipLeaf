@@ -568,14 +568,32 @@ fn remote_files_never_become_paths_even_after_leave_or_undo() {
     copy.value.device = "1".into();
     copy.stamp.time += 1;
     assert!(b.apply_record(&forged, None, &Settings::default()).is_err());
-    assert!(b.get_detail(&id).is_err());
+    let detail = b.get_detail(&id).unwrap().unwrap();
+    assert!(detail.file_paths.is_empty());
+    assert_eq!(detail.remote_files.unwrap().len(), 3);
     assert!(b.get_for_merge(&id, 1024).is_err());
     assert!(b.get_by_id(&id).is_err());
     b.delete(&id).unwrap();
+    transfer(&b, &a);
+    assert_eq!(
+        a.source_paths(&r.key, true, true).unwrap().unwrap().len(),
+        3
+    );
     b.undo_delete(&id, 100).unwrap();
+    transfer(&b, &a);
+    assert_eq!(
+        a.source_paths(&r.key, true, true).unwrap().unwrap().len(),
+        3
+    );
     assert_eq!(record(&b, &id).files, r.files);
+    assert!(b.source_paths(&r.key, true, true).unwrap().is_none());
     transfer(&b, &c);
     assert_eq!(ids(&c).len(), 2);
+    pin(&b, &id, true);
+    b.create_pinned_text("available", None).unwrap();
+    let export = temp_db_path("skip-remote");
+    assert_eq!(b.export_pinned_to(&export).unwrap(), (1, 1));
+    std::fs::remove_file(export).unwrap();
     b.leave_group().unwrap();
     assert!(b.get_by_id(&id).is_err());
 }

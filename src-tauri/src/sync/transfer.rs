@@ -7,11 +7,15 @@ use crate::storage::{
 };
 use tokio::sync::{mpsc, oneshot};
 
+pub enum Response {
+    Content(Payload),
+    Files(Option<super::files::Source>),
+}
+
 pub struct Request {
     pub peer: Peer,
-    pub key: String,
-    pub hash: String,
-    pub reply: oneshot::Sender<Result<Payload, Error>>,
+    pub request: FetchRequest,
+    pub reply: oneshot::Sender<Result<Response, Error>>,
 }
 
 pub async fn serve(
@@ -20,18 +24,18 @@ pub async fn serve(
     request: FetchRequest,
     mut writer: Writer,
 ) -> Result<(), Error> {
-    let FetchRequest::Content { key, hash } = request else {
-        return Err(Error::Unsupported);
-    };
     let (reply, rx) = oneshot::channel();
     tx.send(Request {
         peer,
-        key,
-        hash,
+        request: request.clone(),
         reply,
     })
     .map_err(|_| Error::Cancelled)?;
-    match rx.await.map_err(|_| Error::Cancelled)?? {
+    let payload = match rx.await.map_err(|_| Error::Cancelled)?? {
+        Response::Content(payload) => payload,
+        Response::Files(source) => return super::files::serve(source, request, writer).await,
+    };
+    match payload {
         Payload::Text(body) => {
             writer.write_all(body.text.as_bytes()).await?;
             if let Some(html) = body.html {

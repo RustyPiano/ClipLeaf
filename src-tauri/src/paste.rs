@@ -133,7 +133,9 @@ async fn load_items(
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "Clip not found".to_string())?;
                 if action == ClipAction::Merge {
-                    remaining -= item.content.len();
+                    remaining = remaining
+                        .checked_sub(item.content.len())
+                        .ok_or("Merge exceeds the 50 MB content limit")?;
                 }
                 Ok::<_, String>(item)
             })
