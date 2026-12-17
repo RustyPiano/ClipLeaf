@@ -367,6 +367,14 @@ impl ClipStorage {
         Ok(Some(detail))
     }
 
+    pub fn get_clip_html(&self, id: &str) -> Result<Option<String>> {
+        self.conn.query_row(
+            "SELECT html FROM clips WHERE id=?1 AND content_type='text'",
+            [id],
+            |row| row.get(0),
+        )
+    }
+
     pub fn get_for_merge(&self, id: &str, budget: usize) -> Result<Option<ClipItem>> {
         let size: Option<usize> = self.conn.query_row(
             "SELECT CASE WHEN content_type='image' THEN 0 ELSE length(content) END FROM clips WHERE id=?1", [id], |row| row.get(0)

@@ -22,7 +22,7 @@ use crate::{
     AppState,
 };
 
-const MAX_MERGE_BYTES: usize = 50_000_000;
+pub(crate) const MAX_MERGE_BYTES: usize = 50_000_000;
 
 const COPY_MARKER_TTL: Duration = Duration::from_secs(2);
 
@@ -78,11 +78,19 @@ pub enum UseOutcome {
     CopiedOnly,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TableLayout {
+    Row,
+    Column,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ClipAction {
     Single,
     Next(Option<isize>),
-    Merge,
+    Merge(Option<TableLayout>),
     JoinLines,
     CleanLinks,
     WithoutLocation,
@@ -124,14 +132,14 @@ async fn load_items(
         let mut remaining = MAX_MERGE_BYTES;
         ids.iter()
             .map(|id| {
-                let item = (if action == ClipAction::Merge {
+                let item = (if matches!(action, ClipAction::Merge(_)) {
                     storage.get_for_merge(id, remaining)
                 } else {
                     storage.get_by_id(id)
                 })
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "Clip not found".to_string())?;
-                if action == ClipAction::Merge {
+                if matches!(action, ClipAction::Merge(_)) {
                     remaining = remaining
                         .checked_sub(item.content.len())
                         .ok_or("Merge exceeds the 50 MB content limit")?;
@@ -144,16 +152,39 @@ async fn load_items(
     .map_err(|e| e.to_string())?
 }
 
-fn merge_items(items: &mut Vec<ClipItem>) -> Result<String, String> {
+fn retain_merge_items(items: &mut Vec<ClipItem>) -> Result<(), String> {
     items.retain(|item| item.content_type != ContentType::Image);
     if items.is_empty() {
         return Err("Merge paste had no text or file clips to merge".into());
     }
+    Ok(())
+}
+
+fn merge_items(items: &mut Vec<ClipItem>) -> Result<String, String> {
+    retain_merge_items(items)?;
     merge_clip_texts(
         items
             .iter()
             .map(|item| (&item.content_type, item.content.as_slice())),
     )
+}
+
+fn table_cells(items: &mut Vec<ClipItem>) -> Result<Vec<String>, String> {
+    retain_merge_items(items)?;
+    items
+        .iter()
+        .map(|item| merge_text(&item.content_type, &item.content).map(Cow::into_owned))
+        .collect()
+}
+
+pub async fn preview_table_cells(
+    state: &AppState,
+    ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mut items = load_items(state, ids, ClipAction::Merge(None)).await?;
+    tauri::async_runtime::spawn_blocking(move || table_cells(&mut items))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 pub async fn preview_clip_text(
@@ -164,7 +195,7 @@ pub async fn preview_clip_text(
     let action = if join_lines {
         ClipAction::JoinLines
     } else {
-        ClipAction::Merge
+        ClipAction::Merge(None)
     };
     let mut items = load_items(state, ids, action).await?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -234,9 +265,19 @@ async fn use_if_current(
         None
     };
     let Some(ids) = tauri::async_runtime::spawn_blocking(move || {
-        if action == ClipAction::Merge {
-            let merged = merge_items(&mut items)?;
-            write_plain_text_to_system_clipboard(&merged, &marker)?;
+        if let ClipAction::Merge(layout) = action {
+            if let Some(layout) = layout {
+                let (text, html) = table_formats(&table_cells(&mut items)?, layout)?;
+                let copy_marker = CopyMarker::from_payload(ContentType::Text, text.as_bytes());
+                PreparedClip::Text(&text, Some(&html), copy_marker).write(
+                    &marker,
+                    false,
+                    || Ok(()),
+                )?;
+            } else {
+                let merged = merge_items(&mut items)?;
+                write_plain_text_to_system_clipboard(&merged, &marker)?;
+            }
         } else {
             if items.len() != 1 {
                 return Err("A single copy requires exactly one clip".into());
@@ -267,7 +308,7 @@ async fn use_if_current(
                         write_file_paths(clipboard, copies, &marker, None)
                     })?;
                 }
-                ClipAction::Single | ClipAction::Merge | ClipAction::Next(_) => {
+                ClipAction::Single | ClipAction::Merge(_) | ClipAction::Next(_) => {
                     if item.content_type == ContentType::Files {
                         let paths = split_file_paths(
                             std::str::from_utf8(&item.content).map_err(|e| e.to_string())?,
@@ -314,6 +355,28 @@ async fn use_if_current(
     }
     update_tray_menu(app);
     Ok(Some(outcome))
+}
+
+pub(crate) async fn use_fragment(
+    app: &AppHandle,
+    state: &AppState,
+    text: String,
+    target: Option<isize>,
+) -> Result<UseOutcome, String> {
+    let _operation = state
+        .clipboard_use_lock
+        .try_lock()
+        .map_err(|_| "A clipboard operation is already running".to_string())?;
+    if !state.sequence.active() || crate::window::active_paste_target(app)? != target {
+        return Err("Paste target changed".into());
+    }
+    let marker = state.last_copied_by_us.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        write_plain_text_to_system_clipboard(&text, &marker)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(finish_copy(app, state, true, false, target).await)
 }
 
 pub async fn use_draft(
@@ -485,17 +548,76 @@ fn join_wrapped_lines(text: &str) -> String {
     joined
 }
 
+fn merge_text<'a>(kind: &ContentType, content: &'a [u8]) -> Result<Cow<'a, str>, String> {
+    let text = std::str::from_utf8(content).map_err(|e| e.to_string())?;
+    Ok(if *kind == ContentType::Files {
+        Cow::Owned(join_file_paths(&split_file_paths(text)))
+    } else {
+        Cow::Borrowed(text)
+    })
+}
+
+fn table_formats(cells: &[String], layout: TableLayout) -> Result<(String, String), String> {
+    let mut text = String::new();
+    let mut html = String::from(r#"<table style="white-space:pre-wrap"><tr>"#);
+    for (index, cell) in cells.iter().enumerate() {
+        if index > 0 {
+            if layout == TableLayout::Column {
+                text.push('\n');
+                html.push_str("</tr><tr>");
+            } else {
+                text.push('\t');
+            }
+        }
+        if cell.contains(['\t', '\n', '\r', '"']) {
+            text.push('"');
+            text.push_str(&cell.replace('"', "\"\""));
+            text.push('"');
+        } else {
+            text.push_str(cell);
+        }
+        let as_text = (cell.len() >= 12 || (cell.len() > 1 && cell.starts_with('0')))
+            && cell.bytes().all(|b| b.is_ascii_digit());
+        html.push_str(if as_text {
+            r#"<td style="mso-number-format:'\@'">"#
+        } else {
+            "<td>"
+        });
+        let mut chars = cell.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '&' => html.push_str("&amp;"),
+                '<' => html.push_str("&lt;"),
+                '>' => html.push_str("&gt;"),
+                '"' => html.push_str("&quot;"),
+                '\'' => html.push_str("&#39;"),
+                '\r' | '\n' => {
+                    if c == '\r' && chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    html.push_str(r#"<br style="mso-data-placement:same-cell">"#);
+                }
+                _ => html.push(c),
+            }
+            if html.len() > MAX_MERGE_BYTES {
+                return Err("Merge exceeds the 50 MB content limit".into());
+            }
+        }
+        html.push_str("</td>");
+    }
+    html.push_str("</tr></table>");
+    if text.len() > MAX_MERGE_BYTES || html.len() > MAX_MERGE_BYTES {
+        return Err("Merge exceeds the 50 MB content limit".into());
+    }
+    Ok((text, html))
+}
+
 fn merge_clip_texts<'a>(
     clips: impl IntoIterator<Item = (&'a ContentType, &'a [u8])>,
 ) -> Result<String, String> {
     let mut merged = String::new();
     for (index, (kind, content)) in clips.into_iter().enumerate() {
-        let text = String::from_utf8_lossy(content);
-        let text = if *kind == ContentType::Files {
-            Cow::Owned(join_file_paths(&split_file_paths(&text)))
-        } else {
-            text
-        };
+        let text = merge_text(kind, content)?;
         let separator = if index == 0 { "" } else { "\n" };
         if merged.len() + separator.len() + text.len() > MAX_MERGE_BYTES {
             return Err("Merge exceeds the 50 MB content limit".to_string());
@@ -1126,6 +1248,52 @@ mod tests {
             join_wrapped_lines("要点\n一、背景\n（2）方法\n1、结果\n• 结论"),
             "要点\n一、背景\n（2）方法\n1、结果\n• 结论"
         );
+    }
+
+    #[test]
+    fn table_keeps_paths_in_one_cell_and_skips_image_timestamps() {
+        use crate::storage::test_support::test_item;
+        let paths = encode_file_paths(&["/a/one".into(), "/a/two".into()]);
+        let mut files = test_item("files", paths.as_bytes(), 1, false, None);
+        files.content_type = ContentType::Files;
+        let mut image = test_item("image", &[], 2, false, None);
+        image.content_type = ContentType::Image;
+        let mut items = vec![files, image, test_item("text", b"tail", 3, false, None)];
+        let cells = table_cells(&mut items).unwrap();
+        assert_eq!(cells, ["/a/one\n/a/two", "tail"]);
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["files", "text"]
+        );
+        assert_eq!(
+            table_formats(&cells, TableLayout::Row).unwrap().0,
+            "\"/a/one\n/a/two\"\ttail"
+        );
+    }
+
+    #[test]
+    fn table_escapes_cells_and_keeps_multiline_text_in_one_cell() {
+        let cells = ["A\tB".into(), "x\r\ny".into(), "<&>\"'".into()];
+        let (text, html) = table_formats(&cells, TableLayout::Row).unwrap();
+        assert_eq!(text, "\"A\tB\"\t\"x\r\ny\"\t\"<&>\"\"'\"");
+        assert_eq!(html.matches("<tr>").count(), 1);
+        assert!(html.contains(r#"x<br style="mso-data-placement:same-cell">y"#));
+        assert!(html.contains("&lt;&amp;&gt;&quot;&#39;"));
+        let (text, html) = table_formats(&cells, TableLayout::Column).unwrap();
+        assert_eq!(text, "\"A\tB\"\n\"x\r\ny\"\n\"<&>\"\"'\"");
+        assert_eq!(html.matches("<tr>").count(), 3);
+    }
+
+    #[test]
+    fn table_protects_only_leading_zeros_and_long_numeric_ids() {
+        let cells = ["01", "123456789012", "0", "12345678901", "00x", "0.5"].map(String::from);
+        let (text, html) = table_formats(&cells, TableLayout::Row).unwrap();
+        assert_eq!(text, cells.join("\t"));
+        assert_eq!(html.matches(r#"mso-number-format:'\@'"#).count(), 2);
+        assert!(html.contains("<td>0</td><td>12345678901</td><td>00x</td><td>0.5</td>"));
     }
 
     #[test]

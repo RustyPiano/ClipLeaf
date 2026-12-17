@@ -7,7 +7,14 @@ import { toastStore } from './toast.svelte';
 import { i18n } from '$lib/i18n';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 import { userError } from '$lib/utils/user-error';
-import type { ClipItem, CopyAction, ImagePreview, PasteMode, UseOutcome } from '$lib/types';
+import type {
+  ClipItem,
+  CopyAction,
+  ImagePreview,
+  PasteMode,
+  TableLayout,
+  UseOutcome,
+} from '$lib/types';
 
 class ClipActions {
   isUsing = $state(false);
@@ -90,8 +97,9 @@ class ClipActions {
     }
     this.isUsing = true;
     this.useNotice = '';
+    const sequence = command === 'start_paste_sequence' || command === 'start_fragment_sequence';
     try {
-      if (command === 'start_paste_sequence') {
+      if (sequence) {
         await invoke(command, args);
         return true;
       }
@@ -104,8 +112,7 @@ class ClipActions {
       }
       return true;
     } catch (error) {
-      const isPaste =
-        command === 'start_paste_sequence' || (mode === 'default') === clipboardStore.autoPaste;
+      const isPaste = sequence || (mode === 'default') === clipboardStore.autoPaste;
       const failure = isPaste ? 'pasteFailed' : 'copyFailed';
       toastStore.add(
         userError(error, args.action === 'withoutLocation' ? 'photoCopyFailed' : failure),
@@ -186,11 +193,19 @@ class ClipActions {
     return this.useSelection('start_paste_sequence', 'default');
   }
 
-  useSelectedClips(mode: PasteMode = 'default') {
-    return this.useSelection('paste_clips', mode);
+  startFragments(fragments: string[]) {
+    return this.performUse('start_fragment_sequence', { fragments }, 'default');
   }
 
-  private async useSelection(command: 'start_paste_sequence' | 'paste_clips', mode: PasteMode) {
+  useSelectedClips(mode: PasteMode = 'default', layout?: TableLayout) {
+    return this.useSelection('paste_clips', mode, layout);
+  }
+
+  private async useSelection(
+    command: 'start_paste_sequence' | 'paste_clips',
+    mode: PasteMode,
+    layout?: TableLayout
+  ) {
     const ids = [...selectionStore.selectedIds];
     if (!ids.length || clipboardStore.interactionPending) return;
     const selected = selectionStore.selectedItems(clipboardStore.panelItems);
@@ -219,7 +234,7 @@ class ClipActions {
       if (!used) this.discardImage(image.token);
       return used;
     }
-    const args = command === 'paste_clips' ? { ids, mode } : { ids };
+    const args = command === 'paste_clips' ? { ids, mode, ...(layout && { layout }) } : { ids };
     const used = await this.performUse(command, args, mode, selected);
     if (used) selectionStore.clearSelection();
     return used;

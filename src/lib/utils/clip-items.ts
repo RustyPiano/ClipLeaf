@@ -1,5 +1,9 @@
 import type { ClipFilter, ClipItem } from '$lib/types';
 
+export function wordAt(text: string, offset: number) {
+  return new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text).containing(offset);
+}
+
 export function comparePinOrder(a: ClipItem, b: ClipItem) {
   const aOrder = a.pinOrder ?? Number.MAX_SAFE_INTEGER;
   const bOrder = b.pinOrder ?? Number.MAX_SAFE_INTEGER;

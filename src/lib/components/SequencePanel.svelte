@@ -14,10 +14,15 @@
   let avoiding = $state(false);
   const t = $derived(i18n.t);
   const next = $derived(progress?.next);
+  const active = $derived(next || progress?.fragment != null);
   const visible = $derived(progress !== null);
   const clip = $derived(next && showContent ? describeClip(next, t.emptyContent) : null);
   const label = $derived(showContent ? next?.label?.trim() : '');
   const summary = $derived.by(() => {
+    if (progress?.fragment != null) {
+      if (progress.fragment === '') return i18n.format(t.emptyCell, { n: progress.completed + 1 });
+      return showContent ? progress.fragment : t.text;
+    }
     if (!next) return '';
     if (!clip || next.contentType === 'image') return t[next.contentType];
     if (next.contentType === 'text') return clip.text.trim() || t.emptyContent;
@@ -81,10 +86,10 @@
     <div
       class={[
         'panel relative flex flex-col justify-center overflow-hidden',
-        next ? 'quickbar-panel rounded-xl px-3.5 py-2.5' : 'finished qb-toast-pill',
+        active ? 'quickbar-panel rounded-xl px-3.5 py-2.5' : 'finished qb-toast-pill',
       ]}
     >
-      {#if next}
+      {#if active}
         <div class="flex items-center justify-between text-xs font-medium text-muted-foreground">
           <span>{t.sequence}</span>
           <span>
@@ -96,7 +101,7 @@
         </div>
         {#key progress.completed}
           <div class="item flex min-w-0 flex-1 items-center gap-2.5">
-            {#if clip && next.contentType === 'image' && next.content}
+            {#if clip && next?.contentType === 'image' && next.content}
               <img src={next.content} class="h-8 max-w-16 rounded border object-contain" alt="" />
             {:else if clip}
               <span

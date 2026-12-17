@@ -1,4 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { checkHtmlTables } from '../tests/frontend/split-html';
+import { clipboardTables } from '../tests/frontend/split-cases';
 import { calls, useTauriMock } from './tauri-mock';
 
 useTauriMock('main', () => {
@@ -120,6 +122,19 @@ useTauriMock('main', () => {
     { name: 'notes.pdf', bytes: 2048, directory: false },
     { name: 'Archive.zip', bytes: 0, directory: true },
   ];
+  w.splitExample = (text: string, html: string | null) => {
+    const bytes = new TextEncoder().encode(text);
+    clips[1] = {
+      ...clips[0],
+      id: 'split-example',
+      timestamp: clips[1].timestamp,
+      content: btoa(String.fromCharCode(...bytes)),
+      contentBytes: bytes.length,
+      hasHtml: html !== null,
+    };
+    w.splitHtml = html;
+    w.emitTestEvent('clips-used', null);
+  };
   w.loadRemoteFiles = () => {
     w.syncStatus.devices = [w.peer];
     for (const index of [0, 1]) {
@@ -372,6 +387,15 @@ useTauriMock('main', () => {
         return new Promise((resolve) => (w.finishImage = () => resolve(result)));
       return result;
     }
+    if (cmd === 'get_clip_html') return args.id === 'split-example' ? w.splitHtml : null;
+    if (cmd === 'preview_table_cells') {
+      return args.ids.flatMap((id: string) => {
+        const item = clips.find((entry) => entry.id === id)!;
+        if (item.contentType === 'image') return [];
+        const value = decodeContent(item.content);
+        return [item.contentType === 'files' ? JSON.parse(value).join('\n') : value];
+      });
+    }
     if (cmd === 'preview_clip_text') {
       const items = args.ids.map((id: string) => clips.find((entry) => entry.id === id));
       return items
@@ -497,6 +521,7 @@ useTauriMock('main', () => {
         'hide_quickbar',
         'use_draft',
         'start_paste_sequence',
+        'start_fragment_sequence',
         'use_image_result',
         'use_clip_file',
       ].includes(cmd)
@@ -2291,7 +2316,7 @@ test('multi-selection actions preview in selection order and preserve selection 
   const input = page.getByRole('combobox');
   await input.press('Shift+ArrowDown');
   await input.press('Control+k');
-  await expect(page.getByRole('row')).toHaveCount(4);
+  await expect(page.getByRole('row')).toHaveCount(6);
   await expect(page.locator('#action-sequence')).toBeVisible();
   await expect(page.locator('aside pre')).toContainText('developer.apple.com');
   await input.press('Escape');
@@ -2310,7 +2335,7 @@ test('actions transform the full clip beyond the detail limit', async ({ page })
   await expect(page.locator('#clip-item-large')).toBeVisible();
   await input.press('Control+k');
   await expect(page.locator('#action-upper')).toBeVisible();
-  await expect(page.locator('#action-filename')).toHaveCount(0);
+  await expect(page.locator('#action-filename,#action-split')).toHaveCount(0);
   await input.fill('upper');
   await expect(page.locator('#action-upper')).toBeVisible();
   await input.press('Enter');
@@ -2525,6 +2550,243 @@ test('copy history is available from filters and favorites, with no nested or un
   await input.press('Control+2');
   await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.id).toBe('clip-1');
 });
+
+test.describe('split paste', () => {
+  const editor = (page: Page) => page.getByRole('region', { name: 'Split paste' });
+
+  async function selectExample(page: Page, text: string, html: string | null = null) {
+    await page.evaluate(({ text, html }) => (window as any).splitExample(text, html), {
+      text,
+      html,
+    });
+    await expect(page.locator('#clip-item-split-example')).toBeVisible();
+    await page.getByRole('combobox').press('ArrowDown');
+    await expect(page.getByRole('combobox')).toHaveAttribute(
+      'aria-activedescendant',
+      'clip-item-split-example'
+    );
+  }
+
+  async function open(page: Page) {
+    const input = page.getByRole('combobox');
+    await input.press('Control+k');
+    await input.fill('cfzt');
+    await expect(page.locator('#action-split')).toHaveAttribute('aria-selected', 'true');
+    await input.press('Enter');
+    await expect(editor(page).getByRole('button', { name: 'Select', exact: true })).toBeVisible();
+  }
+
+  test('HTML table sources and cell boundaries', async ({ page }) => {
+    let requests = 0;
+    await page.route('**/never-fetch', (route) => {
+      requests++;
+      return route.abort();
+    });
+    await checkHtmlTables(page);
+    expect(requests).toBe(0);
+  });
+
+  test('Excel single column opens from the contextual button', async ({ page }) => {
+    const sample = clipboardTables.find((sample) => sample.columns === 1)!;
+    await selectExample(page, sample.text, sample.html);
+    await page.getByRole('button', { name: 'Split', exact: true }).click();
+    await expect(editor(page).getByRole('button', { name: 'Cells' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(editor(page).getByRole('cell')).toHaveText(sample.values);
+  });
+
+  test('renumbers after excluding headers, preserves blanks and sends ordered fragments', async ({
+    page,
+  }) => {
+    await selectExample(page, 'ID\tName\n0001\t\n0001\tA\n');
+    await open(page);
+    const cells = editor(page).getByRole('cell');
+    await expect(cells.nth(3)).toHaveAttribute('data-number', '4');
+    await cells.nth(0).click();
+    await cells.nth(1).click();
+    await expect(cells.nth(3)).toHaveAttribute('data-number', '2');
+    await page.keyboard.press('Control+z');
+    await expect(cells.nth(1)).toHaveAttribute('data-number', '1');
+    await cells.nth(1).click();
+    await page.keyboard.press('ArrowRight');
+    await expect(editor(page).getByRole('button', { name: 'Lines' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await page.keyboard.press('ArrowLeft');
+    await expect(cells.nth(2)).toHaveAttribute('data-number', '1');
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => calls(page, 'start_fragment_sequence'))
+      .toEqual([
+        { cmd: 'start_fragment_sequence', args: { fragments: ['0001', '', '0001', 'A'] } },
+      ]);
+    await expect(editor(page)).toHaveCount(0);
+  });
+
+  test('drag across cells keeps the separator and grid', async ({ page }) => {
+    await selectExample(page, 'Alpha\tBravo\nCharlie\tDelta');
+    await open(page);
+    const region = editor(page);
+    const cells = region.getByRole('cell');
+    const points = await cells.evaluateAll((nodes) =>
+      nodes.slice(0, 2).map((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const box = range.getBoundingClientRect();
+        return { x: box.x + 1, right: box.right - 1, y: box.y + box.height / 2 };
+      })
+    );
+    await page.mouse.move(points[0].x, points[0].y);
+    await page.mouse.down();
+    await page.mouse.move(points[1].right, points[1].y, { steps: 10 });
+    await page.mouse.up();
+    await expect(region.getByRole('button', { name: 'Select', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(cells).toHaveCount(4);
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => calls(page, 'use_draft'))
+      .toEqual([{ cmd: 'use_draft', args: { text: 'Alpha\tBravo', mode: 'default' } }]);
+  });
+
+  test('a single empty cell has nothing to paste', async ({ page }) => {
+    await selectExample(page, 'Alpha\t');
+    await open(page);
+    await editor(page).getByRole('cell').first().click();
+    await expect(
+      editor(page).getByRole('button', { name: 'Drag to select text to paste' })
+    ).toBeDisabled();
+  });
+
+  test('drag from lines, double click, cancel, undo, and return to selected row', async ({
+    page,
+  }) => {
+    await selectExample(page, 'Alpha Bravo\nCharlie Delta');
+    await open(page);
+    const region = editor(page);
+    await expect(region.getByRole('button', { name: 'Lines' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    const first = region.locator('[data-piece="0"]');
+    const box = (await first.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + 1, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 1, y, { steps: 8 });
+    await page.mouse.up();
+    await expect(region.getByRole('button', { name: 'Select', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(first).toHaveText('Alpha Bravo');
+    await expect(first.locator('[data-number]')).toHaveAttribute('data-number', '1');
+    const line = region.locator('.prose').getByText('Charlie Delta', { exact: false }).last();
+    const second = await line.evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const start = node.textContent!.indexOf('Charlie');
+        if (start < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 7);
+        const box = range.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      }
+      throw Error('Missing word');
+    });
+    await page.mouse.dblclick(second.x, second.y);
+    const word = region.locator('[data-piece="1"]');
+    await expect(word).toHaveText('Charlie');
+    await word.click();
+    await expect(word).toHaveCount(0);
+    await page.keyboard.press('Meta+z');
+    await expect(word).toHaveText('Charlie');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('combobox')).toHaveAttribute(
+      'aria-activedescendant',
+      'clip-item-split-example'
+    );
+    await open(page);
+    await expect(region.getByRole('button', { name: 'Lines' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  for (const opposite of [false, true]) {
+    test('single piece uses draft ' + (opposite ? 'opposite' : 'default'), async ({ page }) => {
+      await selectExample(page, ' A \n B ');
+      await open(page);
+      await editor(page).locator('[data-piece="0"]').click();
+      await expect(editor(page).getByRole('button', { name: 'Paste', exact: true })).toBeEnabled();
+      await page.keyboard.press(opposite ? 'Control+Enter' : 'Enter');
+      await expect
+        .poll(() => calls(page, 'use_draft'))
+        .toEqual([
+          { cmd: 'use_draft', args: { text: 'B', mode: opposite ? 'opposite' : 'default' } },
+        ]);
+    });
+  }
+
+  test('screenshots cover split grid, narrow toolbar and manual selection', async ({
+    page,
+  }, info) => {
+    await selectExample(page, 'First, last\tNotes; more\n0001\tA,B;C\n0002\t');
+    await open(page);
+    await page.setViewportSize({ width: 520, height: 420 });
+    const region = editor(page);
+    for (const theme of ['dark', 'light-pink']) {
+      await page.evaluate(
+        (value) =>
+          window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: value })),
+        theme
+      );
+      await expect(region.getByRole('cell')).toHaveCount(6);
+      expect(
+        await region.locator('footer').evaluate((el) => el.scrollWidth <= el.clientWidth)
+      ).toBe(true);
+      await page.screenshot({ path: info.outputPath('split-' + theme + '.png') });
+    }
+    await region.getByRole('button', { name: 'Select', exact: true }).click();
+    await expect(
+      region.getByRole('button', { name: 'Drag to select text to paste' })
+    ).toBeDisabled();
+    expect(await region.locator('footer').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    );
+    await region
+      .getByRole('cell')
+      .nth(2)
+      .dblclick({ position: { x: 25, y: 24 } });
+    await expect(region.locator('[data-number="1"]')).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('split-selected.png') });
+  });
+});
+
+for (const layout of ['row', 'column']) {
+  test('paste as a ' + layout + ' previews a grid and supports opposite mode', async ({ page }) => {
+    const input = page.getByRole('combobox');
+    await input.press('Shift+ArrowDown');
+    await input.press('Control+k');
+    await input.fill('Paste as a ' + layout);
+    const table = page.getByRole('table');
+    await expect(table.getByRole('row')).toHaveCount(layout === 'row' ? 1 : 2);
+    await expect(table.getByRole('cell')).toHaveText([/Keep common/, /developer.apple.com/]);
+    await input.press('Control+Enter');
+    await expect
+      .poll(() => calls(page, 'paste_clips'))
+      .toEqual([
+        { cmd: 'paste_clips', args: { ids: ['clip-0', 'clip-1'], mode: 'opposite', layout } },
+      ]);
+  });
+}
 
 test.describe('image annotation', () => {
   const editor = (page: Page) => page.getByRole('region', { name: 'Annotate' });
