@@ -100,7 +100,7 @@ class ClipActions {
           }
           if (!current()) return false;
         }
-        const values = templateValues(template, clipboard, i18n.locale, new Date());
+        const values = templateValues(template, clipboard, new Date());
         if (values.every(Boolean))
           return this.useTemplate(item, mode, fillTemplate(template, values));
         this.form = { item, template, mode, values };

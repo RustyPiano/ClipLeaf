@@ -3464,7 +3464,7 @@ test('automatic template reads clipboard once and skips the editor', async ({ pa
   await page.keyboard.press('Control+1');
   await expect
     .poll(async () => (await calls(page, 'paste_clip'))[0]?.args.templateText)
-    .toBe('December 17, 2026 Offer / Offer');
+    .toBe('2026年12月17日 Offer / Offer');
   expect(await calls(page, 'read_clipboard_text')).toHaveLength(1);
   await expect(page.locator('aside textarea')).toHaveCount(0);
 });
