@@ -683,25 +683,28 @@ pub(super) fn stamp_local(db: &Connection, id: &str, change: Change) -> Result<(
         });
     }
     if share
-        && (rewrite
-            || matches!(change, Change::Pin | Change::Order | Change::Start)
-            || (fresh && is_pin))
+        && (change == Change::Pin
+            || (is_pin && (fresh || rewrite || matches!(change, Change::Order | Change::Start))))
     {
         record.pin = Some(Stamped {
             stamp: author,
-            value: if is_pin { Some(pin.unwrap_or(0)) } else { None },
+            value: is_pin.then_some(pin.unwrap_or(0)),
         });
     }
     save(db, &record)?;
+    remember_sequence(db, &record.key, seq)
+}
+
+fn remember_sequence(db: &Connection, key: &str, seq: i64) -> Result<()> {
     let mut authored: Ranges = db.query_row(
         "SELECT authored FROM sync_stamps WHERE key=?1",
-        [&record.key],
+        [key],
         |r| parse(r.get_ref(0)?.as_str()?),
     )?;
     authored.insert(seq, seq);
     db.execute(
         "UPDATE sync_stamps SET authored=?1 WHERE key=?2",
-        params![json(&authored)?, record.key],
+        params![json(&authored)?, key],
     )?;
     Ok(())
 }
@@ -1154,13 +1157,28 @@ impl ClipStorage {
                 })?;
         let mut records = vec![];
         let mut stmt = self.conn.prepare(
-            "SELECT s.state FROM sync_stamps s LEFT JOIN clips c ON c.sync_key=s.key
+            "SELECT s.state, CASE WHEN c.is_pinned THEN json_extract(s.authored,'$[#-1][1]') END
+             FROM sync_stamps s LEFT JOIN clips c ON c.sync_key=s.key
              WHERE c.local_only=0 OR (c.id IS NULL AND json_extract(s.state,'$.copy') IS NULL)",
         )?;
-        let rows = stmt.query_map([], |r| parse::<Record>(r.get_ref(0)?.as_str()?))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                parse::<Record>(r.get_ref(0)?.as_str()?)?,
+                r.get::<_, Option<i64>>(1)?,
+            ))
+        })?;
         for row in rows {
-            let mut r = row?;
+            let (mut r, latest) = row?;
+            let pending = latest.filter(|&seq| {
+                pinned(&r)
+                    && r.label.is_some()
+                    && !omitted.contains(seq)
+                    && !peer.get(&me).is_some_and(|known| known.contains(seq))
+            });
             if !share {
+                if let Some(seq) = pending {
+                    omitted.insert(seq, seq);
+                }
                 let hidden = r.copy.as_ref().is_some_and(|c| c.value.favorite_only);
                 for s in [
                     stamp(&r.label),
@@ -1179,7 +1197,9 @@ impl ClipStorage {
                 r.label = None;
                 r.pin = None;
             }
-            if (share && all_favorites && pinned(&r)) || stamps(&r).any(|s| !knows(peer, s)) {
+            if (share && (pending.is_some() || (all_favorites && pinned(&r))))
+                || stamps(&r).any(|s| !knows(peer, s))
+            {
                 self.inline_record(&mut r)?;
                 records.push(r);
             }
@@ -1626,6 +1646,12 @@ impl ClipStorage {
                     }
                 }
                 write_item(&tx, &item, &r, existing)?;
+                if share && pinned(&r) && r.label.is_some() {
+                    let same_pair = |other: &Record| r.pin == other.pin && r.label == other.label;
+                    if !same_pair(incoming) && !old.as_ref().is_some_and(same_pair) {
+                        remember_sequence(&tx, &r.key, tick(&tx, true)?.seq)?;
+                    }
+                }
                 change = if existing {
                     Applied::Updated(id.clone())
                 } else {
