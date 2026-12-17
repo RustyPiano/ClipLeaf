@@ -19,6 +19,7 @@
     labelEditorVisible,
     selectedItem,
     counts,
+    stitchLabel,
     backToList,
   }: {
     inActions: boolean;
@@ -28,7 +29,8 @@
     editing: boolean;
     labelEditorVisible: boolean;
     selectedItem: ClipItem | undefined;
-    counts: { selected: number; mergeable: number; images: number };
+    counts: { selected: number; skippedImages: number };
+    stitchLabel: string | undefined;
     backToList: boolean;
   } = $props();
 
@@ -75,8 +77,8 @@
       <Lightbulb class="h-4 w-4 shrink-0 text-[var(--pin-accent)]" />
       <span>
         {tipText}
-        {#if tip === 'sequence' && counts.images}
-          · {i18n.format(t.mergeImagesSkipped, { n: counts.images })}
+        {#if tip === 'sequence' && counts.skippedImages}
+          · {i18n.format(t.mergeImagesSkipped, { n: counts.skippedImages })}
         {/if}
       </span>
       <button
@@ -116,11 +118,10 @@
     {clipboardStore.autoPaste ? t.paste : t.copy}
   {:else if counts.selected >= 2}
     {i18n.format(t.selectedCount, { n: counts.selected })}
-    {#if counts.mergeable}
-      · {enterKey} {clipboardStore.autoPaste ? t.mergePasteHint : t.mergeCopyHint}
-    {/if}
-    {#if counts.images}
-      · {i18n.format(t.mergeImagesSkipped, { n: counts.images })}
+    · {enterKey}
+    {stitchLabel ?? (clipboardStore.autoPaste ? t.mergePasteHint : t.mergeCopyHint)}
+    {#if counts.skippedImages}
+      · {i18n.format(t.mergeImagesSkipped, { n: counts.skippedImages })}
     {/if}
     · Esc {backToList ? labels.backToList : t.cancel}
   {:else}

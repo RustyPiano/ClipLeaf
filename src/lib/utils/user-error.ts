@@ -4,6 +4,7 @@ import { i18n } from '$lib/i18n';
 type MessageKey = keyof typeof i18n.t;
 
 function errorKey(message: string, fallback: MessageKey): MessageKey {
+  if (message === 'Image exceeds pixel limit') return 'imageTooLarge';
   if (message === 'Merge paste had no text or file clips to merge') return 'mergeUnavailable';
   if (message.includes('Merge exceeds the 50 MB content limit')) return 'mergeTooLarge';
   if (message === 'Shortcut requires a modifier or function key') return 'shortcutModifierRequired';

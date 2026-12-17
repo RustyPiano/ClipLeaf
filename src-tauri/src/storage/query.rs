@@ -194,6 +194,28 @@ impl ClipStorage {
             .optional()
     }
 
+    pub fn get_image_text(
+        &self,
+        id: &str,
+    ) -> std::result::Result<Vec<super::ImageTextLine>, String> {
+        if !cfg!(any(target_os = "macos", windows)) {
+            return Ok(Vec::new());
+        }
+        let lines: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT lines FROM image_text WHERE clip_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match lines {
+            Some(json) => serde_json::from_str(&json).map_err(|e| e.to_string()),
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub fn get_detail(&self, id: &str) -> std::result::Result<Option<FrontendClipDetail>, String> {
         const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
         let result = self
@@ -247,24 +269,7 @@ impl ClipStorage {
                     file_paths: Vec::new(),
                     remote_files: None,
                     image_url: Some(png_data_url(&bytes)),
-                    image_text: if cfg!(any(target_os = "macos", windows)) {
-                        let lines: Option<String> = self
-                            .conn
-                            .query_row(
-                                "SELECT lines FROM image_text WHERE clip_id=?1",
-                                [id],
-                                |row| row.get(0),
-                            )
-                            .optional()
-                            .map_err(|e| e.to_string())?;
-                        lines
-                            .map(|json| serde_json::from_str(&json))
-                            .transpose()
-                            .map_err(|e| e.to_string())?
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    },
+                    image_text: self.get_image_text(id)?,
                     truncated: false,
                     original_text: None,
                     removed_tracking: Vec::new(),

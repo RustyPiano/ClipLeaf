@@ -9,6 +9,7 @@ mod file_preview;
 mod identity;
 mod links;
 mod migration;
+mod output;
 mod paste;
 mod photos;
 mod qr;
@@ -30,12 +31,12 @@ use commands::{
     copy_plain_text, copy_to_system_clipboard, count_expired_clips, create_pinned_clip,
     decode_qr_code, delete_clip, delete_old_backups, disable_global_shortcut,
     enable_global_shortcut, export_favorites, get_app_icon, get_clip, get_current_data_path,
-    get_diagnostics, get_pinned_clips, get_recent_clips, get_settings, get_storage_usage,
-    get_update_status, hide_quickbar, import_favorites, install_update, list_old_backups,
-    migrate_data_location, open_accessibility_settings, open_folder, open_log_folder,
-    open_settings_window, open_url, paste_clip, paste_clips, reorder_pinned, restart_app,
-    reveal_in_folder, search_clips, set_clip_label, set_quickbar_panel, show_quickbar, toggle_pin,
-    undo_delete_clip, update_clip_content, update_settings,
+    get_diagnostics, get_image_text, get_pinned_clips, get_recent_clips, get_settings,
+    get_storage_usage, get_update_status, hide_quickbar, import_favorites, install_update,
+    list_old_backups, migrate_data_location, open_accessibility_settings, open_folder,
+    open_log_folder, open_settings_window, open_url, paste_clip, paste_clips, reorder_pinned,
+    restart_app, reveal_in_folder, search_clips, set_clip_label, set_quickbar_panel, show_quickbar,
+    toggle_pin, undo_delete_clip, update_clip_content, update_settings,
 };
 use paste::CopyWrite;
 use settings::SettingsManager;
@@ -143,6 +144,7 @@ fn resolve_storage(
         .verify_sync_identity(&app.config().identifier)
         .map_err(|e| e.to_string())?;
     storage.clean_received().map_err(|e| e.to_string())?;
+    storage.attach_outputs(app.path().app_cache_dir().map_err(|e| e.to_string())?)?;
     Ok(storage)
 }
 
@@ -488,6 +490,7 @@ fn main() {
             get_pinned_clips,
             get_app_icon,
             get_clip,
+            get_image_text,
             search_clips,
             toggle_pin,
             batch_toggle_pin,
@@ -503,6 +506,12 @@ fn main() {
             copy_plain_text,
             copy_to_system_clipboard,
             decode_qr_code,
+            output::image_path,
+            output::save_clip_file,
+            output::use_clip_file,
+            output::prepare_image,
+            output::discard_image,
+            output::use_image_result,
             commands::preview_clip_text,
             commands::use_draft,
             sequence::start_paste_sequence,

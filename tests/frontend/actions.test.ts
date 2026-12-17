@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import type { ClipItem, ClipDetail } from '../../src/lib/types';
 import {
   fileName,
+  outputName,
   timestampDate,
   formatJson,
   transformLines,
@@ -103,7 +104,7 @@ describe('QuickBar actions', () => {
     for (const hasAnnotation of [true, false]) {
       const ids = listActions({ ...image, hasAnnotation }, null, host).map((a) => a.id);
       expect(ids.filter((id) => id === 'annotate')).toHaveLength(1);
-      expect(ids.slice(0, ids.indexOf('scan'))).toEqual(
+      expect(ids.slice(0, ids.indexOf('paths'))).toEqual(
         hasAnnotation ? ['annotate', 'restoreImage'] : ['annotate']
       );
     }
@@ -123,6 +124,8 @@ describe('QuickBar actions', () => {
       'upper',
       'lower',
       'capitalize',
+      'copyFile',
+      'saveFile',
       'view',
       'paste',
       'copy',
@@ -136,7 +139,7 @@ describe('QuickBar actions', () => {
     expect(ids('123\n')).not.toContain('unique');
     expect(ids('one')).not.toContain('sourceUrl');
     expect(
-      listActions(item, { ...detail('abc'), truncated: true }, host).some((a) => a.preview)
+      listActions(item, { ...detail('abc'), truncated: true }, host).some((a) => a.compareOriginal)
     ).toBe(false);
   });
   test('pinyin matches full names and initials in either locale', () => {
@@ -152,9 +155,11 @@ describe('QuickBar actions', () => {
           'zcwjm',
           locale === 'en' ? 'file' : '文件',
         ])
-          expect(actions.filter((a) => matchesAction(a, query)).map((a) => a.id)).toEqual([
-            'filename',
-          ]);
+          expect(actions.filter((a) => matchesAction(a, query)).map((a) => a.id)).toEqual(
+            ['wenjian', 'file', '文件'].includes(query)
+              ? ['filename', 'copyFile', 'saveFile']
+              : ['filename']
+          );
       }
     } finally {
       i18n.setLocale(previous);
@@ -167,12 +172,13 @@ describe('QuickBar actions', () => {
       cleanedText: 'https://example.org/',
     };
     const raw = listActions(link, tracked, host);
-    expect(raw.slice(0, 5).map((a) => a.id)).toEqual([
+    expect(raw.slice(0, 6).map((a) => a.id)).toEqual([
       'open',
       'qr',
       'cleanLinks',
       'sourceUrl',
-      'view',
+      'copyFile',
+      'saveFile',
     ]);
     expect(raw.find((a) => a.id === 'cleanLinks')?.compareOriginal).toBe(true);
     const cleaned = listActions(
@@ -180,13 +186,14 @@ describe('QuickBar actions', () => {
       { ...detail(tracked.cleanedText), originalText: tracked.text },
       host
     );
-    expect(cleaned.slice(0, 6).map((a) => a.id)).toEqual([
+    expect(cleaned.slice(0, 7).map((a) => a.id)).toEqual([
       'open',
       'qr',
       'original',
       'report',
       'sourceUrl',
-      'view',
+      'copyFile',
+      'saveFile',
     ]);
     expect(cleaned.find((a) => a.id === 'original')?.compareOriginal).toBeFalsy();
     expect(ids('https://example.org/')).not.toContain('filename');
@@ -202,7 +209,7 @@ describe('QuickBar actions', () => {
       ['1735793445000', ['date']],
     ] as const) {
       const actions = ids(text);
-      expect(actions.slice(0, actions.indexOf('view'))).toEqual(expected);
+      expect(actions.slice(0, actions.indexOf('copyFile'))).toEqual(expected);
     }
     expect(contextualActions(item, detail(json))).toHaveLength(0);
     expect(ids('Text with {"key":1}')).toContain('upper');
@@ -246,9 +253,58 @@ describe('QuickBar actions', () => {
         .map((a) => a.id)
     ).toEqual(['reveal', 'paths', 'withoutLocation']);
   });
-  test('multi-selection omits merge for images alone', () => {
+  test('only recognized images offer the full text after annotation in the configured mode', () => {
     const image = { ...item, contentType: 'image' as const };
+    const data = { ...detail(''), contentType: image.contentType };
+    expect(listActions(image, null, host)[1].id).toBe('paths');
+    expect(listActions(image, data, host)[1].id).toBe('paths');
+    data.imageText = ['报价  A', '第二行'].map((text) => ({ text, segments: [] }));
+    const locale = i18n.locale;
+    const autoPaste = clipboardStore.autoPaste;
+    try {
+      for (const lang of ['zh-CN', 'en'] as const) {
+        i18n.setLocale(lang);
+        clipboardStore.autoPaste = true;
+        const [, action, next] = listActions(image, data, host);
+        expect(action.label).toBe(lang === 'en' ? 'Paste text in image' : '粘贴图中文字');
+        expect(action.preview?.()).toBe('报价  A\n第二行');
+        expect(action.take).toBe('default');
+        expect(next.id).toBe('paths');
+        clipboardStore.autoPaste = false;
+        const copy = listActions(image, data, host)[1];
+        expect(copy.label).toBe(lang === 'en' ? 'Copy text in image' : '复制图中文字');
+        expect(matchesAction(copy, 'fztzwz')).toBe(true);
+      }
+    } finally {
+      i18n.setLocale(locale);
+      clipboardStore.autoPaste = autoPaste;
+    }
+  });
+  test('file actions use the copy time, locale and sanitized labels within the byte limit', () => {
+    const text = { ...item, copiedAt: new Date(2026, 11, 17, 14, 2, 59).getTime() / 1000 };
+    const image = { ...text, contentType: 'image' as const };
+    expect(outputName(text, true)).toBe('文本 2026-12-17 14.02.txt');
+    expect(outputName(image, false, true)).toBe('Screenshot 2026-12-17 14.02.jpg');
+    expect(outputName({ ...image, label: 'CON' }, true)).toBe('截图 2026-12-17 14.02.png');
+    expect(outputName({ ...text, label: ' .title: 1/2?\npage.. ' }, false)).toBe(
+      'title - 12 page.txt'
+    );
+    expect(outputName({ ...text, label: 'a.TXT' }, false)).toBe('a.txt');
+    expect(outputName({ ...image, label: '中'.repeat(100) }, false)).toBe('中'.repeat(83) + '.png');
+    expect(
+      listActions(image, null, host)
+        .slice(0, 6)
+        .map((a) => a.id)
+    ).toEqual(['annotate', 'paths', 'compress', 'scan', 'copyFile', 'saveFile']);
+    expect(
+      listActions({ ...item, contentType: 'files' }, null, host).map((a) => a.id)
+    ).not.toContain('copyFile');
+  });
+  test('multi-selection offers stitching only for two or more images alone', () => {
+    const image = { ...item, contentType: 'image' as const };
+    expect(selectionActions([image]).map((a) => a.id)).not.toContain('stitch');
     expect(selectionActions([image, image]).map((a) => a.id)).toEqual([
+      'stitch',
       'sequence',
       'pin',
       'delete',

@@ -4,6 +4,7 @@ import { calls, useTauriMock } from './tauri-mock';
 useTauriMock('main', () => {
   const w = window as any;
   let initialHistory = true;
+  let imageToken = 0;
   const clips = Array.from({ length: 1001 }, (_, index) => ({
     id: `clip-${index}`,
     contentType: 'text',
@@ -66,6 +67,39 @@ useTauriMock('main', () => {
   };
   clips[3].hasHtml = true;
   clips[9] = { ...clips[2], id: 'clip-9', timestamp: clips[9].timestamp };
+  const agenda = document.createElement('canvas');
+  agenda.width = 800;
+  agenda.height = 520;
+  const pen = agenda.getContext('2d')!;
+  pen.fillStyle = '#fcfbf8';
+  pen.fillRect(0, 0, agenda.width, agenda.height);
+  pen.fillStyle = '#d9d5cb';
+  pen.fillRect(68, 175, 664, 2);
+  const agendaLines = ['Team meeting', 'Review  design notes', 'Review launch dates'].map(
+    (text, row) => {
+      pen.font = row ? '42px sans-serif' : 'bold 56px sans-serif';
+      pen.fillStyle = row ? '#344459' : '#173c32';
+      const baseline = 120 + row * 130;
+      pen.fillText(text, 68, baseline);
+      const segments = Array.from(text.matchAll(/\S+/g), (match) => {
+        const start = match.index!;
+        const metrics = pen.measureText(match[0]);
+        return {
+          start,
+          end: start + match[0].length,
+          x: (68 + pen.measureText(text.slice(0, start)).width) / agenda.width,
+          y: (baseline - metrics.actualBoundingBoxAscent - 5) / agenda.height,
+          width: metrics.width / agenda.width,
+          height:
+            (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent + 10) /
+            agenda.height,
+        };
+      });
+      return { text, segments };
+    }
+  );
+  clips[9].content = agenda.toDataURL();
+  const imageText = (id: string) => (id === 'clip-9' && !w.recognizing ? agendaLines : []);
   clips[6] = { ...clips[6], label: 'Build gate' };
   clips[7] = {
     ...clips[7],
@@ -222,6 +256,25 @@ useTauriMock('main', () => {
     }
     if (cmd === 'search_clips') {
       await new Promise((resolve) => setTimeout(resolve, 90));
+      if (args.query === 'review')
+        return [
+          {
+            ...clips[9],
+            contentBytes: 5 * 1024 * 1024,
+            highlights: {
+              imageExcerpt: agendaLines[1].text,
+              title: [[0, 6]],
+              imageRanges: [
+                [13, 19],
+                [34, 40],
+              ],
+              label: [],
+              sourceApp: [],
+              filenames: [],
+              directory: [],
+            },
+          },
+        ];
       return args.query === 'many'
         ? clips.filter(
             (item) => (!args.pinnedOnly || item.isPinned) && matchesFilter(item, args.filter)
@@ -286,6 +339,28 @@ useTauriMock('main', () => {
       clips.unshift(created);
       return structuredClone(created);
     }
+    if (cmd === 'image_path') return '/cache/' + args.id + '/clipleaf-20261217-1402.png';
+    if (cmd === 'save_clip_file') {
+      window.dispatchEvent(new Event('blur'));
+      if (w.saveFails) throw new Error('Permission denied');
+      return false;
+    }
+    if (cmd === 'discard_image') return null;
+    if (cmd === 'prepare_image') {
+      const result = {
+        token: ++imageToken,
+        url: canvas.toDataURL(),
+        bytes: args.targetKb ? (args.targetKb - 1) * 1024 : 0,
+        originalWidth: 80,
+        originalHeight: 40,
+        width: args.targetKb ? 40 : args.horizontal ? 160 : 80,
+        height: args.targetKb ? 20 : args.horizontal ? 40 : 80,
+        jpeg: !!args.targetKb,
+      };
+      if (w.deferImage === args.targetKb && args.targetKb)
+        return new Promise((resolve) => (w.finishImage = () => resolve(result)));
+      return result;
+    }
     if (cmd === 'preview_clip_text') {
       const items = args.ids.map((id: string) => clips.find((entry) => entry.id === id));
       return items
@@ -337,14 +412,15 @@ useTauriMock('main', () => {
       Object.assign(clip, { hasAnnotation: annotations.has(args.id) });
       return null;
     }
+    if (cmd === 'get_image_text') return imageText(args.id);
     if (cmd === 'get_clip' && (args.id === 'clip-2' || args.id === 'clip-9'))
       return {
         id: args.id,
         contentType: 'image',
         text: '',
         filePaths: [],
-        imageText: [],
         imageUrl: clips.find((entry) => entry.id === args.id)!.content,
+        imageText: imageText(args.id),
       };
     if (cmd === 'get_clip') {
       const item = clips.find((entry) => entry.id === args.id);
@@ -385,9 +461,15 @@ useTauriMock('main', () => {
       };
     }
     if (
-      ['paste_clip', 'paste_clips', 'hide_quickbar', 'use_draft', 'start_paste_sequence'].includes(
-        cmd
-      )
+      [
+        'paste_clip',
+        'paste_clips',
+        'hide_quickbar',
+        'use_draft',
+        'start_paste_sequence',
+        'use_image_result',
+        'use_clip_file',
+      ].includes(cmd)
     ) {
       w.emitTestEvent('quickbar-hidden');
       return 'pasteRequested';
@@ -1033,7 +1115,7 @@ for (const [autoPaste, alternate] of [
   });
 }
 
-test('image-only selections disable merging by button and keyboard', async ({ page }) => {
+test('image-only selections enable merging and mixed selections skip images', async ({ page }) => {
   await page.evaluate(() => {
     (window as any).autoPaste = false;
     (window as any).emitTestEvent('settings-changed');
@@ -1044,9 +1126,10 @@ test('image-only selections disable merging by button and keyboard', async ({ pa
     await row.getByRole('button', { name: 'Select / deselect' }).click();
   }
   const merge = page.locator('.qb-filter-bar').getByRole('button', { name: 'Merge and copy' });
-  await expect(merge).toBeDisabled();
-  await page.getByRole('combobox').press('Enter');
-  expect(await calls(page, 'paste_clips')).toEqual([]);
+  const stitch = page.locator('.qb-filter-bar').getByRole('button', { name: 'Stitch and copy' });
+  await expect(stitch).toBeEnabled();
+  await expect(page.locator('.quickbar-panel > footer')).toContainText('Stitch and copy');
+  await expect(page.locator('.quickbar-panel > footer')).not.toContainText(/Merge|newline/);
   const textRow = page.locator('#clip-item-clip-3');
   await textRow.hover();
   await textRow.getByRole('button', { name: 'Select / deselect' }).click();
@@ -1058,6 +1141,95 @@ test('image-only selections disable merging by button and keyboard', async ({ pa
       ids: ['clip-2', 'clip-9', 'clip-3'],
       mode: 'default',
     });
+});
+
+for (const key of ['Enter', 'Control+Enter']) {
+  test('stitching keeps selection order and direction on ' + key, async ({ page }, testInfo) => {
+    for (const id of [9, 2]) {
+      const row = page.locator('#clip-item-clip-' + id);
+      await row.hover();
+      await row.getByRole('button', { name: 'Select / deselect' }).click();
+    }
+    const input = page.getByRole('combobox');
+    await input.press('Control+k');
+    await expect(page.locator('#action-stitch')).toBeVisible();
+    await expect(page.locator('aside figcaption')).toHaveText('80 × 80');
+    await input.press('ArrowLeft');
+    await expect(page.locator('aside header')).toContainText('Horizontal');
+    await expect(page.locator('aside figcaption')).toHaveText('160 × 40');
+    await page.screenshot({ path: testInfo.outputPath('stitch.png') });
+    await input.press('Escape');
+    await input.press(key);
+    await expect
+      .poll(async () => (await calls(page, 'use_image_result')).at(-1)?.args.mode)
+      .toBe(key === 'Enter' ? 'default' : 'opposite');
+    expect((await calls(page, 'prepare_image')).at(-1)?.args).toMatchObject({
+      ids: ['clip-9', 'clip-2'],
+      horizontal: true,
+    });
+    expect(await calls(page, 'paste_clips')).toEqual([]);
+  });
+}
+
+test('old compression results cannot replace or paste a new choice', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    (window as any).deferImage = 200;
+  });
+  const input = page.getByRole('combobox');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await input.press('Control+k');
+  await input.press('ArrowDown');
+  await expect(page.locator('aside pre')).toHaveText('/cache/clip-2/clipleaf-20261217-1402.png');
+  await input.press('ArrowDown');
+  await page.waitForFunction(() => !!(window as any).finishImage);
+  await input.press('Enter');
+  await input.press('ArrowRight');
+  await expect(page.locator('aside figcaption')).toHaveText('JPEG · 499.0 KB · 80 × 40 → 40 × 20');
+  await page.evaluate(() => (window as any).finishImage());
+  await expect.poll(async () => (await calls(page, 'discard_image'))[0]?.args.token).toBe(1);
+  expect(await calls(page, 'use_image_result')).toEqual([]);
+  await expect(page.locator('aside figcaption')).toContainText('499.0 KB');
+  await input.press('Escape');
+  await page.setViewportSize({ width: 510, height: 450 });
+  await input.press('Control+k');
+  await input.fill('compress');
+  await expect(page.locator('#action-compress img')).toBeVisible();
+  await expect(page.locator('#action-compress')).toContainText('500 KB');
+  await page.screenshot({ path: testInfo.outputPath('compress-narrow.png') });
+  await input.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'use_image_result'))[0]?.args)
+    .toMatchObject({
+      token: 3,
+      mode: 'default',
+      name: expect.stringMatching(/^Screenshot .*\.jpg$/),
+    });
+});
+
+test('saving preserves the action and query on cancel and error and copying uses the same filename', async ({
+  page,
+}) => {
+  const input = page.getByRole('combobox');
+  await input.press('Control+k');
+  await input.fill('Save as file');
+  await expect(page.locator('#action-saveFile')).toBeVisible();
+  await input.press('Enter');
+  await expect.poll(async () => (await calls(page, 'save_clip_file')).length).toBe(1);
+  await expect(input).toHaveValue('Save as file');
+  await expect(input).toBeFocused();
+  await page.evaluate(() => {
+    (window as any).saveFails = true;
+  });
+  await input.press('Enter');
+  await expect(page.getByText(/Could not save the file/)).toBeVisible();
+  const filename = (await calls(page, 'save_clip_file'))[0].args.name;
+  expect(filename).toMatch(/^Text .*\.txt$/);
+  await input.fill('Copy as file');
+  await input.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'use_clip_file'))[0]?.args)
+    .toEqual({ id: 'clip-0', mode: 'opposite', name: filename });
 });
 
 test('normal images auto-load original preview while huge images require manual expand', async ({
@@ -1926,7 +2098,7 @@ test('actions filter by name, pinyin and initials, preview results, and restore 
   await expect(page.locator('.qb-header')).toContainText('Clipboard entry 22');
   for (const term of ['file', 'wenjianming', 'zcwjm']) {
     await input.fill(term);
-    await expect(page.getByRole('row')).toHaveCount(1);
+    await expect(page.getByRole('row')).toHaveCount(term === 'file' ? 3 : 1);
     await expect(page.locator('#action-filename')).toHaveAttribute('aria-selected', 'true');
   }
   await input.fill('case');
@@ -2038,7 +2210,7 @@ test('late QR preview cannot take a result after leaving the action list', async
   await input.press('ArrowDown');
   await input.press('ArrowDown');
   await input.press('Control+k');
-  await input.press('ArrowDown');
+  await input.fill('Read QR code');
   await page.waitForFunction(() => !!(window as any).finishQr);
   await input.press('Enter');
   await input.press('Escape');
@@ -2439,5 +2611,127 @@ test.describe('image annotation', () => {
       ).toBe(true);
       await page.screenshot({ path: info.outputPath('annotation-' + theme + '.png') });
     }
+  });
+});
+
+test.describe('image text', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  async function agenda(page: Page) {
+    const input = page.getByRole('combobox');
+    for (let i = 0; i < 9; i++) await input.press('ArrowDown');
+    await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-9');
+    return page.locator('aside .img-checkerboard');
+  }
+
+  test('drag copies text, then Escape restores image copy before hiding', async ({
+    page,
+  }, testInfo) => {
+    const preview = await agenda(page);
+    const words = preview.locator('span');
+    await expect(words).toHaveCount(8);
+    await expect(words.first()).toHaveCSS('cursor', 'text');
+    await expect(preview.getByRole('img')).toHaveAccessibleName(
+      'Team meeting Review design notes Review launch dates'
+    );
+    await words.nth(6).hover();
+    await page.mouse.down();
+    await words.nth(2).hover({ force: true });
+    await page.mouse.up();
+    await expect(preview.locator('.selected')).toHaveCount(2);
+    await page.screenshot({ path: testInfo.outputPath('image-selected.png') });
+    await page.keyboard.press('Meta+c');
+    await expect(page.locator('aside footer')).toContainText('Copied');
+    expect((await calls(page, 'copy_plain_text'))[0].args.text).toBe(
+      'Review  design notes\nReview launch'
+    );
+    await page.keyboard.press('Escape');
+    await expect(preview.locator('.selected')).toHaveCount(0);
+    expect(await calls(page, 'hide_quickbar')).toEqual([]);
+    await page.keyboard.press('Control+c');
+    await expect
+      .poll(() => calls(page, 'copy_to_system_clipboard'))
+      .toEqual([{ cmd: 'copy_to_system_clipboard', args: { clipId: 'clip-9', action: 'copy' } }]);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => calls(page, 'hide_quickbar')).toHaveLength(1);
+  });
+
+  test('search marks both lines and stays aligned in narrow detail', async ({ page }, testInfo) => {
+    const input = page.getByRole('combobox');
+    await input.fill('review');
+    const preview = page.locator('aside .img-checkerboard');
+    const matches = preview.locator('.matched');
+    await expect(matches).toHaveCount(2);
+    expect((await calls(page, 'get_clip')).some((c) => c.args.id === 'clip-9')).toBe(false);
+    expect((await calls(page, 'get_image_text')).some((c) => c.args.id === 'clip-9')).toBe(true);
+    await expect(page.locator('#clip-item-clip-9 mark')).toHaveText('Review');
+    await page.screenshot({ path: testInfo.outputPath('image-matches.png') });
+    await page.setViewportSize({ width: 550, height: 440 });
+    await expect(preview).toHaveCount(0);
+    await input.press('Control+Shift+I');
+    await expect(matches).toHaveCount(2);
+    const img = (await preview.locator('img').boundingBox())!;
+    const match = (await matches.first().boundingBox())!;
+    expect(Math.abs(match.x - img.x - (img.width * 68) / 800)).toBeLessThan(1);
+    expect(Math.abs(img.height - (img.width * 520) / 800)).toBeLessThan(1);
+    await preview.locator('span').nth(2).dblclick();
+    await expect(preview.locator('.selected')).toHaveCount(1);
+    for (const theme of ['dark', 'light-pink']) {
+      await page.evaluate((newValue) => {
+        window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue }));
+      }, theme);
+      await expect(page.locator('html')).toHaveClass(new RegExp(theme));
+      const colors = await preview
+        .locator('.matched, .selected')
+        .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
+      expect(new Set(colors).size).toBe(2);
+    }
+    await page.keyboard.press('Control+c');
+    await expect
+      .poll(() => calls(page, 'copy_plain_text'))
+      .toEqual([{ cmd: 'copy_plain_text', args: { text: 'Review' } }]);
+    await page.keyboard.press('Escape');
+    await expect(preview.locator('.selected')).toHaveCount(0);
+    await expect(matches).toHaveCount(2);
+    await page.keyboard.press('Escape');
+    await expect(preview).toHaveCount(0);
+    await expect(input).toHaveValue('review');
+  });
+
+  test('recognition updates the existing preview and exposes the complete action result', async ({
+    page,
+  }) => {
+    await page.evaluate(() => ((window as any).recognizing = true));
+    const preview = await agenda(page);
+    await expect
+      .poll(async () => (await calls(page, 'get_clip')).some((c) => c.args.id === 'clip-9'))
+      .toBe(true);
+    const image = await preview.locator('img').elementHandle();
+    await expect(preview.locator('span')).toHaveCount(0);
+    await page.evaluate(() => {
+      const w = window as any;
+      w.recognizing = false;
+      w.emitTestEvent('image-text-ready', 'clip-9');
+    });
+    await expect(preview.locator('span')).toHaveCount(8);
+    expect(await image.evaluate((el) => el.isConnected)).toBe(true);
+    await preview.locator('span').first().dblclick();
+    await expect(preview.locator('.selected')).toHaveCount(1);
+    await preview.hover({ position: { x: 6, y: 6 } });
+    await page.mouse.down();
+    await preview.locator('span').last().hover();
+    await page.mouse.up();
+    await expect(preview.locator('.selected')).toHaveCount(0);
+    await page.keyboard.press('Control+k');
+    await expect(page.locator('#action-annotate + #action-imageText')).toHaveCount(1);
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('#action-imageText')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#action-imageText + #action-paths')).toHaveCount(1);
+    const text = 'Team meeting\nReview  design notes\nReview launch dates';
+    await expect(page.locator('aside pre').first()).toHaveText(text);
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => calls(page, 'use_draft'))
+      .toEqual([{ cmd: 'use_draft', args: { mode: 'default', text } }]);
   });
 });

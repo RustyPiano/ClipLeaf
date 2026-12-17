@@ -471,7 +471,7 @@ impl ClipStorage {
         tx.execute("DELETE FROM discarded_files WHERE id=?1", [id])?;
         tx.commit()?;
         self.deleted = None;
-        Ok(())
+        self.discard_outputs()
     }
 
     pub fn clear_non_pinned(&self) -> Result<bool> {

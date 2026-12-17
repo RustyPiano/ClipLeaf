@@ -1,6 +1,10 @@
 <script lang="ts">
   import { getAbortSignal, onDestroy, tick } from 'svelte';
   import {
+    FileDown,
+    Files,
+    Shrink,
+    GalleryVerticalEnd,
     CalendarClock,
     History,
     EyeOff,
@@ -45,8 +49,9 @@
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
-  import type { ClipDetail, ClipItem, PasteMode } from '$lib/types';
+  import type { ClipDetail, ClipItem, ImagePreview, ImageTextLine, PasteMode } from '$lib/types';
   import { highlightSegments, looksLikeCode } from '$lib/utils/clip-items';
+  import { formatBytes } from '$lib/utils/format-bytes';
   import { createQuickbarHover } from '$lib/utils/quickbar-hover';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { userError } from '$lib/utils/user-error';
@@ -67,6 +72,10 @@
     close: () => void;
   } = $props();
   const icons: Record<string, typeof Copy> = {
+    compress: Shrink,
+    stitch: GalleryVerticalEnd,
+    copyFile: Files,
+    saveFile: FileDown,
     date: CalendarClock,
     report: Flag,
     unique: ListFilter,
@@ -108,6 +117,7 @@
   const labels = $derived(quickbarLabels[i18n.locale]);
   const tag = $derived(clipTag(item, selected.length));
   let full = $state.raw<ClipDetail | null>(null);
+  let imageText = $state.raw<ImageTextLine[]>([]);
   let loading = $state(true);
   let failure = $state('');
   let input: HTMLInputElement;
@@ -122,11 +132,29 @@
     const signal = getAbortSignal();
     full = null;
     failure = '';
-    if (selected.length || item.contentType === 'image' || clipDetails.needsDownload(item)) {
+    if (selected.length || clipDetails.needsDownload(item)) {
       loading = false;
       return;
     }
     loading = true;
+    if (item.contentType === 'image') {
+      imageText = [];
+      return clipDetails.watchImageText(
+        id,
+        true,
+        (lines) => {
+          const active = current?.id;
+          imageText = lines;
+          failure = '';
+          loading = false;
+          if (active) index = matches.findIndex((action) => action.id === active);
+        },
+        (error) => {
+          failure = userError(error, 'loadContentFailed');
+          loading = false;
+        }
+      );
+    }
     async function load() {
       const result = await clipDetails.forActions(id, signal);
       if (signal.aborted) return;
@@ -147,7 +175,7 @@
       ? []
       : selected.length
         ? selectionActions(selected)
-        : listActions(item, full, host)
+        : listActions(item, full, host, imageText)
   );
   const matches = $derived(actions.filter((action) => matchesAction(action, query)));
   const current = $derived(matches[index]);
@@ -165,14 +193,35 @@
     select
   );
   onDestroy(hover.cancel);
-  let option = $state(0);
+  let option = $derived.by(() => {
+    const saved = current?.options
+      ? Number(localStorage.getItem('action-option-' + current.id))
+      : 0;
+    return current?.options?.[saved] ? saved : 0;
+  });
+  let image = $state.raw<ImagePreview | null>(null);
+  let retry = $state(0);
+  const imageInfo = $derived.by(() => {
+    if (!image) return '';
+    const size = image.width + ' × ' + image.height;
+    if (!image.bytes) return size;
+    const changed = image.width !== image.originalWidth || image.height !== image.originalHeight;
+    return (
+      (image.jpeg ? 'JPEG' : 'PNG') +
+      ' · ' +
+      formatBytes(image.bytes) +
+      (changed ? ' · ' + image.originalWidth + ' × ' + image.originalHeight + ' → ' + size : '')
+    );
+  });
   let result = $state('');
   let errorMessage = $state('');
   let pending = $state(false);
   let request: Promise<void> | undefined;
   const original = $derived(full?.text ?? '');
   const value = $derived(current?.options?.[option] ?? result);
+  const inlineResult = $derived(current?.id === 'imageText' ? value : value.slice(0, 512));
   const previewText = $derived(value || original || tag.summary);
+  const previewLimit = $derived(current?.id === 'imageText' ? previewText.length : 1048576);
   const code = $derived(looksLikeCode(previewText));
   const primary = $derived(current && takesPaste(current) ? t.paste : t.copy);
   const alternate = $derived(current && takesPaste(current) ? t.copy : t.paste);
@@ -180,22 +229,30 @@
   $effect.pre(() => {
     const action = current;
     const signal = getAbortSignal();
-    const saved = action?.options ? Number(localStorage.getItem('action-option-' + action.id)) : 0;
-    option = action?.options?.[saved] ? saved : 0;
+    image = null;
     result = '';
     errorMessage = '';
     request = undefined;
-    pending = !!action?.preview;
-    if (!action?.preview) return;
-    const preview = action.preview;
-    request = Promise.resolve()
-      .then(preview)
-      .then((text) => {
-        if (signal.aborted) return;
-        if (text === null) errorMessage = t.operationFailed;
-        else if (!text && action.id === 'scan') errorMessage = labels.noQr;
-        else result = text;
-      })
+    pending = !!(action?.preview || action?.imagePreview);
+    if (!action?.preview && !action?.imagePreview) return;
+    const selectedOption = option;
+    void retry;
+    async function loadPreview(action: Action) {
+      if (action.imagePreview) {
+        const preview = await action.imagePreview(selectedOption);
+        const release = () => clipActions.discardImage(preview.token);
+        if (signal.aborted) return release();
+        signal.addEventListener('abort', release, { once: true });
+        image = preview;
+        return;
+      }
+      const text = await action.preview!();
+      if (signal.aborted) return;
+      if (text === null) errorMessage = t.operationFailed;
+      else if (!text && action.id === 'scan') errorMessage = labels.noQr;
+      else result = text;
+    }
+    request = loadPreview(action)
       .catch((error) => {
         if (!signal.aborted) errorMessage = userError(error);
       })
@@ -229,12 +286,14 @@
     if (!selectionStore.isCurrentUse(revision) || action !== current || errorMessage) return;
     const output = value;
     if (
-      !action.take ||
+      (!action.take && !action.keepOpen) ||
       (selected.length ? selected : [item]).some((clip) => clipDetails.needsDownload(clip))
     )
       close();
     try {
-      await action.run(mode, output);
+      if (action.imagePreview && !image) return;
+      const used = await action.run(mode, output, image ?? undefined);
+      if (action.imagePreview && used === false && current === action) retry++;
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
@@ -242,6 +301,7 @@
 
   function changeOption(delta: number) {
     if (!current?.options) return;
+    selectionStore.cancelUse();
     const count = current.options.length;
     option = (option + delta + count) % count;
     localStorage.setItem('action-option-' + current.id, String(option));
@@ -360,11 +420,25 @@
                         {part.text}
                       </mark>{:else}{part.text}{/if}{/each}
                 </span>
-                {#if !split && active && (pending || errorMessage || value)}
+                {#if !split && active && action.imagePreview}
+                  <span class="block text-xs text-muted-foreground">← {value} →</span>
+                  {#if image}
+                    <img src={image.url} alt={action.label} class="my-1 max-h-24 object-contain" />
+                    <span class="block text-xs text-muted-foreground">{imageInfo}</span>
+                  {:else}
+                    <span class="block text-xs text-muted-foreground">
+                      {errorMessage || t.loading}
+                    </span>
+                  {/if}
+                {:else if !split && active && (pending || errorMessage || value)}
                   <span
-                    class="block truncate text-xs text-muted-foreground {code ? 'font-mono' : ''}"
+                    class="block text-xs text-muted-foreground {code
+                      ? 'font-mono'
+                      : ''} {action.id === 'imageText'
+                      ? 'max-h-32 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]'
+                      : 'truncate'}"
                   >
-                    {pending ? t.loading : errorMessage || value.slice(0, 512)}
+                    {pending ? t.loading : errorMessage || inlineResult}
                   </span>
                 {/if}
               </span>
@@ -387,7 +461,9 @@
         >
           <span class="truncate">{current.label}</span>
           {#if current.options && current.options.length > 1}
-            <span class="shrink-0">← {option + 1} / {current.options.length} →</span>
+            <span class="shrink-0">
+              ← {current.imagePreview ? value : option + 1 + ' / ' + current.options.length} →
+            </span>
           {/if}
         </header>
         {#key current}
@@ -397,6 +473,17 @@
           >
             {#if errorMessage}<p role="status">{errorMessage}</p>
             {:else if pending}<p class="qb-wait">{t.loading}</p>
+            {:else if image}
+              <figure class="flex h-full flex-col items-center justify-center gap-3">
+                <img
+                  src={image.url}
+                  alt={current.label}
+                  class="min-h-0 max-w-full object-contain"
+                />
+                <figcaption class="shrink-0 text-center text-xs tabular-nums text-muted-foreground">
+                  {imageInfo}
+                </figcaption>
+              </figure>
             {:else if current.id === 'qr'}<QrCodePreview text={value} />
             {:else if item.contentType === 'image' && !selected.length && !value}<img
                 src={item.content}
@@ -407,8 +494,8 @@
               <pre
                 class="m-0 whitespace-pre-wrap {code
                   ? CODE_PREVIEW_CLASS
-                  : 'font-sans text-[15px] font-medium'}">{previewText.slice(0, 1048576)}</pre>
-              {#if previewText.length > 1048576}<p class="mt-2 text-xs text-muted-foreground">
+                  : 'font-sans text-[15px] font-medium'}">{previewText.slice(0, previewLimit)}</pre>
+              {#if previewText.length > previewLimit}<p class="mt-2 text-xs text-muted-foreground">
                   {t.previewTruncated}
                 </p>{/if}
               {#if current.compareOriginal && original && value && original !== value}
