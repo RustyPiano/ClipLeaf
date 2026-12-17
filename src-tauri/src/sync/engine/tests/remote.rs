@@ -90,7 +90,7 @@ impl Pair {
         let path = self.root.join("received").join(format!("{id}.part"));
         until(|| {
             path.read_dir().is_ok_and(|mut entries| {
-                entries.any(|e| e.unwrap().metadata().unwrap().len() == 65536)
+                entries.any(|e| fs::metadata(e.unwrap().path()).unwrap().len() == 65536)
             })
         })
         .await;
@@ -236,15 +236,8 @@ async fn reconnect_cancel_and_text_while_receiving() {
         until(|| pair.a.host.offsets.lock().unwrap().len() == 2).await;
         let part = pair.root.join("received").join(format!("{id}.part"));
         until(|| {
-            part.read_dir()
-                .unwrap()
-                .next()
-                .unwrap()
-                .unwrap()
-                .metadata()
-                .unwrap()
-                .len()
-                == 131072
+            let entry = part.read_dir().unwrap().next().unwrap().unwrap();
+            fs::metadata(entry.path()).unwrap().len() == 131072
         })
         .await;
         pair.b
