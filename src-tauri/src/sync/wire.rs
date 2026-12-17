@@ -105,7 +105,6 @@ pub enum Message {
     Group {
         group: Group,
     },
-    Removed,
     Have {
         have: Have,
         favorites: bool,
@@ -114,9 +113,10 @@ pub enum Message {
     Changes {
         records: Vec<Record>,
         covers: Option<Ranges>,
+        favorites_complete: bool,
     },
     Copied {
-        record: Record,
+        record: Box<Record>,
     },
     AskAge {
         key: String,

@@ -24,7 +24,7 @@ mod streams;
 use streams::{serve, Outgoing};
 pub use streams::{Reader, Writer};
 
-const ALPN: &[u8] = b"clipleaf/sync/1";
+pub(super) const ALPN: &[u8] = b"clipleaf/sync/1";
 pub(super) const HANDSHAKE: Duration = Duration::from_secs(8);
 const RETRY: [u64; 5] = [1, 2, 5, 15, 30];
 const REMOVED: u32 = 2;
@@ -33,6 +33,7 @@ const REMOVED: u32 = 2;
 pub enum Error {
     InvalidDevice,
     InvalidRelay,
+    Unsupported,
     Endpoint(String),
     Disconnected,
     Removed,
@@ -201,8 +202,11 @@ async fn start_discovery(
     }).boxed())
 }
 
+type Heartbeat = Arc<std::sync::Mutex<(SystemTime, Instant)>>;
+
 #[derive(Clone)]
-struct Link {
+pub(super) struct Link {
+    heartbeat: Heartbeat,
     connection: Connection,
     outgoing: mpsc::Sender<Outgoing>,
 }
@@ -233,6 +237,38 @@ pub struct Network {
 }
 
 impl Network {
+    #[cfg(test)]
+    pub(super) fn local<F, Fut>(
+        endpoint: Endpoint,
+        addresses: Vec<EndpointAddr>,
+        handler: F,
+    ) -> (Self, Events)
+    where
+        F: Fn(Peer, FetchRequest, Writer) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), Error>> + Send + 'static,
+    {
+        let (events, rx) = mpsc::unbounded_channel();
+        let handler: Handler = Arc::new(move |p, q, w| Box::pin(handler(p, q, w)));
+        let discovery = futures_util::stream::iter(addresses.into_iter().map(|addr| {
+            DiscoveryEvent::Discovered {
+                endpoint_info: addr.into(),
+                last_updated: None,
+            }
+        }));
+        let secret = endpoint.secret_key().clone();
+        let running = Running::spawn(endpoint, None, events.clone(), handler.clone(), discovery);
+        (
+            Self {
+                secret,
+                relay: "https://localhost/".parse().unwrap(),
+                events,
+                handler,
+                running: Some(running),
+            },
+            Events(rx),
+        )
+    }
+
     pub async fn start<F, Fut>(
         key: &[u8; 32],
         relay: &str,
@@ -277,7 +313,7 @@ impl Network {
         if !ids.active.is_disjoint(&ids.removed) {
             return Err(Error::InvalidDevice);
         }
-        if ids.active.is_empty() {
+        if ids.active.is_empty() && ids.removed.is_empty() {
             if let Some(running) = &self.running {
                 running.update(ids).await?;
             }
@@ -304,7 +340,7 @@ impl Network {
             .await
     }
 
-    async fn link(&self, peer: &Peer) -> Result<Link, Error> {
+    pub(super) async fn link(&self, peer: &Peer) -> Result<Link, Error> {
         let (reply, rx) = oneshot::channel();
         self.running
             .as_ref()
@@ -316,23 +352,47 @@ impl Network {
         rx.await.ok().flatten().ok_or(Error::Disconnected)
     }
 
+    #[cfg(test)]
     pub async fn send(&self, peer: &Peer, message: &Message) -> Result<(), Error> {
-        let link = self.link(peer).await?;
+        self.link(peer).await?.send(message).await
+    }
+
+    #[cfg(test)]
+    pub async fn fetch(&self, peer: &Peer, request: &FetchRequest) -> Result<Reader, Error> {
+        self.link(peer).await?.fetch(request).await
+    }
+}
+
+impl Link {
+    pub(super) fn close(&self) {
+        self.connection.close(0u32.into(), b"sync interrupted");
+    }
+
+    pub(super) fn current(&self) -> bool {
+        self.connection.close_reason().is_none()
+            && !woke(
+                *self.heartbeat.lock().unwrap(),
+                (SystemTime::now(), Instant::now()),
+            )
+    }
+
+    pub(super) async fn send(&self, message: &Message) -> Result<(), Error> {
         frame::validate(message).map_err(Error::Frame)?;
         let data = frame::encode(message, MAX_FRAME).map_err(Error::Frame)?;
         let (done, rx) = oneshot::channel();
-        link.outgoing
+        self.outgoing
             .send(Outgoing { data, done })
             .await
             .map_err(|_| Error::Disconnected)?;
         rx.await.map_err(|_| Error::Disconnected)
     }
 
-    pub async fn fetch(&self, peer: &Peer, request: &FetchRequest) -> Result<Reader, Error> {
-        let link = self.link(peer).await?;
-        Reader::open(&link.connection, request).await
+    pub(super) async fn fetch(&self, request: &FetchRequest) -> Result<Reader, Error> {
+        Reader::open(&self.connection, request).await
     }
+}
 
+impl Network {
     async fn shutdown(&mut self) -> Result<(), Error> {
         if let Some(mut running) = self.running.take() {
             drop(running.commands);
@@ -409,6 +469,7 @@ enum Outcome {
 }
 
 struct Manager {
+    heartbeat: Heartbeat,
     endpoint: Endpoint,
     relay: Option<RelayUrl>,
     addresses: BTreeMap<EndpointId, EndpointAddr>,
@@ -565,6 +626,7 @@ impl Manager {
             endpoint,
             relay,
             addresses: BTreeMap::new(),
+            heartbeat: Arc::new(std::sync::Mutex::new((SystemTime::now(), Instant::now()))),
             slots: BTreeMap::new(),
             removed: BTreeSet::new(),
             tasks: JoinSet::new(),
@@ -661,6 +723,7 @@ impl Manager {
                         self.endpoint.network_change().await;
                     }
                     previous = now;
+                    *self.heartbeat.lock().unwrap()=now;
                 }
             }
         }
@@ -811,6 +874,7 @@ impl Manager {
         };
         let (outgoing, rx) = mpsc::channel(4);
         let link = Link {
+            heartbeat: self.heartbeat.clone(),
             connection: candidate.connection.clone(),
             outgoing,
         };

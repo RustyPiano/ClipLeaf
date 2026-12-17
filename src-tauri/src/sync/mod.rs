@@ -1,7 +1,274 @@
+pub mod clipboard;
+mod engine;
 mod frame;
-pub mod machine;
-pub mod net;
+pub(crate) mod machine;
+mod net;
 mod pacing;
-pub mod pairing;
+mod pairing;
 pub mod ranges;
+mod transfer;
+mod types;
 pub mod wire;
+
+use crate::{
+    storage::{ClipItem, ClipStorage},
+    AppState,
+};
+use clipboard::{Conditions, Question, Time, Tracker};
+use engine::{Command, Engine, Host, Reply};
+use net::{Link, Peer};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::{mpsc, oneshot};
+use types::{Finished, PairingCode, SyncDevice, SyncStatus};
+
+struct Desktop {
+    app: AppHandle,
+    tracker: Arc<Tracker>,
+}
+
+impl Host for Desktop {
+    fn settings(&self) -> crate::settings::Settings {
+        self.app.state::<AppState>().settings.get()
+    }
+
+    fn status(&self, status: SyncStatus) {
+        if let Err(e) = self.app.emit("sync-status", status) {
+            log::error!("Sync status: {e}");
+        }
+    }
+
+    fn paired(&self, result: Finished) {
+        if let Err(e) = self.app.emit("pairing-finished", result) {
+            log::error!("Pairing result: {e}");
+        }
+    }
+
+    fn refresh(&self, added: usize, removed: Vec<String>) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = app.emit(
+                "clips-used",
+                serde_json::json!({"changed":added,"removed":removed}),
+            ) {
+                log::error!("Sync history refresh: {e}");
+            }
+            crate::tray::update_tray_menu(&app);
+        });
+    }
+
+    fn sequence(&self) -> Option<u64> {
+        if cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            return None;
+        }
+        crate::paste::clipboard_sequence()
+    }
+
+    fn tracker(&self) -> &Tracker {
+        &self.tracker
+    }
+
+    fn install(
+        &self,
+        item: ClipItem,
+        question: Question,
+        millis: u64,
+        seq: i64,
+        peer: &Peer,
+        link: &Link,
+    ) -> Result<(), String> {
+        let state = self.app.state::<AppState>();
+        let Ok(_guard) = state.clipboard_use_lock.try_lock() else {
+            return Ok(());
+        };
+        if self.sequence() != Some(question.sequence) || self.settings().capture_paused {
+            return Ok(());
+        }
+        let safe = match self.tracker.known(question.sequence) {
+            Some(Some(id)) => state
+                .storage
+                .lock()
+                .unwrap()
+                .get_preview_by_id(&id)
+                .map_err(|e| e.to_string())?
+                .is_some(),
+            known => crate::clipboard::current_in_history(&state, known.is_some())?,
+        };
+        let locked = machine::locked()?;
+        let settings = self.settings();
+        let conditions = Conditions {
+            origin: (peer.device.clone(), seq),
+            connected: peer.is_current() && link.current(),
+            enabled: state
+                .storage
+                .lock()
+                .unwrap()
+                .sync_options()
+                .map_err(|e| e.to_string())?
+                .clipboard
+                == Some(true),
+            paused: settings.capture_paused,
+            pasting: state.sequence.active(),
+            locked,
+            safe,
+            sequence: self.sequence(),
+        };
+        self.tracker
+            .install(&item, question, millis, Time::now(), conditions, || {
+                crate::paste::write_clip_to_system_clipboard(
+                    &item,
+                    &state.last_copied_by_us,
+                    settings.takes_plain_text(),
+                    || {
+                        if !peer.is_current()
+                            || !link.current()
+                            || state.sequence.active()
+                            || state.settings.get().capture_paused
+                            || machine::locked()?
+                            || self.sequence() != Some(question.sequence)
+                            || question
+                                .time
+                                .elapsed(Time::now())
+                                .saturating_add(std::time::Duration::from_millis(millis))
+                                > std::time::Duration::from_secs(10)
+                        {
+                            return Err("Clipboard conditions changed".into());
+                        }
+                        Ok(())
+                    },
+                )?;
+                Ok(state
+                    .last_copied_by_us
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(crate::paste::CopyWrite::sequence))
+            })
+    }
+}
+
+#[derive(Default)]
+pub struct Service {
+    pub tracker: Arc<Tracker>,
+    commands: Mutex<Option<mpsc::UnboundedSender<Command>>>,
+    migration: tokio::sync::Mutex<()>,
+}
+
+impl Service {
+    fn start(
+        &self,
+        app: &AppHandle,
+        db: Arc<Mutex<ClipStorage>>,
+    ) -> mpsc::UnboundedSender<Command> {
+        let mut active = self.commands.lock().unwrap();
+        if let Some(tx) = active.as_ref().filter(|tx| !tx.is_closed()) {
+            return tx.clone();
+        }
+        let host = Arc::new(Desktop {
+            app: app.clone(),
+            tracker: self.tracker.clone(),
+        });
+        let (engine, requests) = Engine::new(db, host, app.config().identifier.clone());
+        let (tx, rx) = mpsc::unbounded_channel();
+        tauri::async_runtime::spawn(engine.run(rx, requests));
+        *active = Some(tx.clone());
+        tx
+    }
+
+    pub fn resume(&self, app: &AppHandle, db: &Arc<Mutex<ClipStorage>>) {
+        if db.lock().unwrap().is_paired() {
+            self.start(app, db.clone());
+        }
+    }
+
+    pub fn shutdown(&self) {
+        if let Some(tx) = self.commands.lock().unwrap().take() {
+            let _ = tx.send(Command::Stop(oneshot::channel().0));
+        }
+    }
+
+    pub async fn migrate(
+        &self,
+        app: &AppHandle,
+        new_path: String,
+        delete_old: bool,
+    ) -> Result<Option<String>, String> {
+        let _guard = self.migration.lock().await;
+        let active = self.commands.lock().unwrap().take();
+        if let Some(tx) = active {
+            let (done, rx) = oneshot::channel();
+            tx.send(Command::Stop(done)).map_err(|_| "Sync stopped")?;
+            rx.await.map_err(|e| e.to_string())?;
+        }
+        let handle = app.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            crate::migration::migrate_data_location(
+                &handle,
+                &handle.state::<AppState>(),
+                new_path,
+                delete_old,
+            )
+        })
+        .await;
+        self.resume(app, &app.state::<AppState>().storage);
+        result.map_err(|e| e.to_string())?
+    }
+}
+
+async fn request<T>(app: AppHandle, build: impl FnOnce(Reply<T>) -> Command) -> Result<T, String> {
+    let state = app.state::<AppState>();
+    let (reply, rx) = oneshot::channel();
+    {
+        let _guard = state.sync.migration.lock().await;
+        state
+            .sync
+            .start(&app, state.storage.clone())
+            .send(build(reply))
+            .map_err(|_| "Sync unavailable")?;
+    }
+    rx.await.map_err(|_| "Sync stopped".to_owned())?
+}
+
+#[tauri::command]
+pub async fn get_sync_status(app: AppHandle) -> Result<SyncStatus, String> {
+    request(app, Command::Status).await
+}
+#[tauri::command]
+pub async fn start_pairing(app: AppHandle) -> Result<PairingCode, String> {
+    request(app, Command::Show).await
+}
+#[tauri::command]
+pub async fn cancel_pairing(app: AppHandle) -> Result<(), String> {
+    request(app, Command::Cancel).await
+}
+#[tauri::command]
+pub async fn join_with_code(app: AppHandle, code: String) -> Result<SyncDevice, String> {
+    request(app, |reply| Command::Enter(code, reply)).await
+}
+#[tauri::command]
+pub async fn set_sync_choices(
+    app: AppHandle,
+    receive_to_clipboard: bool,
+    sync_favorites: bool,
+) -> Result<SyncStatus, String> {
+    request(app, |reply| {
+        Command::Choices(receive_to_clipboard, sync_favorites, reply)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn rename_sync_device(
+    app: AppHandle,
+    id: Option<String>,
+    name: String,
+) -> Result<(), String> {
+    request(app, |reply| Command::Rename(id, name, reply)).await
+}
+#[tauri::command]
+pub async fn remove_sync_device(app: AppHandle, id: String) -> Result<(), String> {
+    request(app, |reply| Command::Remove(id, reply)).await
+}
+#[tauri::command]
+pub async fn leave_sync_group(app: AppHandle) -> Result<(), String> {
+    request(app, Command::Leave).await
+}

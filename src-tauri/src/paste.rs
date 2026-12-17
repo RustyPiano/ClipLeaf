@@ -34,6 +34,9 @@ pub(crate) struct CopyWrite {
 }
 
 impl CopyWrite {
+    pub(crate) fn sequence(&self) -> Option<u64> {
+        self.sequence
+    }
     pub(crate) fn matches(&self, marker: &CopyMarker, sequence: Option<u64>) -> bool {
         self.marker == *marker
             && match (self.sequence, sequence) {
@@ -251,7 +254,7 @@ pub async fn use_clips(
                     with_write_clipboard(|clipboard| write_file_paths(clipboard, copies, &marker))?;
                 }
                 ClipAction::Single | ClipAction::Merge | ClipAction::Next(_) => {
-                    write_clip_to_system_clipboard(item, &marker, plain)?;
+                    write_clip_to_system_clipboard(item, &marker, plain, || Ok(()))?;
                 }
             }
         }
@@ -528,14 +531,15 @@ fn should_simulate_paste(mode: PasteMode, auto_paste: bool) -> bool {
     }
 }
 
-fn write_clip_to_system_clipboard(
+pub(crate) fn write_clip_to_system_clipboard(
     item: &ClipItem,
     marker_state: &Mutex<Option<CopyWrite>>,
     plain_text_only: bool,
+    check: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     with_write_clipboard(|clipboard| match &item.content_type {
-        ContentType::Text => write_text(clipboard, item, marker_state, plain_text_only),
-        ContentType::Image => write_image(clipboard, item, marker_state),
+        ContentType::Text => write_text(clipboard, item, marker_state, plain_text_only, check),
+        ContentType::Image => write_image(clipboard, item, marker_state, check),
         ContentType::Files => write_files(clipboard, item, marker_state),
     })
 }
@@ -545,6 +549,7 @@ fn write_text(
     item: &ClipItem,
     marker_state: &Mutex<Option<CopyWrite>>,
     plain_text_only: bool,
+    check: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let text = String::from_utf8_lossy(&item.content).into_owned();
     let marker = CopyMarker::from_payload(ContentType::Text, text.as_bytes());
@@ -553,6 +558,7 @@ fn write_text(
         .html
         .as_deref()
         .filter(|html| !plain_text_only && !html.is_empty());
+    check()?;
     write_with_marker(marker_state, marker, || {
         match html {
             Some(html) => clipboard.set().html(html, Some(text.as_str())),
@@ -728,6 +734,7 @@ fn write_image(
     clipboard: &mut Clipboard,
     item: &ClipItem,
     marker_state: &Mutex<Option<CopyWrite>>,
+    check: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let img = image::load_from_memory(&item.content)
         .map_err(|e| format!("Failed to decode image clip {}: {e}", item.id))?;
@@ -736,6 +743,7 @@ fn write_image(
     let marker =
         CopyMarker::from_normalized_image_parts(width as usize, height as usize, &rgba_bytes);
 
+    check()?;
     write_with_marker(marker_state, marker, || {
         clipboard
             .set_image(ImageData {

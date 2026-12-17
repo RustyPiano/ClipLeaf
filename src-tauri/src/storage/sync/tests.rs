@@ -1,22 +1,10 @@
 use super::*;
 use crate::storage::{
     encode_file_paths,
-    test_support::{cleanup_db, temp_db_path, test_item},
+    test_support::{cleanup_db, memory as empty, temp_db_path, test_item},
 };
 use crate::sync::wire::Member;
 use std::collections::{BTreeMap, BTreeSet};
-
-fn empty() -> ClipStorage {
-    let db = ClipStorage {
-        conn: Connection::open_in_memory().unwrap(),
-        data_dir: Default::default(),
-        deleted: None,
-        paired: false,
-    };
-    ClipStorage::initialize_schema(&db.conn).unwrap();
-    ClipStorage::initialize_fts(&db.conn).unwrap();
-    db
-}
 
 fn roster(n: usize) -> Group {
     Group {
@@ -997,4 +985,132 @@ fn later_pin_can_recover_a_label_ignored_while_cleared() {
         record(&b, &only(&b)).label.unwrap().value.as_deref(),
         Some("latest")
     );
+}
+
+#[test]
+fn local_queue_tracks_committed_keys_and_both_sides_of_edits() {
+    let [mut db, source] = devices::<2>();
+    let signal = std::sync::Arc::new(tokio::sync::Notify::new());
+    db.watch_sync(signal).unwrap();
+    let drain = |db: &ClipStorage, n: usize| {
+        let keys = db.take_sync_keys().unwrap();
+        assert_eq!(keys.len(), n);
+        let changes = db
+            .export_selected(&Have::new(), true, false, Some(&keys))
+            .unwrap();
+        assert_eq!(changes.covers.last(), 0);
+        assert_eq!(
+            changes
+                .records
+                .iter()
+                .map(|r| &r.key)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            n
+        );
+        assert!(changes.records.iter().all(|r| keys.contains(&r.key)));
+    };
+    let a = copy(&db, "a", 1);
+    drain(&db, 1);
+    assert_eq!(a, copy(&db, "a", 2));
+    drain(&db, 1);
+    pin(&db, &a, true);
+    drain(&db, 1);
+    let b = db.create_pinned_text("b", None).unwrap().id;
+    drain(&db, 1);
+    db.set_clip_label(&a, Some("title".into())).unwrap();
+    drain(&db, 1);
+    db.reorder_pinned(&a, "down").unwrap();
+    drain(&db, 2);
+    db.update_text_content(&a, "edited").unwrap();
+    drain(&db, 2);
+    db.delete(&a).unwrap();
+    drain(&db, 1);
+    db.undo_delete(&a, 100).unwrap();
+    drain(&db, 1);
+    let ids = [a, b];
+    assert!(db.batch_update_pin(&ids, false, 1).is_err());
+    drain(&db, 0);
+    db.batch_update_pin(&ids, false, 100).unwrap();
+    drain(&db, 2);
+    db.batch_delete(&ids).unwrap();
+    drain(&db, 2);
+    source.create_pinned_text("import", None).unwrap();
+    db.import_pinned(source.export_pinned().unwrap()).unwrap();
+    drain(&db, 1);
+    transfer(&source, &db);
+    drain(&db, 0);
+}
+
+#[test]
+fn joining_and_favorites_resume_after_restart() {
+    let path = temp_db_path("resume");
+    let mut db = ClipStorage::new(&path).unwrap();
+    db.sync_secret("1", "app").unwrap();
+    db.save_device_id("1").unwrap();
+    db.save_group(&roster(2), true).unwrap();
+    db.begin_sync_favorites().unwrap();
+    db.mark_seen("0").unwrap();
+    drop(db);
+    let mut db = ClipStorage::new(&path).unwrap();
+    db.check_sync_machine("1", "app").unwrap();
+    assert_eq!(db.sync_session().unwrap(), (true, true, None));
+    assert!(db.seen("0").unwrap().is_some());
+    db.adopt_have(&Have::new()).unwrap();
+    db.finish_sync_favorites().unwrap();
+    assert_eq!(db.sync_session().unwrap(), (false, false, None));
+    let mut group = roster(2);
+    group.members[0].removed = true;
+    db.merge_group(&group).unwrap();
+    let until = db.sync_session().unwrap().2.unwrap();
+    assert!((2591990.0..=2592000.0).contains(&(until - current_timestamp())));
+    db.merge_group(&group).unwrap();
+    assert_eq!(db.sync_session().unwrap().2, Some(until));
+    drop(db);
+    cleanup_db(&path);
+}
+
+#[test]
+fn late_copy_cannot_revive_cleared_content_after_six_months() {
+    let [a, b, c] = devices::<3>();
+    copy(&a, "value", 1);
+    transfer(&a, &c);
+    copy(&a, "value", 2);
+    transfer(&a, &b);
+    b.clear_non_pinned().unwrap();
+    b.conn
+        .execute("UPDATE sync_cleared SET updated=unixepoch()-181*86400", [])
+        .unwrap();
+    initialize(&b.conn).unwrap();
+    transfer(&c, &b);
+    assert!(ids(&b).is_empty());
+}
+
+#[test]
+fn read_only_export_uses_a_consistent_snapshot() {
+    let path = temp_db_path("snapshot");
+    let mut db = ClipStorage::new(&path).unwrap();
+    join(&mut db, 0, &roster(2));
+    copy(&db, "before", 1);
+    let reader = db.sync_reader().unwrap().unwrap();
+    let initial = reader.export_changes(&Have::new(), false, false).unwrap();
+    copy(&db, "after", 2);
+    assert_eq!(initial.records.len(), 1);
+    assert_eq!(
+        reader
+            .export_changes(&Have::new(), false, false)
+            .unwrap()
+            .records,
+        initial.records
+    );
+    drop(reader);
+    assert_eq!(
+        db.export_changes(&Have::new(), false, false)
+            .unwrap()
+            .records
+            .len(),
+        2
+    );
+    drop(db);
+    cleanup_db(&path);
 }

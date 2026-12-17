@@ -19,7 +19,6 @@ mod settings;
 mod settings_update;
 mod shortcuts;
 mod storage;
-#[allow(dead_code)]
 mod sync;
 mod tray;
 mod updates;
@@ -52,6 +51,7 @@ use tauri::Manager;
 struct RecoveringStorage;
 
 pub struct AppState {
+    pub(crate) sync: sync::Service,
     pub capture_generation: Arc<std::sync::atomic::AtomicU64>,
     pub storage: Arc<Mutex<ClipStorage>>,
     pub clipboard_use_lock: tokio::sync::Mutex<()>,
@@ -365,6 +365,7 @@ fn main() {
             let quickbar_panel = Arc::new(Mutex::new(window::QuickBarPanel::Recent));
 
             app.manage(AppState {
+                sync:sync::Service::default(),
                 capture_generation: Arc::default(),
                 storage: Arc::new(Mutex::new(storage)),
                 clipboard_use_lock: tokio::sync::Mutex::new(()),
@@ -453,12 +454,22 @@ fn main() {
                 let _ = app.emit("shortcut-failed", ());
             }
 
+            let state=app.state::<AppState>();
+            state.sync.resume(app.handle(),&state.storage);
             settings_update::start_history_expiry(app.handle().clone());
             updates::spawn_periodic_checks(app.handle().clone());
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            sync::get_sync_status,
+            sync::start_pairing,
+            sync::cancel_pairing,
+            sync::join_with_code,
+            sync::set_sync_choices,
+            sync::rename_sync_device,
+            sync::remove_sync_device,
+            sync::leave_sync_group,
             commands::missing_file_indices,
             commands::exclude_source,
             commands::set_capture_paused,
@@ -525,6 +536,9 @@ fn main() {
         .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
+            if matches!(event,tauri::RunEvent::Exit){
+                if let Some(state)=app.try_state::<AppState>(){state.sync.shutdown();}
+            }
             if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
                 if app.try_state::<RecoveringStorage>().is_some() {
                     api.prevent_exit();
