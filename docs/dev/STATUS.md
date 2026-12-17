@@ -8,7 +8,11 @@
 
 - 3.0 的范围和交互已确定，见[设计定稿](3.0/design.md)。第 1 步的高风险能力验证已得出结论：电脑互传、Windows 文字识别、不抢焦点与中文输入法、Win+V 和拖出在实机上可行，iPhone 网页在同一网络下直连、跨网络走中转均可行，Android 待测。正式功能在 `3.0` 分支开发，推送后由 CI 编译和测试。
 
-- 3.0 第 2 步已实现数据库 v4（复制时间、来源网页、仅本机标记，规则见 [ADR 0002](../adr/0002-clipboard-capture.md) 和 [ADR 0008](../adr/0008-database-upgrade.md)）、⌘K / Ctrl+K 操作列表、精简右键菜单和文本转换（操作登记在 `src/lib/actions/`）、多词与拼音搜索（规则见 [ADR 0029](../adr/0029-search.md)）和「在历史中查看」（[ADR 0006](../adr/0006-history-ordering-and-pagination.md)）。复制时间列表支持双向翻页和 Esc 返回，定位、滚动和窄窗口待 Playwright 验证。来源网页的读取、原生输入法和粘贴焦点待实机验证。
+- 3.0 第 2 步已实现数据库 v4（复制时间、来源网页、仅本机标记，规则见 [ADR 0002](../adr/0002-clipboard-capture.md) 和 [ADR 0008](../adr/0008-database-upgrade.md)）、⌘K / Ctrl+K 操作列表、精简右键菜单和文本转换（操作登记在 `src/lib/actions/`）、多词与拼音搜索（规则见 [ADR 0029](../adr/0029-search.md)）和「在历史中查看」（[ADR 0006](../adr/0006-history-ordering-and-pagination.md)）。复制时间列表支持双向翻页和 Esc 返回。来源网页的读取、原生输入法、粘贴焦点和 2.x 历史升级待实机验证。
+
+- 搜索复用归一化索引生成摘录，按排名跳过无法进入结果的拼音候选。基准保留原数据，另加 5000 条中英文混合记录。待 CI 用 `[bench]` 验证各查询的 p50，目标为 5000 条低于 50 ms、10000 条低于 100 ms。
+
+- 推送到 `3.0` 时，`preview-package.yml` 构建 macOS 和 Windows 的 ClipLeaf Preview 安装包。测试包使用独立的 `app.clipleaf.preview` 标识，数据与正式版分开。
 
 - QuickBar 的列表、筛选与多选工具栏、底栏提示和菜单位于 `src/lib/components/quickbar/`。各类预览和文本编辑器位于 `src/lib/components/preview/`。历史、选择、取用与详情的状态分工见 [ADR 0020](../adr/0020-frontend-history-refresh.md)。
 

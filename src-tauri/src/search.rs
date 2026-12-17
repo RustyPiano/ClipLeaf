@@ -1,8 +1,9 @@
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::sync::LazyLock;
 
 use chrono::{Datelike, Days, Months, NaiveDate};
 use icu_normalizer::ComposingNormalizer;
+use memchr::memmem;
 use pinyin::ToPinyinMulti;
 use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
@@ -25,31 +26,41 @@ pub fn normalize(text: &str) -> String {
         return normalized.to_lowercase();
     }
     let mut out = String::with_capacity(normalized.len());
-    fold(&normalized, |ch, _| out.push(ch));
+    let _ = fold(&normalized, |ch, _| {
+        out.push(ch);
+        ControlFlow::Continue(())
+    });
     out
 }
 
-fn fold(text: &str, mut emit: impl FnMut(char, Range<usize>)) {
+fn fold(
+    text: &str,
+    mut emit: impl FnMut(char, Range<usize>) -> ControlFlow<()>,
+) -> ControlFlow<()> {
     let mut space = None;
     let mut previous_cjk = false;
     let mut push = |ch: char, original: Range<usize>| {
         if ch.is_whitespace() {
             space.get_or_insert(original.start);
-            return;
+            return ControlFlow::Continue(());
         }
         let next_cjk = cjk(ch);
         if let Some(start) = space.take().filter(|_| !previous_cjk && !next_cjk) {
-            emit(' ', start..original.start);
+            emit(' ', start..original.start)?;
         }
         previous_cjk = next_cjk;
-        for lower in ch.to_lowercase() {
-            emit(lower, original.clone());
+        if ch.is_ascii() || next_cjk {
+            return emit(ch.to_ascii_lowercase(), original);
         }
+        for lower in ch.to_lowercase() {
+            emit(lower, original.clone())?;
+        }
+        ControlFlow::Continue(())
     };
     let nfkc = ComposingNormalizer::new_nfkc();
     if nfkc.is_normalized(text) {
         for (start, ch) in text.char_indices() {
-            push(ch, start..start + ch.len_utf8());
+            push(ch, start..start + ch.len_utf8())?;
         }
     } else {
         let normalized = nfkc.normalize(text);
@@ -62,15 +73,16 @@ fn fold(text: &str, mut emit: impl FnMut(char, Range<usize>)) {
                 continue;
             }
             for ch in part.chars() {
-                push(ch, start..end);
+                push(ch, start..end)?;
             }
             offset += part.len();
             start = end;
         }
     }
     if let Some(start) = space.filter(|_| !previous_cjk) {
-        emit(' ', start..text.len());
+        emit(' ', start..text.len())?;
     }
+    ControlFlow::Continue(())
 }
 
 fn tokenize(input: &str) -> Vec<(String, bool)> {
@@ -208,23 +220,31 @@ pub fn matches_pinyin(text: &str, word: &str) -> bool {
     if text.is_ascii() || !allows_pinyin(word) {
         return false;
     }
-    if !text.contains(char::is_whitespace) && ComposingNormalizer::new_nfkc().is_normalized(text) {
-        return pinyin_ranges(text, word).next().is_some();
-    }
-    pinyin_ranges(&normalize(text), word).next().is_some()
+    let normalized = ComposingNormalizer::new_nfkc().normalize(text);
+    let mut matches = pinyin_ranges(&normalized, word);
+    matches.next().is_some()
 }
 
 fn pinyin_ranges<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
     let mut current = Vec::new();
     let mut next = Vec::new();
     text.char_indices().filter_map(move |(start, first)| {
-        if first.is_ascii() {
+        if first.is_ascii()
+            || !first
+                .to_pinyin_multi()?
+                .into_iter()
+                .any(|reading| reading.plain().as_bytes()[0] == word.as_bytes()[0])
+        {
             return None;
         }
         current.clear();
         current.push(0usize);
         let mut initials = true;
-        for (index, (offset, ch)) in text[start..].char_indices().enumerate() {
+        for (index, (offset, ch)) in text[start..]
+            .char_indices()
+            .filter(|(_, ch)| !ch.is_whitespace())
+            .enumerate()
+        {
             let readings = ch.to_pinyin_multi()?;
             let mut initial_match = false;
             next.clear();
@@ -268,25 +288,38 @@ pub enum Field {
 }
 
 pub fn highlight(text: &str, words: &[&str], field: Field) -> (Range<usize>, Ranges) {
-    let normalized = if words.is_empty() {
-        String::new()
-    } else {
-        normalize(text)
-    };
-    let phonetic = match field {
-        Field::Body => first_line(text),
-        Field::Name => text,
+    highlight_normalized(text, Some(&normalize(text)), words, field)
+}
+
+pub fn highlight_normalized(
+    text: &str,
+    indexed: Option<&str>,
+    words: &[&str],
+    field: Field,
+) -> (Range<usize>, Ranges) {
+    let normalized = indexed.unwrap_or_default();
+    let unchanged = text == normalized;
+    let line = match field {
         Field::Literal => "",
+        Field::Name => text,
+        Field::Body if words.iter().any(|w| allows_pinyin(w)) => first_line(text),
+        Field::Body => "",
     };
-    let prefix = if !phonetic.is_ascii() && words.iter().any(|w| allows_pinyin(w)) {
-        normalize(phonetic)
+    let folded_line;
+    let prefix = if line.is_ascii() {
+        ""
+    } else if field == Field::Name {
+        normalized
+    } else if unchanged {
+        line
     } else {
-        String::new()
+        folded_line = normalize(line);
+        folded_line.as_str()
     };
     let mut hits = Vec::new();
     let mut anchor = None;
     for &word in words {
-        for (start, _) in normalized.match_indices(word) {
+        for start in memmem::find_iter(normalized.as_bytes(), word.as_bytes()) {
             let at = *anchor.get_or_insert(start);
             if field == Field::Body && start >= at + 2048 {
                 break;
@@ -295,8 +328,8 @@ pub fn highlight(text: &str, words: &[&str], field: Field) -> (Range<usize>, Ran
                 hits.push(start..start + word.len());
             }
         }
-        if allows_pinyin(word) {
-            for hit in pinyin_ranges(&prefix, word) {
+        if !prefix.is_empty() && allows_pinyin(word) {
+            for hit in pinyin_ranges(prefix, word) {
                 anchor.get_or_insert(hit.start);
                 hits.push(hit);
             }
@@ -304,13 +337,18 @@ pub fn highlight(text: &str, words: &[&str], field: Field) -> (Range<usize>, Ran
     }
     hits.sort_unstable_by_key(|hit| hit.start);
     let mut at = anchor.unwrap_or(0);
-    if !hits.is_empty() && !text.eq_ignore_ascii_case(&normalized) {
+    let (source_text, folded_text) = if indexed.is_some() {
+        (text, normalized)
+    } else {
+        (line, prefix)
+    };
+    if !unchanged && !hits.is_empty() && !source_text.eq_ignore_ascii_case(folded_text) {
         let mut starts = 0;
         let mut ends: Vec<_> = (0..hits.len()).collect();
         ends.sort_unstable_by_key(|&i| hits[i].end);
         let mut ends = ends.into_iter().peekable();
         let mut offset = 0;
-        fold(text, |ch, source| {
+        let _ = fold(source_text, |ch, source| {
             if Some(offset) == anchor {
                 at = source.start;
             }
@@ -321,6 +359,11 @@ pub fn highlight(text: &str, words: &[&str], field: Field) -> (Range<usize>, Ran
             offset += ch.len_utf8();
             while let Some(i) = ends.next_if(|&i| hits[i].end == offset) {
                 hits[i].end = source.end;
+            }
+            if ends.peek().is_none() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
             }
         });
     }
