@@ -1,0 +1,1000 @@
+use super::*;
+use crate::storage::{
+    encode_file_paths,
+    test_support::{cleanup_db, temp_db_path, test_item},
+};
+use crate::sync::wire::Member;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn empty() -> ClipStorage {
+    let db = ClipStorage {
+        conn: Connection::open_in_memory().unwrap(),
+        data_dir: Default::default(),
+        deleted: None,
+        paired: false,
+    };
+    ClipStorage::initialize_schema(&db.conn).unwrap();
+    ClipStorage::initialize_fts(&db.conn).unwrap();
+    db
+}
+
+fn roster(n: usize) -> Group {
+    Group {
+        relay: "relay".into(),
+        relay_changed: 1,
+        members: (0..n)
+            .map(|i| Member {
+                device: i.to_string(),
+                platform: "desktop".into(),
+                name: format!("Laptop{i}"),
+                changed: 1,
+                removed: false,
+            })
+            .collect(),
+    }
+}
+
+fn join(db: &mut ClipStorage, i: usize, group: &Group) {
+    db.sync_secret(&i.to_string(), "app").unwrap();
+    db.save_device_id(&i.to_string()).unwrap();
+    db.merge_group(group).unwrap();
+}
+
+fn devices<const N: usize>() -> [ClipStorage; N] {
+    let group = roster(N);
+    std::array::from_fn(|i| {
+        let mut db = empty();
+        join(&mut db, i, &group);
+        db.set_sync_favorites(true).unwrap();
+        db
+    })
+}
+
+fn copy(db: &ClipStorage, text: &str, time: i64) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    db.insert(&test_item(&id, text.as_bytes(), time, false, None), 100)
+        .unwrap()
+        .0
+        .unwrap_or(id)
+}
+
+fn record(db: &ClipStorage, id: &str) -> Record {
+    db.sync_record(id, true).unwrap().unwrap()
+}
+
+fn pin(db: &ClipStorage, id: &str, value: bool) {
+    db.batch_update_pin(&[id.to_owned()], value, 100).unwrap();
+}
+
+fn apply(db: &ClipStorage, r: &Record) -> Applied {
+    db.apply_record(r, None, &Settings::default())
+        .unwrap()
+        .change
+}
+
+fn send(from: &ClipStorage, to: &ClipStorage, limit: usize, settings: &Settings) -> usize {
+    let have = to.sync_have().unwrap();
+    from.save_peer_have(&device(&to.conn).unwrap(), &have)
+        .unwrap();
+    let changes = from
+        .export_changes(&have, favorites(&to.conn).unwrap(), false)
+        .unwrap();
+    let count = changes.records.len();
+    for r in changes.records.iter().take(limit) {
+        if to.apply_record(r, None, settings).unwrap().change == Applied::NeedContent {
+            let body = from
+                .sync_payload(&r.key, &r.hash, favorites(&to.conn).unwrap())
+                .unwrap();
+            assert_ne!(
+                to.apply_record(r, Some(body), settings).unwrap().change,
+                Applied::NeedContent
+            );
+        }
+    }
+    if limit >= count {
+        to.confirm_received(&device(&from.conn).unwrap(), &changes.covers)
+            .unwrap();
+    }
+    count
+}
+
+fn transfer(from: &ClipStorage, to: &ClipStorage) {
+    send(from, to, usize::MAX, &Settings::default());
+}
+
+fn only(db: &ClipStorage) -> String {
+    let ids = ids(db);
+    assert_eq!(ids.len(), 1);
+    ids[0].clone()
+}
+
+fn ids(db: &ClipStorage) -> Vec<String> {
+    db.conn
+        .prepare("SELECT id FROM clips ORDER BY content, label")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_>>()
+        .unwrap()
+}
+
+#[test]
+fn restart_identity_clock_options_and_machine_change() {
+    let path = temp_db_path("sync");
+    let mut db = ClipStorage::new(&path).unwrap();
+    let old = copy(&db, "pre-pair", 1);
+    assert!(db.sync_record(&old, true).unwrap().is_none());
+    let secret = db.sync_secret("0", "app").unwrap();
+    join(&mut db, 0, &roster(2));
+    assert_eq!(db.sync_options().unwrap(), SyncOptions::default());
+    db.set_sync_clipboard(false).unwrap();
+    db.set_sync_favorites(true).unwrap();
+    let id = copy(&db, "new", 2);
+    let first = record(&db, &id).copy.unwrap().stamp;
+    assert_eq!(first.seq, 1);
+    observe(&db.conn, first.time + (60000 << 16)).unwrap();
+    drop(db);
+    let mut db = ClipStorage::new(&path).unwrap();
+    assert_eq!(db.sync_secret("0", "app").unwrap(), secret);
+    assert_eq!(
+        db.sync_options().unwrap(),
+        SyncOptions {
+            clipboard: Some(false),
+            favorites: Some(true)
+        }
+    );
+    let next = record(&db, &copy(&db, "new", 3)).copy.unwrap().stamp;
+    assert_eq!(next.seq, 2);
+    assert!(next.time > first.time + (60000 << 16));
+    let different = db.sync_secret("0", "preview").unwrap();
+    assert_ne!(secret, different);
+    assert_ne!(different, db.sync_secret("1", "preview").unwrap());
+    assert!(db.sync_group().unwrap().is_none());
+    assert!(db.sync_record(&id, true).unwrap().is_none());
+    assert_eq!(db.usage().unwrap().total, 2);
+    assert_eq!(db.sync_options().unwrap(), SyncOptions::default());
+    drop(db);
+    cleanup_db(&path);
+}
+
+#[test]
+fn merge_group_renames_indexes_removes_and_rejects_stale_members() {
+    let [a, mut b] = devices::<2>();
+    copy(&a, "sample", 1);
+    transfer(&a, &b);
+    let id = only(&b);
+    assert_eq!(
+        b.get_detail(&id).unwrap().unwrap().source_device.as_deref(),
+        Some("Laptop0")
+    );
+    let mut g = roster(2);
+    g.members[0].changed = 3;
+    g.members[0].name = "Studio杭州".into();
+    g.relay = "new".into();
+    g.relay_changed = 3;
+    b.merge_group(&g).unwrap();
+    assert_eq!(b.merge_group(&roster(2)).unwrap().unwrap(), g);
+    assert!(b.search_clip_previews("Laptop0").unwrap().is_empty());
+    assert_eq!(b.search_clip_previews("杭州").unwrap().len(), 1);
+    assert_eq!(
+        b.search_clip_previews("studio sample").unwrap()[0]
+            .source_device
+            .as_deref(),
+        Some("Studio杭州")
+    );
+    assert_eq!(copy(&b, "sample", 2), id);
+    assert!(b.get_detail(&id).unwrap().unwrap().source_device.is_none());
+    assert!(b.search_clip_previews("studio").unwrap().is_empty());
+    g.members[1].removed = true;
+    g.members[1].changed = 5;
+    b.merge_group(&Group {
+        members: vec![Member {
+            changed: 50,
+            removed: false,
+            name: "offline rename".into(),
+            ..g.members[1].clone()
+        }],
+        ..g.clone()
+    })
+    .unwrap();
+    assert!(b.merge_group(&g).unwrap().is_none());
+    assert_eq!(only(&b), id);
+    assert!(b.sync_group().unwrap().is_none());
+    assert!(b.sync_record(&id, true).unwrap().is_none());
+}
+
+#[test]
+fn privacy_is_per_field_and_old_favorites_are_checked() {
+    let mut a = empty();
+    let secret = format!("ghp_{}", "a".repeat(38));
+    let mut legacy = test_item("legacy", secret.as_bytes(), 1, true, Some(1));
+    legacy.local_only = None;
+    a.insert(&legacy, 100).unwrap();
+    let mut private = test_item("private", b"hidden", 2, true, Some(2));
+    private.local_only = Some(true);
+    a.insert(&private, 100).unwrap();
+    join(&mut a, 0, &roster(2));
+    assert_eq!(a.set_sync_favorites(true).unwrap(), 2);
+    assert!(a
+        .export_changes(&Have::new(), true, true)
+        .unwrap()
+        .records
+        .is_empty());
+    let mut item = test_item("clean", b"clean", 3, false, None);
+    item.html = Some(secret.clone());
+    item.source_url = Some("https://example.org".into());
+    a.insert(&item, 100).unwrap();
+    let r = record(&a, "clean");
+    assert!(r.inline.unwrap().html.is_none());
+    assert_eq!(r.copy.unwrap().value.source_url, item.source_url);
+    item.html = Some("<i>clean</i>".into());
+    item.source_url = Some(format!("https://example.org/{secret}"));
+    a.insert(&item, 100).unwrap();
+    let r = record(&a, "clean");
+    assert_eq!(r.inline.unwrap().html, item.html);
+    assert!(r.copy.unwrap().value.source_url.is_none());
+    item.original_text = Some("never-forward-this".into());
+    a.insert(&item, 100).unwrap();
+    assert!(!json(&record(&a, "clean"))
+        .unwrap()
+        .contains("never-forward-this"));
+    item.local_only = Some(true);
+    a.insert(&item, 100).unwrap();
+    assert!(a.sync_record("clean", true).unwrap().is_none());
+    assert!(a
+        .export_changes(&Have::new(), true, true)
+        .unwrap()
+        .records
+        .is_empty());
+}
+
+#[test]
+fn independent_fields_delete_undo_and_stale_replay() {
+    let [mut a, b, c] = devices::<3>();
+    let id = copy(&a, "same", 1);
+    let other = copy(&b, "same", 2);
+    a.set_clip_label(&id, Some("first".into())).unwrap();
+    pin(&b, &other, true);
+    transfer(&a, &b);
+    transfer(&b, &a);
+    assert_eq!(only(&a), id);
+    let r = record(&a, &id);
+    assert!(pinned(&r));
+    assert_eq!(r.label.as_ref().unwrap().value.as_deref(), Some("first"));
+    assert_eq!(record(&b, &other), r);
+    transfer(&b, &c);
+    a.delete(&id).unwrap();
+    b.set_clip_label(&other, Some("late".into())).unwrap();
+    transfer(&b, &a);
+    assert!(ids(&a).is_empty());
+    transfer(&a, &b);
+    assert!(ids(&b).is_empty());
+    a.save_peer_have("1", &b.sync_have().unwrap()).unwrap();
+    assert_eq!(deletions(&a.conn).unwrap().len(), 1);
+    transfer(&a, &c);
+    a.save_peer_have("2", &c.sync_have().unwrap()).unwrap();
+    assert!(deletions(&a.conn).unwrap().is_empty());
+    assert_eq!(apply(&a, &r), Applied::Ignored);
+    a.undo_delete(&id, 100).unwrap();
+    transfer(&a, &b);
+    let restored = record(&b, &only(&b));
+    assert_eq!(
+        restored.copy.as_ref().unwrap().value.copied_at,
+        r.copy.unwrap().value.copied_at
+    );
+    assert!(pinned(&restored));
+    assert_eq!(restored.label.unwrap().value.as_deref(), Some("first"));
+}
+
+#[test]
+fn unseen_pin_survives_but_unpin_and_label_do_not_revive_deletion() {
+    let [mut a, b] = devices::<2>();
+    let id = copy(&a, "text", 1);
+    transfer(&a, &b);
+    let other = only(&b);
+    pin(&b, &other, true);
+    a.delete(&id).unwrap();
+    transfer(&a, &b);
+    transfer(&b, &a);
+    assert!(pinned(&record(&a, &only(&a))));
+    pin(&b, &other, false);
+    transfer(&b, &a);
+    assert!(ids(&a).is_empty());
+    copy(&b, "text", 4);
+    transfer(&b, &a);
+    assert!(!pinned(&record(&a, &only(&a))));
+}
+
+#[test]
+fn clear_suppresses_older_unseen_copy_then_label_but_not_pin() {
+    let [a, b, c] = devices::<3>();
+    let id = copy(&a, "text", 1);
+    let first = record(&a, &id);
+    transfer(&a, &c);
+    copy(&a, "text", 2);
+    let newer = record(&a, &id);
+    assert!(matches!(apply(&b, &newer), Applied::Inserted(_)));
+    b.clear_non_pinned().unwrap();
+    assert_eq!(apply(&b, &first), Applied::Ignored);
+    a.set_clip_label(&id, Some("label".into())).unwrap();
+    transfer(&a, &b);
+    assert!(ids(&b).is_empty());
+    pin(&a, &id, true);
+    transfer(&a, &b);
+    let r = record(&b, &only(&b));
+    assert_eq!(r.label.unwrap().value.as_deref(), Some("label"));
+    pin(&a, &id, false);
+    a.clear_non_pinned().unwrap();
+    transfer(&a, &b);
+    assert!(ids(&b).is_empty());
+    assert!(deletions(&a.conn).unwrap().is_empty());
+}
+
+#[test]
+fn disconnected_transfers_and_local_eviction_leave_holes() {
+    let [a, b, c] = devices::<3>();
+    let old = copy(&a, "old", 1);
+    let first = record(&a, &old);
+    copy(&a, "recent", 2);
+    transfer(&a, &b);
+    a.trim_history(1, 0).unwrap();
+    let changes = a.export_changes(&Have::new(), true, false).unwrap();
+    assert!(!changes.covers.contains(first.copy.unwrap().stamp.seq));
+    transfer(&a, &c);
+    assert_eq!(ids(&c).len(), 1);
+    transfer(&b, &c);
+    assert_eq!(ids(&c).len(), 2);
+    c.trim_history(100, 1).unwrap();
+    assert!(ids(&c).is_empty());
+    assert!(deletions(&c.conn).unwrap().is_empty());
+    transfer(&b, &c);
+    assert!(ids(&c).is_empty());
+    copy(&a, "one", 3);
+    copy(&a, "two", 4);
+    send(&a, &c, 1, &Settings::default());
+    assert_eq!(record(&c, &only(&c)).inline.unwrap().text, "two");
+    transfer(&a, &c);
+    assert_eq!(ids(&c).len(), 2);
+}
+
+#[test]
+fn adopted_history_and_favorites_require_consent_on_both_sides() {
+    let [a, b] = devices::<2>();
+    b.set_sync_favorites(false).unwrap();
+    let old = copy(&a, "before", 1);
+    let favorite = a
+        .create_pinned_text("template", Some("title".into()))
+        .unwrap();
+    let hidden = record(&a, &favorite.id);
+    assert!(a.sync_record(&favorite.id, false).unwrap().is_none());
+    assert!(a.sync_payload(&hidden.key, &hidden.hash, false).is_err());
+    b.adopt_have(&a.sync_have().unwrap()).unwrap();
+    assert!(a
+        .export_changes(&b.sync_have().unwrap(), false, true)
+        .unwrap()
+        .records
+        .is_empty());
+    let id = copy(&a, "after", 2);
+    pin(&a, &id, true);
+    transfer(&a, &b);
+    let local = only(&b);
+    let before = b.sync_have().unwrap();
+    b.set_clip_label(&local, Some("private".into())).unwrap();
+    pin(&b, &local, true);
+    assert_eq!(b.sync_have().unwrap(), before);
+    let local_state = record(&b, &local);
+    assert!(local_state.pin.is_none() && local_state.label.is_none());
+    b.set_sync_favorites(true).unwrap();
+    let all = a
+        .export_changes(&b.sync_have().unwrap(), true, true)
+        .unwrap();
+    assert_eq!(all.records.len(), 2);
+    assert!(all
+        .records
+        .iter()
+        .any(|r| r.key == record(&a, &favorite.id).key));
+    assert!(all.records.iter().all(|r| r.key != record(&a, &old).key));
+    for r in all.records {
+        apply(&b, &r);
+    }
+    assert_eq!(b.usage().unwrap().pinned, 2);
+}
+
+#[test]
+fn existing_favorites_match_by_label_import_and_reorder_stamp_only_changes() {
+    let [a, b] = devices::<2>();
+    let one = a.create_pinned_text("same", Some("a".into())).unwrap().id;
+    let two = a.create_pinned_text("same", Some("b".into())).unwrap().id;
+    let three = a.create_pinned_text("third", None).unwrap().id;
+    b.create_pinned_text("same", Some("a".into())).unwrap();
+    assert_eq!(b.import_pinned(a.export_pinned().unwrap()).unwrap(), (2, 1));
+    transfer(&a, &b);
+    transfer(&b, &a);
+    assert_eq!(a.usage().unwrap().pinned, 3);
+    let original = record(&a, &three);
+    let have = a.sync_have().unwrap();
+    a.reorder_pinned(&one, "down").unwrap();
+    assert_eq!(original, record(&a, &three));
+    let changes = a.export_changes(&have, true, false).unwrap();
+    assert_eq!(changes.records.len(), 2);
+    a.batch_delete(&[one, two]).unwrap();
+    transfer(&a, &b);
+    assert_eq!(b.usage().unwrap().pinned, 1);
+}
+
+#[test]
+fn concurrent_edits_preserve_both_bodies_position_label_and_local_ids() {
+    let [a, b] = devices::<2>();
+    let id = a
+        .create_pinned_text("first", Some("title".into()))
+        .unwrap()
+        .id;
+    transfer(&a, &b);
+    let other = only(&b);
+    a.update_text_content(&id, "left").unwrap();
+    b.update_text_content(&other, "right").unwrap();
+    transfer(&a, &b);
+    transfer(&b, &a);
+    assert_eq!(record(&a, &id).inline.unwrap().text, "left");
+    assert_eq!(record(&b, &other).inline.unwrap().text, "right");
+    for db in [&a, &b] {
+        let rows = db.get_pinned_clip_previews(10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .all(|i| i.label.as_deref() == Some("title") && i.pin_order == Some(1)));
+    }
+}
+
+#[test]
+fn payload_must_match_and_is_not_acknowledged_before_commit() {
+    let [a, b] = devices::<2>();
+    let mut item = test_item("rich", b"body", 10, false, None);
+    item.html = Some("h".repeat(INLINE_BYTES - 4));
+    a.insert(&item, 100).unwrap();
+    assert!(record(&a, "rich").inline.is_some());
+    item.html.as_mut().unwrap().push('!');
+    a.insert(&item, 100).unwrap();
+    let r = record(&a, "rich");
+    assert!(r.inline.is_none());
+    let before = b.sync_have().unwrap();
+    assert_eq!(apply(&b, &r), Applied::NeedContent);
+    let body = a.sync_payload(&r.key, &r.hash, true).unwrap();
+    let mut wrong = r.clone();
+    wrong.content_bytes += 1;
+    assert!(b
+        .apply_record(&wrong, Some(body.clone()), &Settings::default())
+        .is_err());
+    for (text, html) in [("fail", item.html.clone()), ("body", None)] {
+        let bad = Payload::Text(Content {
+            text: text.into(),
+            html,
+        });
+        assert!(b.apply_record(&r, Some(bad), &Settings::default()).is_err());
+    }
+    assert_eq!(b.sync_have().unwrap(), before);
+    assert!(matches!(
+        b.apply_record(&r, Some(body), &Settings::default())
+            .unwrap()
+            .change,
+        Applied::Inserted(_)
+    ));
+    assert_eq!(apply(&b, &r), Applied::Ignored);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(400, 200)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut image = test_item("photo", &png.into_inner(), 11, false, None);
+    image.content_type = ContentType::Image;
+    a.insert(&image, 100).unwrap();
+    let image = record(&a, "photo");
+    assert_eq!(apply(&b, &image), Applied::NeedContent);
+    assert!(b
+        .apply_record(&image, Some(Payload::Image(vec![0])), &Settings::default())
+        .is_err());
+    transfer(&a, &b);
+    let thumb = b
+        .get_recent_clip_previews(1)
+        .unwrap()
+        .remove(0)
+        .thumbnail
+        .unwrap();
+    assert_eq!(image::load_from_memory(&thumb).unwrap().width(), 256);
+}
+
+#[test]
+fn immediate_eviction_and_text_limits_do_not_fetch() {
+    let [a, b, c, d] = devices::<4>();
+    let id = copy(&a, &"x".repeat(INLINE_BYTES + 1), 1);
+    let r = record(&a, &id);
+    copy(&b, "new", 2);
+    for (db, settings) in [
+        (
+            &b,
+            Settings {
+                max_history_items: 1,
+                ..Default::default()
+            },
+        ),
+        (
+            &c,
+            Settings {
+                history_retention_days: 1,
+                ..Default::default()
+            },
+        ),
+        (
+            &d,
+            Settings {
+                max_text_bytes: 4096,
+                ..Default::default()
+            },
+        ),
+    ] {
+        assert_eq!(
+            db.apply_record(&r, None, &settings).unwrap().change,
+            Applied::Ignored
+        );
+        assert!(knows(&db.sync_have().unwrap(), stamp(&r.copy).unwrap()));
+    }
+    pin(&a, &id, true);
+    assert_eq!(apply(&c, &record(&a, &id)), Applied::NeedContent);
+}
+
+#[test]
+fn remote_files_never_become_paths_even_after_leave_or_undo() {
+    let [a, mut b, c] = devices::<3>();
+    let path = temp_db_path("source");
+    std::fs::write(&path, b"123").unwrap();
+    let paths = vec![
+        path.to_str().unwrap().into(),
+        path.parent().unwrap().to_str().unwrap().into(),
+        path.with_extension("gone").to_str().unwrap().into(),
+    ];
+    let mut item = test_item(
+        "files",
+        encode_file_paths(&paths).as_bytes(),
+        1,
+        false,
+        None,
+    );
+    item.content_type = ContentType::Files;
+    a.insert(&item, 100).unwrap();
+    c.insert(&item, 100).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let r = record(&a, "files");
+    assert_ne!(record(&c, "files").key, r.key);
+    assert!(!json(&r).unwrap().contains(&paths[0]));
+    assert_eq!(r.files[0].bytes, 3);
+    assert!(r.files[1].directory);
+    assert!(r.files[2].modified.is_none());
+    transfer(&a, &b);
+    let id = only(&b);
+    assert_eq!(b.remote_files(&id).unwrap().unwrap(), r.files);
+    assert_eq!(
+        b.read_item(&id, true).unwrap().unwrap().content,
+        filenames(&r.files).unwrap()
+    );
+    let mut forged = r.clone();
+    let copy = forged.copy.as_mut().unwrap();
+    copy.value.device = "1".into();
+    copy.stamp.time += 1;
+    assert!(b.apply_record(&forged, None, &Settings::default()).is_err());
+    assert!(b.get_detail(&id).is_err());
+    assert!(b.get_for_merge(&id, 1024).is_err());
+    assert!(b.get_by_id(&id).is_err());
+    b.delete(&id).unwrap();
+    b.undo_delete(&id, 100).unwrap();
+    assert_eq!(record(&b, &id).files, r.files);
+    transfer(&b, &c);
+    assert_eq!(ids(&c).len(), 2);
+    b.leave_group().unwrap();
+    assert!(b.get_by_id(&id).is_err());
+}
+
+#[test]
+fn restore_renumbers_local_changes_and_preserves_unknown_intervals() {
+    let [a, b] = devices::<2>();
+    let first = copy(&a, "alive", 1);
+    let removed = copy(&a, "gone", 2);
+    a.batch_delete(&[removed]).unwrap();
+    copy(&b, "foreign", 3);
+    transfer(&b, &a);
+    let before = record(&a, &first);
+    let mut have = Have::new();
+    have.insert("0".into(), Ranges::up_to(50));
+    a.save_peer_have("1", &have).unwrap();
+    let after = record(&a, &first);
+    assert_eq!(
+        stamp(&before.copy).unwrap().time,
+        stamp(&after.copy).unwrap().time
+    );
+    assert!(stamp(&after.copy).unwrap().seq > 50);
+    assert!(!a.sync_have().unwrap()["0"].contains(30));
+    let changes = a.export_changes(&have, true, false).unwrap();
+    assert!(changes
+        .records
+        .iter()
+        .any(|r| r.deleted.as_ref().is_some_and(|d| d.stamp.seq > 50)));
+    assert!(changes
+        .records
+        .iter()
+        .any(|r| stamp(&r.copy).is_some_and(|s| s.device == "1" && s.seq == 1)));
+    assert!(!changes.covers.contains(30));
+}
+
+#[test]
+fn initial_favorites_preserve_remote_order_then_append_local() {
+    let [a, mut b] = devices::<2>();
+    b.leave_group().unwrap();
+    b.create_pinned_text("local", None).unwrap();
+    a.create_pinned_text("remote", None).unwrap();
+    join(&mut b, 1, &roster(2));
+    b.begin_sync_favorites().unwrap();
+    transfer(&a, &b);
+    b.finish_sync_favorites().unwrap();
+    let items = b.get_pinned_clip_previews(10).unwrap();
+    assert_eq!(items[0].preview_content, b"remote");
+    assert_eq!(items[1].preview_content, b"local");
+}
+
+#[test]
+fn concurrent_deletions_keep_both_witnesses_and_break_clock_ties_by_device() {
+    let [mut a, mut b, c] = devices::<3>();
+    let id = copy(&a, "value", 1);
+    transfer(&a, &b);
+    transfer(&a, &c);
+    let other = only(&b);
+    let third = only(&c);
+    for db in [&a, &b, &c] {
+        observe(&db.conn, 1 << 61).unwrap();
+    }
+    pin(&a, &id, true);
+    pin(&c, &third, true);
+    a.delete(&id).unwrap();
+    b.delete(&other).unwrap();
+    transfer(&b, &a);
+    assert_eq!(deletions(&a.conn).unwrap().len(), 2);
+    transfer(&a, &c);
+    assert!(pinned(&record(&c, &third)));
+    transfer(&c, &a);
+    transfer(&a, &b);
+    assert!(pinned(&record(&b, &only(&b))));
+}
+
+#[test]
+fn failed_unpin_rolls_back_sequences_together_with_clips() {
+    let [db] = devices::<1>();
+    let a = db.create_pinned_text("a", None).unwrap().id;
+    let b = db.create_pinned_text("b", None).unwrap().id;
+    let have = db.sync_have().unwrap();
+    assert!(db.batch_update_pin(&[a, b], false, 1).is_err());
+    assert_eq!(db.sync_have().unwrap(), have);
+    assert_eq!(db.usage().unwrap().pinned, 2);
+}
+
+struct Random(u64);
+impl Random {
+    fn pick(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 32) as usize % n
+    }
+}
+
+fn snapshots(db: &ClipStorage) -> Vec<Record> {
+    db.conn
+        .prepare("SELECT state FROM sync_stamps")
+        .unwrap()
+        .query_map([], |r| parse(r.get_ref(0)?.as_str()?))
+        .unwrap()
+        .collect::<Result<_>>()
+        .unwrap()
+}
+
+#[derive(Default)]
+struct Expected {
+    copy: Option<Stamp>,
+    pin: Option<Stamped<Option<i32>>>,
+    deleted: Option<Stamp>,
+    seen: Option<Stamp>,
+}
+
+fn simulate(seed: u64, n: usize, trace: &mut Vec<String>) {
+    let mut rng = Random(seed);
+    let settings = Settings::default();
+    let mut db = (0..n).map(|_| empty()).collect::<Vec<_>>();
+    let mut active = (0..n - 1).collect::<Vec<_>>();
+    let mut group = roster(n - 1);
+    for &i in &active {
+        join(&mut db[i], i, &group);
+        db[i].set_sync_favorites(true).unwrap();
+        observe(&db[i].conn, 1 << 60).unwrap();
+        copy(&db[i], "shared", 1);
+    }
+    let mut baseline = vec![Have::new(); n];
+    let mut cleared = vec![BTreeMap::<String, Stamp>::new(); n];
+    let add = 2 + rng.pick(5);
+    let remove = 24 + rng.pick(10);
+    for step in 0..40 {
+        let who = active[rng.pick(active.len())];
+        if step == add {
+            trace.push(format!("join {} via {who}", n - 1));
+            group = roster(n);
+            for &i in &active {
+                db[i].merge_group(&group).unwrap();
+            }
+            join(&mut db[n - 1], n - 1, &group);
+            baseline[n - 1] = db[who].sync_have().unwrap();
+            db[n - 1].adopt_have(&baseline[n - 1]).unwrap();
+            db[n - 1].set_sync_favorites(true).unwrap();
+            let initial = db[who]
+                .export_changes(&baseline[n - 1], true, true)
+                .unwrap();
+            for r in initial.records {
+                db[n - 1].apply_record(&r, None, &settings).unwrap();
+            }
+            active.push(n - 1);
+            continue;
+        }
+        if step == remove && seed.is_multiple_of(2) {
+            trace.push(format!("remove {who}"));
+            group.members[who].changed = 2;
+            group.members[who].removed = true;
+            let kept = ids(&db[who]);
+            for &i in &active {
+                db[i].merge_group(&group).unwrap();
+            }
+            assert_eq!(kept, ids(&db[who]));
+            active.retain(|i| *i != who);
+            continue;
+        }
+        let other = active
+            .iter()
+            .copied()
+            .filter(|i| *i != who)
+            .nth(rng.pick(active.len() - 1))
+            .unwrap();
+        let rows = ids(&db[who]);
+        let op = rng.pick(14);
+        let index = rng.pick(rows.len().max(1));
+        let text = format!("text-{}", rng.pick(6));
+        trace.push(format!(
+            "{step}: device {who}, op {op}, row {index}, {text}, peer {other}"
+        ));
+        let local = &db[who];
+        observe(&local.conn, (1 << 61) + (step as i64) * 16).unwrap();
+        match op {
+            9..=13 => {
+                let limit = if op < 12 { usize::MAX } else { rng.pick(3) };
+                send(local, &db[other], limit, &settings);
+                if op == 10 {
+                    send(&db[other], local, limit, &settings);
+                }
+            }
+            8 => {
+                for r in snapshots(local) {
+                    if !pinned(&r) {
+                        if let Some(c) = r.copy {
+                            cleared[who].insert(r.key, c.stamp);
+                        }
+                    }
+                }
+                local.clear_non_pinned().unwrap();
+            }
+            0 | 1 => {
+                copy(local, &text, step as i64 + 2);
+            }
+            _ if rows.is_empty() => {
+                copy(local, &text, step as i64 + 2);
+            }
+            _ => {
+                let id = &rows[index];
+                match op {
+                    2 => {
+                        let item = local.get_by_id(id).unwrap().unwrap();
+                        copy(
+                            local,
+                            std::str::from_utf8(&item.content).unwrap(),
+                            step as i64 + 2,
+                        );
+                    }
+                    3 | 4 => {
+                        db[who].delete(id).unwrap();
+                        if op == 4 {
+                            db[who].undo_delete(id, 100).unwrap();
+                        }
+                    }
+                    5 => pin(local, id, !pinned(&record(local, id))),
+                    6 => local
+                        .set_clip_label(id, Some(format!("tag-{step}")))
+                        .unwrap(),
+                    7 => {
+                        assert!(local
+                            .update_text_content(id, &format!("edit-{step}"))
+                            .unwrap());
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+
+    let mut expected = BTreeMap::<String, Expected>::new();
+    for &i in &active {
+        for r in snapshots(&db[i]) {
+            let entry = expected.entry(r.key).or_default();
+            entry.copy = entry.copy.take().max(r.copy.map(|c| c.stamp));
+            if stamp(&entry.pin) < stamp(&r.pin) {
+                entry.pin = r.pin;
+            }
+        }
+        let mut floors = db[i]
+            .conn
+            .prepare("SELECT key,state FROM sync_cleared")
+            .unwrap();
+        for row in floors
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    parse::<Floor>(row.get_ref(1)?.as_str()?)?,
+                ))
+            })
+            .unwrap()
+        {
+            let (key, floor) = row.unwrap();
+            let entry = expected.entry(key).or_default();
+            entry.deleted = entry.deleted.take().max(floor.deletion);
+            entry.seen = entry.seen.take().max(floor.seen_pin);
+        }
+    }
+    let mut stable = false;
+    for _ in 0..6 {
+        let mut sent = 0;
+        for &i in &active {
+            for &j in &active {
+                if i != j {
+                    sent += send(&db[i], &db[j], usize::MAX, &settings);
+                }
+            }
+        }
+        if sent == 0 {
+            stable = true;
+            break;
+        }
+    }
+    assert!(stable, "not converged");
+    let mut favorites = None;
+    for &i in &active {
+        let mut unique = BTreeSet::new();
+        let mut actual = BTreeSet::new();
+        let mut pinned_items = BTreeMap::new();
+        for id in ids(&db[i]) {
+            let item = db[i].get_by_id(&id).unwrap().unwrap();
+            let r = record(&db[i], &id);
+            assert!(unique.insert(item.content.clone()), "duplicate on {i}");
+            assert_eq!(r.hash, hash_bytes(&item.content));
+            assert!(actual.insert(r.key.clone()));
+            let e = &expected[&r.key];
+            if item.is_pinned {
+                pinned_items.insert(r.key.clone(), (item.content, item.label, item.pin_order));
+                assert!(stamp(&r.pin) > e.seen.as_ref());
+            } else {
+                assert!(stamp(&r.copy) > e.deleted.as_ref(), "deleted row on {i}");
+                assert!(
+                    stamp(&r.copy) > cleared[i].get(&r.key),
+                    "cleared row on {i}"
+                );
+            }
+        }
+        if let Some(reference) = &favorites {
+            assert_eq!(reference, &pinned_items, "favorites on {i}");
+        } else {
+            favorites = Some(pinned_items);
+        }
+        for (key, e) in &expected {
+            let is_pin = e
+                .pin
+                .as_ref()
+                .is_some_and(|p| p.value.is_some() && Some(&p.stamp) > e.seen.as_ref());
+            let history = e.copy.as_ref().is_some_and(|c| {
+                Some(c) > e.deleted.as_ref()
+                    && Some(c) > cleared[i].get(key)
+                    && !knows(&baseline[i], c)
+            });
+            if is_pin || history {
+                assert!(actual.contains(key), "missing {key} on {i}");
+            }
+        }
+    }
+}
+
+fn run_seeds(n: usize, start: u64) {
+    for seed in start..start + 80 {
+        let mut trace = vec![];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            simulate(seed, n, &mut trace)
+        }));
+        if result.is_err() {
+            panic!(
+                "seed={seed}, devices={n}, recent operations={:?}",
+                &trace[trace.len().saturating_sub(24)..]
+            );
+        }
+    }
+}
+
+#[test]
+fn three_devices_first() {
+    run_seeds(3, 0);
+}
+
+#[test]
+fn three_devices_second() {
+    run_seeds(3, 80);
+}
+
+#[test]
+fn four_devices_first() {
+    run_seeds(4, 160);
+}
+
+#[test]
+fn four_devices_second() {
+    run_seeds(4, 240);
+}
+
+#[test]
+fn local_history_and_labeled_favorite_merge_in_either_direction() {
+    for favorite_first in [true, false] {
+        let [a, b] = devices::<2>();
+        let history = copy(&a, "shared", 1);
+        let pinned_id = b
+            .create_pinned_text("shared", Some("name".into()))
+            .unwrap()
+            .id;
+        if favorite_first {
+            transfer(&b, &a);
+        } else {
+            transfer(&a, &b);
+        }
+        transfer(&a, &b);
+        transfer(&b, &a);
+        assert_eq!(only(&a), history);
+        assert_eq!(only(&b), pinned_id);
+        assert_eq!(record(&a, &history), record(&b, &pinned_id));
+    }
+}
+
+#[test]
+fn clearing_all_versions_keeps_an_older_copy_available_from_another_peer() {
+    let [a, b, c] = devices::<3>();
+    copy(&a, "one", 1);
+    transfer(&a, &b);
+    copy(&a, "one", 2);
+    a.clear_non_pinned().unwrap();
+    transfer(&a, &c);
+    transfer(&b, &c);
+    assert_eq!(record(&c, &only(&c)).inline.unwrap().text, "one");
+}
+
+#[test]
+fn later_pin_can_recover_a_label_ignored_while_cleared() {
+    let [a, b, c] = devices::<3>();
+    let id = copy(&a, "one", 1);
+    transfer(&a, &b);
+    transfer(&a, &c);
+    b.clear_non_pinned().unwrap();
+    a.set_clip_label(&id, Some("latest".into())).unwrap();
+    transfer(&a, &b);
+    assert!(ids(&b).is_empty());
+    pin(&c, &only(&c), true);
+    transfer(&c, &b);
+    transfer(&a, &b);
+    assert_eq!(
+        record(&b, &only(&b)).label.unwrap().value.as_deref(),
+        Some("latest")
+    );
+}

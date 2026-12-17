@@ -11,7 +11,9 @@ fn fts_insert_sql(filter: &str) -> String {
          WHEN 'files' THEN (SELECT group_concat(search_normalize(value), char(10))
                             FROM json_each(CAST(content AS TEXT)))
          ELSE '' END,
-       search_normalize(label), search_normalize(source_app), search_normalize(source_url)
+       search_normalize(label), CASE WHEN source_device IS NULL THEN search_normalize(source_app)
+       ELSE coalesce(search_normalize(source_app),'') || char(10) || search_normalize(source_device) END,
+       search_normalize(source_url)
      FROM clips {filter}"
     )
 }

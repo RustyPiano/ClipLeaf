@@ -126,7 +126,7 @@ fn resolve_storage(
         .app_data_dir()
         .map_err(|e| format!("Failed to resolve the application data directory: {}", e))?;
 
-    initialize_storage_core(&default_dir, custom_data_path, |backup_path| {
+    let mut storage = initialize_storage_core(&default_dir, custom_data_path, |backup_path| {
         notify_issue(
             app,
             "历史记录已重置 / History reset",
@@ -138,7 +138,11 @@ fn resolve_storage(
                 backup_path.display()
             ),
         );
-    })
+    })?;
+    storage
+        .verify_sync_identity(&app.config().identifier)
+        .map_err(|e| e.to_string())?;
+    Ok(storage)
 }
 
 fn notify_issue(app: &tauri::AppHandle, title: &str, message: &str) {

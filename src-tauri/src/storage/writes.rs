@@ -1,5 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension, Result};
 
+use super::sync::{self, Change};
 use super::{
     current_timestamp, hash_bytes, normalize_label, ClipItem, ClipPreviewItem, ClipStorage,
     ContentType, MAX_TEXT_DETAIL_BYTES,
@@ -12,13 +13,14 @@ impl ClipStorage {
         max_history_items: usize,
     ) -> Result<(Option<String>, Vec<String>)> {
         let tx = self.conn.unchecked_transaction()?;
-        let result = Self::insert_with_conn(&tx, item, max_history_items)?;
+        let result = self.insert_with_conn(&tx, item, max_history_items)?;
         tx.commit()?;
         self.reclaim_space();
         Ok(result)
     }
 
     pub(super) fn insert_with_conn(
+        &self,
         conn: &Connection,
         item: &ClipItem,
         max_history_items: usize,
@@ -28,7 +30,7 @@ impl ClipStorage {
         let existing_id: Option<String> = conn
             .query_row(
                 "SELECT id FROM clips
-                 WHERE content_hash = ?1 AND content_type = ?2
+                 WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2
                  ORDER BY timestamp DESC
                  LIMIT 1",
                 params![content_hash, item.content_type.as_db_value()],
@@ -49,7 +51,7 @@ impl ClipStorage {
                      local_only = local_only IS 1 OR ?8,
                      html = CASE WHEN ?4 IS NULL THEN COALESCE(?2, html) END,
                      source_app = CASE WHEN copied_at > ?6 THEN source_app ELSE COALESCE(?3, source_app) END,
-                     original_text = ?4
+                     source_device_id=NULL,source_device=NULL,original_text = ?4
                  WHERE id = ?5",
                 params![
                     item.timestamp,
@@ -66,7 +68,14 @@ impl ClipStorage {
         } else {
             Self::insert_row(conn, item, &content_hash)?;
         }
-        let removed = Self::prune_history_with_conn(conn, max_history_items, None)?;
+        if self.paired {
+            sync::stamp_local(
+                conn,
+                existing_id.as_deref().unwrap_or(&item.id),
+                Change::Capture,
+            )?;
+        }
+        let removed = self.prune_history_with_conn(conn, max_history_items, None)?;
         Ok((existing_id, removed))
     }
 
@@ -101,11 +110,16 @@ impl ClipStorage {
 
     pub fn set_clip_label(&self, id: &str, label: Option<String>) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE clips SET label = ?1 WHERE id = ?2",
+        let changed = tx.execute(
+            "UPDATE clips SET label = ?1 WHERE id = ?2 AND label IS NOT ?1",
             params![normalize_label(label), id],
         )?;
-        Self::sync_fts_for_clip_id_with_conn(&tx, id)?;
+        if changed > 0 {
+            if self.paired {
+                sync::stamp_local(&tx, id, Change::Label)?;
+            }
+            Self::sync_fts_for_clip_id_with_conn(&tx, id)?;
+        }
         tx.commit()
     }
 
@@ -134,6 +148,9 @@ impl ClipStorage {
             return Err("Clip exceeds the 1 MiB safe editing limit".to_string());
         }
         let local_only = crate::secrets::detect_secret(text).is_some();
+        if self.paired {
+            sync::delete_local(&tx, id).map_err(|e| e.to_string())?;
+        }
         let updated = tx
             .execute(
                 "UPDATE clips SET content = ?1, content_hash = ?2, html = NULL, original_text = NULL, local_only = ?4 WHERE id = ?3 AND content_type = 'text'",
@@ -141,6 +158,9 @@ impl ClipStorage {
             )
             .map_err(|e| e.to_string())?;
         if updated > 0 {
+            if self.paired {
+                sync::stamp_local(&tx, id, Change::Edit).map_err(|e| e.to_string())?;
+            }
             Self::sync_fts_for_clip_id_with_conn(&tx, id).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
@@ -176,6 +196,9 @@ impl ClipStorage {
                 crate::secrets::detect_secret(text).is_some()
             ],
         )?;
+        if self.paired {
+            sync::stamp_local(&tx, &id, Change::Create)?;
+        }
         Self::sync_fts_for_clip_id_with_conn(&tx, &id)?;
         tx.commit()?;
         self.get_preview_by_id(&id)?
@@ -192,6 +215,7 @@ impl ClipStorage {
             return Ok((0, Vec::new()));
         }
         let tx = self.conn.unchecked_transaction()?;
+        let mut removed = Vec::new();
         let changed_total = if is_pinned {
             let mut next_order: i64 = tx.query_row(
                 "SELECT COALESCE(MAX(pin_order), 0) + 1 FROM clips WHERE is_pinned = 1",
@@ -204,6 +228,9 @@ impl ClipStorage {
             )?;
             for id in ids {
                 if stmt.execute(params![next_order, id])? > 0 {
+                    if self.paired {
+                        sync::stamp_local(&tx, id, Change::Pin)?;
+                    }
                     next_order += 1;
                     changed += 1;
                 }
@@ -216,15 +243,27 @@ impl ClipStorage {
                 |row| row.get(0),
             )?;
             let top = current_timestamp().max(newest + ids.len() as f64 * 0.000001);
-            let changed = tx.execute(
-                "WITH selected AS MATERIALIZED (
+            let sql="WITH selected AS MATERIALIZED (
                     SELECT id, row_number() OVER (ORDER BY pin_order IS NULL, pin_order, timestamp DESC, id DESC) AS position
                     FROM clips WHERE is_pinned = 1 AND id IN (SELECT value FROM json_each(?1))
                  )
                  UPDATE clips SET is_pinned = 0, pin_order = NULL, timestamp = ?2 - (selected.position - 1) * 0.000001
-                 FROM selected WHERE clips.id = selected.id",
-                params![serde_json::to_string(ids).unwrap(), top],
-            )?;
+                 FROM selected WHERE clips.id = selected.id";
+            let selected = serde_json::to_string(ids).unwrap();
+            let changed = if self.paired {
+                let mut stmt = tx.prepare(&format!("{sql} RETURNING id"))?;
+                let ids = stmt
+                    .query_map(params![selected, top], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>>>()?;
+                for id in &ids {
+                    if sync::unpin(&tx, id)? {
+                        removed.push(id.clone());
+                    }
+                }
+                ids.len()
+            } else {
+                tx.execute(sql, params![selected, top])?
+            };
             if changed > limit {
                 return Err(super::string_to_rusqlite_error(
                     "Unpin exceeds history limit".into(),
@@ -232,7 +271,7 @@ impl ClipStorage {
             }
             changed
         };
-        let removed = Self::prune_history_with_conn(&tx, limit, None)?;
+        removed.extend(self.prune_history_with_conn(&tx, limit, None)?);
         tx.commit()?;
         Ok((changed_total, removed))
     }
@@ -242,13 +281,18 @@ impl ClipStorage {
             return Ok(());
         }
         let tx = self.conn.unchecked_transaction()?;
+        if self.paired {
+            for id in ids {
+                sync::delete_local(&tx, id)?;
+            }
+        }
         Self::delete_rows(&tx, ids)?;
         tx.commit()?;
         self.reclaim_space();
         Ok(())
     }
 
-    fn delete_rows(conn: &Connection, ids: &[String]) -> Result<()> {
+    pub(super) fn delete_rows(conn: &Connection, ids: &[String]) -> Result<()> {
         let encoded = serde_json::to_string(ids).unwrap();
         conn.execute(
             "DELETE FROM clips_fts WHERE rowid IN (
@@ -276,7 +320,7 @@ impl ClipStorage {
                 "SELECT id
                  FROM clips
                  WHERE is_pinned = 1
-                 ORDER BY pin_order IS NULL, pin_order ASC, timestamp DESC",
+                 ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC",
             )?;
             let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
             rows.collect::<Result<Vec<_>>>()?
@@ -298,10 +342,14 @@ impl ClipStorage {
         pinned_ids.swap(index, swap_index);
 
         for (index, pinned_id) in pinned_ids.iter().enumerate() {
-            tx.execute(
-                "UPDATE clips SET pin_order = ?1 WHERE id = ?2",
+            if tx.execute(
+                "UPDATE clips SET pin_order = ?1 WHERE id = ?2 AND pin_order IS NOT ?1",
                 params![(index + 1) as i32, pinned_id],
-            )?;
+            )? > 0
+                && self.paired
+            {
+                sync::stamp_local(&tx, pinned_id, Change::Order)?;
+            }
         }
 
         tx.commit()
@@ -309,19 +357,25 @@ impl ClipStorage {
 
     pub fn delete(&mut self, id: &str) -> Result<std::time::Instant> {
         let item = self
-            .get_by_id(id)?
+            .read_item(id, true)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         let had_duplicate = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM clips WHERE content_hash = ?1 AND content_type = ?2 AND id != ?3)",
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2 AND id != ?3)",
             params![hash_bytes(&item.content), item.content_type.as_db_value(), id],
             |row| row.get(0),
         )?;
+        let origin = if self.paired || item.content_type == ContentType::Files {
+            Some(sync::origin(&self.conn, id)?)
+        } else {
+            None
+        };
         self.batch_delete(&[id.to_owned()])?;
         let deleted_at = std::time::Instant::now();
         self.deleted = Some(super::DeletedClip {
             at: deleted_at,
             item,
             had_duplicate,
+            origin,
         });
         Ok(deleted_at)
     }
@@ -335,10 +389,10 @@ impl ClipStorage {
         let item = &deleted.item;
         let hash = hash_bytes(&item.content);
         let tx = self.conn.unchecked_transaction()?;
-        if !deleted.had_duplicate {
+        if !deleted.had_duplicate && !deleted.origin.as_ref().is_some_and(sync::Origin::remote) {
             let recopy: Option<String> = tx
                 .query_row(
-                    "SELECT id FROM clips WHERE content_hash = ?1 AND content_type = ?2
+                    "SELECT id FROM clips WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2
                    AND is_pinned = 0 AND label IS NULL
                    AND (html IS NULL OR html IS ?3)
                    AND (original_text IS NULL OR original_text IS ?4)
@@ -353,6 +407,9 @@ impl ClipStorage {
                 )
                 .optional()?;
             if let Some(id) = recopy {
+                if self.paired {
+                    sync::delete_local(&tx, &id)?;
+                }
                 Self::delete_rows(&tx, &[id])?;
             }
         }
@@ -368,6 +425,9 @@ impl ClipStorage {
             ));
         }
         Self::insert_row(&tx, item, &hash)?;
+        if let Some(origin) = &deleted.origin {
+            sync::restore(&tx, id, origin, self.paired)?;
+        }
         tx.commit()?;
         self.deleted = None;
         Ok(())
@@ -376,6 +436,9 @@ impl ClipStorage {
     pub fn clear_non_pinned(&self) -> Result<bool> {
         log::info!("Clearing non-pinned clipboard history");
         let tx = self.conn.unchecked_transaction()?;
+        if self.paired {
+            sync::clear_history(&tx)?;
+        }
         tx.execute(
             "DELETE FROM clips_fts
              WHERE rowid IN (SELECT rowid FROM clips WHERE is_pinned = 0)",
@@ -426,7 +489,7 @@ impl ClipStorage {
     pub fn trim_history(&self, limit: usize, days: u8) -> Result<Vec<String>> {
         let cutoff = (days != 0).then(|| current_timestamp() - f64::from(days) * 86400.0);
         let tx = self.conn.unchecked_transaction()?;
-        let removed = Self::prune_history_with_conn(&tx, limit, cutoff)?;
+        let removed = self.prune_history_with_conn(&tx, limit, cutoff)?;
         tx.commit()?;
         if !removed.is_empty() {
             self.reclaim_space();
@@ -434,7 +497,8 @@ impl ClipStorage {
         Ok(removed)
     }
 
-    fn prune_history_with_conn(
+    pub(super) fn prune_history_with_conn(
+        &self,
         conn: &Connection,
         limit: usize,
         cutoff: Option<f64>,
@@ -451,6 +515,9 @@ impl ClipStorage {
             rows.collect::<Result<Vec<String>>>()?
         };
         if !removed.is_empty() {
+            if self.paired {
+                sync::clear_ids(conn, &removed)?;
+            }
             Self::delete_rows(conn, &removed)?;
         }
         Ok(removed)

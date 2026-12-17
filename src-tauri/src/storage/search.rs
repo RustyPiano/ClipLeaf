@@ -188,7 +188,7 @@ impl ClipStorage {
                         }
                     }
                     let indexed = if literal && item.content_type == ContentType::Text {
-                        Some(row.get_ref(15)?.as_str()?)
+                        Some(row.get_ref(16)?.as_str()?)
                     } else {
                         None
                     };
@@ -433,7 +433,7 @@ mod tests {
             let id = format!("clip-{i}");
             let text = format!("文件名 {i}");
             let item = test_item(&id, text.as_bytes(), i as i64 + 10, false, None);
-            ClipStorage::insert_with_conn(&tx, &item, 5000).unwrap();
+            storage.insert_with_conn(&tx, &item, 5000).unwrap();
         }
         for (id, text, label, time) in [
             ("phonetic", "a", Some("文件名"), 3),
@@ -442,7 +442,7 @@ mod tests {
         ] {
             let mut item = test_item(id, text.as_bytes(), time, label.is_some(), None);
             item.label = label.map(str::to_owned);
-            ClipStorage::insert_with_conn(&tx, &item, 5000).unwrap();
+            storage.insert_with_conn(&tx, &item, 5000).unwrap();
         }
         tx.commit().unwrap();
         let result = storage.search_clip_previews("wjm").unwrap();
