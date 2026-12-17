@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>ClipLeaf uses your local network to find nearby computers and sync clipboard history with paired computers.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_clipleaf._udp</string>
+    </array>
+</dict>
+</plist>
