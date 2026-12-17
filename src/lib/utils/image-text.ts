@@ -1,3 +1,4 @@
+import { wordAt } from './clip-items';
 import type { ImageTextLine, ImageTextSegment } from '$lib/types';
 
 type PreviewSegment = ImageTextSegment & { matched: boolean; row: number };
@@ -69,8 +70,7 @@ export function imageSelection(
 }
 
 export function imageWord(layout: ReturnType<typeof imageTextLayout>, index: number) {
-  const words = new Intl.Segmenter(undefined, { granularity: 'word' }).segment(layout.text);
-  const word = words.containing(layout.segments[index].start)!;
+  const word = wordAt(layout.text, layout.segments[index].start)!;
   const end = word.index + word.segment.length;
   const inWord = (segment: PreviewSegment) => segment.start < end && segment.end > word.index;
   return imageSelection(

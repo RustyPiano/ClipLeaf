@@ -25,6 +25,7 @@ export type { SettingsUpdateResult } from './bindings/SettingsUpdateResult';
 export type { StorageUsage } from './bindings/StorageUsage';
 export type { UpdateInfo } from './bindings/UpdateInfo';
 export type { UpdateProgress } from './bindings/UpdateProgress';
+export type { TableLayout } from './bindings/TableLayout';
 export type { UseOutcome } from './bindings/UseOutcome';
 
 export type PasteFormat = Settings['pasteFormat'];

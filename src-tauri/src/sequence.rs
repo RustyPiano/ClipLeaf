@@ -20,6 +20,7 @@ pub struct PasteProgress {
     completed: usize,
     total: usize,
     next: Option<FrontendClipItem>,
+    fragment: Option<String>,
     #[ts(type = "\"zh-CN\" | \"en\"")]
     locale: String,
 }
@@ -161,15 +162,7 @@ pub async fn start_paste_sequence(
     state: State<'_, AppState>,
     ids: Vec<String>,
 ) -> Result<(), String> {
-    let total = ids.len();
-    if !(2..=10_000).contains(&total) {
-        return Err("Select between 2 and 10000 clips".into());
-    }
-    if !crate::accessibility::is_trusted()
-        || (cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some())
-    {
-        return Err("Paste simulation unavailable".into());
-    }
+    validate_sequence(ids.len())?;
     let storage = state.storage.clone();
     let selected = ids.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -181,12 +174,64 @@ pub async fn start_paste_sequence(
     })
     .await
     .map_err(|e| e.to_string())??;
+    start(app, state, ids.into_iter().map(Step::Clip).collect()).await
+}
+
+#[tauri::command]
+pub async fn start_fragment_sequence(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    fragments: Vec<String>,
+) -> Result<(), String> {
+    validate_sequence(fragments.len())?;
+    if fragments.iter().map(String::len).sum::<usize>() > crate::paste::MAX_MERGE_BYTES {
+        return Err("Merge exceeds the 50 MB content limit".into());
+    }
+    start(
+        app,
+        state,
+        fragments.into_iter().map(Step::Fragment).collect(),
+    )
+    .await
+}
+
+enum Step {
+    Clip(String),
+    Fragment(String),
+}
+
+impl PasteProgress {
+    async fn show_step(&mut self, state: &AppState, step: &Step) -> Result<(), String> {
+        match step {
+            Step::Clip(id) => self.next = Some(preview(state, id).await?),
+            Step::Fragment(text) => self.fragment = Some(text.chars().take(160).collect()),
+        }
+        Ok(())
+    }
+}
+
+fn validate_sequence(total: usize) -> Result<(), String> {
+    if !(2..=10_000).contains(&total) {
+        return Err("Select between 2 and 10000 clips".into());
+    }
+    if !crate::accessibility::is_trusted()
+        || (cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some())
+    {
+        return Err("Paste simulation unavailable".into());
+    }
+    Ok(())
+}
+
+async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> Result<(), String> {
+    let total = steps.len();
     let mut progress = PasteProgress {
         completed: 0,
         total,
-        next: Some(preview(&state, &ids[0]).await?),
+        next: None,
+        fragment: None,
         locale: state.settings.get().locale,
     };
+    progress.show_step(&state, &steps[0]).await?;
     let keys = app.global_shortcut();
     if keys.is_registered(PASTE) || keys.is_registered("Escape") {
         return Err(UNAVAILABLE.into());
@@ -224,7 +269,7 @@ pub async fn start_paste_sequence(
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let mut used = false;
-        for (index, id) in ids.iter().enumerate() {
+        for (index, step) in steps.iter().enumerate() {
             let Ok(Some(target)) =
                 tokio::time::timeout(Duration::from_secs(120), events.recv()).await
             else {
@@ -233,37 +278,45 @@ pub async fn start_paste_sequence(
             if events.is_closed() {
                 break;
             }
-            let request = UseRequest {
-                ids: vec![id.clone()],
-                mode: "default".into(),
-                plain: state.settings.get().takes_plain_text(),
-                action: ClipAction::Next(target),
-                hide: false,
+            let result = match step {
+                Step::Fragment(text) if text.is_empty() => Ok(UseOutcome::PasteRequested),
+                Step::Fragment(text) => {
+                    crate::paste::use_fragment(&app, &state, text.clone(), target).await
+                }
+                Step::Clip(id) => {
+                    let request = UseRequest {
+                        ids: vec![id.clone()],
+                        mode: "default".into(),
+                        plain: state.settings.get().takes_plain_text(),
+                        action: ClipAction::Next(target),
+                        hide: false,
+                    };
+                    crate::paste::use_clips(&app, &state, request).await
+                }
             };
-            match crate::paste::use_clips(&app, &state, request).await {
+            match result {
                 Ok(outcome) => {
-                    used = true;
+                    used |= matches!(step, Step::Clip(_));
                     if outcome != UseOutcome::PasteRequested {
                         break;
                     }
-                    progress.completed = index + 1;
                 }
                 Err(_) => {
                     notify_stopped(&app);
                     break;
                 }
             }
+            progress.completed = index + 1;
             if events.is_closed() {
                 break;
             }
-            let Some(next_id) = ids.get(index + 1) else {
+            let Some(next) = steps.get(index + 1) else {
                 break;
             };
-            let Ok(next) = preview(&state, next_id).await else {
+            if progress.show_step(&state, next).await.is_err() {
                 notify_stopped(&app);
                 break;
-            };
-            progress.next = Some(next);
+            }
             state.sequence.update(&panel, Some(progress.clone()));
         }
         state.sequence.cancel();
@@ -273,6 +326,7 @@ pub async fn start_paste_sequence(
         }
         if progress.completed == total {
             progress.next = None;
+            progress.fragment = None;
             state.sequence.update(&panel, Some(progress));
             tokio::time::sleep(Duration::from_millis(180)).await;
             #[cfg(target_os = "macos")]
