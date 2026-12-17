@@ -459,14 +459,57 @@ async fn roster_change_cancels_display_and_departure_survives_notification_failu
     engine.merge(&group, false).await.unwrap();
     assert_eq!(engine.pairing.len(), 1);
     group.members[1].removed = true;
-    group.members[1].changed = i64::MAX - 1;
+    group.members[1].changed = 2;
     engine.merge(&group, false).await.unwrap();
     assert!(engine.pairing.is_empty());
     assert_eq!(*a.host.failures.lock().unwrap(), ["pairing_cancelled"]);
-    assert_eq!(a.db.lock().unwrap().sync_time().unwrap(), i64::MAX);
-    assert!(a.db.lock().unwrap().sync_time().is_err());
+    engine.group.as_mut().unwrap().members.clear();
+    assert_eq!(
+        engine.notify_departure().await.unwrap_err(),
+        "Missing local member"
+    );
+    assert!(a.db.lock().unwrap().is_paired());
     engine.depart().await.unwrap();
     assert!(!a.db.lock().unwrap().is_paired());
+}
+
+#[tokio::test]
+async fn batch_rejects_invalid_numbers_before_applying_the_first_record() {
+    timeout(Duration::from_secs(6), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.group(&group, false);
+        b.group(&group, false);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        a.start();
+        b.start();
+        b.ready(1).await;
+        let mut source = memory();
+        source.sync_secret("test", "test").unwrap();
+        source.save_device_id(&a.identity.device).unwrap();
+        source.save_group(&group, false).unwrap();
+        source
+            .insert(&test_item("first", b"first", 1, false, None), 100)
+            .unwrap();
+        let first = source.sync_record("first", true).unwrap().unwrap();
+        b.inspect(move |e| {
+            let peer = e.peers.values().next().unwrap().peer.clone();
+            let mut bad = first.clone();
+            bad.copy.as_mut().unwrap().stamp.seq = i64::MAX - 1;
+            assert!(e
+                .receive_batch(&peer, vec![first.clone(), bad], None, false)
+                .is_err());
+            assert!(e
+                .receive_batch(&peer, vec![first], Some(Ranges::up_to(i64::MAX - 1)), false)
+                .is_err());
+        })
+        .await;
+        assert_eq!(b.count(), 0);
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -496,7 +539,7 @@ async fn oversized_image_does_not_fetch_or_interrupt_text_and_install_does_not_b
                     key: "a".repeat(64),
                     alias: None,
                     hash: "b".repeat(64),
-                    content_bytes: 1_000_000_001,
+                    content_bytes: crate::storage::MAX_IMAGE_BYTES + 1,
                     content_type: ContentType::Image,
                     copy: Some(crate::sync::wire::Stamped {
                         stamp: crate::sync::wire::Stamp {

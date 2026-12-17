@@ -10,9 +10,26 @@ use crate::sync::{
 };
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::borrow::Cow;
 
 mod keys;
 pub(super) mod metadata;
+
+const MAX_SEQUENCE: i64 = (1 << 53) - 1;
+pub(super) const MAX_PIN_ORDER: i32 = 1_000_000_000;
+const CLOCK_SCALE: i64 = 1 << 16;
+const MAX_CLOCK: i64 = (1 << 62) - 1;
+const MAX_REMOTE_CLOCK: i64 = MAX_CLOCK / 2;
+
+fn valid_clock(time: i64) -> bool {
+    (0..=MAX_REMOTE_CLOCK).contains(&time)
+}
+
+fn next_sequence(seq: i64) -> Result<i64> {
+    seq.checked_add(1)
+        .filter(|n| (1..=MAX_SEQUENCE).contains(n))
+        .ok_or_else(|| error("Sync sequence exhausted"))
+}
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch("
@@ -35,13 +52,14 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS sync_cleared(key TEXT PRIMARY KEY,state TEXT NOT NULL,updated INTEGER NOT NULL DEFAULT (unixepoch()));
         DELETE FROM sync_cleared WHERE updated<unixepoch()-15552000;
         CREATE INDEX IF NOT EXISTS idx_sync_labels ON sync_cleared(key) WHERE json_extract(state,'$.label') IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_sync_recheck ON sync_cleared(key) WHERE json_extract(state,'$.recheck') IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_sync_deleted_key ON sync_deleted(json_extract(state,'$.key'));
         CREATE TABLE IF NOT EXISTS sync_seen(device TEXT PRIMARY KEY, time REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_session(singleton INTEGER PRIMARY KEY CHECK(singleton=1),
             baseline INTEGER NOT NULL DEFAULT 0, importing INTEGER NOT NULL DEFAULT 0, reject_until REAL);
         CREATE TEMP TABLE IF NOT EXISTS sync_dirty(key TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sync_pending(id TEXT PRIMARY KEY,position INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS sync_peers(device TEXT PRIMARY KEY,received TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS sync_peers(device TEXT PRIMARY KEY,received TEXT NOT NULL,favorites INTEGER NOT NULL);
     ")
 }
 
@@ -89,23 +107,30 @@ fn favorites(db: &Connection) -> Result<bool> {
 }
 
 fn tick(db: &Connection, allocate: bool) -> Result<Stamp> {
-    let now = chrono::Utc::now().timestamp_millis() << 16;
-    db.query_row(
-        "UPDATE sync_identity SET clock=max(clock+1,?1),seq=seq+?2
-         WHERE device IS NOT NULL RETURNING clock,device,seq",
-        params![now, allocate],
-        |r| {
-            Ok(Stamp {
-                time: r.get(0)?,
-                device: r.get(1)?,
-                seq: r.get(2)?,
-            })
-        },
-    )
+    let (clock, device, seq): (i64, String, i64) = db.query_row(
+        "SELECT clock,device,seq FROM sync_identity WHERE device IS NOT NULL",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let now = chrono::Utc::now()
+        .timestamp_millis()
+        .checked_mul(CLOCK_SCALE)
+        .ok_or_else(|| error("Invalid system time"))?;
+    let time = clock
+        .checked_add(1)
+        .map(|t| t.max(now))
+        .filter(|&t| (1..=MAX_CLOCK).contains(&t))
+        .ok_or_else(|| error("Sync clock exhausted"))?;
+    let seq = if allocate { next_sequence(seq)? } else { seq };
+    db.execute(
+        "UPDATE sync_identity SET clock=?1,seq=?2",
+        params![time, seq],
+    )?;
+    Ok(Stamp { time, device, seq })
 }
 
 fn observe(db: &Connection, time: i64) -> Result<()> {
-    if !(0..i64::MAX).contains(&time) {
+    if !valid_clock(time) {
         return Err(error("Invalid sync clock"));
     }
     db.execute("UPDATE sync_identity SET clock=max(clock,?1)", [time])?;
@@ -197,9 +222,10 @@ impl ClipStorage {
 
     pub fn favorite_counts(&self) -> Result<(usize, usize)> {
         if self.paired {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id FROM clips WHERE is_pinned=1 AND local_only IS NULL")?;
+            let mut stmt = self.conn.prepare(
+                "SELECT id FROM clips WHERE is_pinned=1 AND (local_only IS NULL
+                    OR (local_only=0 AND label IS NOT NULL AND sync_key IS NULL))",
+            )?;
             let ids = stmt
                 .query_map([], |r| r.get::<_, String>(0))?
                 .collect::<Result<Vec<_>>>()?;
@@ -326,7 +352,10 @@ impl ClipStorage {
     }
 
     pub fn sync_time(&self) -> Result<i64> {
-        Ok(tick(&self.conn, false)?.time)
+        let tx = self.conn.unchecked_transaction()?;
+        let time = tick(&tx, false)?.time;
+        tx.commit()?;
+        Ok(time)
     }
 
     pub fn merge_group(&mut self, incoming: &Group) -> Result<Option<Group>> {
@@ -476,12 +505,6 @@ impl ClipStorage {
 
     pub fn finish_sync_favorites(&self) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        let mut order: i32 = tx.query_row(
-            "SELECT coalesce(max(pin_order),0) FROM clips
-             WHERE is_pinned=1 AND id NOT IN (SELECT id FROM sync_pending)",
-            [],
-            |r| r.get(0),
-        )?;
         {
             let mut stmt = tx.prepare(
                 "SELECT id FROM sync_pending JOIN clips USING(id)
@@ -490,10 +513,8 @@ impl ClipStorage {
             let ids = stmt
                 .query_map([], |r| r.get::<_, String>(0))?
                 .collect::<Result<Vec<_>>>()?;
-            for id in ids {
-                order = order
-                    .checked_add(1)
-                    .ok_or_else(|| error("Invalid favorite position"))?;
+            let start = self.first_pin_position(&tx, ids.len(), true)?;
+            for (order, id) in (start..=MAX_PIN_ORDER).zip(ids) {
                 tx.execute(
                     "UPDATE clips SET pin_order=?1 WHERE id=?2",
                     params![order, id],
@@ -525,11 +546,20 @@ impl ClipStorage {
     }
 }
 
+pub(super) fn private_label(label: Option<&str>) -> bool {
+    label.and_then(crate::secrets::detect_secret).is_some()
+}
+
 pub(super) fn eligible(db: &Connection, id: &str) -> Result<bool> {
-    let local: Option<bool> =
-        db.query_row("SELECT local_only FROM clips WHERE id=?1", [id], |r| {
-            r.get(0)
-        })?;
+    let (local, secret): (Option<bool>, bool) = db.query_row(
+        "SELECT local_only,label FROM clips WHERE id=?1",
+        [id],
+        |r| Ok((r.get(0)?, private_label(r.get_ref(1)?.as_str_or_null()?))),
+    )?;
+    if secret && local != Some(true) {
+        db.execute("UPDATE clips SET local_only=1 WHERE id=?1", [id])?;
+        return Ok(false);
+    }
     if let Some(local) = local {
         return Ok(!local);
     }
@@ -819,6 +849,8 @@ struct Floor {
     pin: Option<Stamp>,
     deletion: Option<Stamp>,
     seen_pin: Option<Stamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recheck: Option<Stamp>,
 }
 
 impl Floor {
@@ -845,6 +877,7 @@ impl Floor {
         }
         if self.seen_pin < d.seen_pin {
             self.seen_pin.clone_from(&d.seen_pin);
+            self.recheck = None;
         }
     }
 
@@ -926,8 +959,8 @@ pub(super) fn unpin(db: &Connection, id: &str) -> Result<bool> {
     Ok(false)
 }
 
-fn remember_delete(db: &Connection, r: &Record, d: &Deletion) -> Result<()> {
-    let tombstone = Record {
+pub(crate) fn tombstone(r: &Record, d: &Deletion) -> Record {
+    Record {
         key: r.key.clone(),
         alias: None,
         hash: r.hash.clone(),
@@ -939,11 +972,14 @@ fn remember_delete(db: &Connection, r: &Record, d: &Deletion) -> Result<()> {
         files: vec![],
         inline: None,
         deleted: Some(d.clone()),
-    };
+    }
+}
+
+fn remember_delete(db: &Connection, r: &Record, d: &Deletion) -> Result<()> {
     db.execute(
         "INSERT INTO sync_deleted(author,seq,state) VALUES(?1,?2,?3)
          ON CONFLICT(author,seq) DO NOTHING",
-        params![d.stamp.device, d.stamp.seq, json(&tombstone)?],
+        params![d.stamp.device, d.stamp.seq, json(&tombstone(r, d))?],
     )?;
     Ok(())
 }
@@ -956,8 +992,12 @@ pub(super) fn delete_local(db: &Connection, id: &str) -> Result<()> {
     let d = Deletion {
         stamp: tick(db, true)?,
         seen_pin: stamp(&r.pin).cloned().max(floor.seen_pin.clone()),
+        favorite_only: r.copy.as_ref().is_some_and(|c| c.value.favorite_only),
     };
     floor.label = floor.label.take().max(stamp(&r.label).cloned());
+    if d.favorite_only {
+        floor.copy = floor.copy.take().max(stamp(&r.copy).cloned());
+    }
     floor.delete(&d);
     floor.save(db, &r.key)?;
     remember_delete(db, &r, &d)?;
@@ -967,8 +1007,12 @@ pub(super) fn delete_local(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn valid_ranges(ranges: &Ranges) -> bool {
+    ranges.is_valid() && ranges.last() <= MAX_SEQUENCE
+}
+
 fn valid(have: &Have) -> Result<()> {
-    if have.values().any(|r| !r.is_valid() || r.last() == i64::MAX) {
+    if !have.values().all(valid_ranges) {
         return Err(error("Invalid sync intervals"));
     }
     Ok(())
@@ -996,7 +1040,7 @@ fn deletions(db: &Connection) -> Result<Vec<Record>> {
 }
 
 fn collect_deletions(db: &Connection, members: &Group, me: &str) -> Result<()> {
-    let mut peers = Vec::<Have>::new();
+    let mut peers = Vec::<(Have, bool)>::new();
     for member in members
         .members
         .iter()
@@ -1004,9 +1048,9 @@ fn collect_deletions(db: &Connection, members: &Group, me: &str) -> Result<()> {
     {
         let Some(have) = db
             .query_row(
-                "SELECT received FROM sync_peers WHERE device=?1",
+                "SELECT received,favorites FROM sync_peers WHERE device=?1",
                 [&member.device],
-                |r| parse(r.get_ref(0)?.as_str()?),
+                |r| Ok((parse(r.get_ref(0)?.as_str()?)?, r.get(1)?)),
             )
             .optional()?
         else {
@@ -1014,14 +1058,37 @@ fn collect_deletions(db: &Connection, members: &Group, me: &str) -> Result<()> {
         };
         peers.push(have);
     }
+    let mut withheld = Ranges::default();
     for record in deletions(db)? {
         let d = record.deleted.unwrap();
-        if peers.iter().all(|h| knows(h, &d.stamp)) {
+        if peers
+            .iter()
+            .all(|(h, share)| (d.favorite_only && !share) || knows(h, &d.stamp))
+        {
+            if d.favorite_only {
+                if d.stamp.device == me {
+                    withheld.insert(d.stamp.seq, d.stamp.seq);
+                }
+                let mut floor = Floor::load(db, &record.key)?;
+                if d.seen_pin.is_some() && d.seen_pin == floor.seen_pin {
+                    let recheck = peers.iter().any(|(h, share)| !share && !knows(h, &d.stamp));
+                    floor.recheck = recheck.then_some(d.stamp.clone());
+                    floor.save(db, &record.key)?;
+                }
+            }
             db.execute(
                 "DELETE FROM sync_deleted WHERE author=?1 AND seq=?2",
                 params![d.stamp.device, d.stamp.seq],
             )?;
         }
+    }
+    if withheld.last() > 0 {
+        let mut excluded: Ranges =
+            db.query_row("SELECT excluded FROM sync_identity", [], |row| {
+                parse(row.get_ref(0)?.as_str()?)
+            })?;
+        excluded.extend(&withheld);
+        db.execute("UPDATE sync_identity SET excluded=?1", [json(&excluded)?])?;
     }
     Ok(())
 }
@@ -1034,6 +1101,9 @@ fn repair_counter(db: &Connection, peer: &Have) -> Result<()> {
     let seq: i64 = db.query_row("SELECT seq FROM sync_identity", [], |r| r.get(0))?;
     if high <= seq {
         return Ok(());
+    }
+    if high > MAX_SEQUENCE / 2 {
+        return Err(error("Invalid restored sync sequence"));
     }
     let mut stmt = db.prepare("SELECT state FROM sync_stamps")?;
     let mut records = stmt
@@ -1063,9 +1133,7 @@ fn repair_counter(db: &Connection, peer: &Have) -> Result<()> {
     }
     let mut next = high;
     for value in ids.values_mut() {
-        next = next
-            .checked_add(1)
-            .ok_or_else(|| error("Sync sequence exhausted"))?;
+        next = next_sequence(next)?;
         *value = next;
     }
     let mut excluded: Ranges = db.query_row("SELECT excluded FROM sync_identity", [], |r| {
@@ -1074,7 +1142,7 @@ fn repair_counter(db: &Connection, peer: &Have) -> Result<()> {
     let mut missing: Ranges = db.query_row("SELECT missing FROM sync_identity", [], |r| {
         parse(r.get_ref(0)?.as_str()?)
     })?;
-    missing.insert(seq + 1, high);
+    missing.insert(next_sequence(seq)?, high);
     excluded.extend(&missing);
     db.execute(
         "UPDATE sync_identity SET seq=?1,excluded=?2,missing=?3",
@@ -1144,6 +1212,19 @@ impl ClipStorage {
                 *local = local.without(&hidden);
             }
         }
+        let mut missing = Have::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT state FROM sync_cleared
+             WHERE json_extract(state,'$.recheck') IS NOT NULL",
+        )?;
+        let floors = stmt.query_map([], |row| parse::<Floor>(row.get_ref(0)?.as_str()?))?;
+        for floor in floors {
+            let floor = floor?;
+            let deleted_copy = floor.copy.filter(|s| Some(s) <= floor.recheck.as_ref());
+            for s in deleted_copy.into_iter().chain(floor.seen_pin) {
+                missing.entry(s.device).or_default().insert(s.seq, s.seq);
+            }
+        }
         let mut stmt = self.conn.prepare(
             "SELECT c.state,s.state FROM sync_cleared c JOIN sync_stamps s ON s.key=c.key
              WHERE json_extract(s.state,'$.copy') IS NOT NULL AND json_extract(c.state,'$.label') IS NOT NULL"
@@ -1156,12 +1237,16 @@ impl ClipStorage {
                 if Some(&label) > stamp(&current.label)
                     && (pinned(&current) || Some(&label) > floor.deletion.as_ref())
                 {
-                    if let Some(known) = have.get_mut(&label.device) {
-                        let mut lost = Ranges::default();
-                        lost.insert(label.seq, label.seq);
-                        *known = known.without(&lost);
-                    }
+                    missing
+                        .entry(label.device)
+                        .or_default()
+                        .insert(label.seq, label.seq);
                 }
+            }
+        }
+        for (author, lost) in missing {
+            if let Some(known) = have.get_mut(&author) {
+                *known = known.without(&lost);
             }
         }
         Ok(have)
@@ -1196,7 +1281,7 @@ impl ClipStorage {
     }
 
     pub fn confirm_received(&self, author: &str, covers: &Ranges) -> Result<()> {
-        if !covers.is_valid() || covers.last() == i64::MAX || device(&self.conn)? == author {
+        if !valid_ranges(covers) || device(&self.conn)? == author {
             return Err(error("Invalid author coverage"));
         }
         let tx = self.conn.unchecked_transaction()?;
@@ -1206,7 +1291,7 @@ impl ClipStorage {
         tx.commit()
     }
 
-    pub fn save_peer_have(&self, peer: &str, have: &Have) -> Result<()> {
+    pub fn save_peer_have(&self, peer: &str, have: &Have, peer_favorites: bool) -> Result<()> {
         valid(have)?;
         let tx = self.conn.unchecked_transaction()?;
         let members = group(&tx)?.ok_or_else(|| error("Missing group"))?;
@@ -1221,8 +1306,8 @@ impl ClipStorage {
         }
         repair_counter(&tx, have)?;
         tx.execute(
-            "INSERT OR REPLACE INTO sync_peers(device,received) VALUES(?1,?2)",
-            params![peer, json(have)?],
+            "INSERT OR REPLACE INTO sync_peers(device,received,favorites) VALUES(?1,?2,?3)",
+            params![peer, json(have)?, peer_favorites],
         )?;
         collect_deletions(&tx, &members, &me)?;
         tx.commit()
@@ -1406,6 +1491,12 @@ impl ClipStorage {
             .and_then(|o| o.key.as_ref());
         for tombstone in deleted {
             let d = tombstone.deleted.as_ref().unwrap();
+            if d.favorite_only && !share {
+                if d.stamp.device == me {
+                    omitted.insert(d.stamp.seq, d.stamp.seq);
+                }
+                continue;
+            }
             if held == Some(&tombstone.key) && d.stamp.device == me {
                 omitted.insert(d.stamp.seq, d.stamp.seq);
                 continue;
@@ -1515,7 +1606,36 @@ fn omit_favorite_stamps(r: &Record, me: &str, omitted: &mut Ranges) {
     }
 }
 
-fn validate(record: &Record) -> Result<()> {
+pub(crate) fn validate_numbers(record: &Record) -> Result<()> {
+    for s in stamps(record).chain(record.deleted.iter().filter_map(|d| d.seen_pin.as_ref())) {
+        if s.device.is_empty()
+            || !(1..=MAX_SEQUENCE).contains(&s.seq)
+            || s.time == 0
+            || !valid_clock(s.time)
+        {
+            return Err(error("Invalid stamp"));
+        }
+    }
+    if record
+        .pin
+        .as_ref()
+        .and_then(|p| p.value)
+        .is_some_and(|n| !(0..=MAX_PIN_ORDER).contains(&n))
+    {
+        return Err(error("Invalid favorite position"));
+    }
+    if record
+        .copy
+        .as_ref()
+        .is_some_and(|c| !(0.0..=((1_u64 << 53) as f64 / 1000.0)).contains(&c.value.copied_at))
+    {
+        return Err(error("Invalid copy time"));
+    }
+    Ok(())
+}
+
+fn validate(record: &Record) -> Result<Option<Cow<'_, Record>>> {
+    validate_numbers(record)?;
     if let Some(alias) = &record.alias {
         if alias.value.len() != 64
             || !alias.value.bytes().all(|b| b.is_ascii_hexdigit())
@@ -1541,21 +1661,19 @@ fn validate(record: &Record) -> Result<()> {
     {
         return Err(error("Invalid sync key or hash"));
     }
-    for s in stamps(record).chain(record.deleted.iter().filter_map(|d| d.seen_pin.as_ref())) {
-        if s.device.is_empty()
-            || !(1..i64::MAX).contains(&s.seq)
-            || !(1..i64::MAX).contains(&s.time)
-        {
-            return Err(error("Invalid stamp"));
-        }
+    if record.content_type == ContentType::Image && record.content_bytes > super::MAX_IMAGE_BYTES {
+        return Ok(record
+            .deleted
+            .as_ref()
+            .map(|d| Cow::Owned(tombstone(record, d))));
     }
     if let Some(copy) = &record.copy {
         let info = &copy.value;
-        if !info.copied_at.is_finite()
-            || info.has_html != info.html_hash.is_some()
-            || info.source_url.as_deref().is_some_and(|v| {
-                !crate::links::is_source_url(v) || crate::secrets::detect_secret(v).is_some()
-            })
+        if info.has_html != info.html_hash.is_some()
+            || info
+                .source_url
+                .as_deref()
+                .is_some_and(|v| !crate::links::is_source_url(v))
         {
             return Err(error("Invalid copy information"));
         }
@@ -1574,7 +1692,7 @@ fn validate(record: &Record) -> Result<()> {
             return Err(error("Invalid inline content"));
         }
     }
-    Ok(())
+    Ok(Some(Cow::Borrowed(record)))
 }
 
 fn newer<T: Clone>(local: &mut Option<Stamped<T>>, remote: &Option<Stamped<T>>) {
@@ -1745,9 +1863,8 @@ fn load_payload(
                     .html
                     .as_ref()
                     .map(|html| hash_bytes(html.as_bytes()))
-                || crate::secrets::contains_secret(&content.text, content.html.as_deref())
             {
-                return Err(error("Invalid or private sync text"));
+                return Err(error("Invalid sync text"));
             }
             item.content = content.text.into_bytes();
             item.html = content.html;
@@ -1839,7 +1956,13 @@ impl ClipStorage {
         if !self.paired {
             return Err(error("Missing sync group"));
         }
-        validate(incoming)?;
+        let Some(mut validated) = validate(incoming)? else {
+            return Ok(ApplyResult {
+                change: Applied::Ignored,
+                trimmed: vec![],
+            });
+        };
+        let incoming = validated.as_ref();
         let tx = self.conn.unchecked_transaction()?;
         let mut have = self.known_sequences()?;
         let oversized = incoming.content_type == ContentType::Text
@@ -1853,23 +1976,48 @@ impl ClipStorage {
             None
         };
         let key = keys::resolve(&tx, &incoming.key)?;
-        let mut resolved;
-        let incoming = if key == incoming.key {
-            incoming
-        } else {
-            resolved = incoming.clone();
-            resolved.key = key;
-            &resolved
-        };
+        if key != incoming.key {
+            validated.to_mut().key = key;
+        }
+        let incoming = validated.as_ref();
         let mut floor = Floor::load(&tx, &incoming.key)?;
+        let mut old = state(&tx, &incoming.key)?;
+        if share
+            && incoming
+                .copy
+                .as_ref()
+                .is_some_and(|c| c.value.favorite_only)
+            && stamp(&incoming.pin) <= floor.seen_pin.as_ref()
+        {
+            if let Some(stamp) = &floor.recheck {
+                remember_delete(
+                    &tx,
+                    incoming,
+                    &Deletion {
+                        stamp: stamp.clone(),
+                        seen_pin: floor.seen_pin.clone(),
+                        favorite_only: true,
+                    },
+                )?;
+                mark_dirty(&tx, &incoming.key)?;
+            }
+        }
         if let Some(d) = &incoming.deleted {
             if !knows(&have, &d.stamp) || floor.deletion.is_none() {
                 remember_delete(&tx, incoming, d)?;
             }
+            if d.favorite_only {
+                if let Some(copy) = old
+                    .as_ref()
+                    .and_then(|r| stamp(&r.copy))
+                    .filter(|s| *s <= &d.stamp)
+                {
+                    floor.copy = floor.copy.take().max(Some(copy.clone()));
+                }
+            }
             floor.delete(d);
             floor.save(&tx, &incoming.key)?;
         }
-        let mut old = state(&tx, &incoming.key)?;
         let mut r = merged_record(old.as_ref(), incoming, share, &floor)?;
         if let Some(extra) = extra {
             r = merged_record(Some(&r), &extra, true, &floor)?;
