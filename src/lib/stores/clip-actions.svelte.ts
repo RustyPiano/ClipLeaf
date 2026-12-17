@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { outputName } from '$lib/actions/text';
 import { clipboardStore } from './clipboard.svelte';
 import { clipDetails, isRemoteFileClip } from './clip-details.svelte';
 import { selectionStore } from './selection.svelte';
@@ -10,6 +11,7 @@ import type { ClipItem, CopyAction, ImagePreview, PasteMode, UseOutcome } from '
 
 class ClipActions {
   isUsing = $state(false);
+  dragging = $state(false);
   useNotice = $state('');
   used = $state(false);
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -121,6 +123,33 @@ class ClipActions {
 
   useFile(id: string, mode: PasteMode, name?: string) {
     return this.performUse('use_clip_file', { id, mode, name }, mode);
+  }
+
+  async drag(source: ClipItem) {
+    if (this.isUsing || clipboardStore.interactionPending) return;
+    const inSelection = selectionStore.selectedIds.has(source.id);
+    const selected = inSelection
+      ? selectionStore.selectedItems(clipboardStore.panelItems)
+      : [source];
+    if (inSelection && selected.length !== selectionStore.selectedIds.size) {
+      toastStore.add(i18n.t.operationFailed, 'error');
+      return;
+    }
+    const items = selected.map((item) => [
+      item.id,
+      item.contentType === 'files' ? null : outputName(item, i18n.locale === 'zh-CN'),
+    ]);
+    selectionStore.cancelUse();
+    this.isUsing = true;
+    this.dragging = true;
+    try {
+      await invoke('drag_clips', { sourceId: source.id, items });
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    } finally {
+      this.dragging = false;
+      this.isUsing = false;
+    }
   }
 
   async saveFile(id: string, name: string) {

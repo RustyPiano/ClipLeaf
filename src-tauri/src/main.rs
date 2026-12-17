@@ -5,6 +5,7 @@ mod autostart;
 mod clipboard;
 mod commands;
 mod diagnostics;
+mod drag_out;
 mod file_preview;
 mod identity;
 mod links;
@@ -508,6 +509,7 @@ fn main() {
             decode_qr_code,
             output::image_path,
             output::save_clip_file,
+            drag_out::drag_clips,
             output::use_clip_file,
             output::prepare_image,
             output::discard_image,

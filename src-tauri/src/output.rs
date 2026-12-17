@@ -30,7 +30,7 @@ pub(crate) fn png(item: &ClipItem) -> Result<Cow<'_, [u8]>, String> {
     encode_png(&image).map(Cow::Owned)
 }
 
-fn source(storage: &Mutex<ClipStorage>, id: &str) -> Result<ClipItem, String> {
+pub(crate) fn source(storage: &Mutex<ClipStorage>, id: &str) -> Result<ClipItem, String> {
     storage
         .lock()
         .unwrap()

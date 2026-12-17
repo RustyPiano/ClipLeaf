@@ -26,6 +26,7 @@ dirs = "7"
 tauri-plugin-single-instance = "2.5.5"
 
 arboard = "3.7"
+drag = "=2.2.0"
 enigo = { version = "0.3.0", default-features = false, features = ["x11rb"] }
 
 rusqlite = { version = "0.43", features = ["bundled", "backup", "fallible_uint", "functions"] }
@@ -96,6 +97,7 @@ objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", features = [
     "libc",
     "NSApplication",
+    "NSEvent",
     "NSPasteboard",
     "NSRunningApplication",
     "NSWindow",

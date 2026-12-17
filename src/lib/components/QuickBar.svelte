@@ -355,7 +355,7 @@
       selectedIndex,
       showPreview,
       menuOpen: actionsOpen || !!menu || !!actionTarget,
-      blocked: clipboardStore.interactionPending || editing,
+      blocked: clipboardStore.interactionPending || editing || clipActions.dragging,
     }),
     (index) => selectionStore.setSelectedIndex(index, displayItems)
   );
@@ -433,6 +433,7 @@
   }
 
   function handleKey(event: KeyboardEvent) {
+    if (clipActions.dragging) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (
       event.key === 'Escape' &&
