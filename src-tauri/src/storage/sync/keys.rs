@@ -147,7 +147,12 @@ pub(super) fn unite(
     floor.pin = floor.pin.max(prior.pin);
     floor.label = floor.label.max(prior.label);
     floor.deletion = floor.deletion.max(prior.deletion);
-    floor.seen_pin = floor.seen_pin.max(prior.seen_pin);
+    if prior.seen_pin > floor.seen_pin {
+        floor.seen_pin = prior.seen_pin;
+        floor.recheck = prior.recheck;
+    } else if prior.seen_pin == floor.seen_pin {
+        floor.recheck = floor.recheck.max(prior.recheck);
+    }
     floor.save(db, key)?;
     db.execute("DELETE FROM sync_cleared WHERE key=?1", [alias])?;
     db.execute("UPDATE sync_deleted SET state=json_set(state,'$.key',?1) WHERE json_extract(state,'$.key')=?2", params![key,alias])?;

@@ -1,6 +1,9 @@
 use super::*;
 
-const MAX_IMAGE_BYTES: u64 = 1_000_000_000;
+use crate::storage::{
+    sync::{tombstone, valid_ranges, validate_numbers},
+    MAX_IMAGE_BYTES,
+};
 
 impl Session {
     pub(super) fn transmit_history(
@@ -80,7 +83,7 @@ impl Engine {
         all: bool,
     ) -> Result<(), String> {
         let id = &peer.device;
-        self.store(|db| db.save_peer_have(id, &have))?;
+        self.store(|db| db.save_peer_have(id, &have, favorites))?;
         if self.baseline {
             self.store(|db| db.adopt_have(&have))?;
             self.baseline = false;
@@ -262,6 +265,12 @@ impl Engine {
     ) -> Result<(), String> {
         let id = &peer.device;
         let batch = self.peers[id].batch;
+        if covers.as_ref().is_some_and(|ranges| !valid_ranges(ranges)) {
+            return Err("Invalid author coverage".into());
+        }
+        for record in &records {
+            validate_numbers(record).map_err(error)?;
+        }
         for record in records {
             self.apply(
                 Pending {
@@ -315,7 +324,13 @@ impl Engine {
         let id = &pending.peer.device;
         let s = self.peers.get_mut(id).ok_or("Disconnected")?;
         let r = &mut pending.record;
+        if pending.batch.is_none() {
+            validate_numbers(r).map_err(error)?;
+        }
         if !self.favorites || !s.favorites {
+            if r.deleted.as_ref().is_some_and(|d| d.favorite_only) {
+                r.deleted = None;
+            }
             r.label = None;
             r.pin = None;
             if r.copy.as_ref().is_some_and(|c| c.value.favorite_only) {
@@ -325,13 +340,10 @@ impl Engine {
             }
         }
         if r.content_type == ContentType::Image && r.content_bytes > MAX_IMAGE_BYTES {
-            if r.deleted.is_none() {
+            let Some(deleted) = &r.deleted else {
                 return Ok(());
-            }
-            r.copy = None;
-            r.label = None;
-            r.pin = None;
-            r.inline = None;
+            };
+            *r = tombstone(r, deleted);
         }
         let fetching = payload.is_some();
         let settings = self.host.settings();
