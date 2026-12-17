@@ -125,14 +125,14 @@ pub(crate) fn current_in_history(state: &AppState, empty_only: bool) -> Result<b
         use x11rb::protocol::xproto::ConnectionExt;
         let watch = X11_SELECTION_WATCH.lock().unwrap();
         let watch = watch.as_ref().ok_or("Missing X11 sequence")?;
-        watch
+        let owner = watch
             .connection
             .get_selection_owner(watch.clipboard)
             .map_err(|e| e.to_string())?
             .reply()
             .map_err(|e| e.to_string())?
-            .owner
-            == x11rb::NONE
+            .owner;
+        owner == x11rb::NONE
     };
     if empty || empty_only {
         return Ok(empty);
