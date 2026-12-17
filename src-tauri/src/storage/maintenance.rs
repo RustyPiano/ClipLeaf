@@ -74,7 +74,12 @@ impl ClipStorage {
         for entry in fs::read_dir(&self.data_dir).map_err(io_to_rusqlite_error)? {
             let entry = entry.map_err(io_to_rusqlite_error)?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if is_old_backup_name(&name) {
+            if is_received_backup(&name)
+                && entry.file_type().map_err(io_to_rusqlite_error)?.is_dir()
+            {
+                let bytes = directory_bytes(&entry.path()).map_err(io_to_rusqlite_error)?;
+                backups.push(BackupFile { name, bytes });
+            } else if is_old_backup_name(&name) {
                 let bytes = entry.metadata().map_err(io_to_rusqlite_error)?.len();
                 backups.push(BackupFile { name, bytes });
             }
@@ -86,14 +91,39 @@ impl ClipStorage {
     pub fn delete_old_backups(&self) -> Result<usize> {
         let backups = self.old_backups()?;
         for backup in &backups {
-            fs::remove_file(self.data_dir.join(&backup.name)).map_err(io_to_rusqlite_error)?;
+            let path = self.data_dir.join(&backup.name);
+            if is_received_backup(&backup.name) {
+                fs::remove_dir_all(path).map_err(io_to_rusqlite_error)?;
+            } else {
+                fs::remove_file(path).map_err(io_to_rusqlite_error)?;
+            }
         }
         Ok(backups.len())
     }
 }
 
+fn directory_bytes(path: &Path) -> std::io::Result<u64> {
+    let mut bytes = 0;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        if metadata.is_dir() {
+            bytes += directory_bytes(&entry.path())?;
+        } else if metadata.is_file() {
+            bytes += metadata.len();
+        }
+    }
+    Ok(bytes)
+}
+
+fn is_received_backup(name: &str) -> bool {
+    name.strip_prefix("clipleaf.db.corrupt-")
+        .and_then(|rest| rest.strip_suffix(".received"))
+        .is_some_and(super::received::valid_id)
+}
+
 fn is_old_backup_name(name: &str) -> bool {
-    let is_uuid = |value: &str| value.len() == 36 && uuid::Uuid::try_parse(value).is_ok();
+    let is_uuid = super::received::valid_id;
     let upgrade = ["clipleaf.pre-v4-", "clipleaf.pre-v3-", "clipman.pre-v3-"]
         .into_iter()
         .any(|prefix| {
@@ -151,9 +181,17 @@ pub(super) fn remove_sqlite_database_files(path: &Path) -> Result<()> {
 
 fn stage_sqlite_files(path: &Path, staged_db_path: &Path) -> Result<bool> {
     let mut moved_files: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for suffix in ["-wal", "-shm", "-journal", ""] {
-        let original_path = sqlite_sidecar_path(path, suffix);
-        let staged_path = sqlite_sidecar_path(staged_db_path, suffix);
+    let received = path.with_file_name("received");
+    let files = ["-wal", "-shm", "-journal", ""].map(|suffix| {
+        (
+            sqlite_sidecar_path(path, suffix),
+            sqlite_sidecar_path(staged_db_path, suffix),
+        )
+    });
+    let downloads = (path.file_name() == Some(crate::identity::DATABASE_FILE.as_ref())
+        && super::received::directory(&received).map_err(io_to_rusqlite_error)?)
+    .then(|| (received, sqlite_sidecar_path(staged_db_path, ".received")));
+    for (original_path, staged_path) in downloads.into_iter().chain(files) {
         match fs::rename(&original_path, &staged_path) {
             Ok(()) => moved_files.push((staged_path, original_path)),
             Err(error) if error.kind() == ErrorKind::NotFound => {}

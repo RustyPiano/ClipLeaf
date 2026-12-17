@@ -285,6 +285,7 @@ pub(crate) struct DeletedClip {
 }
 
 pub struct ClipStorage {
+    metadata: std::cell::RefCell<Option<sync::metadata::Worker>>,
     pub(crate) deleted: Option<DeletedClip>,
     paired: bool,
     conn: Connection,
