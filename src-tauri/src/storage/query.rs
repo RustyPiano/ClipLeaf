@@ -7,7 +7,7 @@ use super::{
 use super::{CopyHistoryCursor, CopyHistoryPage, FrontendClipItem};
 
 const CLIP_COLUMNS: &str =
-    "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only";
+    "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only, remote_files IS NOT NULL";
 pub(super) const TEXT_HEAD_PREVIEW: &str = "substr(content, 1, 4096)";
 
 pub(super) fn preview_columns(text_preview: &str) -> String {
@@ -20,7 +20,7 @@ pub(super) fn preview_columns(text_preview: &str) -> String {
      thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app,
      (html IS NOT NULL) AS has_html, length(content) AS content_bytes,
      CASE WHEN content_type='files' THEN json_array_length(CAST(content AS TEXT)) ELSE 0 END AS file_count,
-     CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url",
+     CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url, source_device",
         ClipFilter::Link.sql_clause()
     )
 }
@@ -102,7 +102,7 @@ impl ClipStorage {
     pub fn get_labeled_favorites(&self, limit: usize) -> Result<Vec<(String, String)>> {
         let mut statement = self.conn.prepare(
             "SELECT id,label FROM clips WHERE is_pinned=1 AND length(trim(label))>0
-             ORDER BY pin_order IS NULL, pin_order ASC, timestamp DESC LIMIT ?1",
+             ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC LIMIT ?1",
         )?;
         let labels = statement.query_map([limit], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -116,7 +116,7 @@ impl ClipStorage {
             "SELECT {columns}
              FROM clips
              WHERE is_pinned = 1
-             ORDER BY pin_order IS NULL, pin_order ASC, timestamp DESC
+             ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC
              LIMIT ?1"
         ))?;
 
@@ -180,13 +180,18 @@ impl ClipStorage {
     }
 
     pub fn get_by_id(&self, id: &str) -> Result<Option<ClipItem>> {
+        self.read_item(id, false)
+    }
+
+    pub(super) fn read_item(&self, id: &str, allow_remote: bool) -> Result<Option<ClipItem>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CLIP_COLUMNS}
              FROM clips
              WHERE id = ?1"
         ))?;
 
-        stmt.query_row([id], Self::clip_from_row).optional()
+        stmt.query_row([id], |r| Self::clip_from_row(r, allow_remote))
+            .optional()
     }
 
     pub fn get_detail(&self, id: &str) -> std::result::Result<Option<FrontendClipDetail>, String> {
@@ -197,7 +202,7 @@ impl ClipStorage {
                 "SELECT content_type, length(content), CASE
                    WHEN content_type='image' THEN CASE WHEN length(content)<=?3 THEN content ELSE x'' END
                    WHEN content_type='files' THEN content
-                   ELSE substr(content,1,?2) END, substr(original_text,1,?2), copied_at, source_url
+                   ELSE substr(content,1,?2) END, substr(original_text,1,?2), copied_at, source_url, source_device, remote_files IS NOT NULL
                  FROM clips WHERE id=?1",
                 params![id, MAX_TEXT_DETAIL_BYTES, IMAGE_LIMIT],
                 |row| {
@@ -208,14 +213,28 @@ impl ClipStorage {
                         row.get::<_, Option<String>>(3)?,
                         row.get::<_, Option<f64>>(4)?,
                         row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(6)?, row.get::<_, bool>(7)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        let Some((content_type, size, bytes, original_text, copied_at, source_url)) = result else {
+        let Some((
+            content_type,
+            size,
+            bytes,
+            original_text,
+            copied_at,
+            source_url,
+            source_device,
+            remote,
+        )) = result
+        else {
             return Ok(None);
         };
+        if remote {
+            return Err(super::sync::remote_file_error().to_string());
+        }
         let detail = match content_type {
             ContentType::Image => {
                 if size > IMAGE_LIMIT {
@@ -226,6 +245,7 @@ impl ClipStorage {
                     content_type,
                     copied_at,
                     source_url,
+                    source_device,
                     text: String::new(),
                     file_paths: Vec::new(),
                     image_url: Some(png_data_url(&bytes)),
@@ -258,6 +278,7 @@ impl ClipStorage {
                     content_type,
                     copied_at,
                     source_url,
+                    source_device,
                     text: join_file_paths(&file_paths),
                     truncated: file_paths.len() < total,
                     file_paths,
@@ -282,6 +303,7 @@ impl ClipStorage {
                     content_type,
                     copied_at,
                     source_url,
+                    source_device,
                     text: String::from_utf8_lossy(&bytes[..end]).into_owned(),
                     file_paths: Vec::new(),
                     image_url: None,
@@ -310,10 +332,10 @@ impl ClipStorage {
         self.conn
             .prepare(
                 "SELECT id, CASE WHEN content_type = 'image' THEN x'' ELSE content END, NULL,
-                        content_type, timestamp, is_pinned, pin_order, NULL, NULL, NULL, NULL, copied_at, source_url, local_only
+                        content_type, timestamp, is_pinned, pin_order, NULL, NULL, NULL, NULL, copied_at, source_url, local_only, remote_files IS NOT NULL
                  FROM clips WHERE id = ?1",
             )?
-            .query_row([id], Self::clip_from_row)
+            .query_row([id], |r| Self::clip_from_row(r,false))
             .optional()
     }
 
@@ -339,7 +361,10 @@ impl ClipStorage {
             .map(|png| png.as_deref().map(png_data_url))
     }
 
-    fn clip_from_row(row: &Row<'_>) -> Result<ClipItem> {
+    fn clip_from_row(row: &Row<'_>, allow_remote: bool) -> Result<ClipItem> {
+        if !allow_remote && row.get::<_, bool>(14)? {
+            return Err(super::sync::remote_file_error());
+        }
         Ok(ClipItem {
             id: row.get(0)?,
             content: row.get(1)?,
@@ -375,6 +400,7 @@ impl ClipStorage {
             is_link: row.get(12)?,
             copied_at: row.get(13)?,
             source_url: row.get(14)?,
+            source_device: row.get(15)?,
             highlights: None,
         })
     }
@@ -740,7 +766,7 @@ mod tests {
                     )
                     .into_bytes(),
                 };
-                ClipStorage::insert_with_conn(&tx, &item, 10_000).unwrap();
+                storage.insert_with_conn(&tx, &item, 10_000).unwrap();
             }
             tx.commit().unwrap();
             previous = total;
@@ -769,7 +795,7 @@ mod tests {
             if item.is_pinned {
                 item.label = Some(format!("常用回复 {i}"));
             }
-            ClipStorage::insert_with_conn(&tx, &item, 5000).unwrap();
+            storage.insert_with_conn(&tx, &item, 5000).unwrap();
         }
         tx.commit().unwrap();
         measure_search(&storage, "mixed", 5000);

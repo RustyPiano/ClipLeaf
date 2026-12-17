@@ -29,13 +29,15 @@ pub struct CopyInfo {
     pub source_app: Option<String>,
     pub source_url: Option<String>,
     pub has_html: bool,
+    pub html_hash: Option<String>,
+    pub favorite_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Deletion {
     pub stamp: Stamp,
-    pub seen_pin: i64,
+    pub seen_pin: Option<Stamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

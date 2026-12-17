@@ -503,23 +503,13 @@ fn process_clipboard_image(
     rgba_bytes: Vec<u8>,
     max_image_dimension: u32,
 ) -> Result<ProcessedClipboardImage, String> {
-    const THUMBNAIL_SIZE: u32 = 256;
-
     let image: RgbaImage = ImageBuffer::from_raw(width as u32, height as u32, rgba_bytes)
         .ok_or_else(|| "Invalid clipboard image buffer dimensions".to_string())?;
     let image = DynamicImage::ImageRgba8(image);
     let image = downscale_if_oversized(image, max_image_dimension);
 
     let content_png = encode_png(&image)?;
-    let thumbnail_png = if image.width() <= THUMBNAIL_SIZE && image.height() <= THUMBNAIL_SIZE {
-        content_png.clone()
-    } else {
-        encode_png(&image.resize(
-            THUMBNAIL_SIZE,
-            THUMBNAIL_SIZE,
-            image::imageops::FilterType::Lanczos3,
-        ))?
-    };
+    let thumbnail_png = image_thumbnail(&image, &content_png)?;
 
     log::info!(
         "Processed clipboard image: {}x{} -> {} bytes, thumbnail {} bytes",
@@ -533,6 +523,19 @@ fn process_clipboard_image(
         content_png,
         thumbnail_png,
     })
+}
+
+pub(crate) fn image_thumbnail(image: &DynamicImage, content_png: &[u8]) -> Result<Vec<u8>, String> {
+    const THUMBNAIL_SIZE: u32 = 256;
+    if image.width() <= THUMBNAIL_SIZE && image.height() <= THUMBNAIL_SIZE {
+        Ok(content_png.to_vec())
+    } else {
+        encode_png(&image.resize(
+            THUMBNAIL_SIZE,
+            THUMBNAIL_SIZE,
+            image::imageops::FilterType::Lanczos3,
+        ))
+    }
 }
 
 fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, String> {

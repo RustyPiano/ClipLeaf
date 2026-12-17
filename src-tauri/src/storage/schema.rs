@@ -60,6 +60,7 @@ impl ClipStorage {
             conn,
             data_dir,
             deleted: None,
+            paired: false,
         };
         storage
             .initialize(version, existing, encrypted)
@@ -135,6 +136,15 @@ impl ClipStorage {
         Self::add_column_if_missing(conn, "copied_at", "REAL")?;
         Self::add_column_if_missing(conn, "source_url", "TEXT")?;
         Self::add_column_if_missing(conn, "local_only", "INTEGER")?;
+        for column in [
+            "sync_key",
+            "source_device_id",
+            "source_device",
+            "remote_files",
+        ] {
+            Self::add_column_if_missing(conn, column, "TEXT")?;
+        }
+        super::sync::initialize(conn)?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS app_icons (name TEXT PRIMARY KEY, png BLOB NOT NULL)",
             [],

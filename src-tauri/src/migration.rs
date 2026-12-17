@@ -260,7 +260,10 @@ pub fn migrate_data_location(
         storage
             .backup_to_path(&new_db_path)
             .map_err(|e| format!("Failed to back up database: {}", e))?;
-        let new_storage = ClipStorage::new(&new_db_path).map_err(|e| e.to_string())?;
+        let mut new_storage = ClipStorage::new(&new_db_path).map_err(|e| e.to_string())?;
+        new_storage
+            .verify_sync_identity(&app.config().identifier)
+            .map_err(|e| e.to_string())?;
 
         let mut new_settings = state.settings.get();
         new_settings.custom_data_path = Some(new_path.clone());

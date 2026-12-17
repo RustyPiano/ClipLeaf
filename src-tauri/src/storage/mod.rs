@@ -4,6 +4,8 @@ mod maintenance;
 mod query;
 mod schema;
 mod search;
+#[allow(dead_code)]
+pub mod sync;
 #[cfg(test)]
 mod test_support;
 mod writes;
@@ -105,6 +107,7 @@ pub struct ClipPreviewItem {
     pub timestamp: f64,
     pub copied_at: Option<f64>,
     pub source_url: Option<String>,
+    pub source_device: Option<String>,
     pub is_pinned: bool,
     pub pin_order: Option<i32>,
     pub label: Option<String>,
@@ -154,6 +157,7 @@ pub struct FrontendClipItem {
     pub timestamp: f64,
     pub copied_at: Option<f64>,
     pub source_url: Option<String>,
+    pub source_device: Option<String>,
     pub is_pinned: bool,
     pub pin_order: Option<i32>,
     pub label: Option<String>,
@@ -191,6 +195,7 @@ impl FrontendClipItem {
             timestamp: item.timestamp,
             copied_at: item.copied_at,
             source_url: item.source_url,
+            source_device: item.source_device,
             is_pinned: item.is_pinned,
             pin_order: item.pin_order,
             label: item.label,
@@ -212,6 +217,7 @@ pub struct FrontendClipDetail {
     pub content_type: ContentType,
     pub copied_at: Option<f64>,
     pub source_url: Option<String>,
+    pub source_device: Option<String>,
     pub text: String,
     pub file_paths: Vec<String>,
     pub image_url: Option<String>,
@@ -273,10 +279,12 @@ pub(crate) struct DeletedClip {
     pub(crate) at: std::time::Instant,
     item: ClipItem,
     had_duplicate: bool,
+    origin: Option<sync::Origin>,
 }
 
 pub struct ClipStorage {
     pub(crate) deleted: Option<DeletedClip>,
+    paired: bool,
     conn: Connection,
     data_dir: PathBuf,
 }

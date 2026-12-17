@@ -40,12 +40,15 @@ impl ClipStorage {
         use data_encoding::BASE64;
 
         let mut stmt = self.conn.prepare(
-            "SELECT content_type, content, thumbnail, label, html, original_text, copied_at, source_url
+            "SELECT content_type, content, thumbnail, label, html, original_text, copied_at, source_url,remote_files IS NOT NULL
              FROM clips WHERE is_pinned = 1
              ORDER BY pin_order IS NULL, pin_order, timestamp DESC",
         )?;
         let items = stmt
             .query_map([], |row| {
+                if row.get::<_, bool>(8)? {
+                    return Err(super::sync::remote_file_error());
+                }
                 let content_type: ContentType = row.get(0)?;
                 let content: Vec<u8> = row.get(1)?;
                 let thumbnail: Option<Vec<u8>> = row.get(2)?;
@@ -173,7 +176,7 @@ impl ClipStorage {
             let existing: Option<(String, bool)> = tx
                 .query_row(
                     "SELECT id, is_pinned FROM clips
-                     WHERE content_hash = ?1 AND content_type = ?2
+                     WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2
                        AND (label IS ?3 OR (is_pinned = 0 AND label IS NULL))
                        AND (html IS ?4 OR (is_pinned = 0 AND html IS NULL))
                        AND (original_text IS ?5 OR (is_pinned = 0 AND original_text IS NULL))
@@ -200,7 +203,7 @@ impl ClipStorage {
                     |row| row.get(0),
                 )
                 .map_err(|e| e.to_string())?;
-            match existing {
+            let imported_id = match existing {
                 Some((id, _)) => {
                     tx.execute(
                         "UPDATE clips SET is_pinned = 1, pin_order = ?1, label = COALESCE(label, ?2),
@@ -225,11 +228,17 @@ impl ClipStorage {
                     )
                     .map_err(|e| e.to_string())?;
                     Self::sync_fts_for_clip_id_with_conn(&tx, &id).map_err(|e| e.to_string())?;
+                    id
                 }
                 None => {
                     item.pin_order = Some(pin_order);
                     Self::insert_row(&tx, &item, &content_hash).map_err(|e| e.to_string())?;
+                    item.id
                 }
+            };
+            if self.paired {
+                super::sync::stamp_local(&tx, &imported_id, super::sync::Change::Create)
+                    .map_err(|e| e.to_string())?;
             }
             imported += 1;
         }

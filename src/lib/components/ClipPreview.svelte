@@ -281,6 +281,7 @@
       contentType: 'text',
       copiedAt: item.copiedAt,
       sourceUrl: item.sourceUrl,
+      sourceDevice: item.sourceDevice,
       text: nextContent,
       filePaths: [],
       imageUrl: null,

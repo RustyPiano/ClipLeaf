@@ -1,0 +1,1678 @@
+use super::{
+    current_timestamp, hash_bytes, string_to_rusqlite_error, ClipItem, ClipStorage, ContentType,
+};
+use crate::settings::Settings;
+use crate::sync::{
+    ranges::Ranges,
+    wire::{
+        Content, CopyInfo, Deletion, Group, Have, Record, RemoteFile, Stamp, Stamped, INLINE_BYTES,
+    },
+};
+use rusqlite::{params, Connection, OptionalExtension, Result};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::path::Path;
+
+pub(super) fn initialize(db: &Connection) -> Result<()> {
+    db.execute_batch("
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_key ON clips(sync_key) WHERE sync_key IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS sync_identity(
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), binding TEXT NOT NULL,
+            secret BLOB NOT NULL, device TEXT, clock INTEGER NOT NULL DEFAULT 0,
+            seq INTEGER NOT NULL DEFAULT 0, clipboard INTEGER, favorites INTEGER,
+            membership TEXT, received TEXT NOT NULL DEFAULT '{}', excluded TEXT NOT NULL DEFAULT '[]',missing TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE TABLE IF NOT EXISTS sync_stamps(key TEXT PRIMARY KEY, state TEXT NOT NULL, authored TEXT NOT NULL DEFAULT '[]');
+        CREATE TABLE IF NOT EXISTS sync_deleted(author TEXT,seq INTEGER,state TEXT NOT NULL,PRIMARY KEY(author,seq));
+        CREATE TABLE IF NOT EXISTS sync_cleared(key TEXT PRIMARY KEY,state TEXT NOT NULL,updated INTEGER NOT NULL DEFAULT (unixepoch()));
+        DELETE FROM sync_cleared WHERE updated<unixepoch()-15552000;
+        CREATE TABLE IF NOT EXISTS sync_pending(id TEXT PRIMARY KEY,position INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sync_peers(device TEXT PRIMARY KEY,received TEXT NOT NULL);
+    ")
+}
+
+fn error(e: impl ToString) -> rusqlite::Error {
+    string_to_rusqlite_error(e.to_string())
+}
+
+pub(super) fn remote_file_error() -> rusqlite::Error {
+    error("Remote files must be retrieved from the source computer first")
+}
+
+fn json<T: Serialize + ?Sized>(v: &T) -> Result<String> {
+    serde_json::to_string(v).map_err(error)
+}
+
+fn parse<T: DeserializeOwned>(s: &str) -> Result<T> {
+    serde_json::from_str(s).map_err(error)
+}
+
+fn binding(hardware: &str, identifier: &str) -> Result<String> {
+    if hardware.trim().is_empty() || identifier.is_empty() {
+        return Err(error("Missing machine or application identifier"));
+    }
+    Ok(hash_bytes(json(&(hardware, identifier))?.as_bytes()))
+}
+
+fn reset(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "DELETE FROM sync_identity; DELETE FROM sync_stamps; DELETE FROM sync_deleted;
+        DELETE FROM sync_cleared; DELETE FROM sync_peers; DELETE FROM sync_pending;
+        UPDATE clips SET sync_key=NULL, source_device_id=NULL WHERE sync_key IS NOT NULL OR source_device_id IS NOT NULL;",
+    )
+}
+
+fn device(db: &Connection) -> Result<String> {
+    db.query_row(
+        "SELECT device FROM sync_identity WHERE device IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )
+}
+
+fn favorites(db: &Connection) -> Result<bool> {
+    db.query_row("SELECT favorites IS 1 FROM sync_identity", [], |r| r.get(0))
+}
+
+fn tick(db: &Connection, allocate: bool) -> Result<Stamp> {
+    let now = chrono::Utc::now().timestamp_millis() << 16;
+    db.query_row(
+        "UPDATE sync_identity SET clock=max(clock+1,?1),seq=seq+?2
+         WHERE device IS NOT NULL RETURNING clock,device,seq",
+        params![now, allocate],
+        |r| {
+            Ok(Stamp {
+                time: r.get(0)?,
+                device: r.get(1)?,
+                seq: r.get(2)?,
+            })
+        },
+    )
+}
+
+fn observe(db: &Connection, time: i64) -> Result<()> {
+    if !(0..i64::MAX).contains(&time) {
+        return Err(error("Invalid sync clock"));
+    }
+    db.execute("UPDATE sync_identity SET clock=max(clock,?1)", [time])?;
+    Ok(())
+}
+
+fn group(db: &Connection) -> Result<Option<Group>> {
+    let data: Option<String> = db
+        .query_row("SELECT membership FROM sync_identity", [], |r| r.get(0))
+        .optional()?
+        .flatten();
+    data.as_deref().map(parse).transpose()
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SyncOptions {
+    pub clipboard: Option<bool>,
+    pub favorites: Option<bool>,
+}
+
+impl ClipStorage {
+    pub fn verify_sync_identity(&mut self, identifier: &str) -> Result<()> {
+        if self
+            .conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM sync_identity)", [], |r| {
+                r.get::<_, bool>(0)
+            })?
+        {
+            self.check_sync_machine(
+                &crate::sync::machine::hardware_id().map_err(error)?,
+                identifier,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn check_sync_machine(&mut self, hardware: &str, identifier: &str) -> Result<()> {
+        let expected = binding(hardware, identifier)?;
+        let stored: Option<String> = self
+            .conn
+            .query_row("SELECT binding FROM sync_identity", [], |r| r.get(0))
+            .optional()?;
+        if stored.is_some_and(|v| v != expected) {
+            return self.leave_group();
+        }
+        self.paired = group(&self.conn)?.is_some();
+        Ok(())
+    }
+
+    pub fn sync_secret(&mut self, hardware: &str, identifier: &str) -> Result<[u8; 32]> {
+        self.check_sync_machine(hardware, identifier)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let stored: Option<Vec<u8>> = tx
+            .query_row("SELECT secret FROM sync_identity", [], |r| r.get(0))
+            .optional()?;
+        if let Some(secret) = stored {
+            return secret
+                .try_into()
+                .map_err(|_| error("Invalid sync key length"));
+        }
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret).map_err(error)?;
+        tx.execute(
+            "INSERT INTO sync_identity(singleton,binding,secret) VALUES(1,?1,?2)",
+            params![binding(hardware, identifier)?, secret.as_slice()],
+        )?;
+        tx.commit()?;
+        Ok(secret)
+    }
+
+    pub fn save_device_id(&self, id: &str) -> Result<()> {
+        if id.is_empty()
+            || self.conn.execute(
+                "UPDATE sync_identity SET device=?1 WHERE device IS NULL OR device=?1",
+                [id],
+            )? != 1
+        {
+            return Err(error("Missing key or conflicting device identifier"));
+        }
+        Ok(())
+    }
+
+    pub fn leave_group(&mut self) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        reset(&tx)?;
+        tx.commit()?;
+        self.paired = false;
+        if let Some(deleted) = &mut self.deleted {
+            if let Some(origin) = &mut deleted.origin {
+                origin.key = None;
+                origin.device = None;
+                origin.snapshot = None;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn sync_group(&self) -> Result<Option<Group>> {
+        group(&self.conn)
+    }
+
+    pub fn sync_time(&self) -> Result<i64> {
+        Ok(tick(&self.conn, false)?.time)
+    }
+
+    pub fn merge_group(&mut self, incoming: &Group) -> Result<Option<Group>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let me = device(&tx)?;
+        let mut merged = group(&tx)?.unwrap_or_else(|| Group {
+            relay: incoming.relay.clone(),
+            relay_changed: incoming.relay_changed,
+            members: vec![],
+        });
+        observe(&tx, incoming.relay_changed)?;
+        if (incoming.relay_changed, &incoming.relay) > (merged.relay_changed, &merged.relay) {
+            merged.relay_changed = incoming.relay_changed;
+            merged.relay.clone_from(&incoming.relay);
+        }
+        for member in &incoming.members {
+            observe(&tx, member.changed)?;
+            if member.name.trim().is_empty() || member.device.is_empty() {
+                return Err(error("Invalid group member"));
+            }
+            if let Some(old) = merged
+                .members
+                .iter_mut()
+                .find(|m| m.device == member.device)
+            {
+                if (old.removed, old.changed, &old.name, &old.platform)
+                    >= (
+                        member.removed,
+                        member.changed,
+                        &member.name,
+                        &member.platform,
+                    )
+                {
+                    continue;
+                }
+                old.clone_from(member);
+            } else {
+                merged.members.push(member.clone());
+            }
+            let mut stmt = tx.prepare(
+                "UPDATE clips SET source_device=?1
+                 WHERE source_device_id=?2 AND source_device IS NOT ?1 RETURNING id",
+            )?;
+            let ids = stmt
+                .query_map(params![member.name, member.device], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<Result<Vec<_>>>()?;
+            for id in ids {
+                Self::sync_fts_for_clip_id_with_conn(&tx, &id)?;
+            }
+            if member.removed {
+                tx.execute("DELETE FROM sync_peers WHERE device=?1", [&member.device])?;
+            }
+        }
+        merged.members.sort_by(|a, b| a.device.cmp(&b.device));
+        let own = merged
+            .members
+            .iter()
+            .find(|m| m.device == me)
+            .ok_or_else(|| error("Missing local group member"))?;
+        if own.removed {
+            drop(tx);
+            self.leave_group()?;
+            return Ok(None);
+        }
+        tx.execute("UPDATE sync_identity SET membership=?1", [json(&merged)?])?;
+        collect_deletions(&tx, &merged, &me)?;
+        tx.commit()?;
+        self.paired = true;
+        Ok(Some(merged))
+    }
+
+    pub fn sync_options(&self) -> Result<SyncOptions> {
+        Ok(self
+            .conn
+            .query_row("SELECT clipboard,favorites FROM sync_identity", [], |r| {
+                Ok(SyncOptions {
+                    clipboard: r.get(0)?,
+                    favorites: r.get(1)?,
+                })
+            })
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub fn set_sync_clipboard(&self, enabled: bool) -> Result<()> {
+        if self
+            .conn
+            .execute("UPDATE sync_identity SET clipboard=?1", [enabled])?
+            != 1
+        {
+            return Err(error("Missing sync identity"));
+        }
+        Ok(())
+    }
+
+    pub fn begin_sync_favorites(&self) -> Result<usize> {
+        if !self.paired {
+            return Err(error("Missing group"));
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        if !favorites(&tx)? {
+            tx.execute("UPDATE sync_identity SET favorites=1", [])?;
+            tx.execute(
+                "INSERT INTO sync_pending(id,position)
+                 SELECT id,row_number() OVER (ORDER BY pin_order IS NULL,pin_order,timestamp DESC,id)
+                 FROM clips WHERE is_pinned=1",[]
+            )?;
+        }
+        let mut private = 0;
+        {
+            let mut stmt = tx.prepare("SELECT id FROM sync_pending JOIN clips USING(id)")?;
+            let ids = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>>>()?;
+            for id in ids {
+                if !eligible(&tx, &id)? {
+                    private += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(private)
+    }
+
+    pub fn finish_sync_favorites(&self) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut order: i32 = tx.query_row(
+            "SELECT coalesce(max(pin_order),0) FROM clips
+             WHERE is_pinned=1 AND id NOT IN (SELECT id FROM sync_pending)",
+            [],
+            |r| r.get(0),
+        )?;
+        {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM sync_pending JOIN clips USING(id)
+                 WHERE is_pinned=1 ORDER BY position",
+            )?;
+            let ids = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>>>()?;
+            for id in ids {
+                order = order
+                    .checked_add(1)
+                    .ok_or_else(|| error("Invalid favorite position"))?;
+                tx.execute(
+                    "UPDATE clips SET pin_order=?1 WHERE id=?2",
+                    params![order, id],
+                )?;
+                stamp_local(&tx, &id, Change::Start)?;
+            }
+        }
+        tx.execute("DELETE FROM sync_pending", [])?;
+        tx.commit()
+    }
+
+    pub fn set_sync_favorites(&self, enabled: bool) -> Result<usize> {
+        if enabled {
+            let private = self.begin_sync_favorites()?;
+            self.finish_sync_favorites()?;
+            Ok(private)
+        } else {
+            if !self.paired {
+                return Err(error("Missing group"));
+            }
+            let tx = self.conn.unchecked_transaction()?;
+            tx.execute("UPDATE sync_identity SET favorites=0", [])?;
+            tx.execute("DELETE FROM sync_pending", [])?;
+            tx.commit()?;
+            Ok(0)
+        }
+    }
+}
+
+fn eligible(db: &Connection, id: &str) -> Result<bool> {
+    let local: Option<bool> =
+        db.query_row("SELECT local_only FROM clips WHERE id=?1", [id], |r| {
+            r.get(0)
+        })?;
+    if let Some(local) = local {
+        return Ok(!local);
+    }
+    let private = db.query_row(
+        "SELECT content_type,content,original_text FROM clips WHERE id=?1",
+        [id],
+        |r| {
+            Ok(r.get::<_, ContentType>(0)? != ContentType::Image
+                && crate::secrets::contains_secret(
+                    std::str::from_utf8(r.get_ref(1)?.as_blob()?).map_err(error)?,
+                    r.get_ref(2)?.as_str_or_null()?,
+                ))
+        },
+    )?;
+    db.execute(
+        "UPDATE clips SET local_only=?1 WHERE id=?2",
+        params![private, id],
+    )?;
+    Ok(!private)
+}
+
+#[derive(Debug)]
+pub(super) struct Origin {
+    pub key: Option<String>,
+    device: Option<String>,
+    name: Option<String>,
+    files: Option<String>,
+    snapshot: Option<Record>,
+}
+
+impl Origin {
+    pub(super) fn remote(&self) -> bool {
+        self.files.is_some()
+    }
+}
+
+pub(super) fn origin(db: &Connection, id: &str) -> Result<Origin> {
+    db.query_row(
+        "SELECT sync_key,source_device_id,source_device,remote_files,s.state
+         FROM clips c LEFT JOIN sync_stamps s ON c.sync_key=s.key WHERE id=?1",
+        [id],
+        |r| {
+            Ok(Origin {
+                key: r.get(0)?,
+                device: r.get(1)?,
+                name: r.get(2)?,
+                files: r.get(3)?,
+                snapshot: r.get_ref(4)?.as_str_or_null()?.map(parse).transpose()?,
+            })
+        },
+    )
+}
+
+pub(super) fn restore(db: &Connection, id: &str, origin: &Origin, paired: bool) -> Result<()> {
+    db.execute(
+        "UPDATE clips SET sync_key=?1,source_device_id=?2,source_device=?3,remote_files=?4 WHERE id=?5",
+        params![origin.key,origin.device,origin.name,origin.files,id])?;
+    if paired && origin.key.is_some() {
+        if let Some(record) = &origin.snapshot {
+            save(db, record)?;
+        }
+        stamp_local(db, id, Change::Undo)?;
+    }
+    ClipStorage::sync_fts_for_clip_id_with_conn(db, id)
+}
+
+fn safe(value: Option<String>) -> Option<String> {
+    value.filter(|v| crate::secrets::detect_secret(v).is_none())
+}
+
+fn file_list(bytes: &[u8]) -> Result<Vec<RemoteFile>> {
+    let paths: Vec<String> = serde_json::from_slice(bytes).map_err(error)?;
+    paths
+        .into_iter()
+        .map(|path| {
+            let path = Path::new(&path);
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| error("Invalid file name"))?
+                .to_owned();
+            match path.metadata() {
+                Ok(meta) => Ok(RemoteFile {
+                    name,
+                    bytes: meta.len(),
+                    modified: Some(
+                        meta.modified()
+                            .map_err(error)?
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_err(error)?
+                            .as_secs_f64(),
+                    ),
+                    directory: meta.is_dir(),
+                }),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(RemoteFile {
+                    name,
+                    bytes: 0,
+                    modified: None,
+                    directory: false,
+                }),
+                Err(e) => Err(error(e)),
+            }
+        })
+        .collect()
+}
+
+fn filenames(files: &[RemoteFile]) -> Result<Vec<u8>> {
+    let names = files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect::<Vec<_>>();
+    if names.is_empty()
+        || names
+            .iter()
+            .any(|s| matches!(*s, "" | "." | "..") || s.contains(['/', '\\', '\0']))
+    {
+        return Err(error("Invalid remote file name"));
+    }
+    Ok(json(&names)?.into_bytes())
+}
+
+fn state(db: &Connection, key: &str) -> Result<Option<Record>> {
+    db.query_row("SELECT state FROM sync_stamps WHERE key=?1", [key], |r| {
+        parse(r.get_ref(0)?.as_str()?)
+    })
+    .optional()
+}
+
+fn save(db: &Connection, record: &Record) -> Result<()> {
+    db.execute(
+        "INSERT INTO sync_stamps(key,state) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET state=excluded.state",
+        params![record.key, json(record)?],
+    )?;
+    Ok(())
+}
+
+fn stamp<T>(value: &Option<Stamped<T>>) -> Option<&Stamp> {
+    value.as_ref().map(|v| &v.stamp)
+}
+
+fn stamps(record: &Record) -> impl Iterator<Item = &Stamp> {
+    [
+        stamp(&record.copy),
+        stamp(&record.label),
+        stamp(&record.pin),
+        record.deleted.as_ref().map(|d| &d.stamp),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn pinned(record: &Record) -> bool {
+    record.pin.as_ref().is_some_and(|p| p.value.is_some())
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub(super) enum Change {
+    Capture,
+    Pin,
+    Label,
+    Create,
+    Edit,
+    Undo,
+    Order,
+    Start,
+}
+
+pub(super) fn stamp_local(db: &Connection, id: &str, change: Change) -> Result<()> {
+    let share = favorites(db)?;
+    if !share
+        && matches!(
+            change,
+            Change::Pin | Change::Label | Change::Create | Change::Order | Change::Start
+        )
+    {
+        if let Some(mut r) = origin(db, id)?.snapshot {
+            match change {
+                Change::Label => r.label = None,
+                Change::Pin | Change::Order => r.pin = None,
+                Change::Create => {
+                    r.label = None;
+                    r.pin = None;
+                }
+                _ => return Ok(()),
+            }
+            save(db, &r)?;
+        }
+        return Ok(());
+    }
+    let row = db.query_row(
+        "SELECT sync_key,content_type,content_hash,length(content),label,pin_order,is_pinned,
+         remote_files IS NOT NULL FROM clips WHERE id=?1",
+        [id],
+        |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, ContentType>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, u64>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<i32>>(5)?,
+                r.get::<_, bool>(6)?,
+                r.get::<_, bool>(7)?,
+            ))
+        },
+    )?;
+    let (key, kind, hash, bytes, label, pin, is_pin, remote) = row;
+    if (remote && key.is_none()) || (!share && is_pin && change == Change::Edit) {
+        return Ok(());
+    }
+    if !eligible(db, id)? {
+        if key.is_some() {
+            clear_one(db, id)?;
+            db.execute("UPDATE clips SET sync_key=NULL WHERE id=?1", [id])?;
+        }
+        return Ok(());
+    }
+    if key.is_none() && !is_pin && matches!(change, Change::Label | Change::Pin) {
+        return Ok(());
+    }
+    let author = tick(db, true)?;
+    let seq = author.seq;
+    let key = if let Some(key) = key {
+        key
+    } else {
+        let file_device = (kind == ContentType::Files).then_some(&author.device);
+        let initial_label = if share && is_pin {
+            label.as_deref()
+        } else {
+            None
+        };
+        let mut key =
+            hash_bytes(json(&(kind.as_db_value(), &hash, file_device, initial_label))?.as_bytes());
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE sync_key=?1)",
+            [&key],
+            |r| r.get::<_, bool>(0),
+        )? {
+            key = hash_bytes(uuid::Uuid::new_v4().as_bytes());
+        }
+        db.execute("UPDATE clips SET sync_key=?1 WHERE id=?2", params![key, id])?;
+        key
+    };
+    let mut record = state(db, &key)?.unwrap_or(Record {
+        key,
+        content_type: kind,
+        hash,
+        copy: None,
+        label: None,
+        pin: None,
+        deleted: None,
+        content_bytes: bytes,
+        inline: None,
+        files: vec![],
+    });
+    let fresh = record.copy.is_none();
+    let rewrite = matches!(change, Change::Create | Change::Edit | Change::Undo);
+    if fresh || rewrite || change == Change::Capture {
+        let favorite_only = match change {
+            Change::Capture => false,
+            Change::Undo => record.copy.as_ref().is_some_and(|c| c.value.favorite_only),
+            _ => is_pin,
+        };
+        let info = db.query_row(
+            "SELECT copied_at,source_app,source_url,html,source_device_id FROM clips WHERE id=?1",
+            [id],
+            |r| {
+                let html = safe(r.get(3)?);
+                Ok(CopyInfo {
+                    copied_at: r.get::<_, Option<f64>>(0)?.unwrap_or(0.0),
+                    source_app: r.get(1)?,
+                    source_url: safe(r.get(2)?),
+                    has_html: html.is_some(),
+                    html_hash: html.map(|s| hash_bytes(s.as_bytes())),
+                    device: r
+                        .get::<_, Option<String>>(4)?
+                        .unwrap_or_else(|| author.device.clone()),
+                    favorite_only,
+                })
+            },
+        )?;
+        if record.content_type == ContentType::Files
+            && !remote
+            && (fresh || change == Change::Capture)
+        {
+            record.files = db.query_row("SELECT content FROM clips WHERE id=?1", [id], |r| {
+                file_list(r.get_ref(0)?.as_blob()?)
+            })?;
+            let names = filenames(&record.files)?;
+            record.content_bytes = names.len() as u64;
+            record.hash = hash_bytes(&names);
+        }
+        record.copy = Some(Stamped {
+            stamp: author.clone(),
+            value: info,
+        });
+    }
+    if share
+        && (rewrite
+            || change == Change::Label
+            || change == Change::Start
+            || (fresh && label.is_some()))
+    {
+        record.label = Some(Stamped {
+            stamp: author.clone(),
+            value: label,
+        });
+    }
+    if share
+        && (rewrite
+            || matches!(change, Change::Pin | Change::Order | Change::Start)
+            || (fresh && is_pin))
+    {
+        record.pin = Some(Stamped {
+            stamp: author,
+            value: if is_pin { Some(pin.unwrap_or(0)) } else { None },
+        });
+    }
+    save(db, &record)?;
+    let mut authored: Ranges = db.query_row(
+        "SELECT authored FROM sync_stamps WHERE key=?1",
+        [&record.key],
+        |r| parse(r.get_ref(0)?.as_str()?),
+    )?;
+    authored.insert(seq, seq);
+    db.execute(
+        "UPDATE sync_stamps SET authored=?1 WHERE key=?2",
+        params![json(&authored)?, record.key],
+    )?;
+    Ok(())
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Floor {
+    copy: Option<Stamp>,
+    label: Option<Stamp>,
+    pin: Option<Stamp>,
+    deletion: Option<Stamp>,
+    seen_pin: Option<Stamp>,
+}
+
+impl Floor {
+    fn load(db: &Connection, key: &str) -> Result<Self> {
+        Ok(db
+            .query_row("SELECT state FROM sync_cleared WHERE key=?1", [key], |r| {
+                parse(r.get_ref(0)?.as_str()?)
+            })
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    fn save(&self, db: &Connection, key: &str) -> Result<()> {
+        db.execute(
+            "INSERT OR REPLACE INTO sync_cleared(key,state) VALUES(?1,?2)",
+            params![key, json(self)?],
+        )?;
+        Ok(())
+    }
+
+    fn delete(&mut self, d: &Deletion) {
+        if self.deletion.as_ref() < Some(&d.stamp) {
+            self.deletion = Some(d.stamp.clone());
+        }
+        if self.seen_pin < d.seen_pin {
+            self.seen_pin.clone_from(&d.seen_pin);
+        }
+    }
+
+    fn clear(&mut self, r: &Record) {
+        self.copy = self.copy.take().max(stamp(&r.copy).cloned());
+        self.label = self.label.take().max(stamp(&r.label).cloned());
+        self.pin = self.pin.take().max(stamp(&r.pin).cloned());
+    }
+}
+
+fn exclude(db: &Connection, r: &Record) -> Result<()> {
+    let me = device(db)?;
+    let mut excluded: Ranges = db.query_row("SELECT excluded FROM sync_identity", [], |r| {
+        parse(r.get_ref(0)?.as_str()?)
+    })?;
+    let authored: Ranges = db.query_row(
+        "SELECT authored FROM sync_stamps WHERE key=?1",
+        [&r.key],
+        |row| parse(row.get_ref(0)?.as_str()?),
+    )?;
+    excluded.extend(&authored);
+    for s in stamps(r).filter(|s| s.device == me) {
+        excluded.insert(s.seq, s.seq);
+    }
+    db.execute("UPDATE sync_identity SET excluded=?1", [json(&excluded)?])?;
+    Ok(())
+}
+
+fn clear_one(db: &Connection, id: &str) -> Result<()> {
+    let Some(mut r) = origin(db, id)?.snapshot else {
+        return Ok(());
+    };
+    let mut floor = Floor::load(db, &r.key)?;
+    floor.clear(&r);
+    floor.save(db, &r.key)?;
+    exclude(db, &r)?;
+    if r.pin.is_some() && !pinned(&r) && stamp(&r.pin) != stamp(&r.copy) {
+        r.copy = None;
+        r.label = None;
+        r.files.clear();
+        save(db, &r)?;
+    } else {
+        db.execute("DELETE FROM sync_stamps WHERE key=?1", [r.key])?;
+    }
+    Ok(())
+}
+
+pub(super) fn clear_ids(db: &Connection, ids: &[String]) -> Result<()> {
+    for id in ids {
+        clear_one(db, id)?;
+    }
+    Ok(())
+}
+
+pub(super) fn clear_history(db: &Connection) -> Result<()> {
+    let mut stmt = db.prepare("SELECT id FROM clips WHERE is_pinned=0 AND sync_key IS NOT NULL")?;
+    let ids = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<_>>>()?;
+    clear_ids(db, &ids)
+}
+
+pub(super) fn unpin(db: &Connection, id: &str) -> Result<bool> {
+    stamp_local(db, id, Change::Pin)?;
+    let Some(r) = origin(db, id)?.snapshot else {
+        return Ok(false);
+    };
+    let floor = Floor::load(db, &r.key)?;
+    if !pinned(&r) && stamp(&r.copy) <= floor.copy.as_ref().max(floor.deletion.as_ref()) {
+        clear_one(db, id)?;
+        ClipStorage::delete_rows(db, &[id.to_owned()])?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn remember_delete(db: &Connection, r: &Record, d: &Deletion) -> Result<()> {
+    let tombstone = Record {
+        key: r.key.clone(),
+        hash: r.hash.clone(),
+        content_type: r.content_type.clone(),
+        content_bytes: 0,
+        copy: None,
+        pin: None,
+        label: None,
+        files: vec![],
+        inline: None,
+        deleted: Some(d.clone()),
+    };
+    db.execute(
+        "INSERT INTO sync_deleted(author,seq,state) VALUES(?1,?2,?3)
+         ON CONFLICT(author,seq) DO NOTHING",
+        params![d.stamp.device, d.stamp.seq, json(&tombstone)?],
+    )?;
+    Ok(())
+}
+
+pub(super) fn delete_local(db: &Connection, id: &str) -> Result<()> {
+    let Some(r) = origin(db, id).optional()?.and_then(|o| o.snapshot) else {
+        return Ok(());
+    };
+    let mut floor = Floor::load(db, &r.key)?;
+    let d = Deletion {
+        stamp: tick(db, true)?,
+        seen_pin: stamp(&r.pin).cloned().max(floor.seen_pin.clone()),
+    };
+    floor.label = floor.label.take().max(stamp(&r.label).cloned());
+    floor.delete(&d);
+    floor.save(db, &r.key)?;
+    remember_delete(db, &r, &d)?;
+    db.execute("DELETE FROM sync_stamps WHERE key=?1", [r.key])?;
+    db.execute("UPDATE clips SET sync_key=NULL WHERE id=?1", [id])?;
+    Ok(())
+}
+
+fn valid(have: &Have) -> Result<()> {
+    if have.values().any(|r| !r.is_valid() || r.last() == i64::MAX) {
+        return Err(error("Invalid sync intervals"));
+    }
+    Ok(())
+}
+
+fn knows(have: &Have, s: &Stamp) -> bool {
+    have.get(&s.device).is_some_and(|r| r.contains(s.seq))
+}
+
+fn received(db: &Connection) -> Result<Have> {
+    db.query_row("SELECT received FROM sync_identity", [], |r| {
+        parse(r.get_ref(0)?.as_str()?)
+    })
+}
+
+fn store_received(db: &Connection, have: &Have) -> Result<()> {
+    db.execute("UPDATE sync_identity SET received=?1", [json(have)?])?;
+    Ok(())
+}
+
+fn deletions(db: &Connection) -> Result<Vec<Record>> {
+    let mut stmt = db.prepare("SELECT state FROM sync_deleted")?;
+    let rows = stmt.query_map([], |r| parse(r.get_ref(0)?.as_str()?))?;
+    rows.collect()
+}
+
+fn collect_deletions(db: &Connection, members: &Group, me: &str) -> Result<()> {
+    let mut peers = Vec::<Have>::new();
+    for member in members
+        .members
+        .iter()
+        .filter(|m| !m.removed && m.device != me)
+    {
+        let Some(have) = db
+            .query_row(
+                "SELECT received FROM sync_peers WHERE device=?1",
+                [&member.device],
+                |r| parse(r.get_ref(0)?.as_str()?),
+            )
+            .optional()?
+        else {
+            return Ok(());
+        };
+        peers.push(have);
+    }
+    for record in deletions(db)? {
+        let d = record.deleted.unwrap();
+        if peers.iter().all(|h| knows(h, &d.stamp)) {
+            db.execute(
+                "DELETE FROM sync_deleted WHERE author=?1 AND seq=?2",
+                params![d.stamp.device, d.stamp.seq],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn repair_counter(db: &Connection, peer: &Have) -> Result<()> {
+    let me = device(db)?;
+    let Some(high) = peer.get(&me).map(Ranges::last) else {
+        return Ok(());
+    };
+    let seq: i64 = db.query_row("SELECT seq FROM sync_identity", [], |r| r.get(0))?;
+    if high <= seq {
+        return Ok(());
+    }
+    let mut stmt = db.prepare("SELECT state FROM sync_stamps")?;
+    let mut records = stmt
+        .query_map([], |r| parse::<Record>(r.get_ref(0)?.as_str()?))?
+        .collect::<Result<Vec<_>>>()?;
+    let mut deleted = deletions(db)?;
+    let mut ids = std::collections::BTreeMap::new();
+    for s in records
+        .iter()
+        .chain(&deleted)
+        .flat_map(stamps)
+        .filter(|s| s.device == me)
+    {
+        ids.insert(s.seq, 0);
+    }
+    let mut next = high;
+    for value in ids.values_mut() {
+        next = next
+            .checked_add(1)
+            .ok_or_else(|| error("Sync sequence exhausted"))?;
+        *value = next;
+    }
+    let mut excluded: Ranges = db.query_row("SELECT excluded FROM sync_identity", [], |r| {
+        parse(r.get_ref(0)?.as_str()?)
+    })?;
+    let mut missing: Ranges = db.query_row("SELECT missing FROM sync_identity", [], |r| {
+        parse(r.get_ref(0)?.as_str()?)
+    })?;
+    missing.insert(seq + 1, high);
+    excluded.extend(&missing);
+    db.execute(
+        "UPDATE sync_identity SET seq=?1,excluded=?2,missing=?3",
+        params![next, json(&excluded)?, json(&missing)?],
+    )?;
+    for r in &mut records {
+        for s in [
+            r.copy.as_mut().map(|c| &mut c.stamp),
+            r.pin.as_mut().map(|p| &mut p.stamp),
+            r.label.as_mut().map(|l| &mut l.stamp),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if s.device == me {
+                s.seq = ids[&s.seq];
+            }
+        }
+        save(db, r)?;
+    }
+    db.execute("DELETE FROM sync_deleted WHERE author=?1", [&me])?;
+    for r in &mut deleted {
+        let mut d = r.deleted.take().unwrap();
+        if d.stamp.device == me {
+            d.stamp.seq = ids[&d.stamp.seq];
+            remember_delete(db, r, &d)?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub struct Changes {
+    pub records: Vec<Record>,
+    pub covers: Ranges,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Payload {
+    Text(Content),
+    Image(Vec<u8>),
+}
+
+impl ClipStorage {
+    pub fn sync_have(&self) -> Result<Have> {
+        let mut have = self.known_sequences()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT c.state,s.state FROM sync_cleared c JOIN sync_stamps s ON s.key=c.key
+             WHERE json_extract(s.state,'$.copy') IS NOT NULL AND json_extract(c.state,'$.label') IS NOT NULL"
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let floor: Floor = parse(row.get_ref(0)?.as_str()?)?;
+            let current: Record = parse(row.get_ref(1)?.as_str()?)?;
+            if let Some(label) = floor.label {
+                if Some(&label) > stamp(&current.label)
+                    && (pinned(&current) || Some(&label) > floor.deletion.as_ref())
+                {
+                    if let Some(known) = have.get_mut(&label.device) {
+                        let mut lost = Ranges::default();
+                        lost.insert(label.seq, label.seq);
+                        *known = known.without(&lost);
+                    }
+                }
+            }
+        }
+        Ok(have)
+    }
+
+    fn known_sequences(&self) -> Result<Have> {
+        let mut have = received(&self.conn)?;
+        let (me, seq, holes): (String, i64, Ranges) =
+            self.conn
+                .query_row("SELECT device,seq,missing FROM sync_identity", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, parse(r.get_ref(2)?.as_str()?)?))
+                })?;
+        have.entry(me)
+            .or_default()
+            .extend(&Ranges::up_to(seq).without(&holes));
+        Ok(have)
+    }
+
+    pub fn adopt_have(&self, baseline: &Have) -> Result<()> {
+        valid(baseline)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let mut have = received(&tx)?;
+        let me = device(&tx)?;
+        for (author, ranges) in baseline {
+            if author != &me {
+                have.entry(author.clone()).or_default().extend(ranges);
+            }
+        }
+        store_received(&tx, &have)?;
+        tx.commit()
+    }
+
+    pub fn confirm_received(&self, author: &str, covers: &Ranges) -> Result<()> {
+        if !covers.is_valid() || covers.last() == i64::MAX || device(&self.conn)? == author {
+            return Err(error("Invalid author coverage"));
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut have = received(&tx)?;
+        have.entry(author.to_owned()).or_default().extend(covers);
+        store_received(&tx, &have)?;
+        tx.commit()
+    }
+
+    pub fn save_peer_have(&self, peer: &str, have: &Have) -> Result<()> {
+        valid(have)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let members = group(&tx)?.ok_or_else(|| error("Missing group"))?;
+        let me = device(&tx)?;
+        if me == peer
+            || !members
+                .members
+                .iter()
+                .any(|m| m.device == peer && !m.removed)
+        {
+            return Err(error("Not a current peer"));
+        }
+        repair_counter(&tx, have)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_peers(device,received) VALUES(?1,?2)",
+            params![peer, json(have)?],
+        )?;
+        collect_deletions(&tx, &members, &me)?;
+        tx.commit()
+    }
+
+    pub fn sync_record(&self, id: &str, peer_favorites: bool) -> Result<Option<Record>> {
+        let mut record = origin(&self.conn, id)?.snapshot;
+        if let Some(r) = &mut record {
+            if !peer_favorites || !favorites(&self.conn)? {
+                if r.copy.as_ref().is_some_and(|c| c.value.favorite_only) {
+                    return Ok(None);
+                }
+                r.pin = None;
+                r.label = None;
+            }
+            self.inline_record(r)?;
+        }
+        Ok(record)
+    }
+
+    pub fn sync_payload(&self, key: &str, hash: &str, peer_favorites: bool) -> Result<Payload> {
+        if !peer_favorites || !favorites(&self.conn)? {
+            let current = state(&self.conn, key)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            if current.copy.is_none_or(|c| c.value.favorite_only) {
+                return Err(error("Favorite sharing is disabled"));
+            }
+        }
+        self.read_payload(key, hash)
+    }
+
+    fn read_payload(&self, key: &str, hash: &str) -> Result<Payload> {
+        self.conn.query_row(
+            "SELECT content_type,content,html FROM clips
+             WHERE sync_key=?1 AND content_hash=?2 AND local_only=0",
+            params![key, hash],
+            |r| {
+                let bytes = r.get::<_, Vec<u8>>(1)?;
+                match r.get::<_, ContentType>(0)? {
+                    ContentType::Text => Ok(Payload::Text(Content {
+                        text: String::from_utf8(bytes).map_err(error)?,
+                        html: safe(r.get(2)?),
+                    })),
+                    ContentType::Image => Ok(Payload::Image(bytes)),
+                    ContentType::Files => Err(remote_file_error()),
+                }
+            },
+        )
+    }
+
+    fn inline_record(&self, r: &mut Record) -> Result<()> {
+        if r.copy.is_some()
+            && r.content_type == ContentType::Text
+            && r.content_bytes <= INLINE_BYTES as u64
+        {
+            if let Payload::Text(content) = self.read_payload(&r.key, &r.hash)? {
+                if content.text.len() + content.html.as_ref().map_or(0, String::len) <= INLINE_BYTES
+                {
+                    r.inline = Some(content);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn export_changes(
+        &self,
+        peer: &Have,
+        peer_favorites: bool,
+        all_favorites: bool,
+    ) -> Result<Changes> {
+        valid(peer)?;
+        let me = device(&self.conn)?;
+        let share = peer_favorites && favorites(&self.conn)?;
+        let (seq, mut omitted): (i64, Ranges) =
+            self.conn
+                .query_row("SELECT seq,excluded FROM sync_identity", [], |r| {
+                    Ok((r.get(0)?, parse(r.get_ref(1)?.as_str()?)?))
+                })?;
+        let mut records = vec![];
+        let mut stmt = self.conn.prepare(
+            "SELECT s.state FROM sync_stamps s LEFT JOIN clips c ON c.sync_key=s.key
+             WHERE c.local_only=0 OR (c.id IS NULL AND json_extract(s.state,'$.copy') IS NULL)",
+        )?;
+        let rows = stmt.query_map([], |r| parse::<Record>(r.get_ref(0)?.as_str()?))?;
+        for row in rows {
+            let mut r = row?;
+            if !share {
+                let hidden = r.copy.as_ref().is_some_and(|c| c.value.favorite_only);
+                for s in [
+                    stamp(&r.label),
+                    stamp(&r.pin),
+                    stamp(&r.copy).filter(|_| hidden),
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|s| s.device == me)
+                {
+                    omitted.insert(s.seq, s.seq);
+                }
+                if hidden {
+                    continue;
+                }
+                r.label = None;
+                r.pin = None;
+            }
+            if (share && all_favorites && pinned(&r)) || stamps(&r).any(|s| !knows(peer, s)) {
+                self.inline_record(&mut r)?;
+                records.push(r);
+            }
+        }
+        for tombstone in deletions(&self.conn)? {
+            let d = tombstone.deleted.as_ref().unwrap();
+            if all_favorites || !knows(peer, &d.stamp) {
+                if let Some(live) = records
+                    .iter_mut()
+                    .find(|r| r.key == tombstone.key && r.deleted.is_none())
+                {
+                    live.deleted = tombstone.deleted;
+                } else {
+                    records.push(tombstone);
+                }
+            }
+        }
+        records.sort_by_cached_key(|r| std::cmp::Reverse(stamps(r).max().cloned()));
+        Ok(Changes {
+            records,
+            covers: Ranges::up_to(seq).without(&omitted),
+        })
+    }
+
+    pub fn remote_files(&self, id: &str) -> Result<Option<Vec<RemoteFile>>> {
+        self.conn
+            .query_row("SELECT remote_files FROM clips WHERE id=?1", [id], |r| {
+                r.get_ref(0)?.as_str_or_null()?.map(parse).transpose()
+            })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Applied {
+    NeedContent,
+    Inserted(String),
+    Updated(String),
+    Deleted(String),
+    Ignored,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ApplyResult {
+    pub change: Applied,
+    pub trimmed: Vec<String>,
+}
+
+fn validate(record: &Record) -> Result<()> {
+    if record.key.len() != 64
+        || record.hash.len() != 64
+        || !record
+            .key
+            .bytes()
+            .chain(record.hash.bytes())
+            .all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(error("Invalid sync key or hash"));
+    }
+    for s in stamps(record).chain(record.deleted.iter().filter_map(|d| d.seen_pin.as_ref())) {
+        if s.device.is_empty()
+            || !(1..i64::MAX).contains(&s.seq)
+            || !(1..i64::MAX).contains(&s.time)
+        {
+            return Err(error("Invalid stamp"));
+        }
+    }
+    if let Some(copy) = &record.copy {
+        let info = &copy.value;
+        if !info.copied_at.is_finite()
+            || info.has_html != info.html_hash.is_some()
+            || info.source_url.as_deref().is_some_and(|v| {
+                !crate::links::is_source_url(v) || crate::secrets::detect_secret(v).is_some()
+            })
+        {
+            return Err(error("Invalid copy information"));
+        }
+    }
+    if record.copy.is_some() && record.content_type == ContentType::Files {
+        check_bytes(record, &filenames(&record.files)?)?;
+    }
+    if record.content_type != ContentType::Files && !record.files.is_empty() {
+        return Err(error("Unexpected remote files"));
+    }
+    if let Some(c) = &record.inline {
+        check_bytes(record, c.text.as_bytes())?;
+        if record.content_type != ContentType::Text
+            || c.text.len() + c.html.as_ref().map_or(0, String::len) > INLINE_BYTES
+        {
+            return Err(error("Invalid inline content"));
+        }
+    }
+    Ok(())
+}
+
+fn newer<T: Clone>(local: &mut Option<Stamped<T>>, remote: &Option<Stamped<T>>) {
+    if stamp(remote) > stamp(local) {
+        local.clone_from(remote);
+    }
+}
+
+fn merged_record(
+    old: Option<&Record>,
+    incoming: &Record,
+    share: bool,
+    floor: &Floor,
+) -> Result<Record> {
+    let mut result = if let Some(old) = old {
+        if old.hash != incoming.hash || old.content_type != incoming.content_type {
+            return Err(error("Sync key has conflicting content"));
+        }
+        if old.content_type == ContentType::Files
+            && old
+                .copy
+                .as_ref()
+                .zip(incoming.copy.as_ref())
+                .is_some_and(|(a, b)| a.value.device != b.value.device)
+        {
+            return Err(error("Remote file origin cannot change"));
+        }
+        old.clone()
+    } else {
+        Record {
+            key: incoming.key.clone(),
+            content_type: incoming.content_type.clone(),
+            hash: incoming.hash.clone(),
+            copy: None,
+            label: None,
+            pin: None,
+            deleted: None,
+            content_bytes: incoming.content_bytes,
+            inline: None,
+            files: vec![],
+        }
+    };
+    if stamp(&incoming.copy) > stamp(&result.copy)
+        && incoming
+            .copy
+            .as_ref()
+            .is_some_and(|c| share || !c.value.favorite_only)
+    {
+        result.copy.clone_from(&incoming.copy);
+        result.files.clone_from(&incoming.files);
+        result.content_bytes = incoming.content_bytes;
+    }
+    if share {
+        newer(&mut result.pin, &incoming.pin);
+        newer(&mut result.label, &incoming.label);
+    }
+    if stamp(&result.pin) <= floor.seen_pin.as_ref()
+        || (pinned(&result) && stamp(&result.pin) <= floor.pin.as_ref())
+    {
+        result.pin = None;
+    }
+    if stamp(&result.label) <= floor.deletion.as_ref() && !pinned(&result) {
+        result.label = None;
+    }
+    Ok(result)
+}
+
+fn matching_row(db: &Connection, r: &Record, share: bool) -> Result<Option<String>> {
+    if r.copy.is_none() || r.content_type == ContentType::Files {
+        return Ok(None);
+    }
+    let label = r.label.as_ref().and_then(|l| l.value.as_deref());
+    db.query_row(
+        "SELECT id FROM clips WHERE content_type=?1 AND content_hash=?2
+         AND ((?3 AND ((is_pinned=0 AND label IS NULL) OR (is_pinned=1 AND label IS ?4 AND sync_key IS NULL)))
+           OR (NOT ?3 AND (?5 OR sync_key IS NULL)))
+         ORDER BY is_pinned DESC,timestamp DESC LIMIT 1",
+        params![r.content_type.as_db_value(),r.hash,share && pinned(r),label,!share || (r.pin.is_none() && r.label.is_none())],
+        |row|row.get(0)
+    ).optional()
+}
+
+fn too_old(db: &Connection, id: &str, time: f64, settings: &Settings) -> Result<bool> {
+    if settings.history_retention_days != 0
+        && time < current_timestamp() - f64::from(settings.history_retention_days) * 86400.0
+    {
+        return Ok(true);
+    }
+    db.query_row("SELECT EXISTS(SELECT 1 FROM clips WHERE is_pinned=0 AND (timestamp,id)>(?1,?2) LIMIT 1 OFFSET ?3)",
+        params![time,id,settings.max_history_items.saturating_sub(1)],|r|r.get(0))
+}
+
+fn check_bytes(r: &Record, bytes: &[u8]) -> Result<()> {
+    if bytes.len() as u64 != r.content_bytes || hash_bytes(bytes) != r.hash {
+        return Err(error("Sync content length or SHA-256 mismatch"));
+    }
+    Ok(())
+}
+
+fn load_payload(
+    r: &Record,
+    payload: Option<Payload>,
+    item: &mut ClipItem,
+    existing: bool,
+) -> Result<bool> {
+    let info = &r.copy.as_ref().unwrap().value;
+    if r.content_type == ContentType::Files {
+        if payload.is_some() {
+            return Err(error("Unexpected remote file content"));
+        }
+        let names = filenames(&r.files)?;
+        check_bytes(r, &names)?;
+        if !existing {
+            item.content = names;
+        }
+        return Ok(true);
+    }
+    match payload {
+        None if existing => {
+            check_bytes(r, &item.content)?;
+            if !info.has_html {
+                item.html = None;
+            }
+            if info.html_hash != item.html.as_ref().map(|html| hash_bytes(html.as_bytes())) {
+                return Ok(false);
+            }
+        }
+        None => return Ok(false),
+        Some(Payload::Image(bytes)) if r.content_type == ContentType::Image => {
+            check_bytes(r, &bytes)?;
+            let image = image::load_from_memory(&bytes).map_err(error)?;
+            item.thumbnail =
+                Some(crate::clipboard::image_thumbnail(&image, &bytes).map_err(error)?);
+            item.content = bytes;
+        }
+        Some(Payload::Text(content)) if r.content_type == ContentType::Text => {
+            check_bytes(r, content.text.as_bytes())?;
+            if info.html_hash
+                != content
+                    .html
+                    .as_ref()
+                    .map(|html| hash_bytes(html.as_bytes()))
+                || crate::secrets::contains_secret(&content.text, content.html.as_deref())
+            {
+                return Err(error("Invalid or private sync text"));
+            }
+            item.content = content.text.into_bytes();
+            item.html = content.html;
+        }
+        _ => return Err(error("Wrong sync payload type")),
+    }
+    Ok(true)
+}
+
+fn write_item(db: &Connection, item: &ClipItem, r: &Record, existing: bool) -> Result<()> {
+    let info = &r.copy.as_ref().unwrap().value;
+    let me = device(db)?;
+    let source = if me == info.device {
+        None
+    } else {
+        let members = group(db)?.ok_or_else(|| error("Missing group"))?;
+        Some(
+            members
+                .members
+                .into_iter()
+                .find(|m| m.device == info.device)
+                .ok_or_else(|| error("Unknown source device"))?,
+        )
+    };
+    let remote = if item.content_type == ContentType::Files && source.is_some() {
+        Some(json(&r.files)?)
+    } else {
+        None
+    };
+    if existing {
+        db.execute(
+            "UPDATE clips SET timestamp=?2,copied_at=?3,source_app=?4,source_url=?5,html=?6,
+             original_text=?7,label=?8,is_pinned=?9,pin_order=?10,local_only=0 WHERE id=?1",
+            params![
+                item.id,
+                item.timestamp,
+                item.copied_at,
+                item.source_app,
+                item.source_url,
+                item.html,
+                item.original_text,
+                item.label,
+                item.is_pinned,
+                item.pin_order
+            ],
+        )?;
+    } else {
+        ClipStorage::insert_row(db, item, &r.hash)?;
+    }
+    db.execute(
+        "UPDATE clips SET sync_key=?2,source_device_id=?3,source_device=?4,remote_files=?5
+         WHERE id=?1",
+        params![
+            item.id,
+            r.key,
+            source.as_ref().map(|m| &m.device),
+            source.as_ref().map(|m| &m.name),
+            remote
+        ],
+    )?;
+    if pinned(r) {
+        db.execute("DELETE FROM sync_pending WHERE id=?1", [&item.id])?;
+    }
+    ClipStorage::sync_fts_for_clip_id_with_conn(db, &item.id)?;
+    save(db, r)
+}
+
+impl ClipStorage {
+    pub fn apply_record(
+        &self,
+        incoming: &Record,
+        payload: Option<Payload>,
+        settings: &Settings,
+    ) -> Result<ApplyResult> {
+        if !self.paired {
+            return Err(error("Missing sync group"));
+        }
+        validate(incoming)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let mut have = self.known_sequences()?;
+        let oversized = incoming.content_type == ContentType::Text
+            && incoming.content_bytes > settings.max_text_bytes as u64
+            && incoming.copy.is_some();
+        let share = favorites(&tx)?;
+        let mut floor = Floor::load(&tx, &incoming.key)?;
+        if let Some(d) = &incoming.deleted {
+            if !knows(&have, &d.stamp) || floor.deletion.is_none() {
+                remember_delete(&tx, incoming, d)?;
+            }
+            floor.delete(d);
+            floor.save(&tx, &incoming.key)?;
+        }
+        let mut old = state(&tx, &incoming.key)?;
+        let mut r = merged_record(old.as_ref(), incoming, share, &floor)?;
+        let mut id = tx
+            .query_row("SELECT id FROM clips WHERE sync_key=?1", [&r.key], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?;
+        let threshold = floor.deletion.as_ref().max(floor.copy.as_ref());
+        let wants_copy = stamp(&r.copy).is_some_and(|s| Some(s) > threshold && !knows(&have, s));
+        let wants_pin = pinned(&r) && stamp(&r.pin) > floor.pin.as_ref();
+        if id.is_none() && !oversized && (wants_copy || wants_pin) {
+            id = matching_row(&tx, &r, share)?;
+            if let Some(local_id) = &id {
+                if let Some(previous) = origin(&tx, local_id)?.snapshot {
+                    if pinned(&r) {
+                        clear_one(&tx, local_id)?;
+                        newer(&mut r.copy, &previous.copy);
+                    } else {
+                        floor = Floor::load(&tx, &previous.key)?;
+                        r = merged_record(Some(&previous), &r, share, &floor)?;
+                    }
+                    old = Some(previous);
+                }
+            }
+        }
+        let existing = id.is_some();
+        let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let copy = stamp(&r.copy);
+        let alive = copy > floor.deletion.as_ref().max(floor.copy.as_ref()) || pinned(&r);
+        let mut change = Applied::Ignored;
+        let mut trimmed = vec![];
+        let private = existing && !eligible(&tx, &id)?;
+        if !private && !alive && existing && old.is_some() {
+            let keep_local = !share
+                && tx.query_row("SELECT is_pinned FROM clips WHERE id=?1", [&id], |row| {
+                    row.get::<_, bool>(0)
+                })?;
+            if keep_local {
+                tx.execute("UPDATE clips SET sync_key=NULL WHERE id=?1", [&id])?;
+            } else {
+                Self::delete_rows(&tx, std::slice::from_ref(&id))?;
+                change = Applied::Deleted(id.clone());
+            }
+            tx.execute("DELETE FROM sync_stamps WHERE key=?1", [&r.key])?;
+        } else if !private
+            && alive
+            && (existing || wants_pin || wants_copy)
+            && old.as_ref() != Some(&r)
+        {
+            let info = &r
+                .copy
+                .as_ref()
+                .ok_or_else(|| error("Missing copy metadata"))?
+                .value;
+            let now = current_timestamp();
+            let time = if info.copied_at == 0.0 {
+                (copy.unwrap().time >> 16) as f64 / 1000.0
+            } else {
+                info.copied_at
+            }
+            .min(now);
+            let skip = oversized
+                || (!existing && !pinned(&r) && too_old(&tx, &id, time, settings)?)
+                || (!existing
+                    && r.content_type == ContentType::Files
+                    && info.device == device(&tx)?);
+            if skip {
+                if !existing {
+                    floor.clear(&r);
+                    floor.save(&tx, &r.key)?;
+                }
+            } else {
+                let mut item = if existing {
+                    self.read_item(&id, true)?
+                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?
+                } else {
+                    ClipItem {
+                        id: id.clone(),
+                        content: vec![],
+                        thumbnail: None,
+                        content_type: r.content_type.clone(),
+                        timestamp: time,
+                        copied_at: None,
+                        source_url: None,
+                        local_only: Some(false),
+                        is_pinned: false,
+                        pin_order: None,
+                        label: None,
+                        source_app: None,
+                        html: None,
+                        original_text: None,
+                    }
+                };
+                if copy != old.as_ref().and_then(|v| stamp(&v.copy)) {
+                    let payload = payload.or_else(|| incoming.inline.clone().map(Payload::Text));
+                    if !load_payload(&r, payload, &mut item, existing)? {
+                        return Ok(ApplyResult {
+                            change: Applied::NeedContent,
+                            trimmed,
+                        });
+                    }
+                    item.copied_at = (info.copied_at != 0.0).then_some(time);
+                    item.timestamp = item.timestamp.max(time);
+                    item.source_url.clone_from(&info.source_url);
+                    item.source_app.clone_from(&info.source_app);
+                    item.original_text = None;
+                }
+                if share {
+                    if r.label.is_some() || old.as_ref().is_some_and(|o| o.label.is_some()) {
+                        item.label = r.label.as_ref().and_then(|label| label.value.clone());
+                    }
+                    if r.pin.is_some() || old.as_ref().is_some_and(pinned) {
+                        item.pin_order = r.pin.as_ref().and_then(|p| p.value);
+                        item.is_pinned = item.pin_order.is_some();
+                    }
+                }
+                write_item(&tx, &item, &r, existing)?;
+                change = if existing {
+                    Applied::Updated(id.clone())
+                } else {
+                    Applied::Inserted(id.clone())
+                };
+                if !item.is_pinned {
+                    trimmed =
+                        self.prune_history_with_conn(&tx, settings.max_history_items, None)?;
+                }
+            }
+        }
+        if (!existing || !alive)
+            && matches!(change, Applied::Deleted(_) | Applied::Ignored)
+            && (r.label.is_some()
+                || incoming.label.is_some()
+                || old.as_ref().is_some_and(|o| o.label.is_some()))
+        {
+            floor.label = floor
+                .label
+                .take()
+                .max(stamp(&r.label).cloned())
+                .max(stamp(&incoming.label).cloned())
+                .max(old.as_ref().and_then(|o| stamp(&o.label)).cloned());
+            floor.save(&tx, &r.key)?;
+        }
+        if (!existing || !alive)
+            && matches!(change, Applied::Deleted(_) | Applied::Ignored)
+            && r.pin.is_some()
+            && !pinned(&r)
+            && stamp(&r.pin) != stamp(&r.copy)
+        {
+            r.copy = None;
+            r.files.clear();
+            r.label = None;
+            save(&tx, &r)?;
+        }
+        for s in stamps(incoming) {
+            observe(&tx, s.time)?;
+            have.entry(s.device.clone())
+                .or_default()
+                .insert(s.seq, s.seq);
+        }
+        store_received(&tx, &have)?;
+        tx.commit()?;
+        Ok(ApplyResult { change, trimmed })
+    }
+}
+
+#[cfg(test)]
+mod tests;

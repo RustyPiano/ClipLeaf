@@ -578,6 +578,7 @@ dependencies = [
  "data-encoding",
  "dirs 7.0.0",
  "enigo",
+ "getrandom 0.4.3",
  "icu_normalizer",
  "image",
  "img-parts",
