@@ -1120,6 +1120,29 @@ test('screenshots cover theme reveal from pointer and keyboard', async ({ page }
   await expect(root).not.toHaveClass(/switching-theme/);
 });
 
+test('theme changes from other windows apply without being written back', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  const root = page.locator('html');
+  await expect(root).toHaveClass(/dark/);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.themeWrites = [];
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === 'theme') w.themeWrites.push(value);
+      return setItem.call(this, key, value);
+    };
+    for (const value of ['dark', 'light', 'light-pink', 'light'])
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: value }));
+  });
+  await expect(root).not.toHaveClass(/dark|light-pink/);
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByText('System', { exact: true }).click();
+  await expect(root).toHaveClass(/dark/);
+  expect(await page.evaluate(() => (window as any).themeWrites)).toEqual(['system']);
+});
+
 test('theme changes immediately with reduced motion or without View Transitions', async ({
   page,
 }) => {

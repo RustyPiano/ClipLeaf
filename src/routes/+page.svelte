@@ -30,7 +30,6 @@
     };
 
     apply();
-    localStorage.setItem('theme', theme);
 
     if (theme === 'system') {
       media.addEventListener('change', apply);
