@@ -2,8 +2,8 @@
 
 @theme {
   --font-sans:
-    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
-    'Segoe UI', 'Microsoft YaHei', Roboto, sans-serif;
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI',
+    'Microsoft YaHei', Roboto, sans-serif;
   --font-mono:
     'SF Mono', ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
 
@@ -86,6 +86,15 @@
 
   --scrollbar-thumb: rgba(0, 0, 0, 0.16);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.3);
+  --settings-sidebar: #f3f3f4;
+  --settings-card-shadow: 0 1px 2px rgb(0 0 0 / 3.5%);
+  --settings-switch-off: rgba(0, 0, 0, 0.16);
+  --settings-segment-track: rgba(0, 0, 0, 0.055);
+  --settings-segment-active: #ffffff;
+  --settings-segment-shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+  --settings-control-bg: #ffffff;
+  --settings-slider-track: rgba(0, 0, 0, 0.12);
+  --settings-bar-other: rgba(0, 0, 0, 0.14);
   accent-color: var(--primary);
 }
 
@@ -138,6 +147,15 @@
 
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
+  --settings-sidebar: #17171a;
+  --settings-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --settings-switch-off: rgba(255, 255, 255, 0.18);
+  --settings-segment-track: rgba(255, 255, 255, 0.07);
+  --settings-segment-active: #2c2c31;
+  --settings-segment-shadow: 0 1px 2px rgb(0 0 0 / 35%), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  --settings-control-bg: rgba(255, 255, 255, 0.04);
+  --settings-slider-track: rgba(255, 255, 255, 0.15);
+  --settings-bar-other: rgba(255, 255, 255, 0.18);
   accent-color: var(--primary);
 }
 
@@ -190,6 +208,15 @@
 
   --scrollbar-thumb: rgba(130, 68, 90, 0.18);
   --scrollbar-thumb-hover: rgba(130, 68, 90, 0.34);
+  --settings-sidebar: #f6eff2;
+  --settings-card-shadow: 0 1px 2px rgb(110 50 72 / 5%);
+  --settings-switch-off: rgba(110, 50, 72, 0.17);
+  --settings-segment-track: rgba(110, 50, 72, 0.065);
+  --settings-segment-active: #fffdfe;
+  --settings-segment-shadow: 0 1px 2px rgb(110 50 72 / 10%), 0 0 0 0.5px rgba(110, 50, 72, 0.08);
+  --settings-control-bg: #fffdfe;
+  --settings-slider-track: rgba(110, 50, 72, 0.14);
+  --settings-bar-other: rgba(110, 50, 72, 0.17);
   accent-color: var(--primary);
 }
 
@@ -267,8 +294,12 @@ html.quickbar-window body {
 }
 
 @keyframes delayed-status {
-  from {visibility:hidden;}
-  to {visibility:visible;}
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
 }
 
 .qb-wait {
@@ -466,6 +497,165 @@ summary:active {
   scale: 1;
 }
 
+.settings-shell,
+.settings-dialog {
+  --qb-progress-track: var(--settings-slider-track);
+  --qb-progress-fill: var(--primary);
+}
+
+.settings-shell svg,
+.settings-dialog svg {
+  stroke-width: 1.65;
+}
+
+.settings-shell svg.settings-check-icon,
+.settings-dialog svg.settings-check-icon {
+  stroke-width: 2.5;
+}
+
+.settings-shell :is(button, summary, input, textarea, [tabindex]):focus-visible,
+.settings-dialog :is(button, summary, input, textarea, [tabindex]):focus-visible {
+  outline: 1.5px solid var(--ring);
+  outline-offset: 1.5px;
+  box-shadow: none;
+}
+
+.settings-shell .settings-input-bare:focus-visible,
+.settings-dialog .settings-input-bare:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.settings-shell .settings-no-press:active,
+.settings-dialog .settings-no-press:active {
+  scale: 1;
+}
+
+.settings-shell summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-number::-webkit-inner-spin-button,
+.settings-number::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.settings-number {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.settings-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 18px;
+  width: 100%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.settings-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--primary) 0%,
+    var(--primary) var(--slider-pct, 0%),
+    var(--settings-slider-track) var(--slider-pct, 0%),
+    var(--settings-slider-track) 100%
+  );
+}
+
+.settings-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 16%),
+    0 0.5px 1px rgb(0 0 0 / 8%);
+  transition:
+    transform 120ms ease-out,
+    box-shadow 120ms ease-out;
+}
+
+.dark .settings-slider::-webkit-slider-thumb {
+  background: #f4f4f5;
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+}
+
+.settings-slider:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.06);
+}
+
+.settings-slider:active:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.1);
+}
+
+.settings-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--settings-slider-track);
+}
+
+.settings-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+
+.settings-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 16%);
+}
+
+.dark .settings-slider::-moz-range-thumb {
+  background: #f4f4f5;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.settings-dialog {
+  margin: auto;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow:
+    0 20px 50px -12px rgb(0 0 0 / 24%),
+    0 0 0 0.5px var(--border);
+}
+
+.dark .settings-dialog {
+  box-shadow:
+    0 24px 56px -12px rgb(0 0 0 / 62%),
+    0 0 0 0.5px rgba(255, 255, 255, 0.08);
+}
+
+.settings-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.26);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.dark .settings-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.54);
+}
+
 .kbd-keycap {
   display: inline-flex;
   align-items: center;
@@ -491,8 +681,12 @@ summary:active {
   }
 
   @keyframes preview-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   @keyframes pin-pop {
@@ -590,6 +784,27 @@ summary:active {
   }
 
   .qb-fade-enter {
+    animation: qb-fade-enter 120ms ease-out both;
+  }
+
+  @keyframes settings-dialog-in {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+      scale: 0.985;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+      scale: 1;
+    }
+  }
+
+  .settings-dialog[open] {
+    animation: settings-dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .settings-dialog[open]::backdrop {
     animation: qb-fade-enter 120ms ease-out both;
   }
 }

@@ -13,9 +13,9 @@
   type="checkbox"
   role="switch"
   bind:checked
-  class="w-11 h-6 shrink-0 appearance-none rounded-full relative cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-50
-         before:content-[''] before:absolute before:top-1 before:left-1 before:w-4 before:h-4 before:bg-white checked:before:bg-primary-foreground before:rounded-full before:transition-transform
-         checked:before:translate-x-5 {className}"
-  style:background-color={checked ? 'var(--primary)' : 'var(--muted)'}
+  class="settings-no-press relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50
+         before:content-[''] before:absolute before:top-0.5 before:left-0.5 before:h-4 before:w-4 before:rounded-full before:bg-white before:shadow-[0_1px_2px_rgb(0_0_0_/_0.22)] before:transition-transform before:duration-150
+         checked:before:translate-x-4 checked:before:bg-primary-foreground {className}"
+  style:background-color={checked ? 'var(--primary)' : 'var(--settings-switch-off)'}
   {...rest}
 />

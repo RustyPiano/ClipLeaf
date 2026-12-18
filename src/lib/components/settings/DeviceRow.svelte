@@ -84,7 +84,7 @@
       aria-haspopup="menu"
       aria-expanded={open}
       class={[
-        'flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
         open
           ? 'bg-accent text-foreground'
           : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -107,7 +107,7 @@
         aria-label={title}
         tabindex="-1"
         class={[
-          'device-menu absolute right-0 z-20 min-w-32 whitespace-nowrap rounded-lg border border-border bg-card p-1 text-sm text-card-foreground shadow-lg',
+          'device-menu absolute right-0 z-20 min-w-32 whitespace-nowrap rounded-xl border border-border bg-card p-1 text-sm text-card-foreground shadow-lg',
           openUpward
             ? 'device-menu-up bottom-full mb-1 origin-bottom-right'
             : 'device-menu-down top-full mt-1 origin-top-right',
