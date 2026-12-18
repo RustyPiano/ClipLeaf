@@ -1,11 +1,5 @@
 export type ClosedReason =
-  | 'invalid'
-  | 'used'
-  | 'expired'
-  | 'ended'
-  | 'unreachable'
-  | 'update-computer'
-  | 'reload';
+  'invalid' | 'used' | 'expired' | 'ended' | 'unreachable' | 'update-computer' | 'reload';
 
 export type LinkState =
   | { kind: 'connecting' }
