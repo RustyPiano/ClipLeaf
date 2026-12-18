@@ -2,11 +2,40 @@ use rusqlite::{Connection, Result};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use super::{io_to_rusqlite_error, BackupFile, ClipStorage, StorageUsage};
 
 impl ClipStorage {
+    pub(super) fn read_snapshot(&self) -> Result<Option<Self>> {
+        let Some(path) = self.conn.path().filter(|path| !path.is_empty()) else {
+            return Ok(None);
+        };
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.execute_batch("BEGIN")?;
+        Ok(Some(Self {
+            metadata: Default::default(),
+            conn,
+            data_dir: self.data_dir.clone(),
+            output_root: self.output_root.clone(),
+            deleted: None,
+            paired: self.paired,
+        }))
+    }
+
+    pub(crate) fn read<T>(
+        storage: &Mutex<Self>,
+        query: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        let db = storage.lock().unwrap();
+        let Some(reader) = db.read_snapshot()? else {
+            return query(&db);
+        };
+        drop(db);
+        query(&reader)
+    }
+
     pub(super) fn ensure_incremental_auto_vacuum(conn: &Connection) -> Result<()> {
         const INCREMENTAL: i64 = 2;
 
@@ -65,6 +94,7 @@ impl ClipStorage {
             total,
             pinned,
             images,
+            image_bytes: self.image_bytes()?,
             database_bytes,
         })
     }
@@ -102,7 +132,7 @@ impl ClipStorage {
     }
 }
 
-fn directory_bytes(path: &Path) -> std::io::Result<u64> {
+pub(super) fn directory_bytes(path: &Path) -> std::io::Result<u64> {
     let mut bytes = 0;
     for entry in fs::read_dir(path)? {
         let entry = entry?;
