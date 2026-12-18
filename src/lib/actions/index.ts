@@ -47,6 +47,7 @@ export interface Submenu {
   id: string;
   label: string;
   children: Action[];
+  featured?: Action;
   pinyin?: string;
   disabled?: never;
   shortcut?: never;
@@ -221,7 +222,7 @@ function splitAction(full: ClipDetail, detail: ActionHost['detail']): Action {
   };
 }
 
-export function canShowQr(text: string) {
+function canShowQr(text: string) {
   return isSingleUrl(text) && new TextEncoder().encode(text.trim()).length <= 2000;
 }
 
@@ -238,6 +239,35 @@ function reportCleaningIssue(cleaned: ClipDetail) {
   return clipActions.openUrl(
     `https://github.com/RustyPiano/ClipLeaf/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
   );
+}
+
+export function trackingActions(full: ClipDetail): Action[] {
+  const original = full.originalText;
+  if (original)
+    return [
+      textResult(
+        'original',
+        name('取用清理前的原文', 'Use original text'),
+        'qu yong qing li qian de yuan wen',
+        () => original
+      ),
+      {
+        id: 'report',
+        label: i18n.t.reportCleaningIssue,
+        pinyin: 'fan kui lian jie qing li wen ti',
+        run: () => reportCleaningIssue(full),
+      },
+    ];
+  const cleaned = full.cleanedText;
+  if (!cleaned) return [];
+  return [
+    transform(
+      'cleanLinks',
+      name('清理跟踪参数', 'Remove tracking parameters'),
+      'qing li gen zong can shu',
+      () => cleaned
+    ),
+  ];
 }
 
 function pathsAction(item: ClipItem, paths?: string[]): Action {
@@ -268,7 +298,7 @@ function linkActions(item: ClipItem, text: string) {
       label: t.showQrCode,
       pinyin: 'xian shi er wei ma',
       preview: () => text,
-      run: () => finishTip('qr'),
+      run: () => undefined,
     });
   return actions;
 }
@@ -298,9 +328,17 @@ function imageActions(item: ClipItem, imageText: ClipDetail['imageText'] | undef
 
 type Detail = ClipDetail & { previewTruncated?: boolean };
 
+export type ActionDetail =
+  | Detail
+  | {
+      id: string;
+      contentType: 'image';
+      imageText: ClipDetail['imageText'];
+    };
+
 export function contentActions(
   item: ClipItem,
-  full: Detail | null,
+  full: ActionDetail | null,
   host: ActionHost,
   {
     table = false,
@@ -351,42 +389,17 @@ export function contentActions(
       );
     }
     if (!ordinary && !link) return actions;
-    const cleaned = full.cleanedText;
-    if (cleaned && !full.originalText)
+    actions.push(...trackingActions(full));
+    const url = item.sourceUrl;
+    if (url)
       actions.push(
         transform(
-          'cleanLinks',
-          name('清理跟踪参数', 'Remove tracking parameters'),
-          'qing li gen zong can shu',
-          () => cleaned
-        )
-      );
-    const url = item.sourceUrl;
-    const source = url
-      ? transform(
           'sourceUrl',
           name('附上来源网页', 'Append source URL'),
           'fu shang lai yuan wang ye',
           () => text + '\n' + url
         )
-      : null;
-    const original = full.originalText;
-    if (original)
-      actions.push(
-        textResult(
-          'original',
-          name('取用清理前的原文', 'Use original text'),
-          'qu yong qing li qian de yuan wen',
-          () => original
-        ),
-        {
-          id: 'report',
-          label: t.reportCleaningIssue,
-          pinyin: 'fan kui lian jie qing li wen ti',
-          run: () => reportCleaningIssue(full),
-        }
       );
-    if (source) actions.push(source);
     if (ordinary) {
       const conversions: Action[] = [];
       if (hasLines(text))
@@ -460,27 +473,34 @@ export function contentActions(
   }
   if (full?.contentType === 'files' && !full.truncated) {
     const missing = clipDetails.missingIndices(item.id);
-    const files = full.filePaths.flatMap((path, index): Action[] =>
-      missing.has(index)
-        ? []
-        : [
-            {
-              id: 'file-' + index,
-              label: fileBasename(path) || path,
-              run: () => clipActions.revealInFolder(path),
-            },
-          ]
-    );
-    const label = isMac ? t.revealInFinder : t.revealInFolder;
-    const pinyin = isMac ? 'zai fang da zhong xian shi' : 'zai wen jian jia zhong xian shi';
-    if (files.length > 1) actions.push({ id: 'reveal', label, pinyin, children: files });
-    else if (files.length)
-      actions.push({
-        ...files[0],
+    const paths = full.filePaths.filter((_, index) => !missing.has(index));
+    if (paths.length) {
+      const reveal: Action = {
         id: 'reveal',
-        label,
-        pinyin,
-      });
+        label: isMac ? t.revealInFinder : t.revealInFolder,
+        pinyin: isMac ? 'zai fang da zhong xian shi' : 'zai wen jian jia zhong xian shi',
+        run: () => clipActions.revealInFolder(paths),
+      };
+      if (paths.length === 1) actions.push(reveal);
+      else
+        actions.push({
+          id: reveal.id,
+          label: reveal.label,
+          pinyin: reveal.pinyin,
+          featured: reveal,
+          children: full.filePaths.flatMap((path, index) =>
+            missing.has(index)
+              ? []
+              : [
+                  {
+                    id: 'file-' + index,
+                    label: fileBasename(path) || path,
+                    run: () => clipActions.revealInFolder([path]),
+                  },
+                ]
+          ),
+        });
+    }
     if (full.hasPhotos && !clipDetails.fileMissing(item.id))
       actions.push({
         id: 'withoutLocation',
@@ -492,26 +512,31 @@ export function contentActions(
   return actions;
 }
 
-export function featuredActions(content: MenuEntry[], full: Detail | null, table: boolean) {
-  const text = full?.text ?? '';
+export function featuredActions(
+  item: ClipItem,
+  full: ActionDetail | null,
+  host: ActionHost,
+  content: MenuEntry[],
+  table: boolean
+): Action[] {
+  if (!full || full.id !== item.id || !content.length) return [];
+  const pick = (...ids: string[]) =>
+    ids.flatMap((id) => {
+      const entry = content.find((action) => action.id === id);
+      if (!entry) return [];
+      return 'children' in entry ? (entry.featured ?? []) : entry;
+    });
+  if (full.contentType === 'image') return [editAction(item, host.detail), ...pick('imageText')];
+  if (item.contentType === 'files') return pick('reveal', 'withoutLocation');
+  const link = pick('open', 'qr');
+  if (link.length) return link;
+  const json = pick('formatJson');
+  if (json.length) return json;
   const featured: Action[] = [];
-  for (const id of [
-    'open',
-    'cleanLinks',
-    'withoutLocation',
-    'split',
-    'joinLines',
-    'imageText',
-    'reveal',
-    'formatJson',
-    'qr',
-  ]) {
-    const entry = content.find((action) => action.id === id);
-    if (!entry) continue;
-    if (id === 'split' && !table && (!hasLines(text) || looksLikeCode(text) || canJoin(text)))
-      continue;
-    featured.push('children' in entry ? { ...entry.children[0], id, label: entry.label } : entry);
-  }
+  if (table || (hasLines(full.text) && !looksLikeCode(full.text)))
+    featured.push(...pick(!table && canJoin(full.text) ? 'joinLines' : 'split'));
+  if (item.hasHtml)
+    featured.push(...standardActions(item, full).filter((action) => action.id === 'format'));
   return featured;
 }
 

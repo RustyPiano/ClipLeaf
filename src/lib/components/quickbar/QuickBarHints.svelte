@@ -47,8 +47,6 @@
   const tipText = $derived.by(() => {
     if (activeTip === 'firstUse')
       return clipboardStore.autoPaste ? labels.firstPaste : labels.firstCopy;
-    if (activeTip === 'format')
-      return i18n.format(labels.format, { format: clipActions.alternateFormatLabel });
     return activeTip ? labels[activeTip] : '';
   });
 </script>

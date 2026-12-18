@@ -4,6 +4,7 @@
   import { tick, untrack } from 'svelte';
   import { ClipboardList, Loader2, Plus, Search } from 'lucide-svelte';
   import { ROW_HEIGHT_REM } from '$lib/constants';
+  import type { Action } from '$lib/actions';
   import type { ClipItem } from '$lib/types';
   import { invoke } from '@tauri-apps/api/core';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -22,6 +23,11 @@
     selectedIndex,
     previewTransferId,
     canReorder,
+    showPreview,
+    featured,
+    onAction,
+    onDragEnd,
+    onReordered,
     shortcutFailed,
     focusSearch,
     openNewPinned,
@@ -35,6 +41,11 @@
     selectedIndex: number;
     previewTransferId?: string;
     canReorder: boolean;
+    showPreview: boolean;
+    featured: Action[];
+    onAction: (action: Action) => void;
+    onDragEnd: () => void;
+    onReordered: () => void;
     shortcutFailed: boolean;
     focusSearch: () => void;
     openNewPinned: () => void;
@@ -57,6 +68,7 @@
 
   let resultsScroller: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
+  let viewportWidth = $state(0);
   let viewportHeight = $state(440);
   let rowHeight = $state(ROW_HEIGHT_REM * 16);
   const OVERSCAN = 5;
@@ -67,6 +79,137 @@
     Math.min(displayItems.length, Math.ceil((scrollTop + viewportHeight) / rowHeight) + OVERSCAN)
   );
   const visibleItems = $derived(displayItems.slice(startIndex, endIndex));
+  let drag = $state.raw<{
+    item: ClipItem;
+    pointer: number;
+    from: number;
+    offset: number;
+    top: number;
+    bottom: number;
+    initialScroll: number;
+  }>();
+  let pointerY = $state(0);
+  const dragTop = $derived(
+    drag
+      ? scrollTop +
+          Math.max(0, Math.min(viewportHeight - rowHeight, pointerY - drag.top - drag.offset))
+      : 0
+  );
+  const target = $derived(Math.min(displayItems.length - 1, Math.round(dragTop / rowHeight)));
+  const rows = $derived.by(() => {
+    const rendered = visibleItems.map((item, index) => ({ item, position: startIndex + index }));
+    if (
+      drag &&
+      displayItems[drag.from]?.id === drag.item.id &&
+      (drag.from < startIndex || drag.from >= endIndex)
+    )
+      rendered.push({ item: drag.item, position: drag.from });
+    return rendered;
+  });
+
+  function shiftFor(position: number) {
+    if (!drag) return 0;
+    if (position > drag.from && position <= target) return -rowHeight;
+    if (position < drag.from && position >= target) return rowHeight;
+    return 0;
+  }
+
+  export function isReordering() {
+    return !!drag;
+  }
+
+  export function cancelReorder() {
+    if (drag && resultsScroller) {
+      resultsScroller.scrollTop = drag.initialScroll;
+      scrollTop = resultsScroller.scrollTop;
+    }
+    endReorder();
+  }
+
+  function endReorder() {
+    if (!drag) return;
+    if (resultsScroller?.hasPointerCapture(drag.pointer))
+      resultsScroller.releasePointerCapture(drag.pointer);
+    drag = undefined;
+    onDragEnd();
+  }
+
+  function beginReorder(item: ClipItem, from: number, press: PointerEvent, event: PointerEvent) {
+    if (!resultsScroller) return;
+    const { top, bottom } = resultsScroller.getBoundingClientRect();
+    resultsScroller.setPointerCapture(event.pointerId);
+    selectionStore.setSelectedIndex(from, displayItems);
+    drag = {
+      item,
+      from,
+      pointer: event.pointerId,
+      top,
+      bottom,
+      initialScroll: resultsScroller.scrollTop,
+      offset: press.clientY - top + resultsScroller.scrollTop - from * rowHeight,
+    };
+    moveReorder(event);
+  }
+
+  function moveReorder(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    if (!(event.buttons & 1)) return cancelReorder();
+    if (
+      event.clientX < 0 ||
+      event.clientX >= window.innerWidth ||
+      event.clientY < 0 ||
+      event.clientY >= window.innerHeight
+    ) {
+      const { item } = drag;
+      cancelReorder();
+      void clipActions.drag(item);
+      return;
+    }
+    pointerY = event.clientY;
+  }
+
+  async function dropReorder(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    pointerY = event.clientY;
+    const { item, from } = drag;
+    const to = target;
+    endReorder();
+    if (from === to || !canReorder) return;
+    const after = to === 0 ? null : displayItems[to > from ? to : to - 1].id;
+    try {
+      await clipboardStore.movePinned(item.id, after);
+      onReordered();
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+      revealSelection();
+    }
+  }
+
+  $effect(() => {
+    const current = drag;
+    const scroller = resultsScroller;
+    if (!current) return;
+    if (!scroller || !canReorder || displayItems[current.from]?.id !== current.item.id)
+      return cancelReorder();
+    let last = performance.now();
+    const scroll = (now: number) => {
+      if (current !== drag) return;
+      const edge = Math.min(40, rowHeight / 2);
+      const delta =
+        Math.min(0, pointerY - current.top - edge) + Math.max(0, pointerY - current.bottom + edge);
+      if (delta) {
+        scroller.scrollTop +=
+          Math.max(-1, Math.min(1, delta / edge)) * Math.min(now - last, 32) * 0.8;
+        scrollTop = scroller.scrollTop;
+      }
+      last = now;
+      frame = requestAnimationFrame(scroll);
+    };
+    let frame = requestAnimationFrame(scroll);
+
+    return () => cancelAnimationFrame(frame);
+  });
+
   const selectionOrder = $derived.by(() => {
     const positions = new Map<string, number>();
     if (multiCount > 1) {
@@ -155,6 +298,7 @@
     const observer = new ResizeObserver(() => {
       if (!element.clientHeight) return;
       viewportHeight = element.clientHeight;
+      viewportWidth = element.clientWidth;
       rowHeight = parseFloat(getComputedStyle(document.documentElement).fontSize) * ROW_HEIGHT_REM;
     });
     observer.observe(element);
@@ -289,24 +433,35 @@
   <div
     id="clipboard-results"
     role="grid"
+    tabindex="-1"
     aria-rowcount={displayItems.length}
-    aria-colcount={multiCount ? 2 : 3}
+    aria-colcount={multiCount || showPreview ? 2 : 3}
     aria-label={history
       ? labels.copyOrder
       : selectionStore.panel === 'pinned'
         ? t.pinned
         : t.history}
     aria-multiselectable={!history}
-    style:overflow-anchor={history ? 'none' : undefined}
+    style:overflow-anchor={history || drag ? 'none' : undefined}
     aria-busy={clipboardStore.interactionPending}
     bind:this={resultsScroller}
     {@attach observeScroller}
-    class="min-h-0 flex-1 overflow-y-auto px-2"
+    class="relative min-h-0 flex-1 overflow-y-auto px-2"
+    class:ordering={!!drag}
+    onpointermove={moveReorder}
+    onpointerup={dropReorder}
+    onpointercancel={cancelReorder}
+    onlostpointercapture={(event) => {
+      if (event.target === resultsScroller) cancelReorder();
+    }}
     onscroll={handleScroll}
   >
     <div style:height={`${startIndex * rowHeight}px`} aria-hidden="true"></div>
-    {#each visibleItems as item, index (item.id)}
-      {@const position = startIndex + index}
+    {#each rows as { item, position } (item.id)}
+      {@const dragged = drag?.item.id === item.id}
+      {#if dragged && position >= startIndex && position < endIndex}
+        <div aria-hidden="true" style:height={rowHeight + 'px'}></div>
+      {/if}
       <ClipboardItem
         {item}
         selected={position === selectedIndex}
@@ -314,9 +469,12 @@
         multiSelected={selectionStore.selectedIds.has(item.id)}
         multiSelecting={multiCount > 0}
         selectionPosition={selectionOrder.get(item.id)}
-        showReorder={canReorder}
-        canMoveUp={position > 0}
-        canMoveDown={position < displayItems.length - 1}
+        {showPreview}
+        {featured}
+        {onAction}
+        dragTop={dragged ? dragTop : undefined}
+        shift={shiftFor(position)}
+        labeled={viewportWidth >= 700}
         searchQuery={clipboardStore.displayQuery}
         slotLabel={!multiCount && position < 9
           ? shortcutLabel(`CommandOrControl+${position + 1}`)
@@ -329,10 +487,9 @@
         onToggleSelect={() => selectionStore.toggleSelected(item.id)}
         onExtendSelect={() => selectionStore.extendTo(item.id, displayItems)}
         onUse={() => clipActions.useClip(item)}
-        onReorder={(direction) =>
-          void clipboardStore
-            .reorderPinned(item.id, direction)
-            .catch((error) => toastStore.add(userError(error), 'error'))}
+        onReorder={canReorder
+          ? (press, event) => beginReorder(item, position, press, event)
+          : undefined}
       />
     {/each}
     <div
@@ -344,3 +501,14 @@
 {#if !history && clipboardStore.searchHasMore}
   <p class="px-3 py-1 text-xs text-muted-foreground" role="status">{t.searchLimit}</p>
 {/if}
+
+<style>
+  .ordering {
+    cursor: grabbing;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .ordering :global(.clip-row:not(.reordering)) {
+      transition: translate 130ms ease-out;
+    }
+  }
+</style>

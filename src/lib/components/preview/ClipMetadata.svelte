@@ -1,4 +1,10 @@
 <script lang="ts">
+  import { runQuickAction, trackingActions, type ActionHost, type Action } from '$lib/actions';
+  import { getAbortSignal } from 'svelte';
+  import { selectionStore } from '$lib/stores/selection.svelte';
+  import { MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
+  import { toastStore } from '$lib/stores/toast.svelte';
+  import { userError } from '$lib/utils/user-error';
   import type { ClipItem, ClipDetail } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
@@ -15,7 +21,8 @@
     textIsPartial,
     imageDimensions,
     multi,
-    onFilterSource,
+    host,
+    suggestClean,
   }: {
     item: ClipItem;
     full: ClipDetail | null;
@@ -23,7 +30,8 @@
     textIsPartial: boolean;
     imageDimensions: { width: number; height: number } | null;
     multi: boolean;
-    onFilterSource: (app: string) => void;
+    host: ActionHost;
+    suggestClean: boolean;
   } = $props();
 
   const t = $derived(i18n.t);
@@ -59,6 +67,28 @@
     const sum = files.reduce((total, file) => total + file.bytes, 0);
     return sum > 0 || !hasUnknownFolder ? sum : null;
   });
+
+  const tracking = $derived(
+    full && !multi ? { actions: trackingActions(full), signal: getAbortSignal() } : null
+  );
+
+  async function runTracking(action: Action) {
+    if (!full || !tracking) return;
+    if (action.id !== 'original') return runQuickAction(action, host, full.text);
+    const revision = selectionStore.beginUse();
+    const { signal } = tracking;
+    try {
+      const complete =
+        full.originalText && full.originalText.length >= MAX_TEXT_DETAIL_BYTES
+          ? await clipDetails.forActions(full.id, signal)
+          : full;
+      if (signal.aborted || !selectionStore.isCurrentUse(revision)) return;
+      if (!complete?.originalText) throw new Error(t.loadContentFailed);
+      await action.run('default', complete.originalText);
+    } catch (error) {
+      if (!signal.aborted) toastStore.add(userError(error, 'loadContentFailed'), 'error');
+    }
+  }
 </script>
 
 <dl class="space-y-1 text-muted-foreground">
@@ -85,7 +115,7 @@
               : i18n.format(t.filterSource, { app: item.sourceApp })}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => {
-              if (item.sourceApp) onFilterSource(item.sourceApp);
+              if (item.sourceApp) host.filter(item.sourceApp);
             }}
           >
             {#if appIcon}
@@ -144,15 +174,34 @@
         {item.hasHtml ? t.richTextFormat : t.plainTextFormat}
       </dd>
     </div>
-    {#if full?.originalText}
-      <div class="flex items-center justify-between gap-2">
-        <dt class="flex-none">{t.infoTracking}</dt>
-        <dd
-          class="min-w-0 truncate text-right text-foreground/90"
-          title={full.removedTracking.join(', ')}
-        >
-          {full.removedTracking.length ? full.removedTracking.join(', ') : t.trackingParams}
-        </dd>
+    {#if full?.originalText || full?.cleanedText}
+      <div class="flex items-center gap-2">
+        <dt class="min-w-0 truncate" title={t.trackingParams}>{t.trackingParams}</dt>
+        {#if full.originalText}
+          <dd class="min-w-0 flex-1 truncate text-right" title={full.removedTracking.join(', ')}>
+            {full.removedTracking.join(', ')}
+          </dd>
+        {/if}
+        {#if tracking}
+          <dd class="ml-auto flex shrink-0 items-center gap-2">
+            {#each tracking.actions as action (action.id)}
+              <button
+                type="button"
+                class="qb-link-text shrink-0 hover:underline"
+                class:underline={suggestClean && action.id === 'cleanLinks'}
+                disabled={clipActions.isUsing}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => runTracking(action)}
+              >
+                {action.id === 'original'
+                  ? t.useOriginal
+                  : action.id === 'report'
+                    ? t.report
+                    : t.cleanUp}
+              </button>
+            {/each}
+          </dd>
+        {/if}
       </div>
     {/if}
   {:else if item.contentType === 'image'}

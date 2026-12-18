@@ -40,9 +40,9 @@
   const t = $derived(i18n.t);
   const imageUrl = $derived(full?.imageUrl || item.content);
   const imageQrIsUrl = $derived(imageQrText !== null && isSingleUrl(imageQrText));
-  let recognized = $state.raw<ImageTextLine[]>([]);
+  let recognized = $state.raw<ImageTextLine[]>();
   onMount(() => clipDetails.watchImageText(item.id, loadTextOnly, (lines) => (recognized = lines)));
-  const lines = $derived(full?.imageText.length ? full.imageText : recognized);
+  const lines = $derived(full?.imageText.length ? full.imageText : (recognized ?? []));
   const layout = $derived(
     imageTextLayout(lines, clipboardStore.displayQuery ? item.highlights?.imageRanges : undefined)
   );
@@ -63,8 +63,9 @@
       : []),
   ]);
 
-  export function recognizedText() {
-    return lines;
+  export function actionDetail() {
+    if (!full && (!loadTextOnly || !recognized)) return null;
+    return { id: item.id, contentType: 'image' as const, imageText: lines };
   }
 
   export function selectedText() {

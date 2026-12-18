@@ -792,6 +792,15 @@ fn existing_favorites_match_by_label_import_and_reorder_stamp_only_changes() {
     assert_eq!(original, record(&a, &three));
     let changes = a.export_changes(&have, true, false).unwrap();
     assert_eq!(changes.records.len(), 2);
+    let have = a.sync_have().unwrap();
+    a.move_pinned(&three, None).unwrap();
+    assert_eq!(
+        a.export_changes(&have, true, false).unwrap().records.len(),
+        3
+    );
+    transfer(&a, &b);
+    let first = &b.get_pinned_clip_previews(3).unwrap()[0];
+    assert_eq!(record(&b, &first.id).inline.unwrap().text, "third");
     a.batch_delete(&[one, two]).unwrap();
     transfer(&a, &b);
     assert_eq!(b.usage().unwrap().pinned, 1);
