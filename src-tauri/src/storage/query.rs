@@ -32,7 +32,8 @@ pub(super) fn preview_columns(text_preview: &str) -> String {
      output_thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app,
      (html IS NOT NULL) AS has_html, output_size AS content_bytes,
      CASE WHEN content_type='files' THEN json_array_length(CAST(content AS TEXT)) ELSE 0 END AS file_count,
-     CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url, source_device, annotated",
+     CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url, source_device, annotated,
+     content_type='files' AND source_device IS NOT NULL AND remote_files IS NULL",
         ClipFilter::Link.sql_clause()
     )
 }
@@ -514,6 +515,7 @@ impl ClipStorage {
     pub(super) fn preview_from_row(row: &Row<'_>) -> Result<ClipPreviewItem> {
         Ok(ClipPreviewItem {
             has_annotation: row.get(16)?,
+            local_files: row.get(17)?,
             id: row.get(0)?,
             preview_content: row.get(1)?,
             thumbnail: row.get(2)?,

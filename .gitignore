@@ -16,6 +16,8 @@ dist/
 dist-ssr/
 
 src-tauri/target/
+phone/page/target/
+phone/web/src/pkg/
 src-tauri/gen/
 
 .vscode/

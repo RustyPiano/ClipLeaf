@@ -1,6 +1,6 @@
 mod destination;
 mod source;
-pub(crate) use destination::set_modified;
+pub(crate) use destination::{filenames, set_modified};
 
 use super::{
     engine::Host,

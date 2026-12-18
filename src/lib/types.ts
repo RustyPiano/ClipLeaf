@@ -19,6 +19,8 @@ export type { RemoteFileInfo } from './bindings/RemoteFileInfo';
 export type { RemoteFileStatus } from './bindings/RemoteFileStatus';
 export type RemoteFilesProgress = { id: string; received: number; total: number };
 export type { Settings } from './bindings/Settings';
+export type { PhoneState } from './bindings/PhoneState';
+export type { PhoneStatus } from './bindings/PhoneStatus';
 export type { PairingCode } from './bindings/PairingCode';
 export type { SyncDevice } from './bindings/SyncDevice';
 export type { SyncStatus } from './bindings/SyncStatus';

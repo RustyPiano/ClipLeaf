@@ -112,6 +112,7 @@ pub struct ClipItem {
 
 #[derive(Debug, Clone)]
 pub struct ClipPreviewItem {
+    pub local_files: bool,
     pub has_annotation: bool,
     pub id: String,
     pub preview_content: Vec<u8>,
@@ -193,6 +194,9 @@ pub struct FrontendClipItem {
     pub has_annotation: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub local_files: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub highlights: Option<SearchHighlights>,
 }
 
@@ -230,6 +234,7 @@ impl FrontendClipItem {
             file_count: item.file_count,
             is_link: item.is_link,
             has_annotation: item.has_annotation.then_some(true),
+            local_files: item.local_files.then_some(true),
             highlights: item.highlights,
         }
     }
