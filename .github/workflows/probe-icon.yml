@@ -1,0 +1,46 @@
+name: 3.0 icon probe
+on:
+  push:
+    branches: ['probe/3.0']
+    paths:
+      - 'probe-icon/**'
+      - '.github/workflows/probe-icon.yml'
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version && actool --version
+      - name: Build probe apps
+        run: |
+          set -eux
+          out="$RUNNER_TEMP/car"
+          mkdir -p "$out"
+          cp -R probe-icon/AppIcon.icon "$RUNNER_TEMP/Icon.icon"
+          actool "$RUNNER_TEMP/Icon.icon" --compile "$out" --output-format human-readable-text --notices --warnings --output-partial-info-plist "$out/info.plist" --app-icon Icon --include-all-app-icons --accent-color AccentColor --enable-on-demand-resources NO --development-region en --target-device mac --minimum-deployment-target 26.0 --platform macosx
+          ls -la "$out"
+          cat "$out/info.plist"
+          for name in New Old; do
+            app="$RUNNER_TEMP/$name.app"
+            mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+            printf '#!/bin/sh\n' > "$app/Contents/MacOS/probe"
+            chmod +x "$app/Contents/MacOS/probe"
+            cp probe-icon/icon.icns "$app/Contents/Resources/icon.icns"
+            plist="$app/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string probe" -c "Add :CFBundleIdentifier string app.clipleaf.iconprobe.$name" -c "Add :CFBundlePackageType string APPL" -c "Add :CFBundleIconFile string icon.icns" "$plist"
+            if [ "$name" = New ]; then
+              cp "$out/Assets.car" "$app/Contents/Resources/Assets.car"
+              /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string Icon" "$plist"
+            fi
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+          done
+          swift probe-icon/render.swift "$RUNNER_TEMP/New.app" "$RUNNER_TEMP/Old.app" "$RUNNER_TEMP/png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: icon-probe
+          path: ${{ runner.temp }}/png
+          retention-days: 3
