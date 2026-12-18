@@ -171,20 +171,27 @@ function parts(text: string, separator: RegExp) {
 const punctuation = { comma: /[,，]/g, enumeration: /、/g, semicolon: /[;；]/g, pipe: /\|/g };
 export type Mode = 'cells' | 'lines' | keyof typeof punctuation | 'space' | 'manual';
 
+function sameSpans(a: Span[], b: Span[]) {
+  return (
+    a.length === b.length &&
+    a.every((span, i) => span.start === b[i].start && span.end === b[i].end)
+  );
+}
+
 export function splitModes({ text, cells }: Content) {
   const modes = new Map<Mode, Span[]>();
-  if (cells.length >= 2) modes.set('cells', cells);
-  const lines = parts(text, /\r\n|[\r\n\u2028\u2029]/g);
-  if (lines.length >= 2) modes.set('lines', lines);
+  const add = (mode: Mode, spans: Span[]) => {
+    if (spans.length >= 2 && ![...modes.values()].some((other) => sameSpans(other, spans)))
+      modes.set(mode, spans);
+  };
+  add('cells', cells);
+  add('lines', parts(text, /\r\n|[\r\n\u2028\u2029]/g));
   const marks = (Object.keys(punctuation) as (keyof typeof punctuation)[])
     .map((key) => ({ key, spans: parts(text, punctuation[key]) }))
     .filter((mark) => mark.spans.length >= 2)
     .sort((a, b) => b.spans.length - a.spans.length);
-  for (const { key, spans } of marks.slice(0, 2)) modes.set(key, spans);
-  if (!marks.length && !/[\r\n\u2028\u2029]/.test(text)) {
-    const spaces = parts(text, /[ \u3000]+/g);
-    if (spaces.length >= 2) modes.set('space', spaces);
-  }
+  for (const { key, spans } of marks.slice(0, 2)) add(key, spans);
+  if (!marks.length && !/[\r\n\u2028\u2029]/.test(text)) add('space', parts(text, /[ \u3000]+/g));
   modes.set('manual', []);
   const initial: Mode = modes.has('cells') ? 'cells' : modes.has('lines') ? 'lines' : 'manual';
   return { modes, initial };
