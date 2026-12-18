@@ -1,0 +1,39 @@
+name: Website rules
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src-tauri/rules/**'
+      - '.github/workflows/website-rules.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: website-rules
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  redeploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Wait until the raw file matches main
+        run: |
+          URL="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/src-tauri/rules/tracking-rules-v1.json"
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent --show-error --max-time 30 "$URL" | cmp --silent - src-tauri/rules/tracking-rules-v1.json; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$URL still differs from main after 10 minutes" >&2
+          exit 1
+      - name: Rebuild the website
+        env:
+          DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: curl --fail --silent --show-error --max-time 30 --request POST "$DEPLOY_HOOK" --output /dev/null

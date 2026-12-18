@@ -32,8 +32,9 @@ for f in README.md README_ZH.md; do
   sedi -E "s/ClipLeaf_[0-9]+\.[0-9]+\.[0-9]+_/ClipLeaf_${VERSION}_/g" "$f"
 done
 
-NOTES="release_notes_${VERSION}.md"
+NOTES=".github/release-notes/${VERSION}.md"
 if [ ! -f "$NOTES" ]; then
+  mkdir -p .github/release-notes
   cat > "$NOTES" <<EOF
 ## ClipLeaf v${VERSION}
 

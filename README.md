@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="website/public/icon.png" alt="ClipLeaf" width="112" />
+<img src="src-tauri/icons/128x128@2x.png" alt="ClipLeaf" width="112" />
 
 # ClipLeaf
 
@@ -15,9 +15,9 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 
 <br />
 
-<a href="https://clipleaf.app/en/#demo"><img src="docs/images/clipleaf-en-plain-paste.gif" alt="ClipLeaf demo: paste web text into a document without bringing its formatting" width="820" /></a>
+<a href="https://clipleaf.app/en/#demo"><img src="docs/images/quickbar-en.png" alt="ClipLeaf QuickBar: search clipboard history and preview the selected item" width="820" /></a>
 
-[Watch the full demo](https://clipleaf.app/en/#demo) · [QuickBar screenshot](docs/images/quickbar-en.png)
+[Watch the demo](https://clipleaf.app/en/#demo)
 
 </div>
 
