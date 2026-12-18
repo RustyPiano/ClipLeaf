@@ -2,6 +2,7 @@
   import Card from '$lib/components/ui/Card.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
+  import Slider from '$lib/components/ui/Slider.svelte';
   import { onDestroy, onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { userError } from '$lib/utils/user-error';
@@ -172,124 +173,153 @@
 />
 
 <div class="space-y-6">
-  <h2 class="text-lg font-semibold">{t.settingsGeneral}</h2>
+  <h2 class="text-lg font-semibold tracking-[-0.015em]">{t.settingsGeneral}</h2>
 
-  <Card class="p-6 space-y-6">
-    <div class="flex items-center justify-between gap-3">
-      <label for="enable-autostart" class="text-sm font-medium cursor-pointer">
-        {t.autostart}
-      </label>
+  <Card class="divide-y divide-border">
+    <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+      <span class="text-sm font-medium leading-snug text-foreground">{t.autostart}</span>
       <Switch id="enable-autostart" bind:checked={settings.enableAutostart} />
-    </div>
-
-    {#each shortcutFields as field (field)}
-      {@const value = settings[field]}
-      {@const active = recording === field}
-      <div
-        class="space-y-2 border-t border-border pt-4"
-        role="group"
-        aria-labelledby={field + '-label'}
-      >
-        <div class="flex items-center justify-between gap-3">
-          <span id={field + '-label'} class="text-sm font-medium">
-            {field === 'globalShortcut' ? t.openClipLeaf : t[field]}
-          </span>
-          <div class="flex items-center gap-2">
-            {#if field !== 'globalShortcut' && value && !active}
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!!recording}
-                onclick={() => (settings[field] = null)}
-              >
-                {t.clear}
-              </Button>
-            {/if}
-            <Button
-              id={field + '-record'}
-              variant="outline"
-              size="sm"
-              disabled={!!recording && !active}
-              onclick={() => (active ? stopRecording() : startRecording(field))}
-            >
-              {active ? t.cancel : value ? t.changeShortcut : t.setShortcut}
-            </Button>
-          </div>
-        </div>
-        <div
-          class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
-          aria-live="polite"
-        >
-          {#if field === 'previousShortcut' && !active}<span class="mr-auto">
-              {t.previousShortcutHint}
-            </span>{/if}
-          {#each active ? recordedKeys : formatShortcut(value ?? '') as key, index (index)}
-            <kbd class="kbd-keycap">{key}</kbd>
-          {/each}
-          {#if active}
-            <span>{needsModifier ? t.shortcutModifierRequired : t.recordingHint}</span>
-          {:else if !value}
-            <span>{t.shortcutUnset}</span>
-          {/if}
-        </div>
-      </div>
-    {/each}
+    </label>
   </Card>
 
-  <section class="space-y-3">
-    <h3 class="text-sm font-semibold">{t.settingsTray}</h3>
-    <Card class="space-y-6 p-6">
-      {#if !isLinux}
-        <div class="flex items-center justify-between gap-3">
-          <div class="space-y-0.5">
-            <label for="tray-click-opens-quickbar" class="text-sm font-medium cursor-pointer">
-              {t.trayClickOpensQuickbar}
-            </label>
-            <p class="text-xs text-muted-foreground">{t.trayClickOpensQuickbarDesc}</p>
-          </div>
-          <Switch id="tray-click-opens-quickbar" bind:checked={settings.trayClickOpensQuickbar} />
-        </div>
-      {/if}
-      <div class="flex items-center justify-between gap-3">
-        <label for="tray-labels-only" class="cursor-pointer text-sm font-medium">
-          {labels.trayLabelsOnly}
-        </label>
-        <Switch id="tray-labels-only" bind:checked={settings.trayLabelsOnly} />
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <label for="hide-tray-recent" class="cursor-pointer text-sm font-medium">
-          {labels.hideTrayRecent}
-        </label>
-        <Switch id="hide-tray-recent" bind:checked={settings.hideTrayRecent} />
-      </div>
-      {#each traySliders as slider (slider.id)}
+  <section class="space-y-2">
+    <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.shortcutsTitle}</h3>
+    <Card class="divide-y divide-border">
+      {#each shortcutFields as field (field)}
+        {@const value = settings[field]}
+        {@const active = recording === field}
         <div
-          class="space-y-3"
-          hidden={slider.field === 'maxRecentInTray' && settings.hideTrayRecent}
+          class="space-y-2.5 px-4 py-3.5 sm:px-5"
+          role="group"
+          aria-labelledby={field + '-label'}
         >
-          <div class="flex justify-between">
-            <label for={slider.id} class="text-sm font-medium">{t[slider.labelKey]}</label>
-            <span class="text-sm font-semibold tabular-nums">{settings[slider.field]}</span>
+          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div class="min-w-0 space-y-0.5">
+              <span id={field + '-label'} class="block text-sm font-medium leading-snug">
+                {field === 'globalShortcut' ? t.openClipLeaf : t[field]}
+              </span>
+              {#if field === 'previousShortcut'}
+                <p class="text-xs leading-snug text-muted-foreground">{t.previousShortcutHint}</p>
+              {/if}
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              {#if !active}
+                {#if value}
+                  <div class="flex items-center gap-1" aria-live="polite">
+                    {#each formatShortcut(value) as key, index (index)}
+                      <kbd class="kbd-keycap min-w-5 px-1.5 py-1 text-[11px]">{key}</kbd>
+                    {/each}
+                  </div>
+                {:else}
+                  <span class="text-xs text-muted-foreground">{t.shortcutUnset}</span>
+                {/if}
+                {#if field !== 'globalShortcut' && value}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    disabled={!!recording}
+                    onclick={() => (settings[field] = null)}
+                  >
+                    {t.clear}
+                  </Button>
+                {/if}
+              {/if}
+              <Button
+                id={field + '-record'}
+                variant="outline"
+                size="sm"
+                class="h-7 rounded-lg px-2.5 text-xs"
+                disabled={!!recording && !active}
+                onclick={() => (active ? stopRecording() : startRecording(field))}
+              >
+                {active ? t.cancel : value ? t.changeShortcut : t.setShortcut}
+              </Button>
+            </div>
           </div>
-          <input
-            id={slider.id}
-            type="range"
-            min={slider.min}
-            max={slider.max}
-            step={slider.step}
-            bind:value={settings[slider.field]}
-            class="h-2 w-full cursor-pointer appearance-none rounded-lg bg-muted accent-primary"
-          />
+          {#if active}
+            <div
+              class="flex flex-wrap items-center gap-1.5 rounded-lg border border-foreground/15 bg-muted/50 px-3 py-2 text-xs"
+              aria-live="polite"
+            >
+              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
+              {#each recordedKeys as key, index (index)}
+                <kbd class="kbd-keycap min-w-5 px-1.5 py-0.5 text-[11px]">{key}</kbd>
+              {/each}
+              <span class={needsModifier ? 'text-destructive' : 'text-muted-foreground'}>
+                {needsModifier ? t.shortcutModifierRequired : t.recordingHint}
+              </span>
+            </div>
+          {/if}
         </div>
       {/each}
     </Card>
   </section>
 
-  <Card class="flex items-center justify-between gap-4 p-6">
-    <div class="space-y-0.5">
-      <span class="text-sm font-medium">{t.resetSettings}</span>
-      <p class="text-xs text-muted-foreground">{t.resetSettingsDesc}</p>
+  <section class="space-y-2">
+    <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.settingsTray}</h3>
+    <Card class="divide-y divide-border">
+      {#if !isLinux}
+        <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+          <div class="min-w-0 space-y-0.5">
+            <span class="block text-sm font-medium leading-snug text-foreground">
+              {t.trayClickOpensQuickbar}
+            </span>
+            <p class="text-xs leading-snug text-muted-foreground">{t.trayClickOpensQuickbarDesc}</p>
+          </div>
+          <Switch id="tray-click-opens-quickbar" bind:checked={settings.trayClickOpensQuickbar} />
+        </label>
+      {/if}
+      <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+        <span class="text-sm font-medium leading-snug text-foreground">
+          {labels.trayLabelsOnly}
+        </span>
+        <Switch id="tray-labels-only" bind:checked={settings.trayLabelsOnly} />
+      </label>
+      <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+        <span class="text-sm font-medium leading-snug text-foreground">
+          {labels.hideTrayRecent}
+        </span>
+        <Switch id="hide-tray-recent" bind:checked={settings.hideTrayRecent} />
+      </label>
+      {#each traySliders as slider (slider.id)}
+        {#if !(slider.field === 'maxRecentInTray' && settings.hideTrayRecent)}
+          <div class="space-y-2 px-4 py-3.5 sm:px-5">
+            <div class="flex items-center justify-between gap-3">
+              <label for={slider.id} class="text-sm font-medium leading-snug text-foreground">
+                {t[slider.labelKey]}
+              </label>
+              <span
+                class="min-w-9 rounded-md bg-muted px-2 py-0.5 text-center text-xs font-medium tabular-nums text-foreground"
+              >
+                {settings[slider.field]}
+              </span>
+            </div>
+            <Slider
+              id={slider.id}
+              min={slider.min}
+              max={slider.max}
+              step={slider.step}
+              bind:value={settings[slider.field]}
+            />
+          </div>
+        {/if}
+      {/each}
+    </Card>
+  </section>
+
+  <Card class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+    <div class="min-w-0 flex-1 space-y-0.5">
+      <span class="block text-sm font-medium leading-snug text-foreground">{t.resetSettings}</span>
+      <p class="text-xs leading-relaxed text-muted-foreground">{t.resetSettingsDesc}</p>
     </div>
-    <Button variant="outline" onclick={resetSettings}>{t.reset}</Button>
+    <Button
+      variant="outline"
+      size="sm"
+      class="shrink-0 rounded-lg hover:border-destructive/40 hover:bg-destructive/8 hover:text-destructive"
+      onclick={resetSettings}
+    >
+      {t.reset}
+    </Button>
   </Card>
 </div>

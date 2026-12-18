@@ -6,6 +6,7 @@
     Info,
     Palette,
     Laptop,
+    Loader2,
   } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import type { SettingsTab } from '$lib/types';
@@ -30,26 +31,36 @@
   ] as const;
 </script>
 
-<aside class="flex w-40 md:w-52 flex-none flex-col border-r border-border bg-muted/30 px-3 py-5">
+<aside
+  class="flex w-40 sm:w-44 md:w-52 flex-none flex-col border-r border-border bg-[var(--settings-sidebar)] px-2.5 py-4 sm:px-3 sm:py-5"
+>
   <nav class="space-y-0.5">
     {#each tabConfig as tab (tab.id)}
       <button
         type="button"
         aria-current={activeTab === tab.id ? 'page' : undefined}
         class={[
-          'flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors',
+          'settings-no-press flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors',
           activeTab === tab.id
             ? 'bg-accent font-medium text-foreground'
-            : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+            : 'text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground',
         ]}
         onclick={() => (activeTab = tab.id)}
       >
-        <tab.icon class="h-4 w-4" />
-        {t[tab.labelKey]}
+        <tab.icon class="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span class="truncate">{t[tab.labelKey]}</span>
       </button>
     {/each}
   </nav>
-  <p class="mt-auto px-2.5 text-[11px] text-muted-foreground" role="status">
-    {saving ? t.saving : t.settingsAutoSaved}
+  <p
+    class="mt-auto flex items-center gap-1.5 px-2.5 pt-3 text-[11px] leading-snug text-muted-foreground/85"
+    role="status"
+  >
+    {#if saving}
+      <Loader2 class="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+      <span>{t.saving}</span>
+    {:else}
+      <span>{t.settingsAutoSaved}</span>
+    {/if}
   </p>
 </aside>

@@ -5,6 +5,7 @@
   import { userError } from '$lib/utils/user-error';
   import { featuresSince } from '$lib/utils/feature-history';
   import { shortcutLabel } from '$lib/utils/shortcut';
+  import { ChevronRight } from 'lucide-svelte';
   import Button from './ui/Button.svelte';
 
   let { onClose }: { onClose?: () => void } = $props();
@@ -96,10 +97,21 @@
     {@render content()}
   </dialog>
 {:else}
-  <details class="rounded-lg border border-border bg-card px-6 py-4 text-card-foreground">
-    <summary class="cursor-pointer text-sm font-medium">
-      {labels.whatsNew}
+  <details
+    class="group rounded-xl border border-border bg-card text-card-foreground"
+    style:box-shadow="var(--settings-card-shadow)"
+  >
+    <summary
+      class="settings-no-press flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3.5 text-sm font-medium sm:px-5"
+    >
+      <span>{labels.whatsNew}</span>
+      <ChevronRight
+        class="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-90"
+        aria-hidden="true"
+      />
     </summary>
-    {@render content()}
+    <div class="border-t border-border px-4 pb-4 sm:px-5">
+      {@render content()}
+    </div>
   </details>
 {/if}

@@ -7,6 +7,7 @@
   import { toastStore } from '$lib/stores/toast.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import Checkbox from '$lib/components/ui/Checkbox.svelte';
   import { Loader2 } from 'lucide-svelte';
   import { open } from '@tauri-apps/plugin-dialog';
   import type { Settings, SettingsTab, SettingsUpdateResult } from '$lib/types';
@@ -273,20 +274,20 @@
   }
 </script>
 
-<div class="flex h-screen overflow-hidden bg-background text-foreground">
+<div class="settings-shell flex h-screen overflow-hidden bg-background text-foreground">
   <Sidebar bind:activeTab={() => activeTab, switchTab} saving={!!saving} />
 
   <main
     bind:this={content}
     inert={changingDataPath}
-    class="flex-1 overflow-y-auto px-5 md:px-8 py-7 [overflow-anchor:none]"
+    class="flex-1 overflow-y-auto px-4 py-6 sm:px-6 sm:py-7 md:px-8 [overflow-anchor:none]"
   >
     {#if loading}
       <div class="flex h-full items-center justify-center">
-        <Loader2 class="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 class="h-5 w-5 animate-spin text-muted-foreground" />
       </div>
     {:else if settings}
-      <div class="mx-auto max-w-2xl">
+      <div class="mx-auto max-w-[38rem]">
         {#if activeTab === 'general'}
           <GeneralSettings
             bind:this={general}
@@ -326,28 +327,39 @@
   bind:this={migrationDialog}
   aria-labelledby={MIGRATION_DIALOG_TITLE_ID}
   aria-describedby={MIGRATION_DIALOG_DESCRIPTION_ID}
-  class="m-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow-lg backdrop:bg-background/80 backdrop:backdrop-blur-sm"
+  class="settings-dialog w-[calc(100%-2rem)] max-w-md space-y-4 p-5 sm:p-6"
 >
-  <h3 id={MIGRATION_DIALOG_TITLE_ID} class="text-lg font-semibold">{t.confirmMigration}</h3>
-  <p id={MIGRATION_DIALOG_DESCRIPTION_ID} class="text-sm text-muted-foreground">
-    {t.migratingTo} <br />
-    <span class="font-mono bg-muted px-1 rounded">{newDataPath}</span>
-  </p>
-
-  <div class="flex items-center space-x-2">
-    <input
-      type="checkbox"
-      id="delete-old"
-      bind:checked={deleteOldData}
-      class="rounded border-input"
-    />
-    <label for="delete-old" class="text-sm font-medium">{t.deleteOldData}</label>
+  <div class="space-y-1.5">
+    <h3 id={MIGRATION_DIALOG_TITLE_ID} class="text-base font-semibold leading-snug">
+      {t.confirmMigration}
+    </h3>
+    <p id={MIGRATION_DIALOG_DESCRIPTION_ID} class="text-xs leading-relaxed text-muted-foreground">
+      {t.migratingTo}
+    </p>
+    <p
+      class="cursor-text break-all rounded-lg border border-border bg-muted/50 px-3 py-2 font-mono text-xs text-foreground select-text"
+    >
+      {newDataPath}
+    </p>
   </div>
 
-  <div class="flex justify-end gap-3 pt-2">
-    <Button id={MIGRATION_CANCEL_ID} variant="outline" onclick={() => migrationDialog.close()}>
+  <label for="delete-old" class="flex cursor-pointer items-center gap-2.5">
+    <Checkbox id="delete-old" bind:checked={deleteOldData} />
+    <span class="text-sm text-foreground">{t.deleteOldData}</span>
+  </label>
+
+  <div class="flex flex-wrap justify-end gap-2 pt-1">
+    <Button
+      id={MIGRATION_CANCEL_ID}
+      variant="outline"
+      size="sm"
+      class="rounded-lg"
+      onclick={() => migrationDialog.close()}
+    >
       {t.cancel}
     </Button>
-    <Button onclick={confirmMigration} disabled={changingDataPath}>{t.startMigration}</Button>
+    <Button size="sm" class="rounded-lg" onclick={confirmMigration} disabled={changingDataPath}>
+      {t.startMigration}
+    </Button>
   </div>
 </dialog>
