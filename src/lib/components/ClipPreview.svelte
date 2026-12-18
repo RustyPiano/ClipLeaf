@@ -683,7 +683,6 @@
           imageDimensions={imagePreview?.size() ?? null}
           {multi}
           {host}
-          suggestClean={activeTip === 'clean'}
         />
       </div>
 
@@ -719,7 +718,8 @@
                     aria-label={action.label}
                     disabled={clipActions.isUsing}
                     onmousedown={(event) => event.preventDefault()}
-                    class:suggested={activeTip === 'join' && action.id === 'joinLines'}
+                    class:suggested={(activeTip === 'join' && action.id === 'joinLines') ||
+                      (activeTip === 'clean' && action.id === 'cleanLinks')}
                     onclick={() => runQuickAction(action, host, full?.text)}
                   >
                     <Icon size={compact && index > 0 ? 16 : 14} class="shrink-0" />

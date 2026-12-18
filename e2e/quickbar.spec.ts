@@ -123,6 +123,86 @@ useTauriMock('main', () => {
     fileCount: 1,
   };
   clips[22].copiedAt = clips[500].timestamp - 0.375;
+  const browserIcon = document.createElement('canvas');
+  browserIcon.width = browserIcon.height = 32;
+  const brush = browserIcon.getContext('2d')!;
+  brush.fillStyle = '#2f7d5b';
+  brush.beginPath();
+  brush.arc(16, 16, 15, 0, Math.PI * 2);
+  brush.fill();
+  brush.fillStyle = '#f4f1e6';
+  brush.beginPath();
+  brush.arc(16, 16, 6, 0, Math.PI * 2);
+  brush.fill();
+  const extraDetails: Record<string, object> = {};
+  w.loadMetadataExamples = () => {
+    const now = Date.now() / 1000;
+    const tracked =
+      'https://www.bilibili.com/video/BV1q5CLzcEaV/?spm_id_from=333.1007.tianma.1-1-1.click&vd_source=2c8f7f0b1a9d';
+    const cleaned = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+    const notes = [
+      'Writing guidelines',
+      '',
+      'Use plain words that people already know, and name controls by what they do.',
+      'Keep labels short so they scan well in narrow windows.',
+      'Write errors that explain what happened and how to fix it.',
+      'Leave out decoration that does not help people finish the task.',
+    ].join('\n');
+    const examples = [
+      {
+        id: 'meta-tracked',
+        text: tracked,
+        sourceUrl: 'https://www.bilibili.com/video/BV1q5CLzcEaV/',
+        copiedAt: now - 20,
+        isLink: true,
+        hasHtml: false,
+      },
+      {
+        id: 'meta-cleaned',
+        text: cleaned,
+        sourceUrl: 'https://news.ycombinator.com/item?id=42',
+        copiedAt: now - 5 * 60,
+        isLink: true,
+        hasHtml: false,
+      },
+      {
+        id: 'meta-notes',
+        text: notes,
+        sourceUrl: 'https://developer.apple.com/design/human-interface-guidelines/writing',
+        copiedAt: now - 25 * 60,
+        isLink: false,
+        hasHtml: true,
+      },
+    ];
+    extraDetails['meta-tracked'] = {
+      cleanedText: 'https://www.bilibili.com/video/BV1q5CLzcEaV/',
+      originalText: null,
+    };
+    extraDetails['meta-cleaned'] = {
+      cleanedText: null,
+      originalText: cleaned + '&si=Xk2s9a8LmQ',
+      removedTracking: ['si'],
+      reportSites: ['youtube.com'],
+      reportParams: ['si'],
+    };
+    clips.unshift(
+      ...examples.map(({ text, ...example }, index) => {
+        const bytes = new TextEncoder().encode(text);
+        return {
+          ...clips[0],
+          ...example,
+          contentType: 'text',
+          content: btoa(String.fromCharCode(...bytes)),
+          contentBytes: bytes.length,
+          timestamp: now + 3 - index,
+          sourceApp: 'Google Chrome',
+          sourceDevice: null,
+          fileCount: 0,
+        };
+      })
+    );
+    w.emitTestEvent('clips-used', null);
+  };
   const remoteFiles = [
     { name: 'notes.pdf', bytes: 2048, directory: false },
     { name: 'Archive.zip', bytes: 0, directory: true },
@@ -266,7 +346,12 @@ useTauriMock('main', () => {
         date: null,
       };
     if (cmd === 'check_accessibility_permission') return true;
-    if (cmd === 'get_app_icon') return args.name === 'Editor' ? appIcon : null;
+    if (cmd === 'get_app_icon')
+      return args.name === 'Editor'
+        ? appIcon
+        : args.name === 'Google Chrome'
+          ? browserIcon.toDataURL()
+          : null;
     if (cmd === 'get_pinned_clips') return structuredClone(favorites());
     if (cmd === 'move_pinned' || cmd === 'reorder_pinned') {
       if (w.failMove) throw new Error('Move failed');
@@ -640,6 +725,7 @@ useTauriMock('main', () => {
         filePaths: [],
         truncated: args.id === 'large' && !args.forActions,
         imageUrl: null,
+        ...extraDetails[args.id],
       };
     }
     if (
@@ -1080,12 +1166,13 @@ test.describe('remote files', () => {
   }
 });
 
-test('preview distinguishes last use from copy time and opens the source page', async ({
+test('preview metadata keeps labels for screen readers and puts the full time in the title', async ({
   page,
 }) => {
   const metadata = page.locator('aside dl');
-  await expect(metadata.getByText('Last used', { exact: true })).toBeVisible();
-  const url = 'https://example.org/source';
+  await expect(metadata.getByTitle(/^Last used /)).toHaveText('Just now');
+  await expect(metadata.locator('dt:not(.sr-only)')).toHaveCount(0);
+  const url = 'https://www.example.org/source';
   await page.evaluate(async (sourceUrl) => {
     const path = '/src/lib/stores/clipboard.svelte.ts';
     const { clipboardStore } = await import(path);
@@ -1095,9 +1182,10 @@ test('preview distinguishes last use from copy time and opens the source page', 
       sourceUrl,
     });
   }, url);
-  await expect(metadata.getByText('Copied', { exact: true })).toBeVisible();
-  await expect(metadata.getByText(/2000/)).toBeVisible();
-  await metadata.getByRole('button', { name: url }).click();
+  await expect(metadata.getByTitle(/^Copied .*2000/)).toBeVisible();
+  const site = metadata.getByRole('button', { name: 'example.org', exact: true });
+  await expect(site).toHaveAttribute('title', url);
+  await site.click();
   await expect.poll(() => calls(page, 'open_url')).toEqual([{ cmd: 'open_url', args: { url } }]);
 });
 
@@ -1635,33 +1723,46 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
   expect(await page.getByRole('row').count()).toBeLessThan(20);
 });
 
-test('tracking metadata offers the original, report and cleanup preview', async ({ page }) => {
+test('tracking cleanup leads the common actions and cleaned links keep extras in the menu', async ({
+  page,
+}) => {
   const input = page.getByRole('combobox');
-  const metadata = page.locator('aside dl');
+  const preview = page.locator('aside');
+  const featured = preview.locator('footer .featured > button');
+  await input.fill('tracked');
+  await expect(featured).toHaveText(['Open link', 'QR code']);
+  await expect(preview.locator('dl button')).toHaveCount(1);
+  await expect(preview.locator('dl')).not.toContainText('utm_source');
+  await input.press('Control+k');
+  await expect(page.locator('#action-original')).toContainText('Paste original link');
+  await expect(page.locator('#action-report')).toContainText('Report a link cleaning issue');
+  await page.keyboard.press('Escape');
   await input.fill('uncleaned');
-  await expect(metadata).toContainText('Tracking parameters');
-  await metadata.getByRole('button', { name: 'Clean up' }).click();
+  await expect(featured).toHaveText(['Clean link', 'Open link']);
+  await expect(featured.first()).toHaveAccessibleName('Remove tracking parameters');
+  await expect(preview.locator('dl button')).toHaveCount(1);
+  await page.keyboard.press('Control+Shift+i');
+  await expect(
+    page.locator('#clip-item-uncleaned').getByRole('button', { name: 'Remove tracking parameters' })
+  ).toBeVisible();
+  await page.keyboard.press('Control+Shift+i');
+  await featured.first().click();
   await expect(page.locator('[data-result=cleanLinks] pre').first()).toHaveText(
     'https://example.org/'
   );
   expect(await calls(page, 'use_draft')).toEqual([]);
-  await page.keyboard.press('Escape');
-  await input.fill('tracked');
-  await metadata.getByRole('button', { name: 'Report' }).click();
-  await expect.poll(() => calls(page, 'open_url')).toHaveLength(1);
-  await metadata.getByRole('button', { name: 'Use original' }).click();
+  await page.keyboard.press('Enter');
   await expect
     .poll(async () => (await calls(page, 'use_draft'))[0]?.args)
-    .toEqual({
-      text: 'https://reader@example.com:8443/post?id=1&utm_source=feed&spm_id_from=333',
-      mode: 'default',
-    });
+    .toEqual({ text: 'https://example.org/', mode: 'default' });
+  expect(await page.evaluate(() => localStorage.getItem('learned-clean'))).toBe('3');
 });
 
 test('actions restore cleaned text and report only cleaning metadata', async ({ page }) => {
   await page.getByRole('combobox').fill('tracked');
   const preview = page.locator('aside');
-  await expect(preview.locator('dl')).toContainText('utm_source, spm_id_from');
+  await expect(preview.locator('footer .featured > button')).toHaveText(['Open link', 'QR code']);
+  await expect(preview.locator('dl')).not.toContainText('utm_source');
   const input = page.getByRole('combobox');
   await input.press('Control+k');
   await page.locator('#action-original').click();
@@ -1691,6 +1792,122 @@ test('actions restore cleaned text and report only cleaning metadata', async ({ 
       text: 'Read this: https://reader@example.com:8443/post?id=1&utm_source=feed&spm_id_from=333',
       mode: 'default',
     });
+});
+
+test('screenshots cover preview metadata for links, text, images and files', async ({
+  page,
+}, info) => {
+  await page.evaluate(() => (window as any).loadRemoteFiles());
+  await page.evaluate(() => (window as any).loadMetadataExamples());
+  const preview = page.locator('aside');
+  const metadata = preview.locator('dl');
+  const rows = metadata.locator(':scope > div');
+  const featured = preview.locator('footer .featured > button');
+  const time = metadata.getByTitle(/^Copied /);
+  const select = async (id: string) => {
+    const active = page.locator('[data-active=true]');
+    const from = Number(await active.getAttribute('aria-rowindex'));
+    const to = Number(await page.locator('#clip-item-' + id).getAttribute('aria-rowindex'));
+    for (let step = 0; step < Math.abs(to - from); step++)
+      await page.getByRole('combobox').press(to > from ? 'ArrowDown' : 'ArrowUp');
+    await expect(active).toHaveId('clip-item-' + id);
+  };
+  const shot = (name: string) =>
+    preview.screenshot({ animations: 'disabled', path: info.outputPath(name) });
+  const truncated = (element: Locator) => element.evaluate((el) => el.scrollWidth > el.clientWidth);
+
+  await select('meta-tracked');
+  await expect(featured).toHaveText(['Clean link', 'Open link']);
+  await expect(rows).toHaveCount(1);
+  await expect(
+    metadata.getByRole('button', { name: 'Show clips from Google Chrome' })
+  ).toBeVisible();
+  await expect(metadata.getByRole('button', { name: 'bilibili.com' })).toHaveCount(0);
+  await expect(time).toHaveText('Just now');
+  await shot('metadata-link-tracking.png');
+
+  await select('meta-cleaned');
+  await expect(featured).toHaveText(['Open link', 'QR code']);
+  await expect(rows).toHaveCount(1);
+  await expect(metadata.getByRole('button', { name: 'news.ycombinator.com' })).toHaveAttribute(
+    'title',
+    'https://news.ycombinator.com/item?id=42'
+  );
+  await expect(time).toHaveText(/^\d+m ago$/);
+  const chrome = metadata.getByRole('button', { name: 'Show clips from Google Chrome' });
+  expect(await truncated(chrome.locator('span'))).toBe(false);
+  expect(await truncated(time)).toBe(false);
+  await shot('metadata-link-cleaned.png');
+
+  await select('meta-notes');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1).locator('dd')).toHaveText(['274 chars', '· 6 lines', '· Rich text']);
+  await expect(metadata.getByRole('button', { name: 'developer.apple.com' })).toBeVisible();
+  await shot('metadata-text.png');
+
+  await select('clip-2');
+  await expect(rows.nth(1).locator('dd')).toHaveText(['80 × 40', '· 750.0 KB']);
+  await expect(metadata.getByRole('button', { name: 'Show clips from Editor' })).toBeVisible();
+  await shot('metadata-image.png');
+
+  await select('clip-4');
+  await expect(rows.nth(1).locator('dd')).toHaveText(['2 files']);
+  await shot('metadata-files.png');
+
+  await page.setViewportSize({ width: 390, height: 480 });
+  await select('meta-notes');
+  await page.keyboard.press('Control+Shift+i');
+  expect((await preview.boundingBox())!.width).toBeGreaterThan(380);
+  await expect(metadata.getByRole('button', { name: 'developer.apple.com' })).toBeVisible();
+  await shot('metadata-narrow.png');
+
+  const longName = 'A Very Long Source Application Name That Forces Metadata Truncation';
+  await page.evaluate(async (sourceApp) => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    (window as any).emitTestEvent('clipboard-changed', {
+      ...clipboardStore.recentItems.find((item: { id: string }) => item.id === 'meta-notes'),
+      sourceApp,
+    });
+  }, longName);
+  const longApp = metadata.getByRole('button', { name: 'Show clips from ' + longName });
+  await expect(longApp).toBeVisible();
+  const site = metadata.getByRole('button', { name: 'developer.apple.com' });
+  expect(await truncated(site)).toBe(true);
+  expect(await truncated(longApp.locator('span'))).toBe(true);
+  expect(await truncated(time)).toBe(false);
+  const fontSize = await site.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect((await site.locator('..').boundingBox())!.width).toBeCloseTo(fontSize * 4.5, 0);
+  await shot('metadata-narrow-long-source.png');
+
+  await page.setViewportSize({ width: 820, height: 600 });
+  await select('remote-0');
+  await expect(rows.first()).toContainText('Office PC');
+  await expect(metadata.getByRole('button', { name: 'Show clips from Editor' })).toBeVisible();
+  await expect(metadata.locator('img')).toHaveCount(0);
+  await expect(rows.nth(1).locator('dd')).toHaveText(['2 files', '· 2.0 KB']);
+  await shot('metadata-remote-files.png');
+
+  for (const id of ['clip-2', 'clip-4']) {
+    const row = page.locator('#clip-item-' + id);
+    await row.hover();
+    await row.getByRole('button', { name: 'Select / deselect' }).click();
+  }
+  await expect(metadata.getByRole('button', { name: 'Editor' })).toBeDisabled();
+  await shot('metadata-multi.png');
+  await page.locator('.qb-filter-bar').getByRole('button', { name: 'Cancel' }).click();
+
+  await page.evaluate(() => {
+    const w = window as any;
+    w.locale = 'zh-CN';
+    w.emitTestEvent('settings-changed');
+  });
+  await select('meta-tracked');
+  await expect(featured).toHaveText(['清理链接', '打开链接']);
+  await select('meta-notes');
+  await expect(rows.nth(1).locator('dd')).toHaveText(['274 字符', '· 6 行', '· 富文本']);
+  await expect(metadata.getByTitle(/^复制时间 /)).toHaveText('24分钟前');
+  await shot('metadata-text-zh.png');
 });
 
 test('screenshots cover QR content with the first visible image after recognition', async ({
