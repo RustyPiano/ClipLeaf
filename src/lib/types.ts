@@ -5,6 +5,7 @@ export type { AnnotationUpdate } from './bindings/AnnotationUpdate';
 export type { BackupFile } from './bindings/BackupFile';
 export type { ClipDetail } from './bindings/ClipDetail';
 export type { ClipItem } from './bindings/ClipItem';
+export type { ImageCleanup } from './bindings/ImageCleanup';
 export type { ImagePreview } from './bindings/ImagePreview';
 export type { ImageTextLine } from './bindings/ImageTextLine';
 export type { ImageTextSegment } from './bindings/ImageTextSegment';

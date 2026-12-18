@@ -358,6 +358,45 @@ fn local_annotation_and_use_do_not_publish_edits_or_change_the_copy_stamp() {
 }
 
 #[test]
+fn image_cleanup_ignores_replayed_copies_without_deleting_on_peers() {
+    let [a, b] = devices::<2>();
+    let png = crate::qr::tests::qr_png("cleanup", false);
+    let mut item = test_item("image", &png, 1, false, None);
+    item.content_type = ContentType::Image;
+    a.insert(&item, 100).unwrap();
+    let older = record(&a, "image");
+    item.timestamp = 2.;
+    item.copied_at = Some(2.);
+    a.insert(&item, 100).unwrap();
+    let latest = record(&a, "image");
+    assert!(matches!(
+        b.apply_record(&latest, Some(Payload::Image(png)), &Settings::default())
+            .unwrap()
+            .change,
+        Applied::Inserted(_)
+    ));
+    let id = only(&b);
+    let storage = std::sync::Mutex::new(b);
+    let mut removed = Vec::new();
+    let (result, _) =
+        ClipStorage::clean_images(&storage, 0, current_timestamp(), &mut removed).unwrap();
+    assert_eq!(result.images, 1);
+    assert_eq!(removed, [id]);
+    let b = storage.into_inner().unwrap();
+    assert!(deletions(&b.conn).unwrap().is_empty());
+    assert_eq!(apply(&b, &latest), Applied::Ignored);
+    assert_eq!(apply(&b, &older), Applied::Ignored);
+    a.set_clip_label("image", Some("new".into())).unwrap();
+    transfer(&a, &b);
+    assert!(ids(&b).is_empty());
+    transfer(&b, &a);
+    assert_eq!(only(&a), "image");
+    pin(&a, "image", true);
+    transfer(&a, &b);
+    assert!(pinned(&record(&b, &only(&b))));
+}
+
+#[test]
 fn oversized_images_skip_only_the_image_even_with_a_delete() {
     let [mut a, b] = devices::<2>();
     let mut item = test_item("image", b"bytes", 1, false, None);

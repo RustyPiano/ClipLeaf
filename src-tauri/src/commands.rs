@@ -5,7 +5,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::links::LinkRules;
 use crate::settings::Settings;
 use crate::storage::annotations::{Annotation, AnnotationSource, AnnotationUpdate};
-use crate::storage::{ClipFilter, ClipStorage, ContentType, FrontendClipDetail, FrontendClipItem};
+use crate::storage::{
+    current_timestamp, ClipFilter, ClipStorage, ContentType, FrontendClipDetail, FrontendClipItem,
+    ImageCleanup, StorageUsage,
+};
 use crate::tray::update_tray_menu;
 use crate::AppState;
 
@@ -867,14 +870,57 @@ pub async fn enable_global_shortcut(
     )
 }
 
-#[tauri::command]
-pub async fn get_storage_usage(
-    state: State<'_, AppState>,
-) -> Result<crate::storage::StorageUsage, String> {
-    with_storage(state.storage.clone(), |storage| {
-        storage.usage().map_err(|e| e.to_string())
+async fn read_storage<T: Send + 'static>(
+    app: AppHandle,
+    query: fn(&ClipStorage) -> rusqlite::Result<T>,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _migration = state.settings_write_lock.lock().unwrap();
+        ClipStorage::read(&state.storage, query).map_err(|e| e.to_string())
     })
     .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_storage_usage(app: AppHandle) -> Result<StorageUsage, String> {
+    read_storage(app, ClipStorage::usage).await
+}
+
+#[tauri::command]
+pub async fn image_cleanup_options(app: AppHandle) -> Result<Vec<ImageCleanup>, String> {
+    read_storage(app, |db| db.image_cleanup_options(current_timestamp())).await
+}
+
+#[tauri::command]
+pub async fn clean_images(app: AppHandle, older_than_days: u16) -> Result<ImageCleanup, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut removed = Vec::new();
+        let result = {
+            let _migration = state.settings_write_lock.lock().unwrap();
+            ClipStorage::clean_images(&state.storage, older_than_days, current_timestamp(), &mut removed)
+        };
+        if !removed.is_empty() {
+            update_tray_menu(&app);
+            app.emit("clips-used", serde_json::json!({"changed": 0, "removed": removed}))
+                .map_err(|e| e.to_string())?;
+        }
+        let (cleanup, truncated) = result.map_err(|e| e.to_string())?;
+        if !truncated {
+            log::warn!("Images cleared, but another connection kept the WAL from being truncated");
+            let (title, message) = if state.settings.get().locale == "zh-CN" {
+                ("图片已清理", "其他程序正在读取数据库，日志文件中可能还留有已删除的图片。请关闭该程序后再清理一次。")
+            } else {
+                ("Images cleared", "Another program is reading the database. Its journal may still contain deleted images. Close that program and run image cleanup again.")
+            };
+            crate::notify_issue(&app, title, message);
+        }
+        Ok(cleanup)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -944,10 +990,7 @@ pub async fn import_favorites(
 
 #[tauri::command]
 pub async fn get_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    let usage = with_storage(state.storage.clone(), |storage| {
-        storage.usage().map_err(|e| e.to_string())
-    })
-    .await?;
+    let usage = get_storage_usage(app.clone()).await?;
     crate::diagnostics::report(&app, &state.settings.get(), &usage)
 }
 

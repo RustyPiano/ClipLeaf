@@ -496,9 +496,11 @@ impl ClipStorage {
         tx.commit()?;
         self.discard_files()?;
         self.reclaim_space();
-        let busy: i64 = self
-            .conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        Self::truncate_wal(&self.conn)
+    }
+
+    pub(super) fn truncate_wal(conn: &Connection) -> Result<bool> {
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         Ok(busy == 0)
     }
 
@@ -564,12 +566,16 @@ impl ClipStorage {
             rows.collect::<Result<Vec<String>>>()?
         };
         if !removed.is_empty() {
-            if self.paired {
-                sync::clear_ids(conn, &removed)?;
-            }
-            Self::delete_rows(conn, &removed)?;
+            self.clear_local_rows(conn, &removed)?;
         }
         Ok(removed)
+    }
+
+    pub(super) fn clear_local_rows(&self, conn: &Connection, ids: &[String]) -> Result<()> {
+        if self.paired {
+            sync::clear_ids(conn, ids)?;
+        }
+        Self::delete_rows(conn, ids)
     }
 }
 

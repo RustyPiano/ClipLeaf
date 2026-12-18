@@ -1,6 +1,7 @@
 pub(crate) mod annotations;
 mod favorites;
 mod fts;
+mod image_cleanup;
 mod maintenance;
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) mod ocr;
@@ -276,7 +277,17 @@ pub struct StorageUsage {
     pub total: usize,
     pub pinned: usize,
     pub images: usize,
+    pub image_bytes: u64,
     pub database_bytes: u64,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImageCleanup {
+    pub older_than_days: u16,
+    pub images: usize,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
