@@ -25,3 +25,4 @@
 - `scripts/verify-release.py` 对每个附件只验签一次，默认平台条目和安装格式条目可能指向同一个附件。附件被替换后 ID 会改变，已下载的内容仍要经过验签。
 - 四个打包任务设置 `uploadUpdaterJson: false`。全部完成后，`verify-release` 从同一草稿的附件和签名生成 11 个平台条目，默认 Windows 选择 MSI。生成时直接使用标签对应的公开下载地址。安装包和签名校验通过后只上传一次 `latest.json`，再下载核验。
 - 正式版公开后，`homebrew-tap.yml` 验证最新版本、匿名下载直链和签名，再同步 Homebrew，并通过 `VERCEL_DEPLOY_HOOK` 请求重建官网。部署状态以 Vercel 为准。
+- 发布说明写在 `.github/release-notes/<版本号>.md`。`release.yml` 在打标签后要求该文件存在，并用它创建草稿 Release。

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="website/public/icon.png" alt="ClipLeaf" width="112" />
+<img src="src-tauri/icons/128x128@2x.png" alt="ClipLeaf" width="112" />
 
 # ClipLeaf
 
@@ -15,9 +15,9 @@
 
 <br />
 
-<a href="https://clipleaf.app/#demo"><img src="docs/images/clipleaf-zh-plain-paste.gif" alt="ClipLeaf 纯文本粘贴演示：把网页文字贴进文档，去掉原来的字体和底色" width="820" /></a>
+<a href="https://clipleaf.app/#demo"><img src="docs/images/quickbar-zh.png" alt="ClipLeaf QuickBar：搜索剪贴板历史并预览选中的内容" width="820" /></a>
 
-[看完整演示](https://clipleaf.app/#demo) · [查看 QuickBar 截图](docs/images/quickbar-zh.png)
+[看演示视频](https://clipleaf.app/#demo)
 
 </div>
 

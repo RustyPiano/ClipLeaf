@@ -24,8 +24,8 @@ jobs:
       - name: release notes present
         run: |
           VERSION_NUM="${GITHUB_REF_NAME#v}"
-          if [ ! -f "release_notes_${VERSION_NUM}.md" ]; then
-            echo "::error::release_notes_${VERSION_NUM}.md is missing — write it before tagging" >&2
+          if [ ! -f ".github/release-notes/${VERSION_NUM}.md" ]; then
+            echo "::error::.github/release-notes/${VERSION_NUM}.md is missing — write it before tagging" >&2
             exit 1
           fi
 
@@ -66,7 +66,7 @@ jobs:
             IDS=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$GITHUB_REF_NAME" -f name="$GITHUB_REF_NAME" \
               -F draft=true -F prerelease=false \
-              -F body=@"release_notes_${GITHUB_REF_NAME#v}.md" --jq .id)
+              -F body=@".github/release-notes/${GITHUB_REF_NAME#v}.md" --jq .id)
           fi
           echo "id=$IDS" >> "$GITHUB_OUTPUT"
 
@@ -124,7 +124,7 @@ jobs:
         id: release_notes
         shell: bash
         run: |
-          NOTES=$(cat "release_notes_${GITHUB_REF_NAME#v}.md")
+          NOTES=$(cat ".github/release-notes/${GITHUB_REF_NAME#v}.md")
           echo "notes<<EOF" >> $GITHUB_OUTPUT
           echo "$NOTES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
