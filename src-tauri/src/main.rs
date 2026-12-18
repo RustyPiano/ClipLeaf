@@ -490,7 +490,6 @@ fn main() {
             copy_plain_text,
             copy_to_system_clipboard,
             decode_qr_code,
-            output::image_path,
             output::save_clip_file,
             drag_out::drag_clips,
             output::use_clip_file,

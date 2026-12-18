@@ -133,14 +133,7 @@ class ClipActions {
     return used;
   }
 
-  private async performUse(
-    command: string,
-    args: Record<string, unknown>,
-    mode: PasteMode,
-    items: ClipItem[] = []
-  ) {
-    if (this.isUsing || clipboardStore.interactionPending) return false;
-    const revision = selectionStore.beginUse();
+  async ensureRemoteFiles(items: ClipItem[], revision: number) {
     for (const item of items) {
       if (!isRemoteFileClip(item)) continue;
       const ready = await clipDetails.ensureFiles(item);
@@ -156,6 +149,22 @@ class ClipActions {
         return false;
       }
     }
+    return true;
+  }
+
+  private async performUse(
+    command: string,
+    args: Record<string, unknown>,
+    mode: PasteMode,
+    items: ClipItem[] = []
+  ) {
+    if (this.isUsing || clipboardStore.interactionPending) return false;
+    const revision = selectionStore.beginUse();
+    if (
+      items.some(isRemoteFileClip) &&
+      (!(await this.ensureRemoteFiles(items, revision)) || !selectionStore.isCurrentUse(revision))
+    )
+      return false;
     this.isUsing = true;
     this.useNotice = '';
     const sequence = command === 'start_paste_sequence' || command === 'start_fragment_sequence';

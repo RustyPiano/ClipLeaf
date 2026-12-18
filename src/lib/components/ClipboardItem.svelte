@@ -49,6 +49,7 @@
     slotLabel = null,
     position,
     menuOpen,
+    suggestMenu,
     onMenu,
     onSelect,
     onToggleSelect,
@@ -69,6 +70,7 @@
     slotLabel?: string | null;
     position: number;
     menuOpen: boolean;
+    suggestMenu: boolean;
     onMenu: (button: HTMLButtonElement) => void;
     onSelect: () => void;
     onToggleSelect: () => void;
@@ -470,7 +472,7 @@
       </div>
     {:else}
       <div
-        class:invisible={menuOpen}
+        class:invisible={selected || menuOpen}
         class="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
       >
         {#if item.isPinned}
@@ -495,7 +497,7 @@
     {/if}
     {#if !multiSelecting && !transfer}<div
         role="gridcell"
-        class:open={menuOpen}
+        class:open={selected || menuOpen}
         class="row-actions absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md pl-2"
       >
         {#if showReorder}
@@ -543,6 +545,7 @@
         <button
           type="button"
           class="row-action-btn"
+          class:suggested={suggestMenu}
           title={t.actions}
           aria-label={t.actions}
           aria-haspopup="menu"
@@ -629,10 +632,8 @@
     opacity: 0.3;
     pointer-events: none;
   }
-  @media (hover: none) {
-    .row-actions {
-      opacity: 1;
-      pointer-events: auto;
-    }
+  .row-action-btn.suggested {
+    color: var(--primary);
+    background: var(--qb-selection);
   }
 </style>

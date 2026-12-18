@@ -28,6 +28,7 @@
     onShowRecent,
     menuId,
     onMenu,
+    suggestMenu,
     onScroll,
   }: {
     displayItems: ClipItem[];
@@ -39,6 +40,7 @@
     openNewPinned: () => void;
     onShowRecent: () => void;
     menuId?: string;
+    suggestMenu: boolean;
     onMenu: (position: number, button: HTMLButtonElement) => void;
     onScroll: () => void;
   } = $props();
@@ -74,6 +76,10 @@
     }
     return positions;
   });
+
+  export function rowInView(index: number) {
+    return index * rowHeight < scrollTop + viewportHeight && (index + 1) * rowHeight > scrollTop;
+  }
 
   export function isVisible(id: string | null | undefined) {
     return !!id && visibleItems.some((item) => item.id === id);
@@ -316,6 +322,7 @@
           ? shortcutLabel(`CommandOrControl+${position + 1}`)
           : null}
         {position}
+        suggestMenu={suggestMenu && position === selectedIndex}
         menuOpen={menuId === item.id}
         onMenu={(button) => onMenu(position, button)}
         onSelect={() => selectionStore.setSelectedIndex(position, displayItems)}

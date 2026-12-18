@@ -1,25 +1,30 @@
+import { isLinux } from '$lib/utils/platform';
 const zh = {
   enablePaste: '开启自动粘贴',
   copyOnly: '仅使用复制',
   shortcutFailed: '无法使用当前快捷键',
   changeShortcut: '更改快捷键',
   whatsNew: '新功能',
-  sequenceKeys: '连续粘贴时，按 {key} 逐条粘贴。浮窗会显示下一条内容和进度。',
-  tips: '错过的操作提示会在下次用到时再次出现，点「知道了」即可关闭。',
-  menu: '按 {actions} 转换文本、显示二维码或复制文件路径。',
-  privacy: '可在「常规」中隐藏托盘里的最近记录，或让收藏只显示标签。',
-  shortcuts: '在 QuickBar 中按 {pause} 暂停或恢复记录，按 {preview} 显示或隐藏预览。',
-  sequence: '多选后点「连续粘贴」，即可逐项填写表单。',
-  edit: '编辑文字后选「粘贴一次」或「复制一次」，原文会保留。',
-  undo: '删除单条记录后，5 秒内点「撤销」即可恢复。',
-  retention: '未收藏的记录可保留 24 小时、7 天或 30 天。',
-  links: '开启链接清理后，复制链接时会自动移除跟踪参数。',
-  qr: '可以把链接转成二维码，也可以识别图片中的二维码。',
-  photos: '分享照片前可去掉位置信息，保留原图。',
-  join: '复制 PDF 或网页文字后，可以合并段内换行。',
-  search: '搜索时，预览会定位到第一个匹配词。',
-  paths: '在文件预览里，可以单独复制每个文件的路径。',
-  configureRetention: '设置保留时间',
+  features: [
+    ['操作菜单', '右键一条记录或点「…」，可以转换文本、格式化 JSON，先看结果再粘贴。'],
+    ['搜索', '在搜索框输入多个词、拼音或首字母，找到记录后可在菜单里选「在历史中查看」。'],
+    ['拖出', '把一条记录拖到桌面或聊天窗口，就是一个文件。'],
+    ...(isLinux ? [] : [['图中文字', '直接搜索图片里的文字，或在预览图上拖动选字。']]),
+    ['图片标注', '点图片预览上方的铅笔，画箭头、遮盖或裁剪。'],
+    ['图片和文件', '点「…」可压缩图片、复制为文件或存储为文件，多选图片可拼接。'],
+    [
+      '拆分粘贴',
+      '选中表格或多行文字，点预览区下方的「拆分粘贴」，按行、单元格或划选顺序逐项粘贴。',
+    ],
+    ['表格粘贴', '多选后点「更多操作」，把内容粘贴为一行或一列。'],
+    ['收藏模板', '在收藏里写入 {{称呼}}，粘贴时在预览区填写。'],
+    ...(isLinux
+      ? []
+      : [['连续取用', '在底栏齿轮菜单里选「保持窗口打开」，可以接连点选多条记录。']]),
+    ['粘贴上一条', '在设置的「常规」里设置快捷键，在最近两条记录间切换。'],
+    ['电脑同步', '在设置的「设备」里添加电脑，同步记录和收藏，文件在取用时接收。'],
+    ['清理图片', '在设置的「存储」里按最近使用时间清理本机未收藏的图片。'],
+  ],
   allReleases: '完整更新记录',
   gotIt: '知道了',
 };
@@ -30,25 +35,45 @@ const en: typeof zh = {
   shortcutFailed: 'Shortcut unavailable',
   changeShortcut: 'Change shortcut',
   whatsNew: 'What’s new',
-  sequenceKeys:
-    'Press {key} for each item in Paste in order. A floating panel shows progress and the next item.',
-  tips: 'Missed a tip? It can appear again when relevant. Choose Got it to dismiss it.',
-  menu: 'Press {actions} to transform text, show a QR code, or copy file paths.',
-  privacy: 'In General, hide recent clips in the tray or show only favorite labels.',
-  shortcuts:
-    'In QuickBar, press {pause} to pause or resume recording and {preview} to toggle the preview.',
-  sequence:
-    'Select several items and choose Paste in order to fill out a form one field at a time.',
-  edit: 'After editing text, choose Paste once or Copy once to keep the original.',
-  undo: 'After deleting a single item, select Undo within 5 seconds to restore it.',
-  retention: 'Keep items outside Favorites for 24 hours, 7 days, or 30 days.',
-  links: 'Turn on link cleaning to remove tracking parameters when you copy links.',
-  qr: 'Create QR codes from links or read them from images.',
-  photos: 'Remove location data before sharing photos while keeping the originals.',
-  join: 'Join lines within paragraphs copied from PDFs and websites.',
-  search: 'The preview scrolls to the first match when you search.',
-  paths: 'Copy individual file paths from the preview.',
-  configureRetention: 'Set retention period',
+  features: [
+    [
+      'Item actions',
+      'Right-click a row or click … to transform text or format JSON and preview the result before pasting.',
+    ],
+    [
+      'Search',
+      'Search by multiple words, pinyin or initials, then choose Show in history to see nearby clips.',
+    ],
+    ['Drag out', 'Drag a row to the desktop or a chat to drop it as a file.'],
+    ...(isLinux
+      ? []
+      : [
+          [
+            'Text in images',
+            'Search for words in images or drag across the preview to select text.',
+          ],
+        ]),
+    ['Annotations', 'Click the pencil above an image to draw arrows, cover details or crop.'],
+    [
+      'Images and files',
+      'Click … to compress an image or save a clip as a file, or select several images to stitch them together.',
+    ],
+    [
+      'Split paste',
+      'Select a table or several lines and click Split paste below the preview to paste lines, cells or selected passages in order.',
+    ],
+    ['Tables', 'Select several items and click More actions to paste a row or column.'],
+    ['Templates', 'Add {{name}} to a favorite and fill it in from the preview when pasting.'],
+    ...(isLinux
+      ? []
+      : [['Keep open', 'Choose Keep open from the gear menu to use several clips in succession.']]),
+    ['Paste previous', 'Set a shortcut in General to switch between your last two clips.'],
+    [
+      'Computer sync',
+      'Add a computer in Devices to sync clips and favorites and receive files on demand.',
+    ],
+    ['Image cleanup', 'Open Storage to remove local images outside Favorites by last use.'],
+  ],
   allReleases: 'All release notes',
   gotIt: 'Got it',
 };

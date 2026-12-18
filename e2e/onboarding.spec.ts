@@ -175,7 +175,7 @@ test('a first sample teaches taking an item without showing upgrade news', async
   await page.getByRole('button', { name: 'Get started' }).click();
   await page.getByRole('button', { name: 'Copy sample text' }).click();
   await expect(page.getByRole('row')).toContainText('sample');
-  await expect(page.locator('.qb-footer')).toContainText('Press Enter to paste');
+  await expect(page.locator('.qb-footer')).toContainText('Click a row to paste');
   await expect(page.getByRole('button', { name: 'What’s new' })).toHaveCount(0);
   await page.keyboard.press('Enter');
   expect((await calls(page, 'paste_clip'))[0].args.id).toBe('example');

@@ -345,26 +345,33 @@ class ClipDetails {
 export const clipDetails = new ClipDetails();
 
 export function trackSplitTable(detail: () => ClipDetail | null, hasHtml: () => boolean) {
-  let table = $state.raw<ClipDetail | null>(null);
-  $effect(() => {
+  let resolved = $state.raw<{ source: ClipDetail; table: boolean | null }>();
+  const candidate = $derived.by(() => {
     const source = detail();
-    table = null;
     if (
       !source ||
       source.contentType !== 'text' ||
       source.truncated ||
       (!hasHtml() && !source.text.includes('\t'))
     )
-      return;
+      return null;
+    return source;
+  });
+  $effect(() => {
+    const source = candidate;
+    resolved = undefined;
+    if (!source) return;
     const signal = getAbortSignal();
     void clipDetails
       .forSplit(source, hasHtml())
       .then((content) => {
-        if (!signal.aborted && content.columns) table = source;
+        if (!signal.aborted) resolved = { source, table: !!content.columns };
       })
       .catch((error) => {
-        if (!signal.aborted) toastStore.add(userError(error, 'loadContentFailed'), 'error');
+        if (signal.aborted) return;
+        resolved = { source, table: null };
+        toastStore.add(userError(error, 'loadContentFailed'), 'error');
       });
   });
-  return () => table !== null && table === detail();
+  return () => (!candidate ? false : resolved?.source === candidate ? resolved.table : undefined);
 }

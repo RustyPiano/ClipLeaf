@@ -16,12 +16,11 @@ Object.defineProperty(globalThis, '$state', {
 });
 Object.defineProperty(globalThis, '$derived', { configurable: true, value: identity });
 const {
-  listActions,
+  actionGroups,
   featuredActions,
   runQuickAction,
-  menuActions,
+  contentActions,
   selectionActions,
-  contextualActions,
   matchesAction,
 } = await import('../../src/lib/actions');
 const { i18n } = await import('../../src/lib/i18n');
@@ -33,7 +32,7 @@ beforeEach(() => {
   clipboardStore.sourceApp = null;
   selectionStore.reset();
 });
-const host = { detail() {}, editLabel() {}, selectMultiple() {}, more() {}, filter() {} };
+const host = { detail() {}, editLabel() {}, selectMultiple() {}, preview() {}, filter() {} };
 const item: ClipItem = {
   id: 'entry',
   contentType: 'text',
@@ -72,173 +71,131 @@ function detail(text: string): ClipDetail {
     hasPhotos: false,
   };
 }
-function ids(text: string) {
-  return listActions(item, detail(text), host).map((action) => action.id);
+function content(
+  item: ClipItem,
+  full: (ClipDetail & { previewTruncated?: boolean }) | null,
+  table = false
+) {
+  return contentActions(item, full, host, { table }).flatMap((entry) =>
+    'children' in entry ? entry.children : [entry]
+  );
 }
-
+function ids(text: string) {
+  return content(item, detail(text)).map((entry) => entry.id);
+}
+function groups(clip: ClipItem, full: ClipDetail | null, table = false) {
+  return actionGroups(clip, full, host, { table }).map((group) => group.map((entry) => entry.id));
+}
 describe('QuickBar actions', () => {
-  test('only complete favorites offer literal use immediately after paste', () => {
-    const favorite = { ...item, isPinned: true, hasHtml: true };
-    const full = detail('const message = "{{称呼}}";');
-    const actions = listActions(favorite, full, host);
-    const paste = actions.findIndex((action) => action.id === 'paste');
-    expect(actions[paste + 1].id).toBe('literal');
-    expect(selectionActions([favorite], full).map((action) => action.id)).toContain('literal');
-    expect(matchesAction(actions[paste + 1], 'yyzt')).toBe(true);
-    expect(actions.filter((action) => action.shortcut === 'Alt+Enter')).toHaveLength(1);
-    expect(
-      menuActions(favorite, host)
-        .flat()
-        .some((action) => action.id === 'literal')
-    ).toBe(false);
-    expect(
-      listActions(favorite, { ...full, truncated: true }, host).some(
-        (action) => action.id === 'literal'
-      )
-    ).toBe(false);
-    expect(
-      listActions({ ...favorite, contentBytes: 1048577 }, full, host).some(
-        (action) => action.id === 'literal'
-      )
-    ).toBe(false);
-    expect(ids(full.text)).not.toContain('literal');
-  });
-
-  test('menu groups management actions and hides inapplicable formats and edits', () => {
-    expect(
-      menuActions({ ...item, hasHtml: true }, host)
-        .flat()
-        .map((a) => a.id)
-    ).toEqual([
-      'paste',
-      'copy',
-      'format',
-      'pin',
-      'edit',
-      'label',
-      'selectMultiple',
-      'more',
-      'delete',
+  test('takes precede content, files, management and deletion', () => {
+    const full = detail('b\na');
+    const clip = { ...item, sourceApp: 'Editor', sourceUrl: 'https://example.org/' };
+    expect(groups(clip, full)).toEqual([
+      ['paste', 'copy'],
+      ['split', 'joinLines', 'sourceUrl', 'transform'],
+      ['copyFile', 'saveFile'],
+      ['pin', 'edit', 'label', 'selectMultiple', 'source'],
+      ['delete'],
     ]);
-    expect(
-      menuActions({ ...item, contentBytes: 1048577 }, host)
-        .flat()
-        .map((a) => a.id)
-    ).toEqual(['paste', 'copy', 'pin', 'label', 'selectMultiple', 'more', 'delete']);
-  });
-  test('image actions start with annotation and only offer restore on edited images', () => {
-    const image = { ...item, contentType: 'image' as const };
-    expect(
-      menuActions(image, host)
-        .flat()
-        .map((a) => a.id)
-    ).toEqual(['paste', 'copy', 'pin', 'annotate', 'label', 'selectMultiple', 'more', 'delete']);
-    for (const hasAnnotation of [true, false]) {
-      const ids = listActions({ ...image, hasAnnotation }, null, host).map((a) => a.id);
-      expect(ids.filter((id) => id === 'annotate')).toHaveLength(1);
-      expect(ids.slice(0, ids.indexOf('paths'))).toEqual(
-        hasAnnotation ? ['annotate', 'restoreImage'] : ['annotate']
-      );
-    }
-  });
-  test('lists only available transformations in table order, including optional source URL', () => {
-    const actions = listActions(
-      { ...item, sourceUrl: 'https://example.org/' },
-      detail('b\na'),
-      host
-    );
-    expect(actions.map((a) => a.id)).toEqual([
+    expect(content(clip, full).map((a) => a.id)).toEqual([
+      'split',
       'joinLines',
-      'filename',
       'sourceUrl',
       'unique',
       'sort',
       'upper',
       'lower',
       'capitalize',
-      'split',
-      'copyFile',
-      'saveFile',
-      'view',
-      'paste',
-      'copy',
-      'pin',
-      'edit',
-      'label',
-      'delete',
+      'filename',
     ]);
-    expect(actions[2].preview?.()).toBe('b\na\nhttps://example.org/');
+    expect(content(clip, full)[2].preview?.()).toBe('b\na\nhttps://example.org/');
+    expect(groups({ ...item, contentBytes: 1048577 }, null)).toEqual([
+      ['paste', 'copy'],
+      ['copyFile', 'saveFile'],
+      ['pin', 'label', 'selectMultiple'],
+      ['delete'],
+    ]);
     expect(ids('没有英文')).not.toContain('upper');
     expect(ids('123\n')).not.toContain('unique');
-    expect(ids('one')).not.toContain('sourceUrl');
-    expect(
-      listActions(item, { ...detail('abc'), truncated: true }, host).some((a) => a.compareOriginal)
-    ).toBe(false);
+    expect(groups(item, detail('中'.repeat(501)))[1]).toEqual(['split']);
+    expect(content(item, { ...full, truncated: true })).toHaveLength(0);
   });
-  test('featured actions follow type and context priorities and stop at three', () => {
-    const link = { ...item, isLink: true, hasHtml: true };
+  test('literal use requires complete favorites and owns Alt+Enter', () => {
+    const favorite = { ...item, isPinned: true, hasHtml: true };
+    const full = detail('{{称呼}}');
+    expect(groups(favorite, full)[0]).toEqual(['paste', 'copy', 'literal', 'format']);
+    const take = selectionActions([favorite], full)[0];
+    expect(take.filter((a) => a.shortcut === 'Alt+Enter').map((a) => a.id)).toEqual(['literal']);
+    expect(matchesAction(take[2], 'yyzt')).toBe(true);
+    expect(groups(favorite, null)[0]).not.toContain('literal');
+    expect(groups(favorite, { ...full, truncated: true })[0]).not.toContain('literal');
+    expect(groups({ ...favorite, contentBytes: 1048577 }, full)[0]).not.toContain('literal');
+    expect(groups(item, full)[0]).not.toContain('literal');
+  });
+  test('tables never offer joining and truncated previews cannot split', () => {
+    const full = detail('A\nB');
+    expect(groups({ ...item, hasHtml: true }, full, true)[1]).toEqual(['split', 'transform']);
+    expect(content(item, full, true).map((a) => a.id)).not.toContain('joinLines');
+    expect(content(item, { ...full, previewTruncated: true }).map((a) => a.id)).not.toContain(
+      'split'
+    );
+    expect(matchesAction(content(item, full)[0], 'chaifenzhantie')).toBe(true);
+    for (const [text, table, id] of [
+      ['A\nB', true, 'split'],
+      ['A\nB', false, 'joinLines'],
+      ['A\n\nB', false, 'split'],
+      ['{"n":42}', false, 'formatJson'],
+      ['https://example.org/', false, 'open'],
+    ] as const) {
+      const source = detail(text);
+      expect(
+        featuredActions(contentActions(item, source, host, { table }), source, table)[0].id
+      ).toBe(id);
+    }
+  });
+  test('only result actions open previews and direct actions receive the default mode', async () => {
+    const opened: string[] = [];
+    const target = { ...host, preview: (action: { id: string }) => opened.push(action.id) };
+    for (const action of content(item, detail('b\na'))) {
+      await runQuickAction({ ...action, run: (mode) => opened.push(mode) }, target);
+    }
+    expect(opened).toEqual([
+      'default',
+      'joinLines',
+      'unique',
+      'sort',
+      'upper',
+      'lower',
+      'capitalize',
+      'filename',
+    ]);
+  });
+  test('available file names form a submenu and paths are direct', () => {
+    const files = { ...item, contentType: 'files' as const };
     const full = {
-      ...detail('https://example.org/?utm_source=mail'),
-      cleanedText: 'https://example.org/',
+      ...detail(''),
+      contentType: files.contentType,
+      filePaths: ['/a/b.pdf', 'C:\\c.jpg'],
+      hasPhotos: true,
     };
-    const actions = featuredActions(link, full, host);
-    expect(actions.map((action) => action.id)).toEqual(['open', 'cleanLinks', 'qr']);
-    expect(actions[0].preview).toBeUndefined();
-    expect(featuredActions(link, full, host, { table: true }).map((action) => action.id)).toEqual([
-      'open',
-      'cleanLinks',
-      'split',
+    expect(groups(files, full)).toEqual([
+      ['paste', 'copy'],
+      ['reveal', 'withoutLocation'],
+      ['paths'],
+      ['pin', 'label', 'selectMultiple'],
+      ['delete'],
     ]);
     expect(
-      featuredActions(item, { ...detail('A\nB'), cleanedText: 'A' }, host, { table: true }).map(
-        (action) => action.id
-      )
-    ).toEqual(['cleanLinks', 'split', 'joinLines']);
-    expect(featuredActions(item, detail('{"n":42}'), host).map((action) => action.id)).toEqual([
-      'formatJson',
-    ]);
-    expect(featuredActions(item, { ...full, truncated: true }, host)).toEqual([]);
-    expect(featuredActions(item, null, host)).toEqual([]);
-  });
-
-  test('featured previews open by id and direct actions use the first available option', () => {
-    const opened: (string | undefined)[] = [];
-    const target = { ...host, more: (id?: string) => opened.push(id) };
-    const [open, clean, qr] = featuredActions(
-      { ...item, isLink: true },
-      { ...detail('https://example.org/?utm_source=mail'), cleanedText: 'https://example.org/' },
-      target
-    );
-    const [reveal] = featuredActions(
-      { ...item, contentType: 'files' },
-      { ...detail(''), contentType: 'files', filePaths: ['/a', '/b'] },
-      target
-    );
-    const run = (_mode: string, value: string) => opened.push(value);
-    runQuickAction(clean, target);
-    runQuickAction(qr, target);
-    runQuickAction({ ...open, run }, target);
-    runQuickAction({ ...reveal, run }, target);
-    expect(opened).toEqual(['cleanLinks', 'qr', '', '/a']);
-  });
-
-  test('split respects the preview limit, pinyin and contextual priorities', () => {
-    const full = detail('Alpha\n\nBravo');
-    const actions = listActions(item, full, host);
-    const split = actions.find((a) => a.id === 'split')!;
-    expect(matchesAction(split, 'chaifenzhantie')).toBe(true);
+      content(files, full)
+        .map((a) => a.label)
+        .slice(0, 2)
+    ).toEqual(['b.pdf', 'c.jpg']);
+    expect(content(files, { ...full, filePaths: ['/a'] })[0].id).toBe('reveal');
     expect(
-      listActions(item, { ...full, previewTruncated: true }, host).some((a) => a.id === 'split')
+      actionGroups(files, full, host)
+        .flat()
+        .some((a) => 'preview' in a)
     ).toBe(false);
-    const context = (text: string, table = false) =>
-      contextualActions(item, detail(text), undefined, host.detail, table)[0]?.id;
-    expect(context(full.text)).toBe('split');
-    expect(context('Alpha\nBravo')).toBe('joinLines');
-    expect(context('Alpha\nBravo', true)).toBe('split');
-    expect(context('{"foo":\n\n42}')).toBeUndefined();
-    expect(
-      contextualActions(item, { ...full, cleanedText: 'plain' }, undefined, host.detail, true)[0].id
-    ).toBe('cleanLinks');
   });
 
   test('pinyin matches full names and initials in either locale', () => {
@@ -246,7 +203,9 @@ describe('QuickBar actions', () => {
     try {
       for (const locale of ['zh-CN', 'en'] as const) {
         i18n.setLocale(locale);
-        const actions = listActions(item, detail('test'), host);
+        const actions = actionGroups(item, detail('test'), host)
+          .flat()
+          .flatMap((a) => ('children' in a ? a.children : [a]));
         for (const query of [
           'wenjian',
           'WJM',
@@ -270,30 +229,11 @@ describe('QuickBar actions', () => {
       ...detail('https://example.org/?utm_source=mail'),
       cleanedText: 'https://example.org/',
     };
-    const raw = listActions(link, tracked, host);
-    expect(raw.slice(0, 6).map((a) => a.id)).toEqual([
-      'open',
-      'qr',
-      'cleanLinks',
-      'sourceUrl',
-      'copyFile',
-      'saveFile',
-    ]);
+    const raw = content(link, tracked);
+    expect(raw.map((a) => a.id)).toEqual(['open', 'qr', 'cleanLinks', 'sourceUrl']);
     expect(raw.find((a) => a.id === 'cleanLinks')?.compareOriginal).toBe(true);
-    const cleaned = listActions(
-      link,
-      { ...detail(tracked.cleanedText), originalText: tracked.text },
-      host
-    );
-    expect(cleaned.slice(0, 7).map((a) => a.id)).toEqual([
-      'open',
-      'qr',
-      'original',
-      'report',
-      'sourceUrl',
-      'copyFile',
-      'saveFile',
-    ]);
+    const cleaned = content(link, { ...detail(tracked.cleanedText), originalText: tracked.text });
+    expect(cleaned.map((a) => a.id)).toEqual(['open', 'qr', 'original', 'report', 'sourceUrl']);
     expect(cleaned.find((a) => a.id === 'original')?.compareOriginal).toBeFalsy();
     expect(ids('https://example.org/')).not.toContain('filename');
   });
@@ -308,9 +248,8 @@ describe('QuickBar actions', () => {
       ['1735793445000', ['date']],
     ] as const) {
       const actions = ids(text);
-      expect(actions.slice(0, actions.indexOf('copyFile'))).toEqual(expected);
+      expect(actions).toEqual(expected);
     }
-    expect(contextualActions(item, detail(json))).toHaveLength(0);
     expect(ids('Text with {"key":1}')).toContain('upper');
   });
   test('filenames accept 500 Unicode characters and reject longer text', () => {
@@ -320,62 +259,50 @@ describe('QuickBar actions', () => {
     }
     expect(ids('a'.repeat(501))).toContain('upper');
   });
-  test('context prioritizes tracking cleanup and photos, and limits link actions', () => {
+  test('tracking cleanup precedes source and text conversions, QR has a byte limit', () => {
     const tracked = { ...detail('a\nb'), cleanedText: 'a' };
-    expect(contextualActions(item, tracked)[0].id).toBe('cleanLinks');
-    const actions = listActions({ ...item, sourceUrl: 'https://example.org/' }, tracked, host);
-    expect(actions.slice(0, 6).map((a) => a.id)).toEqual([
+    expect(groups({ ...item, sourceUrl: 'https://example.org/' }, tracked)[1]).toEqual([
+      'split',
       'joinLines',
-      'filename',
-      'sourceUrl',
       'cleanLinks',
-      'unique',
-      'sort',
+      'sourceUrl',
+      'transform',
     ]);
-    const link = { ...item, isLink: true };
-    expect(listActions(link, detail('https://a.co'), host).map((a) => a.id)).toContain('qr');
-    expect(
-      listActions(link, detail('https://a.co/' + 'x'.repeat(2000)), host).map((a) => a.id)
-    ).not.toContain('qr');
-    const files = { ...item, contentType: 'files' as const };
-    const photo = {
-      ...detail('/a.png'),
-      contentType: files.contentType,
-      filePaths: ['/a.png'],
-      hasPhotos: true,
-    };
-    expect(featuredActions(files, photo, host).map((action) => action.id)).toEqual([
-      'withoutLocation',
-      'reveal',
-    ]);
-    expect(contextualActions(files, photo)[0].id).toBe('withoutLocation');
-    expect(listActions(files, photo, host).some((a) => a.compareOriginal)).toBe(false);
-    expect(
-      listActions(files, photo, host)
-        .slice(0, 3)
-        .map((a) => a.id)
-    ).toEqual(['reveal', 'paths', 'withoutLocation']);
+    expect(ids('https://a.co')).toContain('qr');
+    expect(ids('https://a.co/' + 'x'.repeat(2000))).not.toContain('qr');
   });
   test('only recognized images offer the full text after annotation in the configured mode', () => {
     const image = { ...item, contentType: 'image' as const };
     const data = { ...detail(''), contentType: image.contentType };
-    expect(listActions(image, null, host)[1].id).toBe('paths');
-    expect(listActions(image, data, host)[1].id).toBe('paths');
+    expect(groups(image, null)).toEqual([
+      ['paste', 'copy'],
+      ['scan', 'compress'],
+      ['copyFile', 'saveFile', 'paths'],
+      ['pin', 'annotate', 'label', 'selectMultiple'],
+      ['delete'],
+    ]);
+    expect(groups({ ...image, hasAnnotation: true }, data)[1]).toEqual([
+      'scan',
+      'compress',
+      'restoreImage',
+    ]);
     data.imageText = ['报价  A', '第二行'].map((text) => ({ text, segments: [] }));
-    expect(featuredActions(image, data, host).map((action) => action.id)).toEqual(['imageText']);
+    expect(
+      featuredActions(contentActions(image, data, host), data, false).map((action) => action.id)
+    ).toEqual(['imageText']);
     const locale = i18n.locale;
     const autoPaste = clipboardStore.autoPaste;
     try {
       for (const lang of ['zh-CN', 'en'] as const) {
         i18n.setLocale(lang);
         clipboardStore.autoPaste = true;
-        const [, action, next] = listActions(image, data, host);
+        const [action, next] = content(image, data);
         expect(action.label).toBe(lang === 'en' ? 'Paste text in image' : '粘贴图中文字');
         expect(action.preview?.()).toBe('报价  A\n第二行');
         expect(action.take).toBe('default');
-        expect(next.id).toBe('paths');
+        expect(next.id).toBe('scan');
         clipboardStore.autoPaste = false;
-        const copy = listActions(image, data, host)[1];
+        const copy = content(image, data)[0];
         expect(copy.label).toBe(lang === 'en' ? 'Copy text in image' : '复制图中文字');
         expect(matchesAction(copy, 'fztzwz')).toBe(true);
       }
@@ -395,32 +322,26 @@ describe('QuickBar actions', () => {
     );
     expect(outputName({ ...text, label: 'a.TXT' }, false)).toBe('a.txt');
     expect(outputName({ ...image, label: '中'.repeat(100) }, false)).toBe('中'.repeat(83) + '.png');
-    expect(
-      listActions(image, null, host)
-        .slice(0, 6)
-        .map((a) => a.id)
-    ).toEqual(['annotate', 'paths', 'compress', 'scan', 'copyFile', 'saveFile']);
-    expect(
-      listActions({ ...item, contentType: 'files' }, null, host).map((a) => a.id)
-    ).not.toContain('copyFile');
+    expect(actionGroups(image, null, host)[2].some((a) => 'preview' in a)).toBe(false);
+    expect(groups({ ...item, contentType: 'files' }, null).flat()).not.toContain('copyFile');
   });
   test('multi-selection offers stitching only for two or more images alone', () => {
     const image = { ...item, contentType: 'image' as const };
-    expect(selectionActions([image]).map((a) => a.id)).not.toContain('stitch');
-    expect(selectionActions([image, image]).map((a) => a.id)).toEqual([
-      'stitch',
-      'sequence',
-      'pin',
-      'delete',
-    ]);
-    expect(selectionActions([image, item]).map((a) => a.id)).toEqual([
-      'merge',
-      'sequence',
-      'row',
-      'column',
-      'pin',
-      'delete',
-    ]);
+    expect(
+      selectionActions([image])
+        .flat()
+        .map((a) => a.id)
+    ).not.toContain('stitch');
+    expect(
+      selectionActions([image, image])
+        .flat()
+        .map((a) => a.id)
+    ).toEqual(['stitch', 'sequence', 'pin', 'delete']);
+    expect(
+      selectionActions([image, item])
+        .flat()
+        .map((a) => a.id)
+    ).toEqual(['merge', 'sequence', 'row', 'column', 'pin', 'delete']);
   });
 });
 
@@ -442,7 +363,7 @@ describe('text transformations', () => {
     expect(transformLines('a\n\nb\n\nc', false)).toBe('a\n\nb\nc');
   });
   test('converts Latin case and preserves the rest of each word when capitalizing', () => {
-    const actions = listActions(item, detail('éTé myAPI 中文'), host);
+    const actions = content(item, detail('éTé myAPI 中文'));
     expect(actions.find((a) => a.id === 'upper')?.preview?.()).toBe('ÉTÉ MYAPI 中文');
     expect(actions.find((a) => a.id === 'lower')?.preview?.()).toBe('été myapi 中文');
     expect(capitalizeWords("éTé myAPI 中文 don't re-do")).toBe("ÉTé MyAPI 中文 Don't Re-Do");
