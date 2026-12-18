@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sequenceAction } from '$lib/actions';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
@@ -12,14 +13,12 @@
     mergeLabel,
     openNewPinned,
     onFilter,
-    onLearn,
     onMoreActions,
   }: {
     displayItems: ClipItem[];
     mergeLabel: string;
     openNewPinned: () => void;
     onFilter: (filter: ClipFilter) => void;
-    onLearn: (key: 'sequence') => void;
     onMoreActions: () => void;
   } = $props();
 
@@ -49,6 +48,7 @@
         {i18n.format(t.selectedCount, { n: multiCount })}
       </span>
       {#if multiCount >= 2}
+        {@const sequence = sequenceAction()}
         <button
           type="button"
           class="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
@@ -62,16 +62,12 @@
           type="button"
           class="rounded-md px-2 py-0.5 text-[11px] font-medium hover:bg-accent disabled:opacity-45"
           disabled={clipboardStore.interactionPending || clipActions.isUsing}
-          aria-label={t.sequence}
+          aria-label={sequence.label}
           title={i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })}
           onmousedown={(event) => event.preventDefault()}
-          onclick={() => {
-            void clipActions.startSequence().then((started) => {
-              if (started) onLearn('sequence');
-            });
-          }}
+          onclick={sequence.run}
         >
-          {t.sequence}
+          {sequence.label}
         </button>
       {/if}
       <button
@@ -80,7 +76,7 @@
         disabled={clipboardStore.interactionPending || clipActions.isUsing}
         title={t.moreActions + ' · ' + shortcutLabel('CommandOrControl+K')}
         onmousedown={(event) => event.preventDefault()}
-        onclick={onMoreActions}
+        onclick={() => onMoreActions()}
       >
         {t.moreActions}
       </button>

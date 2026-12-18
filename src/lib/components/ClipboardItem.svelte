@@ -16,9 +16,7 @@
     ArrowUp,
     Star,
     Check,
-    Copy,
-    Tag,
-    Trash2,
+    MoreHorizontal,
     X,
     Monitor,
     MonitorOff,
@@ -50,6 +48,8 @@
     searchQuery = '',
     slotLabel = null,
     position,
+    menuOpen,
+    onMenu,
     onSelect,
     onToggleSelect,
     onExtendSelect,
@@ -68,6 +68,8 @@
     searchQuery?: string;
     slotLabel?: string | null;
     position: number;
+    menuOpen: boolean;
+    onMenu: (button: HTMLButtonElement) => void;
     onSelect: () => void;
     onToggleSelect: () => void;
     onExtendSelect: () => void;
@@ -111,8 +113,6 @@
   const activeTransfer = $derived(clipDetails.progress.has(item.id));
   const transfer = $derived(!transferInPreview && clipDetails.progress.get(item.id));
   const saving = $derived(clipboardStore.savingLabelIds.has(item.id));
-  let isCopied = $state(false);
-  let copyTimeout: ReturnType<typeof setTimeout>;
   let wasTransferring = false;
   let trackedId = '';
   let transferCompleted = $state(false);
@@ -145,17 +145,8 @@
   });
 
   onDestroy(() => {
-    clearTimeout(copyTimeout);
     clearTimeout(transferDoneTimer);
   });
-
-  async function handleCopy() {
-    if (await clipActions.copyToClipboard(item)) {
-      isCopied = true;
-      clearTimeout(copyTimeout);
-      copyTimeout = setTimeout(() => (isCopied = false), 1500);
-    }
-  }
 
   function closeLabelEditor(id: string, restoreFocus = true) {
     delete clipboardStore.labelDrafts[id];
@@ -256,7 +247,7 @@
     {:else}
       <button
         type="button"
-        class="clip-glyph flex h-6 w-6 items-center justify-center rounded-md"
+        class="clip-glyph group/glyph flex h-6 w-6 items-center justify-center rounded-md"
         title={t.toggleSelection}
         aria-label={selectionPosition
           ? `${t.toggleSelection} · ${i18n.format(t.selectionPosition, { n: selectionPosition })}`
@@ -275,14 +266,14 @@
           class="clip-check items-center justify-center rounded-full {multiSelected ||
           multiSelecting
             ? 'flex'
-            : 'hidden group-hover:flex'}"
+            : 'hidden group-hover/glyph:flex'}"
           aria-hidden="true"
         >
           {#if selectionPosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums">
               {selectionPosition}
             </span>{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
         </span>
-        <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover:hidden'}>
+        <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover/glyph:hidden'}>
           <ClipGlyph {clip} />
         </span>
       </button>
@@ -339,7 +330,9 @@
       <button
         type="button"
         tabindex="-1"
-        class="clip-hit flex h-full w-full min-w-0 flex-col justify-center pr-10 text-left"
+        class="clip-hit flex h-full w-full min-w-0 flex-col justify-center text-left {showReorder
+          ? 'pr-28'
+          : 'pr-14'}"
         class:pointer-events-none={missing && !multiSelecting}
         disabled={busy || (missing && !multiSelecting)}
         onmousedown={(event) => event.preventDefault()}
@@ -477,6 +470,7 @@
       </div>
     {:else}
       <div
+        class:invisible={menuOpen}
         class="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
       >
         {#if item.isPinned}
@@ -501,6 +495,7 @@
     {/if}
     {#if !multiSelecting && !transfer}<div
         role="gridcell"
+        class:open={menuOpen}
         class="row-actions absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md pl-2"
       >
         {#if showReorder}
@@ -531,25 +526,6 @@
         {/if}
         <button
           type="button"
-          class="row-action-btn {isCopied ? 'is-copied' : ''}"
-          title={t.copy}
-          aria-label={t.copy}
-          tabindex={selected ? 0 : -1}
-          disabled={busy || missing}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => {
-            onSelect();
-            void handleCopy();
-          }}
-        >
-          {#if isCopied}
-            <Check class="h-3.5 w-3.5" />
-          {:else}
-            <Copy class="h-3.5 w-3.5" />
-          {/if}
-        </button>
-        <button
-          type="button"
           class="row-action-btn {item.isPinned ? 'is-pinned' : ''}"
           title={item.isPinned ? t.unpin : t.pin}
           aria-label={item.isPinned ? t.unpin : t.pin}
@@ -567,32 +543,16 @@
         <button
           type="button"
           class="row-action-btn"
-          title={t.editLabel}
-          aria-label={t.editLabel}
+          title={t.actions}
+          aria-label={t.actions}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
           tabindex={selected ? 0 : -1}
           disabled={busy}
           onmousedown={(event) => event.preventDefault()}
-          onclick={() => {
-            onSelect();
-            clipboardStore.startLabelEdit(item);
-          }}
+          onclick={(event) => onMenu(event.currentTarget)}
         >
-          <Tag class="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          class="row-action-btn is-danger"
-          title={t.delete}
-          aria-label={t.delete}
-          tabindex={selected ? 0 : -1}
-          disabled={busy}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => {
-            onSelect();
-            void clipboardStore.deleteItem(item.id);
-          }}
-        >
-          <Trash2 class="h-3.5 w-3.5" />
+          <MoreHorizontal class="h-4 w-4" />
         </button>
       </div>{/if}
   {/if}
@@ -640,6 +600,7 @@
     pointer-events: none;
     transition: opacity 90ms ease-out;
   }
+  .row-actions.open,
   .group:hover .row-actions,
   .group:focus-within .row-actions {
     opacity: 1;
@@ -663,12 +624,6 @@
   }
   .row-action-btn.is-pinned:hover:not(:disabled) {
     color: var(--pin-accent);
-  }
-  .row-action-btn.is-copied {
-    color: var(--success-accent);
-  }
-  .row-action-btn.is-danger:hover:not(:disabled) {
-    color: var(--destructive);
   }
   .row-action-btn:disabled {
     opacity: 0.3;

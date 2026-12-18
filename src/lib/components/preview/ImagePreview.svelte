@@ -63,6 +63,10 @@
       : []),
   ]);
 
+  export function recognizedText() {
+    return lines;
+  }
+
   export function selectedText() {
     return selection?.text;
   }

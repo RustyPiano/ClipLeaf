@@ -11,17 +11,16 @@
   let {
     itemId,
     suggested,
-    savingContent = $bindable(),
     onSaved,
     onLearn,
   }: {
     itemId: string;
     suggested: boolean;
-    savingContent: boolean;
     onSaved: (id: string, content: string) => void;
     onLearn: (key: 'edit') => void;
   } = $props();
 
+  let savingContent = $state(false);
   const t = $derived(i18n.t);
   const contentDraft = $derived(clipboardStore.contentDrafts[itemId] ?? '');
 
@@ -30,7 +29,7 @@
     if (clipboardStore.editingClipId === id) clipboardStore.editingClipId = null;
   }
 
-  export function cancelEditContent() {
+  function cancelEditContent() {
     finishEdit(itemId);
     document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
   }
@@ -49,7 +48,7 @@
     }
   }
 
-  export async function saveContent() {
+  async function saveContent() {
     if (savingContent || !contentDraft.trim()) return;
     savingContent = true;
     const targetId = itemId;

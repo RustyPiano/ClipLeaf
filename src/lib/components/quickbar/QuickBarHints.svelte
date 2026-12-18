@@ -23,11 +23,6 @@
     counts,
     stitchLabel,
     backToList,
-    onEnter,
-    onOpposite,
-    onAlternate,
-    onMoreActions,
-    onEscape,
   }: {
     pasteTarget: string | null;
     template: boolean;
@@ -41,11 +36,6 @@
     counts: { selected: number; skippedImages: number };
     stitchLabel: string | undefined;
     backToList: boolean;
-    onEnter: () => void;
-    onOpposite: () => void;
-    onAlternate: () => void;
-    onMoreActions: () => void;
-    onEscape: () => void;
   } = $props();
 
   const t = $derived(i18n.t);
@@ -67,73 +57,43 @@
   });
 </script>
 
-<div class="min-w-0" class:truncate={!activeTip} aria-live="polite">
+<div class="qb-hints min-w-0" class:truncate={!activeTip} aria-live="polite">
   {#if clipActions.isUsing}
     {t.loading}
   {:else if clipboardStore.keepOpen && clipActions.useNotice}
     {clipActions.useNotice}
   {:else if clipActions.form}
     <span class="inline-flex items-center gap-1">
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onAlternate}
-      >
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">{altEnterKey}</kbd>
         {(clipActions.form.mode === 'default') === clipboardStore.autoPaste
           ? t.pasteLiteral
           : t.copyLiteral}
-      </button>
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEscape}
-      >
+      </span>
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">Esc</kbd>
         {labels.backToList}
-      </button>
+      </span>
     </span>
   {:else if inActions}
     <span class="inline-flex items-center gap-1">
       <span class="qb-hint-text"><kbd class="kbd-keycap">↑↓</kbd> {labels.select}</span>
       {#if action}
-        <button
-          type="button"
-          tabindex="-1"
-          class="qb-hint"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={onEnter}
-        >
+        <span class="qb-hint-text">
           <kbd class="kbd-keycap">{enterKey}</kbd>
           {action.take ? (takesPaste(action) ? paste : t.copy) : action.label}
-        </button>
+        </span>
         {#if action.take}
-          <button
-            type="button"
-            tabindex="-1"
-            class="qb-hint"
-            onmousedown={(event) => event.preventDefault()}
-            onclick={onOpposite}
-          >
+          <span class="qb-hint-text">
             <kbd class="kbd-keycap">{modEnterKey}</kbd>
             {takesPaste(action) ? t.copy : t.paste}
-          </button>
+          </span>
         {/if}
       {/if}
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEscape}
-      >
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">Esc</kbd>
         {labels.backToList}
-      </button>
+      </span>
     </span>
   {:else if activeTip}
     {@const tip = activeTip}
@@ -156,134 +116,68 @@
     </div>
   {:else if editing}
     <span class="inline-flex items-center gap-1">
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={labelEditorVisible ? onEnter : onOpposite}
-      >
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">{labelEditorVisible ? enterKey : modEnterKey}</kbd>
         {t.save}
-      </button>
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEscape}
-      >
+      </span>
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">Esc</kbd>
         {t.cancel}
-      </button>
+      </span>
     </span>
   {:else if clipboardStore.copyHistory}
     <span class="inline-flex items-center gap-1">
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEscape}
-      >
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">Esc</kbd>
         {backToList ? labels.backToList : clipboardStore.historyBackLabel}
-      </button>
+      </span>
       {#if selectedItem}
-        <button
-          type="button"
-          tabindex="-1"
-          class="qb-hint"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={onEnter}
-        >
+        <span class="qb-hint-text">
           <kbd class="kbd-keycap">{enterKey}</kbd>
           {clipboardStore.autoPaste ? paste : t.copy}
-        </button>
-        <button
-          type="button"
-          tabindex="-1"
-          class="qb-hint"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={onMoreActions}
-        >
+        </span>
+        <span class="qb-hint-text">
           <kbd class="kbd-keycap">{moreKey}</kbd>
           {t.moreActions}
-        </button>
+        </span>
       {/if}
     </span>
   {:else if counts.selected === 1}
     <span class="inline-flex items-center gap-1">
       <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: 1 })}</span>
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEnter}
-      >
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">{enterKey}</kbd>
         {clipboardStore.autoPaste ? paste : t.copy}
-      </button>
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onMoreActions}
-      >
+      </span>
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">{moreKey}</kbd>
         {t.moreActions}
-      </button>
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEscape}
-      >
+      </span>
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">Esc</kbd>
         {backToList ? labels.backToList : t.cancel}
-      </button>
+      </span>
     </span>
   {:else if counts.selected >= 2}
     <span class="inline-flex items-center gap-1">
       <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: counts.selected })}</span>
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEnter}
-      >
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">{enterKey}</kbd>
         {stitchLabel ?? (clipboardStore.autoPaste ? t.mergePasteHint : t.mergeCopyHint)}
-      </button>
+      </span>
       {#if counts.skippedImages}
         <span class="qb-hint-text">
           · {i18n.format(t.mergeImagesSkipped, { n: counts.skippedImages })}
         </span>
       {/if}
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onMoreActions}
-      >
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">{moreKey}</kbd>
         {t.moreActions}
-      </button>
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEscape}
-      >
+      </span>
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">Esc</kbd>
         {backToList ? labels.backToList : t.cancel}
-      </button>
+      </span>
     </span>
   {:else}
     <span class="inline-flex items-center gap-1" class:targeted={!!pasteTarget}>
@@ -291,99 +185,51 @@
         <span class="qb-hint-text"><kbd class="kbd-keycap">↑↓</kbd> {labels.select}</span>
       {/if}
       {#if selectedItem}
-        <button
-          type="button"
-          tabindex="-1"
-          class="qb-hint"
-          class:targeted-primary={!!pasteTarget}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={onEnter}
-        >
+        <span class="qb-hint-text" class:targeted-primary={!!pasteTarget}>
           <kbd class="kbd-keycap shrink-0">{enterKey}</kbd>
           <span class:truncate={!!pasteTarget} title={pasteTarget ? paste : undefined}>
             {clipboardStore.autoPaste ? paste : t.copy}
           </span>
-        </button>
+        </span>
         {#if template || selectedItem.hasHtml}
-          <button
-            type="button"
-            tabindex="-1"
-            class="qb-hint"
-            onmousedown={(event) => event.preventDefault()}
-            onclick={onAlternate}
-          >
+          <span class="qb-hint-text">
             <kbd class="kbd-keycap">{altEnterKey}</kbd>
             {template
               ? clipboardStore.autoPaste
                 ? t.pasteLiteral
                 : t.copyLiteral
               : clipActions.alternateFormatLabel}
-          </button>
+          </span>
         {:else}
-          <button
-            type="button"
-            tabindex="-1"
-            class="qb-hint"
-            onmousedown={(event) => event.preventDefault()}
-            onclick={onOpposite}
-          >
+          <span class="qb-hint-text">
             <kbd class="kbd-keycap">{modEnterKey}</kbd>
             {clipboardStore.autoPaste ? t.copy : t.paste}
-          </button>
+          </span>
         {/if}
-        <button
-          type="button"
-          tabindex="-1"
-          class="qb-hint"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={onMoreActions}
-        >
+        <span class="qb-hint-text">
           <kbd class="kbd-keycap">{moreKey}</kbd>
           {t.moreActions}
-        </button>
+        </span>
       {/if}
-      <button
-        type="button"
-        tabindex="-1"
-        class="qb-hint"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={onEscape}
-      >
+      <span class="qb-hint-text">
         <kbd class="kbd-keycap">Esc</kbd>
         {backToList
           ? labels.backToList
           : clipboardStore.searchQuery || clipboardStore.hasFilter
             ? labels.clearSearch
             : t.close}
-      </button>
+      </span>
     </span>
   {/if}
 </div>
 
 <style>
-  .qb-hint {
-    display: inline-flex;
+  .qb-hints > span {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.125rem 0.375rem;
-    border-radius: 5px;
-    color: var(--muted-foreground);
-    cursor: pointer;
-    background: transparent;
-    transition:
-      background-color 90ms ease-out,
-      color 90ms ease-out;
-  }
-
-  .qb-hint:hover:not(:disabled) {
-    background: var(--qb-selection);
-    color: var(--foreground);
-  }
-
-  .qb-hint:hover:not(:disabled) :global(.kbd-keycap) {
-    color: var(--foreground);
-    background: var(--qb-surface);
-    border-color: var(--input);
+    max-height: 1.375rem;
+    overflow: hidden;
   }
 
   .qb-hint-text {

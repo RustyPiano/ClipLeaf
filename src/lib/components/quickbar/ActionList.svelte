@@ -2,43 +2,8 @@
   import CellGrid from '$lib/split/CellGrid.svelte';
   import { tableContent, type Content } from '$lib/split/model';
   import { getAbortSignal, onDestroy, tick } from 'svelte';
-  import {
-    Pin,
-    Scissors,
-    Columns2,
-    Rows2,
-    FileDown,
-    Files,
-    Shrink,
-    GalleryVerticalEnd,
-    CalendarClock,
-    History,
-    EyeOff,
-    Flag,
-    ListFilter,
-    ArrowDownAZ,
-    Palette,
-    PanelRight,
-    Undo2,
-    CaseSensitive,
-    Copy,
-    Eraser,
-    FileText,
-    FolderOpen,
-    Link2,
-    ListOrdered,
-    MapPinOff,
-    Pencil,
-    QrCode,
-    Star,
-    Tag,
-    Trash2,
-    WrapText,
-    Braces,
-    ClipboardPaste,
-    Search,
-    TextCursorInput,
-  } from 'lucide-svelte';
+  import { ChevronLeft, FileText } from 'lucide-svelte';
+  import { actionIcons } from './action-icons';
   import {
     keepOpenAction,
     listActions,
@@ -68,63 +33,19 @@
 
   let {
     item,
+    initialAction,
     selected,
     split,
     host,
     close,
   }: {
     item: ClipItem;
+    initialAction?: string;
     selected: ClipItem[];
     split: boolean;
     host: ActionHost;
     close: () => void;
   } = $props();
-  const icons: Record<string, typeof Copy> = {
-    keepOpen: Pin,
-    split: Scissors,
-    row: Columns2,
-    column: Rows2,
-    compress: Shrink,
-    stitch: GalleryVerticalEnd,
-    copyFile: Files,
-    saveFile: FileDown,
-    date: CalendarClock,
-    report: Flag,
-    unique: ListFilter,
-    sort: ArrowDownAZ,
-    hex: Palette,
-    rgb: Palette,
-    hsl: Palette,
-    history: History,
-    view: PanelRight,
-    original: Undo2,
-    filename: TextCursorInput,
-    joinLines: WrapText,
-    cleanLinks: Eraser,
-    sourceUrl: Link2,
-    open: Link2,
-    qr: QrCode,
-    scan: QrCode,
-    upper: CaseSensitive,
-    lower: CaseSensitive,
-    capitalize: CaseSensitive,
-    formatJson: Braces,
-    compactJson: Braces,
-    reveal: FolderOpen,
-    paths: FileText,
-    withoutLocation: MapPinOff,
-    copy: Copy,
-    paste: ClipboardPaste,
-    edit: Pencil,
-    annotate: Pencil,
-    restoreImage: Undo2,
-    pin: Star,
-    label: Tag,
-    delete: Trash2,
-    sequence: ListOrdered,
-    filter: Search,
-    exclude: EyeOff,
-  };
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
   const tag = $derived(clipTag(item, selected.length));
@@ -135,7 +56,7 @@
   let input: HTMLInputElement;
   let results: HTMLDivElement;
   let query = $state('');
-  let index = $state(0);
+  let selectedAction = $state<string>();
   let composing = false;
 
   $effect(() => {
@@ -157,11 +78,9 @@
         id,
         true,
         (lines) => {
-          const active = current?.id;
           imageText = lines;
           failure = '';
           loading = false;
-          if (active) index = matches.findIndex((action) => action.id === active);
         },
         (error) => {
           failure = userError(error, 'loadContentFailed');
@@ -196,9 +115,17 @@
     return available;
   });
   const matches = $derived(actions.filter((action) => matchesAction(action, query)));
+  const index = $derived(
+    Math.max(
+      0,
+      matches.findIndex((action) => action.id === (selectedAction ?? initialAction))
+    )
+  );
   const current = $derived(matches[index]);
   $effect(() => {
-    if (matches.length && index >= matches.length) select(matches.length - 1);
+    if (initialAction && !selectedAction && current?.id === initialAction) {
+      results.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    }
   });
   const hover = createQuickbarHover(
     () => ({
@@ -289,7 +216,7 @@
 
   function select(position: number) {
     selectionStore.cancelUse();
-    index = position;
+    selectedAction = matches[position]?.id;
   }
 
   function filter() {
@@ -337,10 +264,6 @@
     return current;
   }
 
-  export function trigger(mode: PasteMode = 'default') {
-    if (current) void execute(current, mode);
-  }
-
   export function handleKey(event: KeyboardEvent) {
     if (composing || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
@@ -371,7 +294,16 @@
 
 <svelte:window onpointermove={hover.pointerMove} onpointerdown={hover.pointerDown} />
 <header class="qb-header flex flex-none items-center gap-2.5 px-4 py-1.5">
-  <ClipTag {tag} backLabel={labels.backToList} {close} />
+  <button
+    type="button"
+    class="qb-footer-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+    title={labels.backToList}
+    aria-label={labels.backToList}
+    onclick={close}
+  >
+    <ChevronLeft class="h-4 w-4" />
+  </button>
+  <ClipTag {tag} />
   <input
     id={SEARCH_INPUT_ID}
     bind:this={input}
@@ -417,7 +349,7 @@
       {/if}
       {#each matches as action, pos (action.id)}
         {@const active = pos === index}
-        {@const Icon = icons[action.id] ?? FileText}
+        {@const Icon = actionIcons[action.id] ?? FileText}
         <div
           class="clip-row rounded-lg {active ? 'bg-[var(--qb-selection)]' : ''}"
           role="row"
@@ -460,6 +392,8 @@
                       {errorMessage || t.loading}
                     </span>
                   {/if}
+                {:else if !split && active && action.id === 'qr' && value}
+                  <QrCodePreview text={value} />
                 {:else if !split && active && table}
                   <span class="block max-h-32 overflow-auto"><CellGrid content={table} /></span>
                 {:else if !split && active && (pending || errorMessage || value)}

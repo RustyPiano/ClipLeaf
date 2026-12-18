@@ -1,4 +1,5 @@
 const zh = {
+  more: '更多',
   keepOpen: '钉住窗口',
   unpinWindow: '取消钉住',
   pasteTo: '粘贴到 {app}',
@@ -30,6 +31,7 @@ const zh = {
   nextOption: '下一个选项',
 };
 const en: typeof zh = {
+  more: 'More',
   keepOpen: 'Keep open',
   unpinWindow: 'Unpin window',
   pasteTo: 'Paste to {app}',

@@ -15,8 +15,15 @@ Object.defineProperty(globalThis, '$state', {
   value: Object.assign(identity, { raw: identity }),
 });
 Object.defineProperty(globalThis, '$derived', { configurable: true, value: identity });
-const { listActions, menuActions, selectionActions, contextualActions, matchesAction } =
-  await import('../../src/lib/actions');
+const {
+  listActions,
+  featuredActions,
+  runQuickAction,
+  menuActions,
+  selectionActions,
+  contextualActions,
+  matchesAction,
+} = await import('../../src/lib/actions');
 const { i18n } = await import('../../src/lib/i18n');
 const { clipboardStore } = await import('../../src/lib/stores/clipboard.svelte');
 const { selectionStore } = await import('../../src/lib/stores/selection.svelte');
@@ -26,7 +33,7 @@ beforeEach(() => {
   clipboardStore.sourceApp = null;
   selectionStore.reset();
 });
-const host = { detail() {}, editLabel() {}, more() {}, filter() {} };
+const host = { detail() {}, editLabel() {}, selectMultiple() {}, more() {}, filter() {} };
 const item: ClipItem = {
   id: 'entry',
   contentType: 'text',
@@ -79,7 +86,11 @@ describe('QuickBar actions', () => {
     expect(selectionActions([favorite], full).map((action) => action.id)).toContain('literal');
     expect(matchesAction(actions[paste + 1], 'yyzt')).toBe(true);
     expect(actions.filter((action) => action.shortcut === 'Alt+Enter')).toHaveLength(1);
-    expect(menuActions(favorite, host).some((action) => action.id === 'literal')).toBe(false);
+    expect(
+      menuActions(favorite, host)
+        .flat()
+        .some((action) => action.id === 'literal')
+    ).toBe(false);
     expect(
       listActions(favorite, { ...full, truncated: true }, host).some(
         (action) => action.id === 'literal'
@@ -93,37 +104,35 @@ describe('QuickBar actions', () => {
     expect(ids(full.text)).not.toContain('literal');
   });
 
-  test('menu has at most eight commands and hides inapplicable formats and edits', () => {
-    expect(menuActions({ ...item, hasHtml: true }, host).map((a) => a.id)).toEqual([
+  test('menu groups management actions and hides inapplicable formats and edits', () => {
+    expect(
+      menuActions({ ...item, hasHtml: true }, host)
+        .flat()
+        .map((a) => a.id)
+    ).toEqual([
       'paste',
       'copy',
       'format',
       'pin',
       'edit',
       'label',
+      'selectMultiple',
       'more',
       'delete',
     ]);
-    expect(menuActions({ ...item, contentBytes: 1048577 }, host).map((a) => a.id)).toEqual([
-      'paste',
-      'copy',
-      'pin',
-      'label',
-      'more',
-      'delete',
-    ]);
+    expect(
+      menuActions({ ...item, contentBytes: 1048577 }, host)
+        .flat()
+        .map((a) => a.id)
+    ).toEqual(['paste', 'copy', 'pin', 'label', 'selectMultiple', 'more', 'delete']);
   });
   test('image actions start with annotation and only offer restore on edited images', () => {
     const image = { ...item, contentType: 'image' as const };
-    expect(menuActions(image, host).map((a) => a.id)).toEqual([
-      'paste',
-      'copy',
-      'pin',
-      'annotate',
-      'label',
-      'more',
-      'delete',
-    ]);
+    expect(
+      menuActions(image, host)
+        .flat()
+        .map((a) => a.id)
+    ).toEqual(['paste', 'copy', 'pin', 'annotate', 'label', 'selectMultiple', 'more', 'delete']);
     for (const hasAnnotation of [true, false]) {
       const ids = listActions({ ...image, hasAnnotation }, null, host).map((a) => a.id);
       expect(ids.filter((id) => id === 'annotate')).toHaveLength(1);
@@ -166,6 +175,53 @@ describe('QuickBar actions', () => {
       listActions(item, { ...detail('abc'), truncated: true }, host).some((a) => a.compareOriginal)
     ).toBe(false);
   });
+  test('featured actions follow type and context priorities and stop at three', () => {
+    const link = { ...item, isLink: true, hasHtml: true };
+    const full = {
+      ...detail('https://example.org/?utm_source=mail'),
+      cleanedText: 'https://example.org/',
+    };
+    const actions = featuredActions(link, full, host);
+    expect(actions.map((action) => action.id)).toEqual(['open', 'cleanLinks', 'qr']);
+    expect(actions[0].preview).toBeUndefined();
+    expect(featuredActions(link, full, host, { table: true }).map((action) => action.id)).toEqual([
+      'open',
+      'cleanLinks',
+      'split',
+    ]);
+    expect(
+      featuredActions(item, { ...detail('A\nB'), cleanedText: 'A' }, host, { table: true }).map(
+        (action) => action.id
+      )
+    ).toEqual(['cleanLinks', 'split', 'joinLines']);
+    expect(featuredActions(item, detail('{"n":42}'), host).map((action) => action.id)).toEqual([
+      'formatJson',
+    ]);
+    expect(featuredActions(item, { ...full, truncated: true }, host)).toEqual([]);
+    expect(featuredActions(item, null, host)).toEqual([]);
+  });
+
+  test('featured previews open by id and direct actions use the first available option', () => {
+    const opened: (string | undefined)[] = [];
+    const target = { ...host, more: (id?: string) => opened.push(id) };
+    const [open, clean, qr] = featuredActions(
+      { ...item, isLink: true },
+      { ...detail('https://example.org/?utm_source=mail'), cleanedText: 'https://example.org/' },
+      target
+    );
+    const [reveal] = featuredActions(
+      { ...item, contentType: 'files' },
+      { ...detail(''), contentType: 'files', filePaths: ['/a', '/b'] },
+      target
+    );
+    const run = (_mode: string, value: string) => opened.push(value);
+    runQuickAction(clean, target);
+    runQuickAction(qr, target);
+    runQuickAction({ ...open, run }, target);
+    runQuickAction({ ...reveal, run }, target);
+    expect(opened).toEqual(['cleanLinks', 'qr', '', '/a']);
+  });
+
   test('split respects the preview limit, pinyin and contextual priorities', () => {
     const full = detail('Alpha\n\nBravo');
     const actions = listActions(item, full, host);
@@ -288,6 +344,10 @@ describe('QuickBar actions', () => {
       filePaths: ['/a.png'],
       hasPhotos: true,
     };
+    expect(featuredActions(files, photo, host).map((action) => action.id)).toEqual([
+      'withoutLocation',
+      'reveal',
+    ]);
     expect(contextualActions(files, photo)[0].id).toBe('withoutLocation');
     expect(listActions(files, photo, host).some((a) => a.compareOriginal)).toBe(false);
     expect(
@@ -302,6 +362,7 @@ describe('QuickBar actions', () => {
     expect(listActions(image, null, host)[1].id).toBe('paths');
     expect(listActions(image, data, host)[1].id).toBe('paths');
     data.imageText = ['报价  A', '第二行'].map((text) => ({ text, segments: [] }));
+    expect(featuredActions(image, data, host).map((action) => action.id)).toEqual(['imageText']);
     const locale = i18n.locale;
     const autoPaste = clipboardStore.autoPaste;
     try {

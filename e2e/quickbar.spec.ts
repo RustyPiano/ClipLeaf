@@ -576,6 +576,11 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('row').first()).toBeVisible();
 });
 
+async function editRowLabel(page: Page, row: Locator) {
+  await row.getByRole('button', { name: 'Item actions' }).click();
+  await page.getByRole('menuitem', { name: 'Edit label' }).click();
+}
+
 async function pressCenter(page: Page, target: Locator) {
   await target.scrollIntoViewIfNeeded();
   const box = (await target.boundingBox())!;
@@ -633,14 +638,14 @@ test('row drag excludes controls and label input and leaves small movements as c
   await row.hover();
   for (const target of [
     row.locator('.clip-glyph'),
-    row.getByRole('button', { name: 'Copy', exact: true }),
+    row.getByRole('button', { name: 'Item actions', exact: true }),
   ]) {
     const { x, y } = await pressCenter(page, target);
     await page.mouse.move(x + 30, y + 36);
     await page.mouse.up();
     await row.hover();
   }
-  await row.getByRole('button', { name: 'Edit label' }).click();
+  await editRowLabel(page, row);
   const input = row.getByRole('textbox');
   const start = await pressCenter(page, input);
   await page.mouse.move(start.x + 30, start.y);
@@ -1098,12 +1103,37 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
   await expect(page.getByRole('button', { name: 'History', exact: true })).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath('quickbar-wide.png') });
+  const link = page.locator('#clip-item-clip-1');
+  await link.hover();
+  await expect(
+    page.locator('aside footer').getByRole('button', { name: 'Open link' })
+  ).toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: testInfo.outputPath('quickbar-link-preview.png'),
+  });
+  await link.getByRole('button', { name: 'Item actions' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Show QR code' })).toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: testInfo.outputPath('quickbar-link-menu.png'),
+  });
+  await page.keyboard.press('Escape');
+  await page.locator('#clip-item-clip-0').hover();
+  await expect(page.locator('aside footer').getByRole('button', { name: 'Split' })).toBeVisible();
   await page.evaluate(() => {
     localStorage.setItem('theme', 'dark');
     window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }));
   });
   await expect(page.locator('html')).toHaveClass(/dark/);
   await page.screenshot({ path: testInfo.outputPath('quickbar-dark.png') });
+  await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Split paste' })).toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: testInfo.outputPath('quickbar-text-menu-dark.png'),
+  });
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 560, height: 480 });
   await expect(page.locator('aside')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('quickbar-narrow.png') });
@@ -1229,7 +1259,7 @@ test('Windows shortcut hints use the same key names in the footer and menu', asy
   await expect(
     page.locator('aside footer').getByRole('button', { name: 'Paste Enter', exact: true })
   ).toBeVisible();
-  await footer.getByRole('button', { name: 'Item actions' }).click();
+  await footer.getByRole('button', { name: 'More', exact: true }).click();
   const menu = footer.getByRole('menu');
   for (const shortcut of ['Ctrl+K', 'Ctrl+P', 'Alt+Enter', 'Ctrl+Shift+↑↓', 'Ctrl+Backspace']) {
     await expect(menu.getByText(shortcut, { exact: true })).toBeVisible();
@@ -1245,7 +1275,7 @@ test('copy mode offers paste in the preview and plain-text copy in actions', asy
   const input = page.getByRole('combobox');
   for (let i = 0; i < 3; i++) await input.press('ArrowDown');
   await expect(preview.getByRole('button', { name: /^Copy (Enter|↵)$/ })).toBeVisible();
-  await expect(preview.getByRole('button')).toHaveCount(2);
+  await expect(preview.getByRole('button', { name: 'Paste', exact: true })).toBeVisible();
   await input.press('Control+k');
   await input.fill('plain text');
   await page.locator('#action-format button').click();
@@ -1282,7 +1312,7 @@ for (const [autoPaste, alternate] of [
     }, autoPaste);
     const preview = page.locator('aside footer');
     const button = page.locator('#action-format button');
-    await expect(preview.getByRole('button')).toHaveCount(2);
+    await expect(preview.getByRole('button', { name: alternate })).toHaveCount(0);
     const input = page.getByRole('combobox');
     await input.press('Control+k');
     await input.fill(alternate);
@@ -1617,13 +1647,11 @@ test('row mouse actions show immediate pin badge, pinned count, and keep row hei
 }) => {
   const row = page.locator('#clip-item-clip-1');
   await row.hover();
-  await row.getByRole('button', { name: 'Copy', exact: true }).click();
-  await expect(row.locator('button[aria-label="Copy"]')).toHaveClass(/is-copied/);
   await row.getByRole('button', { name: 'Favorite', exact: true }).click();
   await expect(row.getByRole('button', { name: 'Unfavorite', exact: true })).toBeVisible();
   await expect(row.locator('[data-pin-badge]')).toBeVisible();
   await expect(page.locator('[data-pinned-count]')).toHaveText('1');
-  await row.getByRole('button', { name: 'Edit label', exact: true }).click();
+  await editRowLabel(page, row);
   const input = row.getByRole('textbox', { name: 'Edit label' });
   await input.fill('Mouse label');
   expect((await row.boundingBox())?.height).toBe(60);
@@ -1631,13 +1659,10 @@ test('row mouse actions show immediate pin badge, pinned count, and keep row hei
   await input.press('Enter');
   await expect(row).toContainText('Mouse label');
   await row.hover();
-  await row.getByRole('button', { name: 'Delete', exact: true }).click();
+  await row.getByRole('button', { name: 'Item actions' }).click();
+  await page.getByRole('menuitem', { name: /^Delete/ }).click();
   await expect(row).toHaveCount(0);
   const recorded = await page.evaluate(() => (window as any).calls);
-  expect(recorded.find((call: any) => call.cmd === 'copy_to_system_clipboard').args).toEqual({
-    clipId: 'clip-1',
-    action: 'copy',
-  });
   expect(recorded.find((call: any) => call.cmd === 'set_clip_label').args).toEqual({
     id: 'clip-1',
     label: 'Mouse label',
@@ -1681,7 +1706,7 @@ test('category filters, creating pinned snippets, and editing preview content wo
 test('Escape cancels row editing without closing QuickBar or saving', async ({ page }) => {
   const row = page.locator('#clip-item-clip-0');
   await row.hover();
-  await row.getByRole('button', { name: 'Edit label', exact: true }).click();
+  await editRowLabel(page, row);
   await row.getByRole('textbox').fill('discard this');
   await row.getByRole('textbox').press('Escape');
   await expect(row.getByRole('textbox')).toHaveCount(0);
@@ -1887,7 +1912,7 @@ test('pending search blocks stale preview actions and clearing it discards hidde
 test('label draft survives virtualization until cancelled', async ({ page }) => {
   const row = page.locator('#clip-item-clip-0');
   await row.hover();
-  await row.getByRole('button', { name: 'Edit label' }).click();
+  await editRowLabel(page, row);
   await row.getByRole('textbox').fill('Draft');
   const grid = page.getByRole('grid');
   await grid.evaluate((el) => (el.scrollTop = 2500));
@@ -1905,7 +1930,7 @@ test('context menu opens the selected link in a narrow preview and restores the 
   await page.setViewportSize({ width: 560, height: 480 });
   await page.locator('#clip-item-clip-1 .clip-hit').click({ button: 'right' });
   const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem')).toHaveCount(7);
+  await expect(menu.getByRole('menuitem', { name: 'Open link' })).toBeVisible();
   await menu.getByRole('menuitem', { name: 'More actions' }).click();
   await page.locator('#action-qr button').click();
   await expect(page.locator('aside svg[role=img]')).toBeVisible();
@@ -2145,7 +2170,7 @@ test('label save stays pending across a virtual row remount without stealing foc
   });
   const row = page.locator('#clip-item-clip-0');
   await row.hover();
-  await row.getByRole('button', { name: 'Edit label' }).click();
+  await editRowLabel(page, row);
   await row.getByRole('textbox').fill('Label A');
   await row.getByRole('textbox').press('Enter');
   await page.waitForFunction(() => !!(window as any).release);
@@ -2431,11 +2456,11 @@ test('file actions switch paths with arrow keys and retain the choice', async ({
     .toBe('/tmp/report.pdf');
 });
 
-test('the rich text menu has eight commands and the favorite shortcut still works', async ({
+test('the rich text menu offers formatting and the favorite shortcut still works', async ({
   page,
 }) => {
   await page.locator('#clip-item-clip-3 .clip-hit').click({ button: 'right' });
-  await expect(page.getByRole('menuitem')).toHaveCount(8);
+  await expect(page.getByRole('menuitem', { name: 'Format JSON' })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Paste as plain text' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('combobox').press('Control+p');
@@ -3479,7 +3504,7 @@ test.describe('Keep open', () => {
     await text.press('Escape');
     const row = page.locator('#clip-item-clip-0');
     await row.hover();
-    await row.getByRole('button', { name: 'Edit label' }).click();
+    await editRowLabel(page, row);
     const label = row.getByRole('textbox');
     await label.fill('Label in progress');
     await page.evaluate(() => window.dispatchEvent(new Event('blur')));
@@ -3671,83 +3696,151 @@ for (const entry of ['preview', 'actions', 'menu']) {
   });
 }
 
-test('mouse controls cover preview more actions, clickable footer hints, and multi-select actions', async ({
+test('right-click opens the stored link directly with preview hidden', async ({ page }) => {
+  await page.getByRole('button', { name: 'Toggle preview' }).click();
+  await page.locator('#clip-item-clip-1 .clip-hit').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open link' }).click();
+  await expect
+    .poll(() => calls(page, 'open_clip_url'))
+    .toEqual([{ cmd: 'open_clip_url', args: { id: 'clip-1' } }]);
+  await expect(page.locator('aside, #action-results, [role=menu]')).toHaveCount(0);
+});
+
+test('row and preview menus match right-click, align to the button and work from the keyboard', async ({
   page,
-}, info) => {
-  const footer = page.locator('.qb-footer');
-  const previewMore = page.locator('aside header').getByRole('button', { name: 'More actions' });
-  await expect(previewMore).toHaveAttribute('title', /More actions · (Ctrl\+K|⌘K)/);
-  await previewMore.hover();
-  await page.screenshot({ path: info.outputPath('preview-more-actions.png') });
+}) => {
+  const row = page.locator('#clip-item-clip-1');
+  const menu = page.getByRole('menu');
+  const items = menu.getByRole('menuitem');
+  await row.locator('.clip-hit').click({ button: 'right' });
+  await expect(items).toHaveText([
+    /^Paste/,
+    /^Copy/,
+    'Open link',
+    'Show QR code',
+    /^Favorite/,
+    /^Edit content/,
+    'Edit label',
+    'Select multiple',
+    /^More actions…/,
+    /^Delete/,
+  ]);
+  await expect(menu.getByRole('separator')).toHaveCount(4);
+  const commands = await items.allTextContents();
+  await page.keyboard.press('Escape');
+  await row.hover();
+  for (const container of [row, page.locator('aside header')]) {
+    const button = container.getByRole('button', { name: 'Item actions' });
+    const bounds = (await button.boundingBox())!;
+    await button.click();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+    await expect(items).toHaveText(commands);
+    await expect
+      .poll(async () => {
+        const box = (await menu.boundingBox())!;
+        return Math.abs(box.x + box.width - bounds.x - bounds.width);
+      })
+      .toBeLessThan(2);
+    expect((await menu.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+    await page.keyboard.press('Escape');
+  }
+  await page.keyboard.press('Shift+F10');
+  await page.keyboard.press('ArrowUp');
+  await expect(items.last()).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('menuitem', { name: 'Open link' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page, 'open_clip_url')).toHaveLength(1);
+});
 
-  const footerMore = footer.getByRole('button', { name: /More actions/ });
-  await footerMore.hover();
-  await page.screenshot({ path: info.outputPath('footer-hint-hover.png') });
+test('a featured preview opens at the requested result and the back button restores the list', async ({
+  page,
+}) => {
+  const link = page.locator('#clip-item-clip-1');
+  await link.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Show QR code' }).click();
+  await expect(page.locator('#action-qr')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('aside svg[role=img]')).toBeVisible();
+  const back = page.getByRole('button', { name: 'Back to list' });
+  await expect(back).toHaveAttribute('title', 'Back to list');
+  await back.click();
+  await expect(link).toHaveAttribute('data-active', 'true');
+  await expect(page.getByRole('combobox')).toBeFocused();
+  await page.locator('#clip-item-clip-3').hover();
+  await page.locator('aside footer').getByRole('button', { name: 'Format JSON' }).click();
+  await expect(page.locator('#action-formatJson')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('aside pre').first()).toContainText('"autoPaste": true');
+  expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
+});
 
-  await footer.getByRole('button', { name: /Copy/ }).click();
-  await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
-  expect((await calls(page, 'paste_clip'))[0].args).toMatchObject({
-    id: 'clip-0',
-    mode: 'opposite',
-  });
-
-  await previewMore.click();
-  await expect(page.getByRole('combobox', { name: 'More actions' })).toBeVisible();
-  await expect(footer.getByRole('button', { name: /Select/ })).toHaveCount(0);
-  await expect(footer).toContainText('Select');
-  await footer.getByRole('button', { name: /Back to list/ }).click();
-  await expect(page.locator('#action-results')).toHaveCount(0);
-
-  await page.getByRole('combobox').fill('many');
-  await expect(footer.getByRole('button', { name: /Select/ })).toHaveCount(0);
-  await footer.getByRole('button', { name: /Clear search/ }).click();
-  await expect(page.getByRole('combobox')).toHaveValue('');
-
-  await footerMore.click();
-  await page.getByRole('combobox', { name: 'More actions' }).fill('Uppercase');
-  await footer.getByRole('button', { name: /Copy/ }).click();
-  await expect.poll(() => calls(page, 'use_draft')).toHaveLength(1);
-  expect((await calls(page, 'use_draft'))[0].args.mode).toBe('opposite');
-  await expect(page.locator('#action-results')).toHaveCount(0);
-
+test('preview footer opens links, reveals files and splits multiline text directly', async ({
+  page,
+}) => {
+  const bar = page.locator('aside footer');
+  await page.locator('#clip-item-clip-1').hover();
+  await bar.getByRole('button', { name: 'Open link' }).click();
+  await expect
+    .poll(() => calls(page, 'open_clip_url'))
+    .toEqual([{ cmd: 'open_clip_url', args: { id: 'clip-1' } }]);
+  await page.locator('#clip-item-clip-4').hover();
+  await bar.getByRole('button', { name: /Reveal in Finder|Show in folder/ }).click();
+  await expect
+    .poll(() => calls(page, 'reveal_in_folder'))
+    .toEqual([{ cmd: 'reveal_in_folder', args: { path: '/tmp/report.pdf' } }]);
   await page.locator('#clip-item-clip-0').hover();
-  await page
-    .locator('#clip-item-clip-0')
-    .getByRole('button', { name: 'Select / deselect' })
-    .click();
-  await page
-    .locator('#clip-item-clip-1')
-    .getByRole('button', { name: 'Select / deselect' })
-    .click();
-  await page.locator('.qb-filter-bar').getByRole('button', { name: 'More actions' }).click();
+  await bar.getByRole('button', { name: 'Split', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Split paste' })).toBeVisible();
+  await expect(page.locator('#action-results')).toHaveCount(0);
+});
+
+test('a narrow preview keeps the featured icon and a menu near the bottom stays in bounds', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 620, height: 400 });
+  await page.locator('#clip-item-clip-1').hover();
+  const open = page.locator('aside footer').getByRole('button', { name: 'Open link' });
+  await expect(open).toHaveAttribute('title', 'Open link');
+  await expect(open.locator('svg')).toBeVisible();
+  await expect(open.locator('.featured-label')).toBeHidden();
+  const row = page.locator('#clip-item-clip-3');
+  await row.hover();
+  await row.getByRole('button', { name: 'Item actions' }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: 'Format JSON' })).toBeVisible();
+  await expect(menu).toBeInViewport({ ratio: 1 });
+});
+
+test('only hovering the glyph shows the selection circle and footer shortcuts are plain text', async ({
+  page,
+}) => {
+  const row = page.locator('#clip-item-clip-0');
+  await row.hover();
+  await expect(row.locator('.clip-check')).toBeHidden();
+  await expect(row.locator('.row-actions button')).toHaveCount(2);
+  await row.locator('.clip-glyph').hover();
+  await expect(row.locator('.clip-check')).toBeVisible();
+  const hints = page.locator('.qb-footer [aria-live]');
+  await expect(hints).toContainText('More actions');
+  await expect(hints.locator('button')).toHaveCount(0);
+});
+
+test('the menu starts multiple selection and the second item enables paste in order', async ({
+  page,
+}) => {
+  const bar = page.locator('.qb-filter-bar');
+  const sequence = bar.getByRole('button', { name: 'Paste in order' });
+  await page.locator('#clip-item-clip-1').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Select multiple' }).click();
+  await expect(page.locator('#clip-item-clip-1')).toHaveAttribute('data-multi', 'true');
+  await expect(sequence).toHaveCount(0);
+  await page.locator('#clip-item-clip-0 .clip-hit').click();
+  await expect(sequence).toBeVisible();
+  await bar.getByRole('button', { name: 'More actions' }).click();
   await expect(page.locator('#action-row')).toBeVisible();
   await expect(page.locator('#action-column')).toBeVisible();
-  await footer.getByRole('button', { name: /Back to list/ }).click();
-  await footer.getByRole('button', { name: /Cancel/ }).click();
-  await expect(page.locator('.qb-filter-bar')).not.toContainText('selected');
-
-  await page.locator('#clip-item-clip-2').hover();
-  await page
-    .locator('#clip-item-clip-2')
-    .getByRole('button', { name: 'Select / deselect' })
-    .click();
-  await page
-    .locator('#clip-item-clip-9')
-    .getByRole('button', { name: 'Select / deselect' })
-    .click();
-  await footer.getByRole('button', { name: /More actions/ }).click();
-  await expect(page.locator('#action-stitch')).toBeVisible();
-  await expect(page.locator('aside header')).toContainText('Vertical');
-  await page.locator('aside header').getByRole('button', { name: 'Next option' }).click();
-  await expect(page.locator('aside header')).toContainText('Horizontal');
-  await footer.getByRole('button', { name: /Back to list/ }).click();
-  await footer.getByRole('button', { name: /Cancel/ }).click();
-
-  await showTemplate(page, '{{Name}}');
-  await footer.getByRole('button', { name: /Paste/ }).first().click();
-  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible();
-  await footer.getByRole('button', { name: /Paste as is/ }).click();
+  await page.getByRole('button', { name: 'Back to list' }).click();
+  await sequence.click();
   await expect
-    .poll(() => calls(page, 'paste_clip').then((list) => list.at(-1)?.args))
-    .toEqual({ id: 'template', plain: true, mode: 'default' });
+    .poll(async () => (await calls(page, 'start_paste_sequence'))[0]?.args.ids)
+    .toEqual(['clip-1', 'clip-0']);
 });

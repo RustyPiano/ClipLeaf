@@ -16,7 +16,7 @@
 
   onMount(() => inputs[0].focus({ preventScroll: true }));
 
-  export function submit(opposite = false, literal = false) {
+  function submit(opposite = false, literal = false) {
     const mode = opposite ? (form.mode === 'default' ? 'opposite' : 'default') : form.mode;
     void clipActions.useTemplate(
       form.item,
