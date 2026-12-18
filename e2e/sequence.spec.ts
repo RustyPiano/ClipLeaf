@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { useTauriMock } from './tauri-mock';
+import { expectFixedWindow, useTauriMock } from './tauri-mock';
 
 useTauriMock('sequence', () => {
   return async (cmd) => {
@@ -23,6 +23,7 @@ test('sequence shows the next item, progress and paste key without focusable con
   await page.goto('/');
   const panel = page.getByRole('status');
   await expect(panel).toContainText('Pasted 0 / 3');
+  await expectFixedWindow(page);
   await expect(panel).toContainText('Paste next');
   await expect(panel).toContainText('First field');
   await expect(panel).toContainText(/Ctrl\+V|⌘V/);

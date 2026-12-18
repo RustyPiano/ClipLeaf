@@ -266,7 +266,7 @@
   <div
     id="menu-entries"
     bind:this={scroller}
-    class="min-h-0 overflow-y-auto"
+    class="min-h-0 overflow-y-auto overscroll-contain"
     onscroll={() => {
       if (parent) collapse();
     }}
@@ -291,7 +291,7 @@
     aria-label={branch.label}
     style:width={childWidth + 'px'}
     bind:offsetHeight={childHeight}
-    class="qb-popover-panel fixed z-50 overflow-y-auto rounded-xl border bg-card p-1.5 text-card-foreground shadow-lg"
+    class="qb-popover-panel fixed z-50 overflow-y-auto overscroll-contain rounded-xl border bg-card p-1.5 text-card-foreground shadow-lg"
     style:left={childLeft + 'px'}
     style:top={Math.max(6, Math.min(childTop, viewportHeight - childHeight - 6)) + 'px'}
     onpointermove={(event) => {

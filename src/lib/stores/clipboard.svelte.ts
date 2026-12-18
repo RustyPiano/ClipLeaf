@@ -69,6 +69,7 @@ class ClipboardStore {
   labelDrafts = $state<Record<string, string>>({});
   readonly savingLabelIds = new SvelteSet<string>();
 
+  quickbarOpen = $state(false);
   keepOpen = $state(false);
   private keepOpenRequests = new RequestSequencer();
   private orderChanged = false;

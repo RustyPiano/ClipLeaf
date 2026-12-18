@@ -48,7 +48,7 @@
 <div class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground">
   <div class="flex min-h-0 flex-1 flex-col px-4 py-3">
     <p
-      class="mb-3 max-h-[42%] shrink-0 overflow-auto whitespace-pre-wrap text-[13px] leading-relaxed [overflow-wrap:anywhere] select-text"
+      class="mb-3 max-h-[42%] shrink-0 overflow-auto overscroll-contain whitespace-pre-wrap text-[13px] leading-relaxed [overflow-wrap:anywhere] select-text"
     >
       {#each form.template.parts as part, index (index)}{#if part.field === undefined}{part.text}{:else}<span
             class="rounded bg-primary/10 text-primary"
@@ -56,7 +56,9 @@
             {values[part.field] || form.template.fields[part.field].name}
           </span>{/if}{/each}
     </p>
-    <div class="-mx-1 min-h-0 space-y-3 overflow-auto border-t border-border px-1 pt-3 pb-1">
+    <div
+      class="-mx-1 min-h-0 space-y-3 overflow-auto overscroll-contain border-t border-border px-1 pt-3 pb-1"
+    >
       {#each empty as field, index (field)}
         <label class="block text-xs font-medium [overflow-wrap:anywhere]">
           {form.template.fields[field].name}
