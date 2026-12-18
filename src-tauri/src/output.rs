@@ -91,22 +91,6 @@ fn path_text(path: &Path) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn image_path(state: State<'_, AppState>, id: String) -> Result<String, String> {
-    let storage = state.storage.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let storage = storage.lock().unwrap();
-        let item = storage
-            .get_preview_by_id(&id)
-            .map_err(|e| e.to_string())?
-            .ok_or("Clip not found")?;
-        let name = path_name(item.copied_at.unwrap_or(item.timestamp))?;
-        path_text(&storage.output_path(&id, &name)?)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
 pub async fn save_clip_file(
     app: AppHandle,
     state: State<'_, AppState>,

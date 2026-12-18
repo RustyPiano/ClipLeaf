@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     featuredActions,
+    contentActions,
     runQuickAction,
     canShowQr,
     editAction,
@@ -30,7 +31,6 @@
     parseColorValue,
   } from '$lib/utils/clip-items';
   import Button from './ui/Button.svelte';
-  import QrCodePreview from './preview/QrCodePreview.svelte';
   import ColorPreview from './preview/ColorPreview.svelte';
   import FilePreview from './preview/FilePreview.svelte';
   import ImagePreview from './preview/ImagePreview.svelte';
@@ -40,7 +40,6 @@
     ArrowLeft,
     Check,
     CircleAlert,
-    Copy,
     FilePenLine,
     FileX2,
     HardDrive,
@@ -99,7 +98,6 @@
   let imageDimensions = $state<{ width: number; height: number } | null>(null);
   let imagePreview = $state<ImagePreview>();
   let copied = $state<string | number | null>(null);
-  let showQrCode = $state(false);
   let decodedQrCode = $state.raw<{ id: string; text: string } | null>(null);
   let copyTimer: ReturnType<typeof setTimeout>;
   let autoLoadTimer: ReturnType<typeof setTimeout>;
@@ -227,7 +225,6 @@
     void ready;
     detailRequest = undefined;
     copied = null;
-    showQrCode = false;
     const cached = id ? (clipDetails.getCachedFullClip(id) ?? null) : null;
     detail = cached;
     loading = false;
@@ -285,21 +282,23 @@
   export function isTemplate() {
     return !!template;
   }
-  const isTable = trackSplitTable(
+  const splitTable = trackSplitTable(
     () => (multi ? null : full),
     () => !!item?.hasHtml
   );
-  const featured = $derived(
-    !multi && item && ready && !editingContent
-      ? featuredActions(item, full, host, {
-          learn: onLearn,
-          table: isTable(),
+  const table = $derived(splitTable());
+  const content = $derived(
+    !multi && item && ready && !editingContent && table != null
+      ? contentActions(item, full, host, {
+          table,
           imageText: imagePreview?.recognizedText(),
         })
       : []
   );
-  const primary = $derived(featured[0]);
-  const contextual = $derived(featured.find((action) => action.copy));
+  export function hasContent() {
+    return content.length > 0;
+  }
+  const primary = $derived(featuredActions(content, full, !!table)[0]);
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
   const isCode = $derived(item?.contentType === 'text' && !color && looksLikeCode(text));
@@ -312,9 +311,9 @@
   const tip = $derived.by((): PreviewTip | null => {
     if (multi || clipboardStore.interactionPending) return null;
     if (editingContent) return 'edit';
-    if (contextual?.id === 'cleanLinks') return 'clean';
-    if (canShowQrCode && !showQrCode) return 'qr';
-    if (contextual?.id === 'joinLines') return 'join';
+    if (primary?.id === 'cleanLinks') return 'clean';
+    if (canShowQrCode) return 'qr';
+    if (primary?.id === 'joinLines') return 'join';
     return null;
   });
   $effect(() => {
@@ -352,17 +351,8 @@
     item?.contentType === 'text' && !full?.truncated && item.contentBytes <= MAX_TEXT_DETAIL_BYTES
   );
 
-  export async function expand(): Promise<void> {
+  async function expand(): Promise<void> {
     if (item && !full) await load(item.id);
-  }
-
-  export async function showQr() {
-    if (!item || multi || clipboardStore.interactionPending) return;
-    const id = item.id;
-    if (!full && !(await load(id))) return;
-    if (item?.id !== id || !canShowQrCode || clipboardStore.interactionPending) return;
-    showQrCode = true;
-    onLearn('qr');
   }
 
   export async function startEditContent() {
@@ -382,7 +372,6 @@
       toastStore.add(t.cannotEditTruncated, 'error');
       return;
     }
-    showQrCode = false;
     clipboardStore.setContentDraft(targetId, clipboardStore.contentDrafts[targetId] ?? loaded.text);
     clipboardStore.editingClipId = targetId;
   }
@@ -541,6 +530,7 @@
           <button
             type="button"
             class="preview-icon-btn"
+            class:suggested={activeTip === 'qr' || activeTip === 'menu'}
             title={t.actions}
             aria-label={t.actions}
             aria-haspopup="menu"
@@ -563,8 +553,6 @@
           onSaved={showSavedContent}
           {onLearn}
         />
-      {:else if showQrCode && canShowQrCode}
-        <QrCodePreview {text} />
       {:else if item.contentType === 'image'}
         {#key item.id + ':' + clipboardStore.imageRevision}
           <ImagePreview
@@ -729,7 +717,7 @@
             {#if !multi}
               {#if primary}
                 {@const Icon = actionIcons[primary.id]}
-                {@const label = primary.id === 'split' ? labels.split : primary.label}
+                {@const label = primary.label}
                 <div class="featured flex min-w-0 flex-1 items-center gap-0.5">
                   <button
                     type="button"
@@ -738,32 +726,13 @@
                     aria-label={label}
                     disabled={clipActions.isUsing}
                     onmousedown={(event) => event.preventDefault()}
-                    onclick={() => runQuickAction(primary, host)}
+                    class:suggested={(activeTip === 'clean' && primary.id === 'cleanLinks') ||
+                      (activeTip === 'join' && primary.id === 'joinLines')}
+                    onclick={() => runQuickAction(primary, host, full?.text)}
                   >
                     <Icon class="h-3.5 w-3.5 shrink-0" />
-                    <span
-                      class="featured-label"
-                      class:long={primary.id === 'cleanLinks' || primary.id === 'withoutLocation'}
-                    >
-                      {label}
-                    </span>
+                    <span class="featured-label">{label}</span>
                   </button>
-                  {#if contextual?.copy}
-                    <button
-                      type="button"
-                      class="preview-ghost-btn gap-1"
-                      class:suggested={(activeTip === 'clean' && contextual.id === 'cleanLinks') ||
-                        (activeTip === 'join' && contextual.id === 'joinLines')}
-                      title={contextual.copy.label}
-                      aria-label={contextual.copy.label}
-                      disabled={clipActions.isUsing}
-                      onmousedown={(event) => event.preventDefault()}
-                      onclick={contextual.copy.run}
-                    >
-                      <Copy class="h-3.5 w-3.5 shrink-0" />
-                      <span class="copy-label">{contextual.copy.label}</span>
-                    </button>
-                  {/if}
                 </div>
               {/if}
               <button
@@ -825,22 +794,8 @@
       display: none;
     }
   }
-  @container (width < 11rem) {
-    .featured:has(.copy-label) .featured-label {
-      display: none;
-    }
-  }
-  @container (width < 14rem) {
-    .featured:has(.copy-label) .featured-label.long {
-      display: none;
-    }
-  }
-  @container (width < 27rem) {
-    .copy-label {
-      display: none;
-    }
-  }
-  button.suggested {
+  button.suggested,
+  button.preview-icon-btn.suggested {
     color: var(--primary);
     background: var(--qb-selection);
   }

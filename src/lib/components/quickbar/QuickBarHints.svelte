@@ -13,7 +13,6 @@
   let {
     pasteTarget,
     template,
-    inActions,
     action,
     activeTip,
     onLearn,
@@ -26,7 +25,6 @@
   }: {
     pasteTarget: string | null;
     template: boolean;
-    inActions: boolean;
     action: Action | undefined;
     activeTip: Tip | null;
     onLearn: (tip: Tip) => void;
@@ -49,10 +47,8 @@
   const tipText = $derived.by(() => {
     if (activeTip === 'firstUse')
       return clipboardStore.autoPaste ? labels.firstPaste : labels.firstCopy;
-    if (activeTip === 'format') return altEnterKey + ' ' + clipActions.alternateFormatLabel;
-    if (activeTip === 'qr') return i18n.format(labels.qr, { key: moreKey });
-    if (activeTip === 'sequence')
-      return i18n.format(labels.sequence, { key: shortcutLabel('CommandOrControl+V') });
+    if (activeTip === 'format')
+      return i18n.format(labels.format, { format: clipActions.alternateFormatLabel });
     return activeTip ? labels[activeTip] : '';
   });
 </script>
@@ -75,25 +71,19 @@
         {labels.backToList}
       </span>
     </span>
-  {:else if inActions}
+  {:else if action}
     <span class="inline-flex items-center gap-1">
-      <span class="qb-hint-text"><kbd class="kbd-keycap">↑↓</kbd> {labels.select}</span>
-      {#if action}
-        <span class="qb-hint-text">
-          <kbd class="kbd-keycap">{enterKey}</kbd>
-          {action.take ? (takesPaste(action) ? paste : t.copy) : action.label}
-        </span>
-        {#if action.take}
-          <span class="qb-hint-text">
-            <kbd class="kbd-keycap">{modEnterKey}</kbd>
-            {takesPaste(action) ? t.copy : t.paste}
-          </span>
-        {/if}
-      {/if}
       <span class="qb-hint-text">
-        <kbd class="kbd-keycap">Esc</kbd>
-        {labels.backToList}
+        <kbd class="kbd-keycap">{enterKey}</kbd>{action.take
+          ? takesPaste(action)
+            ? t.paste
+            : t.copy
+          : labels.done}
       </span>
+      {#if action.take}<span class="qb-hint-text">
+          <kbd class="kbd-keycap">{modEnterKey}</kbd>{takesPaste(action) ? t.copy : t.paste}
+        </span>{/if}
+      <span class="qb-hint-text"><kbd class="kbd-keycap">Esc</kbd>{t.cancel}</span>
     </span>
   {:else if activeTip}
     {@const tip = activeTip}

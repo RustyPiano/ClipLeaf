@@ -14,12 +14,14 @@
     openNewPinned,
     onFilter,
     onMoreActions,
+    onMerge,
   }: {
     displayItems: ClipItem[];
     mergeLabel: string;
     openNewPinned: () => void;
     onFilter: (filter: ClipFilter) => void;
-    onMoreActions: () => void;
+    onMoreActions: (button: HTMLButtonElement) => void;
+    onMerge: () => void;
   } = $props();
 
   const t = $derived(i18n.t);
@@ -54,7 +56,7 @@
           class="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
           disabled={clipboardStore.interactionPending || clipActions.isUsing}
           onmousedown={(event) => event.preventDefault()}
-          onclick={() => void clipActions.useSelectedClips('default')}
+          onclick={onMerge}
         >
           {mergeLabel}
         </button>
@@ -76,7 +78,7 @@
         disabled={clipboardStore.interactionPending || clipActions.isUsing}
         title={t.moreActions + ' · ' + shortcutLabel('CommandOrControl+K')}
         onmousedown={(event) => event.preventDefault()}
-        onclick={() => onMoreActions()}
+        onclick={(event) => onMoreActions(event.currentTarget)}
       >
         {t.moreActions}
       </button>
