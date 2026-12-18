@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { onMount, untrack } from 'svelte';
   import { clipActions, type TemplateForm } from '$lib/stores/clip-actions.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -36,7 +37,10 @@
       inputs[(index + (event.shiftKey ? -1 : 1) + inputs.length) % inputs.length].focus();
     } else if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (!event.repeat) submit(event.metaKey || event.ctrlKey, event.altKey);
+      if (event.repeat) return;
+      const action = quickbarAction(event);
+      const opposite = action === 'oppositeAction';
+      submit(opposite, action === 'pasteFormat' || (opposite && event.altKey));
     }
   }
 </script>
@@ -83,7 +87,7 @@
       <Button
         variant="ghost"
         size="sm"
-        title={(paste ? t.copy : t.paste) + ' · ' + shortcutLabel('CommandOrControl+Enter')}
+        title={(paste ? t.copy : t.paste) + ' · ' + quickbarLabel('oppositeAction')}
         onclick={() => submit(true)}
         disabled={clipActions.isUsing}
       >

@@ -11,6 +11,9 @@
   import { i18n } from '$lib/i18n';
   import { settingsText } from '$lib/i18n/settings';
   import { isLinux, isMac } from '$lib/utils/platform';
+  import { X } from 'lucide-svelte';
+  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
+  import { quickbarLabels } from '$lib/i18n/quickbar';
   import { formatShortcut, formatShortcutKey } from '$lib/utils/shortcut';
   import type { Settings } from '$lib/types';
 
@@ -84,6 +87,15 @@
     return shortcutTask;
   }
 
+  function modifierKeys(event: KeyboardEvent) {
+    const keys: string[] = [];
+    if (event.metaKey) keys.push(isMac ? 'CommandOrControl' : 'Super');
+    if (event.ctrlKey) keys.push(isMac ? 'Control' : 'CommandOrControl');
+    if (event.shiftKey) keys.push('Shift');
+    if (event.altKey) keys.push('Alt');
+    return keys;
+  }
+
   function stopRecording(value?: string) {
     if (!recording) return shortcutTask;
     const field = recording;
@@ -130,19 +142,8 @@
       return;
     }
 
-    const keys: string[] = [];
-
-    if (event.metaKey) keys.push(isMac ? 'CommandOrControl' : 'Super');
-    if (event.ctrlKey) keys.push(isMac ? 'Control' : 'CommandOrControl');
-    if (event.shiftKey) {
-      keys.push('Shift');
-    }
-    if (event.altKey) {
-      keys.push('Alt');
-    }
-
     if (['Meta', 'Control', 'Shift', 'Alt', 'AltGraph'].includes(event.key)) {
-      recordedKeys = keys.map(formatShortcutKey);
+      recordedKeys = modifierKeys(event).map(formatShortcutKey);
       return;
     }
     if (!event.code || event.repeat) return;
@@ -152,10 +153,20 @@
       !event.altKey &&
       !/^F([1-9]|1\d|2[0-4])$/.test(event.code)
     ) {
-      recordedKeys = [];
       needsModifier = true;
       return;
     }
+    const conflict = quickbarAction(event);
+    if (conflict) {
+      const action =
+        conflict === 'pause' || conflict === 'previewShortcut'
+          ? quickbarLabels[i18n.locale][conflict]
+          : t[conflict];
+      toastStore.add(i18n.format(t.quickbarConflict, { action }), 'error');
+      void stopRecording();
+      return;
+    }
+    const keys = modifierKeys(event);
     keys.push(event.code.replace(/^(?:Key|Digit)([A-Z0-9])$/, '$1'));
     void stopRecording(keys.join('+'));
   }
@@ -193,63 +204,72 @@
           role="group"
           aria-labelledby={field + '-label'}
         >
-          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <div class="min-w-0 space-y-0.5">
-              <span id={field + '-label'} class="block text-sm font-medium leading-snug">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0 flex-1 space-y-0.5">
+              <span id={field + '-label'} class="block truncate text-sm font-medium leading-snug">
                 {field === 'globalShortcut' ? t.openClipLeaf : t[field]}
               </span>
               {#if field === 'previousShortcut'}
                 <p class="text-xs leading-snug text-muted-foreground">{t.previousShortcutHint}</p>
               {/if}
             </div>
-            <div class="flex shrink-0 items-center gap-2">
-              {#if !active}
-                {#if value}
-                  <div class="flex items-center gap-1" aria-live="polite">
-                    {#each formatShortcut(value) as key, index (index)}
-                      <kbd class="kbd-keycap min-w-5 px-1.5 py-1 text-[11px]">{key}</kbd>
-                    {/each}
-                  </div>
-                {:else}
-                  <span class="text-xs text-muted-foreground">{t.shortcutUnset}</span>
-                {/if}
-                {#if field !== 'globalShortcut' && value}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
-                    disabled={!!recording}
-                    onclick={() => (settings[field] = null)}
-                  >
-                    {t.clear}
-                  </Button>
-                {/if}
-              {/if}
-              <Button
+            <div
+              class={[
+                'flex h-9 w-36 shrink-0 items-center rounded-lg border bg-[var(--settings-control-bg)] text-xs',
+                active
+                  ? 'border-ring ring-2 ring-ring/20'
+                  : 'border-input hover:border-foreground/30',
+              ]}
+            >
+              <button
+                type="button"
                 id={field + '-record'}
-                variant="outline"
-                size="sm"
-                class="h-7 rounded-lg px-2.5 text-xs"
+                aria-labelledby={field + '-label ' + field + '-value'}
+                aria-pressed={active}
+                class="settings-no-press h-full min-w-0 flex-1 rounded-lg px-1.5 disabled:opacity-50"
                 disabled={!!recording && !active}
                 onclick={() => (active ? stopRecording() : startRecording(field))}
               >
-                {active ? t.cancel : value ? t.changeShortcut : t.setShortcut}
-              </Button>
+                <span
+                  id={field + '-value'}
+                  class="flex items-center justify-center gap-0.5 whitespace-nowrap"
+                  aria-live="polite"
+                >
+                  {#if active && recordedKeys.length}
+                    {#each recordedKeys as key, index (index)}
+                      <kbd class="kbd-keycap">{key}</kbd>
+                    {/each}
+                  {:else if active}
+                    {t.recordingHint}
+                  {:else if value}
+                    {#each formatShortcut(value) as key, index (index)}
+                      <kbd class="kbd-keycap" title={key}>
+                        <span class="truncate">{key}</span>
+                      </kbd>
+                    {/each}
+                  {:else}
+                    <span class="text-muted-foreground">{t.shortcutUnset}</span>
+                  {/if}
+                </span>
+              </button>
+              {#if !active && field !== 'globalShortcut' && value}
+                <button
+                  type="button"
+                  title={t.clear}
+                  aria-label={t.clear}
+                  class="mr-1 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+                  disabled={!!recording}
+                  onclick={() => (settings[field] = null)}
+                >
+                  <X class="size-3.5" aria-hidden="true" />
+                </button>
+              {:else}
+                <span class="mr-1 size-5 shrink-0" aria-hidden="true"></span>
+              {/if}
             </div>
           </div>
-          {#if active}
-            <div
-              class="flex flex-wrap items-center gap-1.5 rounded-lg border border-foreground/15 bg-muted/50 px-3 py-2 text-xs"
-              aria-live="polite"
-            >
-              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
-              {#each recordedKeys as key, index (index)}
-                <kbd class="kbd-keycap min-w-5 px-1.5 py-0.5 text-[11px]">{key}</kbd>
-              {/each}
-              <span class={needsModifier ? 'text-destructive' : 'text-muted-foreground'}>
-                {needsModifier ? t.shortcutModifierRequired : t.recordingHint}
-              </span>
-            </div>
+          {#if active && needsModifier}
+            <p class="text-xs text-destructive" role="alert">{t.shortcutModifierRequired}</p>
           {/if}
         </div>
       {/each}
@@ -323,3 +343,11 @@
     </Button>
   </Card>
 </div>
+
+<style>
+  .kbd-keycap {
+    min-width: min(1.25rem, 20%);
+    padding: 0.25rem 0.2rem;
+    font-size: 11px;
+  }
+</style>

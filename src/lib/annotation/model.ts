@@ -45,7 +45,7 @@ export function replace(doc: AnnotationDocument, index: number, shape: Shape | n
 
 export function metrics({ width, height }: Rect) {
   const side = Math.max(width, height);
-  return { line: Math.max(1, Math.round(side / 240)), font: Math.max(8, Math.round(side / 40)) };
+  return { line: Math.max(2, Math.round(side / 180)), font: Math.max(8, Math.round(side / 40)) };
 }
 
 export function fit(area: Rect, width: number, height: number): View {
@@ -115,21 +115,30 @@ export function pixels(r: Rect): Rect {
   return { x, y, width: Math.ceil(r.x + r.width) - x, height: Math.ceil(r.y + r.height) - y };
 }
 
-export function bounds(shape: Shape, measure: (shape: TextShape) => Rect): Rect {
+export function bounds(shape: Shape, line: number, measure: (shape: TextShape) => Rect): Rect {
   if ('rect' in shape) return shape.rect;
   if (shape.type === 'text') return measure(shape);
-  const first = shape.points[0];
+  const { points, radius } =
+    shape.type === 'arrow'
+      ? arrowGeometry(shape.points, line)
+      : { points: shape.points, radius: 0 };
+  const first = points[0];
   let left = first.x,
     top = first.y,
     right = first.x,
     bottom = first.y;
-  for (const p of shape.points) {
+  for (const p of points) {
     left = Math.min(left, p.x);
     top = Math.min(top, p.y);
     right = Math.max(right, p.x);
     bottom = Math.max(bottom, p.y);
   }
-  return { x: left, y: top, width: right - left, height: bottom - top };
+  return {
+    x: left - radius,
+    y: top - radius,
+    width: right - left + radius * 2,
+    height: bottom - top + radius * 2,
+  };
 }
 
 export function handles(rect: Rect, edges = false): Point[] {
@@ -202,13 +211,41 @@ function distance(p: Point, a: Point, b: Point) {
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
-export function arrowHead([a, b]: Point[], line: number) {
-  const angle = Math.atan2(b.y - a.y, b.x - a.x);
-  const length = Math.min(line * 6, Math.hypot(b.x - a.x, b.y - a.y) * 0.55);
-  return [-0.5, 0.5].map((offset) => ({
-    x: b.x - length * Math.cos(angle + offset),
-    y: b.y - length * Math.sin(angle + offset),
-  }));
+export function arrowGeometry([tail, tip]: Point[], line: number) {
+  const dx = tip.x - tail.x;
+  const dy = tip.y - tail.y;
+  const length = Math.hypot(dx, dy);
+  if (!length) return { points: [tail], radius: 0 };
+  const unit = Math.min(line, length / (6 * 2.2));
+  const x = (dx / length) * unit;
+  const y = (dy / length) * unit;
+  const base = { x: tip.x - 6 * x, y: tip.y - 6 * y };
+  const offset = (p: Point, width: number) => ({ x: p.x - y * width, y: p.y + x * width });
+  return {
+    points: [
+      offset(tail, 0.4),
+      offset(base, 1.2),
+      offset(base, 3.3),
+      tip,
+      offset(base, -3.3),
+      offset(base, -1.2),
+      offset(tail, -0.4),
+    ],
+    radius: unit * 0.06,
+  };
+}
+
+function hitsArrow(p: Point, ends: Point[], line: number, tolerance: number) {
+  const { points, radius } = arrowGeometry(ends, line);
+  let within = false;
+  let a = points[points.length - 1];
+  for (const b of points) {
+    if (distance(p, a, b) <= tolerance + radius) return true;
+    if (a.y > p.y !== b.y > p.y && p.x < a.x + ((p.y - a.y) * (b.x - a.x)) / (b.y - a.y))
+      within = !within;
+    a = b;
+  }
+  return within;
 }
 
 export function hitTest(
@@ -221,18 +258,18 @@ export function hitTest(
   for (let i = shapes.length - 1; i >= 0; i--) {
     const shape = shapes[i];
     if (shape.type === 'text' || shape.type === 'mask') {
-      if (inside(p, bounds(shape, measure))) return i;
+      if (inside(p, bounds(shape, line, measure))) return i;
       continue;
     }
     const near = (a: Point, b: Point) => distance(p, a, b) <= tolerance + line / 2;
     if (shape.type === 'rect') {
       const corners = handles(shape.rect);
       if (corners.some((a, index) => near(a, corners[(index + 1) % 4]))) return i;
-    } else if ('points' in shape) {
+    } else if (shape.type === 'arrow') {
+      if (hitsArrow(p, shape.points, line, tolerance)) return i;
+    } else if (shape.type === 'pen') {
       const points = shape.points;
       if (points.some((a, index) => index > 0 && near(points[index - 1], a))) return i;
-      if (shape.type === 'arrow' && arrowHead(points, line).some((a) => near(a, points[1])))
-        return i;
     }
   }
   return -1;

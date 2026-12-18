@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fade } from 'svelte/transition';
+  import Toast from './Toast.svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide } from '$lib/i18n/guide';
@@ -19,6 +21,7 @@
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
+  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import {
     selectionActions,
@@ -63,11 +66,12 @@
   const selectionKey = $derived(JSON.stringify([...selectionStore.selectedIds]));
   let annotation = $state.raw<ClipItem>();
   let splitting = $state.raw<{ full: ClipDetail; hasHtml: boolean }>();
-  const editorOpen = $derived(!!annotation || !!splitting);
   let editor = $state<AnnotationEditor>();
+  let splitEditor = $state<SplitEditor>();
+  const editorOpen = $derived(!!annotation || !!splitting || !!editor || !!splitEditor);
   const selectedClips = $derived(selectionStore.selectedItems(displayItems));
-  let actionsOpen = $state(false);
-  let gearKeyboard = $state(false);
+  let gearMenu = $state<{ keyboard: boolean }>();
+  const actionsOpen = $derived(!!gearMenu);
   let gear = $state<HTMLButtonElement>();
 
   let viewportWidth = $state(window.innerWidth);
@@ -162,7 +166,7 @@
     selectionStore.reset(panel);
     clipboardStore.syncQuickbarPanel(panel);
     clipboardStore.setFilter('all', null, changed);
-    actionsOpen = false;
+    gearMenu = undefined;
     if (panel === 'recent') clipboardStore.resetRecentPagination();
     list?.scrollToTop();
     focusSearch();
@@ -179,6 +183,10 @@
     search?: boolean;
     keyboard?: boolean;
   } | null>(null);
+  const menuShown = $derived(
+    !!gearMenu || (!!menu && menu.id === selectedItem?.id && !clipboardStore.interactionPending)
+  );
+  let menuLayer: HTMLElement | undefined;
   let quickbar: HTMLDivElement;
   let newsOpen = $state(false);
   let showNews = $state(false);
@@ -344,7 +352,7 @@
 
   async function changeRecording(paused: boolean) {
     if (recordingBusy) return;
-    actionsOpen = false;
+    gearMenu = undefined;
     recordingBusy = true;
     try {
       await invoke('set_capture_paused', { paused });
@@ -360,10 +368,30 @@
     if (menu && (clipboardStore.interactionPending || selectedItem?.id !== menu.id)) menu = null;
   });
 
+  function retireMenu(layer: HTMLElement) {
+    for (const panel of layer.querySelectorAll('.qb-popover-panel')) {
+      panel.setAttribute('aria-hidden', 'true');
+    }
+    for (const node of layer.querySelectorAll(
+      '.qb-popover-panel [id], .qb-popover-panel[id], [data-active]'
+    )) {
+      node.removeAttribute('id');
+      node.removeAttribute('data-active');
+    }
+  }
+
+  function fadeMenu(layer: HTMLElement) {
+    return fade(layer, { duration: prefersReducedMotion.current ? 0 : 80 });
+  }
+
+  $effect.pre(() => {
+    if (!menuShown && menuLayer) retireMenu(menuLayer);
+  });
+
   function closeMenu() {
     hover.disarm();
     menu = null;
-    actionsOpen = false;
+    gearMenu = undefined;
     focusSearch();
   }
 
@@ -413,6 +441,19 @@
     menu = null;
     if (!displayItems.some((item) => item.id === form.item.id && item.isPinned)) closeTemplate();
   });
+
+  $effect(() => {
+    if (!editorOpen) return;
+    return () => {
+      hover.disarm();
+      void tick().then(focusSearch);
+    };
+  });
+
+  function closeEditor() {
+    splitting = undefined;
+    annotation = undefined;
+  }
 
   function closeResult() {
     hover.disarm();
@@ -505,7 +546,7 @@
     if (clipboardStore.interactionPending || editing || clipActions.isUsing) return;
     const item = displayItems[index];
     if (!item) return;
-    actionsOpen = false;
+    gearMenu = undefined;
     hover.disarm();
     selectionStore.setSelectedIndex(index, displayItems);
     if (result) closeResult();
@@ -625,13 +666,13 @@
   }
 
   async function clearHistory() {
-    actionsOpen = false;
+    gearMenu = undefined;
     await clipboardStore.clearNonPinned();
     focusSearch();
   }
 
   function openNewPinned() {
-    actionsOpen = false;
+    gearMenu = undefined;
     if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
     resetPanel('pinned');
     clipboardStore.newFavoriteOpen = true;
@@ -658,7 +699,7 @@
     const target = event.target as HTMLElement;
     if (target.closest('[role=menu]') || target === gear) return;
     menu = null;
-    actionsOpen = false;
+    gearMenu = undefined;
   }
 
   function handleEscape() {
@@ -715,31 +756,29 @@
     const target = event.target as HTMLElement;
     if (target.closest('dialog,[data-row-editor]')) return;
     const mod = event.metaKey || event.ctrlKey;
-    if (mod && event.key === ',') {
+    const action = quickbarAction(event);
+    if (action === 'settings') {
       event.preventDefault();
       openSettings();
       return;
     }
-    if (mod && event.shiftKey && event.key.toLowerCase() === 'p') {
+    if (action === 'pause') {
       event.preventDefault();
       if (!event.repeat) void changeRecording(!clipboardStore.capturePaused);
       return;
     }
-    if (mod && event.shiftKey && event.key.toLowerCase() === 'i') {
+    if (action === 'previewShortcut') {
       event.preventDefault();
       if (!event.repeat && selectedItem) togglePreview();
       return;
     }
-    if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+    if (action === 'moreActions') {
       event.preventDefault();
       if (!event.repeat) openRowMenu(true);
       return;
     }
     if (
-      mod &&
-      !event.shiftKey &&
-      !event.altKey &&
-      event.key.toLowerCase() === 'e' &&
+      action === 'editContent' &&
       !editing &&
       !multiCount &&
       selectedItem &&
@@ -752,7 +791,7 @@
       }
       return;
     }
-    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+    if (event.key === 'ContextMenu' || action === 'actions') {
       event.preventDefault();
       openRowMenu(false);
       return;
@@ -762,10 +801,7 @@
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     }
     if (
-      mod &&
-      !event.shiftKey &&
-      !event.altKey &&
-      event.key.toLowerCase() === 'c' &&
+      action === 'copy' &&
       selectedItem?.contentType === 'image' &&
       !clipboardStore.interactionPending &&
       !editing
@@ -780,22 +816,14 @@
     }
     const input = target.id === SEARCH_INPUT_ID;
     if (!input && target.closest('button, a, summary, input, textarea, select')) return;
-    if (clipboardStore.interactionPending && event.key !== 'Enter' && !/^[1-9]$/.test(event.key))
-      return;
-    const switchPanelShortcut =
-      (mod && (event.key === '[' || event.key === ']')) ||
-      (event.ctrlKey && event.key === 'Tab') ||
-      (event.altKey &&
-        (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
-        !clipboardStore.searchQuery);
-
-    if (switchPanelShortcut) {
+    if (clipboardStore.interactionPending && event.key !== 'Enter' && action !== 'slot') return;
+    if (action === 'switchPanel' && !(event.altKey && clipboardStore.searchQuery)) {
       event.preventDefault();
       resetPanel(selectionStore.panel === 'recent' ? 'pinned' : 'recent');
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       hover.disarm();
-      if (mod && event.shiftKey && selectionStore.panel === 'pinned' && selectedItem) {
+      if (action === 'reorder' && selectionStore.panel === 'pinned' && selectedItem) {
         if (!canReorder) return;
         void clipboardStore
           .reorderPinned(selectedItem.id, event.key === 'ArrowUp' ? 'up' : 'down')
@@ -803,15 +831,20 @@
           .catch((error) => toastStore.add(userError(error), 'error'));
       } else {
         const delta = event.key === 'ArrowDown' ? 1 : -1;
-        list?.move(delta, event.shiftKey && !mod);
+        list?.move(delta, action === 'multiSelectHint');
       }
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (!event.repeat) void useSelection(mod ? 'opposite' : 'default', event.altKey);
-    } else if (mod && !multiCount && /^[1-9]$/.test(event.key)) {
+      if (event.repeat) return;
+      const opposite = action === 'oppositeAction';
+      void useSelection(
+        opposite ? 'opposite' : 'default',
+        action === 'pasteFormat' || (opposite && event.altKey)
+      );
+    } else if (action === 'slot' && !multiCount) {
       event.preventDefault();
       if (!event.repeat) void useSelection('default', false, Number(event.key) - 1);
-    } else if (mod && event.key.toLowerCase() === 'p') {
+    } else if (action === 'pin') {
       event.preventDefault();
       if (multiCount) {
         void clipboardStore.batchTogglePin([...selectionStore.selectedIds]);
@@ -819,10 +852,9 @@
         void clipboardStore.togglePin(selectedItem.id);
       }
     } else if (
-      mod &&
+      action === 'delete' &&
       !event.repeat &&
-      !(input && !history && clipboardStore.searchQuery.length) &&
-      ['Backspace', 'Delete'].includes(event.key)
+      !(input && !history && clipboardStore.searchQuery.length)
     ) {
       event.preventDefault();
       if (multiCount) {
@@ -906,14 +938,14 @@
             selectionStore.selectedId = targetId;
             list?.revealSelection();
             clipboardStore.syncQuickbarPanel(panel);
-            actionsOpen = false;
+            gearMenu = undefined;
             return;
           }
         }
         if (clipboardStore.newFavoriteOpen && panel === 'pinned') {
           selectionStore.panel = 'pinned';
           clipboardStore.syncQuickbarPanel('pinned');
-          actionsOpen = false;
+          gearMenu = undefined;
           return;
         }
         resetPanel(panel);
@@ -939,7 +971,7 @@
         newsOpen = false;
         narrowOpen = false;
         list?.scrollToTop();
-        actionsOpen = false;
+        gearMenu = undefined;
       }),
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
@@ -1081,7 +1113,11 @@
     </main>
 
     {#if showPreview}
-      <aside class="qb-preview min-w-0 overflow-hidden {narrow ? 'absolute inset-0 z-10' : ''}">
+      <aside
+        class="qb-preview min-w-0 overflow-hidden {narrow
+          ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-2'
+          : 'col-start-2 row-span-2'}"
+      >
         {#if form}
           <TemplateEditor bind:this={templateEditor} {form} close={closeTemplate} />
         {:else if result}
@@ -1113,24 +1149,48 @@
         {/if}
       </aside>
     {/if}
+    {#if !editorOpen}<Toast inline />{/if}
   </div>
 
-  {#if menu && menu.id === selectedItem?.id && !clipboardStore.interactionPending}
-    <button
-      type="button"
+  {#if menuShown}
+    <div
       class="fixed inset-0 z-40"
-      tabindex="-1"
-      aria-label={t.close}
-      onmousedown={(event) => event.preventDefault()}
-      onclick={closeMenu}
-    ></button>
-    <ItemMenu
-      selected={selectedClips}
-      item={selectedItem}
-      position={menu}
-      close={closeMenu}
-      {host}
-    />
+      out:fadeMenu
+      {@attach (node) => {
+        menuLayer = node;
+      }}
+    >
+      <button
+        type="button"
+        class="absolute inset-0"
+        tabindex="-1"
+        aria-label={t.close}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={closeMenu}
+      ></button>
+      {#key gearMenu ?? menu}
+        {#if gearMenu && gear}
+          <QuickBarMenu
+            button={gear}
+            keyboard={gearMenu?.keyboard === true}
+            close={closeMenu}
+            openSettings={() => openSettings()}
+            {openNewPinned}
+            {changeRecording}
+            {clearHistory}
+            {recordingBusy}
+          />
+        {:else if menu && selectedItem}
+          <ItemMenu
+            selected={selectedClips}
+            item={selectedItem}
+            position={menu}
+            close={closeMenu}
+            {host}
+          />
+        {/if}
+      {/key}
+    </div>
   {/if}
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   <footer
@@ -1217,53 +1277,17 @@
           onclick={(event) => {
             if (result) closeResult();
             hover.disarm();
-            gearKeyboard = event.detail === 0;
-            actionsOpen = !actionsOpen;
+            gearMenu = actionsOpen ? undefined : { keyboard: event.detail === 0 };
           }}
         >
           <Settings class="h-4 w-4" />
         </button>
-        {#if actionsOpen && gear}
-          <button
-            class="fixed inset-0 z-40"
-            type="button"
-            tabindex="-1"
-            aria-label={t.close}
-            onmousedown={(e) => e.preventDefault()}
-            onclick={closeMenu}
-          ></button>
-          <QuickBarMenu
-            button={gear}
-            keyboard={gearKeyboard}
-            close={closeMenu}
-            openSettings={() => openSettings()}
-            {openNewPinned}
-            {changeRecording}
-            {clearHistory}
-            {recordingBusy}
-          />
-        {/if}
       </div>
     </div>
   </footer>
 </div>
 {#if splitting}
-  <SplitEditor
-    {...splitting}
-    close={() => {
-      splitting = undefined;
-      hover.disarm();
-      void tick().then(focusSearch);
-    }}
-  />
+  <SplitEditor bind:this={splitEditor} {...splitting} close={closeEditor} />
 {:else if annotation}
-  <AnnotationEditor
-    bind:this={editor}
-    item={annotation}
-    close={() => {
-      annotation = undefined;
-      hover.disarm();
-      void tick().then(focusSearch);
-    }}
-  />
+  <AnnotationEditor bind:this={editor} item={annotation} close={closeEditor} />
 {/if}

@@ -40,7 +40,7 @@
         type="button"
         aria-current={activeTab === tab.id ? 'page' : undefined}
         class={[
-          'settings-no-press flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors',
+          'settings-no-press flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px]',
           activeTab === tab.id
             ? 'bg-accent font-medium text-foreground'
             : 'text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground',
@@ -59,8 +59,6 @@
     {#if saving}
       <Loader2 class="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
       <span>{t.saving}</span>
-    {:else}
-      <span>{t.settingsAutoSaved}</span>
     {/if}
   </p>
 </aside>

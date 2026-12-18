@@ -1,11 +1,12 @@
 import type { AnnotationSource, AnnotationUpdate } from '$lib/types';
 import { invoke } from '@tauri-apps/api/core';
 import {
-  arrowHead,
+  arrowGeometry,
   colors,
   metrics,
   pixels,
   type AnnotationDocument,
+  type Color,
   type Rect,
   type TextShape,
 } from './model';
@@ -27,12 +28,34 @@ export function textFont(size: number) {
   return `600 ${size}px/1.25 system-ui, sans-serif`;
 }
 
+export function textStroke(color: Color, size: number) {
+  return { color: color === 'yellow' ? 'rgba(0,0,0,0.75)' : '#fff', width: size * 0.14 };
+}
+
 export function textBounds(ctx: CanvasRenderingContext2D, shape: TextShape, size: number): Rect {
   ctx.font = textFont(size);
+  ctx.textBaseline = 'middle';
   const lines = shape.text.split('\n');
-  let width = 0;
-  for (const line of lines) width = Math.max(width, ctx.measureText(line).width);
-  return { ...shape.at, width, height: lines.length * size * 1.25 };
+  const pad = textStroke(shape.color, size).width / 2;
+  const height = size * 1.25;
+  let left = 0,
+    right = 0,
+    top = 0,
+    bottom = lines.length * height;
+  lines.forEach((line, i) => {
+    const m = ctx.measureText(line);
+    const y = (i + 0.5) * height;
+    left = Math.min(left, -m.actualBoundingBoxLeft);
+    right = Math.max(right, m.width, m.actualBoundingBoxRight);
+    top = Math.min(top, y - m.actualBoundingBoxAscent);
+    bottom = Math.max(bottom, y + m.actualBoundingBoxDescent);
+  });
+  return {
+    x: shape.at.x + left - pad,
+    y: shape.at.y + top - pad,
+    width: right - left + 2 * pad,
+    height: bottom - top + 2 * pad,
+  };
 }
 
 export function draw(
@@ -42,31 +65,38 @@ export function draw(
 ) {
   const { line, font } = metrics(imageArea(image));
   ctx.drawImage(image, 0, 0);
-  ctx.lineWidth = line;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.font = textFont(font);
   ctx.textBaseline = 'middle';
   for (const shape of doc.shapes) {
+    ctx.lineWidth = line;
     ctx.fillStyle = ctx.strokeStyle = colors[shape.color];
     if ('rect' in shape) {
       const { x, y, width, height } = shape.rect;
       if (shape.type === 'mask') ctx.fillRect(x, y, width, height);
       else ctx.strokeRect(x, y, width, height);
     } else if (shape.type === 'text') {
-      shape.text
-        .split('\n')
-        .forEach((text, i) => ctx.fillText(text, shape.at.x, shape.at.y + (i + 0.5) * font * 1.25));
+      const stroke = textStroke(shape.color, font);
+      ctx.lineWidth = stroke.width;
+      ctx.strokeStyle = stroke.color;
+      shape.text.split('\n').forEach((text, i) => {
+        const y = shape.at.y + (i + 0.5) * font * 1.25;
+        ctx.strokeText(text, shape.at.x, y);
+        ctx.fillText(text, shape.at.x, y);
+      });
+    } else if (shape.type === 'arrow') {
+      const { points, radius } = arrowGeometry(shape.points, line);
+      if (!radius) continue;
+      ctx.beginPath();
+      for (const p of points) ctx.lineTo(p.x, p.y);
+      ctx.closePath();
+      ctx.lineWidth = radius * 2;
+      ctx.stroke();
+      ctx.fill();
     } else {
       ctx.beginPath();
       for (const p of shape.points) ctx.lineTo(p.x, p.y);
-      if (shape.type === 'arrow') {
-        const [a, b] = arrowHead(shape.points, line);
-        const tip = shape.points[1];
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(tip.x, tip.y);
-        ctx.lineTo(b.x, b.y);
-      }
       ctx.stroke();
     }
   }

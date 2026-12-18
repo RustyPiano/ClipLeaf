@@ -94,7 +94,10 @@
   --settings-segment-shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 0 0 0.5px rgba(0, 0, 0, 0.07);
   --settings-control-bg: #ffffff;
   --settings-slider-track: rgba(0, 0, 0, 0.12);
-  --settings-bar-other: rgba(0, 0, 0, 0.14);
+  --usage-images: #7f9ed5;
+  --usage-received: #69b3a7;
+  --usage-export: #e0af67;
+  --usage-other: #c5cbd5;
   accent-color: var(--primary);
 }
 
@@ -155,7 +158,10 @@
   --settings-segment-shadow: 0 1px 2px rgb(0 0 0 / 40%), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
   --settings-control-bg: rgba(255, 255, 255, 0.04);
   --settings-slider-track: rgba(255, 255, 255, 0.15);
-  --settings-bar-other: rgba(255, 255, 255, 0.18);
+  --usage-images: #9fb9df;
+  --usage-received: #87c3b8;
+  --usage-export: #dfbc84;
+  --usage-other: #9298a4;
   accent-color: var(--primary);
 }
 
@@ -216,7 +222,10 @@
   --settings-segment-shadow: 0 1px 2px rgb(110 50 72 / 10%), 0 0 0 0.5px rgba(110, 50, 72, 0.08);
   --settings-control-bg: #fffdfe;
   --settings-slider-track: rgba(110, 50, 72, 0.14);
-  --settings-bar-other: rgba(110, 50, 72, 0.17);
+  --usage-images: #d78ca5;
+  --usage-received: #9d97ce;
+  --usage-export: #e4ab81;
+  --usage-other: #d6c6cf;
   accent-color: var(--primary);
 }
 
@@ -327,11 +336,24 @@ html.quickbar-window body {
   color: var(--foreground);
 }
 
-.qb-filter-pill[aria-pressed='true']::after {
+.qb-tabs,
+.qb-filters {
+  position: relative;
+}
+
+.qb-tabs::before,
+.qb-filters::before {
   content: '';
   position: absolute;
+  pointer-events: none;
+  left: 0;
+  transform: translateX(var(--indicator-x, 0px));
+  width: var(--indicator-width, 0px);
+}
+
+.qb-filters::before {
   left: 0.35rem;
-  right: 0.35rem;
+  width: calc(var(--indicator-width, 0.7rem) - 0.7rem);
   bottom: -0.375rem;
   height: 1.5px;
   border-radius: 9999px;
@@ -343,6 +365,7 @@ html.quickbar-window body {
 }
 
 .qb-tabs button {
+  position: relative;
   color: var(--muted-foreground);
 }
 
@@ -352,6 +375,11 @@ html.quickbar-window body {
 
 .qb-tabs button[aria-pressed='true'] {
   color: var(--foreground);
+}
+
+.qb-tabs::before {
+  inset-block: 0.125rem;
+  border-radius: 0.375rem;
   background: var(--qb-surface);
   box-shadow:
     0 1px 2px rgb(0 0 0 / 8%),
@@ -360,7 +388,7 @@ html.quickbar-window body {
 
 .qb-body {
   grid-template-columns: 100fr 0fr;
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
 }
 
 .qb-body.split {
@@ -672,6 +700,11 @@ summary:active {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .qb-tabs[data-sliding]::before,
+  .qb-filters[data-sliding]::before {
+    transition: transform 160ms ease-out, width 160ms ease-out;
+  }
+
   .qb-body.resizing {
     transition: grid-template-columns 160ms ease-out;
   }
@@ -721,6 +754,10 @@ summary:active {
   .qb-popover-panel {
     transform-origin: bottom right;
     animation: popover-in 110ms ease-out both;
+  }
+
+  [inert] .qb-popover-panel {
+    animation-play-state: paused;
   }
 
   @keyframes qb-progress-indeterminate {

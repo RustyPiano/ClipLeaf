@@ -35,7 +35,7 @@ const zh = {
   clearNonPinned: '清除未收藏记录',
   save: '保存',
   saved: '已保存',
-  saving: '保存中',
+  saving: '正在保存',
   reset: '重置',
   cancel: '取消',
   confirm: '确认',
@@ -65,10 +65,12 @@ const zh = {
 
   autostart: '开机自启动',
   openClipLeaf: '打开 ClipLeaf',
-  changeShortcut: '更改',
-  setShortcut: '设置',
   shortcutUnset: '未设置',
-  recordingHint: '按下快捷键组合，按 Esc 取消',
+  recordingHint: '按下快捷键',
+  quickbarConflict: 'ClipLeaf 里已用于“{action}”，请换一个组合',
+  oppositeAction: '切换复制与粘贴',
+  redo: '重做',
+  resetZoom: '重置缩放',
   pinnedShortcut: '打开收藏',
   previousShortcut: '粘贴上一条',
   previousShortcutHint: '再按一次换回原来那条',
@@ -237,6 +239,9 @@ const zh = {
   annotated: '已标注',
   restoreImage: '恢复原图',
   coverLocal: '遮盖只在这台电脑上生效，其他电脑上仍是原图',
+  discardChanges: '放弃修改？',
+  keepEditing: '继续编辑',
+  discard: '放弃',
   originalImage: '原图',
   filledWhite: '透明部分已填成白色',
   annotationFailed: '标注保存失败，请重试',
@@ -295,7 +300,6 @@ const zh = {
   autoCheckUpdatesDesc: '每天检查应用更新及链接清理规则。',
   downloadProgress: '正在下载 {percent}%',
   restartNow: '立即重启',
-  settingsAutoSaved: '更改会自动保存',
   resetSettings: '恢复默认设置',
   resetSettingsDesc: '快捷键、粘贴、隐私和托盘设置恢复为默认值，不影响历史记录、收藏和数据位置。',
   storageUsage: '占用空间',
@@ -419,10 +423,12 @@ const en: Translations = {
 
   autostart: 'Launch at startup',
   openClipLeaf: 'Open ClipLeaf',
-  changeShortcut: 'Change',
-  setShortcut: 'Set',
   shortcutUnset: 'Not set',
-  recordingHint: 'Press a key combination, or Esc to cancel',
+  recordingHint: 'Press shortcut',
+  quickbarConflict: 'ClipLeaf already uses this for “{action}”. Choose another.',
+  oppositeAction: 'Switch between copy and paste',
+  redo: 'Redo',
+  resetZoom: 'Reset zoom',
   pinnedShortcut: 'Open favorites',
   previousShortcut: 'Paste previous item',
   previousShortcutHint: 'Press again to switch back',
@@ -598,6 +604,9 @@ const en: Translations = {
   annotated: 'Annotated',
   restoreImage: 'Restore original',
   coverLocal: 'Covers apply only here. Other computers keep the original image.',
+  discardChanges: 'Discard changes?',
+  keepEditing: 'Keep Editing',
+  discard: 'Discard',
   originalImage: 'Original',
   filledWhite: 'Transparent areas filled with white',
   annotationFailed: 'Could not save annotations. Try again.',
@@ -658,7 +667,6 @@ const en: Translations = {
   autoCheckUpdatesDesc: 'Check daily for app updates and link cleaning rules.',
   downloadProgress: 'Downloading {percent}%',
   restartNow: 'Restart now',
-  settingsAutoSaved: 'Changes are saved automatically',
   resetSettings: 'Restore defaults',
   resetSettingsDesc:
     'Resets shortcuts, paste, privacy, and tray settings. History, favorites, and the data location are kept.',
@@ -735,6 +743,11 @@ class I18n {
 
   setLocale(locale: Locale) {
     this._locale = locale;
+  }
+
+  fileCount(count: number, folder: boolean): string {
+    if (this.locale === 'en' && count === 1) return folder ? '1 folder' : '1 file';
+    return this.format(this.t.fileCount, { n: count });
   }
 
   format(template: string, params: Record<string, string | number>): string {

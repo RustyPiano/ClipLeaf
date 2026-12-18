@@ -2,7 +2,7 @@
   import { CodeXml, File, Files, Folder, Image, Link2 } from 'lucide-svelte';
   import type { describeClip } from '$lib/utils/clip-items';
 
-  let { clip }: { clip: ReturnType<typeof describeClip> } = $props();
+  let { clip, size = 15 }: { clip: ReturnType<typeof describeClip>; size?: number } = $props();
   const glyphs = {
     image: Image,
     files: Files,
@@ -20,7 +20,7 @@
     aria-hidden="true"
   ></span>
 {:else if clip.kind === 'text'}
-  <svg class="h-[15px] w-[15px]" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
     <path
       d="M3 4.5h10M3 8h10M3 11.5h6"
       stroke="currentColor"
@@ -30,5 +30,5 @@
   </svg>
 {:else}
   {@const Glyph = glyphs[clip.kind]}
-  <Glyph class="h-[15px] w-[15px]" strokeWidth={1.5} />
+  <Glyph {size} strokeWidth={1.5} />
 {/if}

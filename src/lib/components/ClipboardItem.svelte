@@ -106,7 +106,7 @@
     [
       item.sourceDevice ?? item.sourceApp,
       time,
-      item.contentType === 'files' ? i18n.format(t.fileCount, { n: item.fileCount }) : null,
+      item.contentType === 'files' ? i18n.fileCount(item.fileCount, clip.kind === 'folder') : null,
       item.hasHtml ? 'HTML' : null,
     ]
       .filter(Boolean)
@@ -307,7 +307,7 @@
             </span>{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
         </span>
         <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover/glyph:hidden'}>
-          <ClipGlyph {clip} />
+          <ClipGlyph {clip} size={16} />
         </span>
       </button>
     {/if}
@@ -343,7 +343,7 @@
           aria-label={t.save}
           disabled={busy}
         >
-          <Check class="h-3.5 w-3.5" />
+          <Check class="h-4 w-4" />
         </Button>
         <Button
           size="icon"
@@ -354,7 +354,7 @@
           disabled={saving}
           onclick={() => closeLabelEditor(item.id)}
         >
-          <X class="h-3.5 w-3.5" />
+          <X class="h-4 w-4" />
         </Button>
       </form>
     </div>
@@ -403,7 +403,7 @@
               {#if item.fileCount > visiblePaths.length}
                 <span
                   class="flex-none text-[11px] font-medium text-muted-foreground"
-                  title={i18n.format(t.fileCount, { n: item.fileCount })}
+                  title={i18n.fileCount(item.fileCount, clip.kind === 'folder')}
                 >
                   +{item.fileCount - visiblePaths.length}
                 </span>
@@ -497,7 +497,7 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={() => clipDetails.cancel(item.id)}
         >
-          <X class="h-3.5 w-3.5" />
+          <X class="h-4 w-4" />
         </button>
       </div>
     {:else if !showActions}
@@ -538,7 +538,7 @@
             onmousedown={(event) => event.preventDefault()}
             onclick={() => onAction(action)}
           >
-            <Icon class="h-3.5 w-3.5" />
+            <Icon size={labeled ? 14 : 16} />
             <span>{action.label}</span>
           </button>
         {/each}
@@ -552,11 +552,11 @@
           onclick={takeAlternate}
         >
           {#if !clipboardStore.autoPaste}
-            <ClipboardPaste class="h-3.5 w-3.5" />
+            <ClipboardPaste class="h-4 w-4" />
           {:else if copied}
-            <Check class="qb-success-text h-3.5 w-3.5" />
+            <Check class="qb-success-text h-4 w-4" />
           {:else}
-            <Copy class="h-3.5 w-3.5" />
+            <Copy class="h-4 w-4" />
           {/if}
         </button>
         {#if selectionStore.panel !== 'pinned' || history}
@@ -573,7 +573,7 @@
               void clipboardStore.togglePin(item.id, false);
             }}
           >
-            <Star class="h-3.5 w-3.5 {item.isPinned ? 'animate-pin-pop fill-current' : ''}" />
+            <Star class="h-4 w-4 {item.isPinned ? 'animate-pin-pop fill-current' : ''}" />
           </button>
         {/if}
         <button
@@ -585,7 +585,7 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={() => void clipboardStore.deleteItem(item.id)}
         >
-          <Trash2 class="h-3.5 w-3.5" />
+          <Trash2 class="h-4 w-4" />
         </button>
         <button
           type="button"

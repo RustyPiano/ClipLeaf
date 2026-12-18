@@ -3,17 +3,11 @@
 </script>
 
 <script lang="ts">
-  import {
-    Square,
-    ArrowUpRight,
-    Paintbrush,
-    Type,
-    RectangleHorizontal,
-    Crop,
-    Undo2,
-  } from 'lucide-svelte';
+  import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
+  import { Square, Pencil, Type, Crop, Undo2 } from 'lucide-svelte';
+  import ArrowIcon from './ArrowIcon.svelte';
+  import CoverIcon from './CoverIcon.svelte';
   import { i18n } from '$lib/i18n';
-  import { shortcutLabel } from '$lib/utils/shortcut';
   import { colors, type Tool, type Color } from './model';
 
   let {
@@ -32,11 +26,11 @@
     undo: () => void;
   } = $props();
   const zh = $derived(i18n.locale === 'zh-CN');
-  const icons = [Square, ArrowUpRight, Paintbrush, Type, RectangleHorizontal, Crop];
+  const icons = [Square, ArrowIcon, Pencil, Type, CoverIcon, Crop];
   const labels = $derived(
     zh
       ? ['矩形', '箭头', '画笔', '文字', '遮盖', '裁剪']
-      : ['Rectangle', 'Arrow', 'Brush', 'Text', 'Cover', 'Crop']
+      : ['Rectangle', 'Arrow', 'Pen', 'Text', 'Cover', 'Crop']
   );
   const names = $derived(
     zh ? ['红色', '黄色', '蓝色', '黑色'] : ['Red', 'Yellow', 'Blue', 'Black']
@@ -53,7 +47,7 @@
     onmousedown={(e) => e.preventDefault()}
     onclick={() => choose(name)}
   >
-    <Icon size={17} fill={name === 'mask' ? 'currentColor' : 'none'} />
+    <Icon size={18} />
   </button>
 {/each}
 <span class="divider"></span>
@@ -77,15 +71,18 @@
 <button
   type="button"
   aria-label={i18n.t.undo}
-  title={i18n.t.undo + ' · ' + shortcutLabel('CommandOrControl+Z')}
+  title={i18n.t.undo + ' · ' + quickbarLabel('undo')}
   disabled={!canUndo}
   onmousedown={(e) => e.preventDefault()}
   onclick={undo}
 >
-  <Undo2 size={17} />
+  <Undo2 size={18} />
 </button>
 
 <style>
+  button :global(svg) {
+    stroke-width: 2;
+  }
   button {
     display: grid;
     place-items: center;

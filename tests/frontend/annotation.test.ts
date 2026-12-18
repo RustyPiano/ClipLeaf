@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
+import { draw, textBounds } from '../../src/lib/annotation/canvas';
 import {
+  arrowGeometry,
+  bounds,
   commit,
   constrain,
   fit,
@@ -15,6 +18,7 @@ import {
   undo,
   zoom,
   type Shape,
+  type TextShape,
 } from '../../src/lib/annotation/model';
 
 const box = { x: 10, y: 20, width: 100, height: 60 };
@@ -102,10 +106,149 @@ test('crop can expand again and masks cover complete pixels', () => {
   ).toMatchObject({ rect: { ...box, x: 0, y: 240 } });
 });
 
-test('small and 4K screenshots retain readable strokes at chat width', () => {
-  for (const width of [480, 3840]) {
-    const { line, font } = metrics({ ...box, width });
-    expect((line * 480) / width).toBe(2);
-    expect((font * 480) / width).toBe(12);
+test('line width scales with the longest side while font sizes stay fixed', () => {
+  expect(metrics(box)).toEqual({ line: 2, font: 8 });
+  expect(metrics({ ...box, width: 480 })).toEqual({ line: 3, font: 12 });
+  expect(metrics({ ...box, height: 3840 })).toEqual({ line: 21, font: 96 });
+});
+
+test('multiline bounds include glyph overhang and the full contrasting stroke', () => {
+  const text: TextShape = { type: 'text', at: { x: 20, y: 30 }, color: 'red', text: 'j\n字' };
+  const ctx = {
+    measureText: () => ({
+      width: 18,
+      actualBoundingBoxLeft: 2,
+      actualBoundingBoxRight: 19,
+      actualBoundingBoxAscent: 14,
+      actualBoundingBoxDescent: 15,
+    }),
+  } as unknown as CanvasRenderingContext2D;
+  const area = textBounds(ctx, text, 20);
+  expect(area.x).toBeCloseTo(16.6);
+  expect(area.y).toBeCloseTo(27.1);
+  expect(area.width).toBeCloseTo(23.8);
+  expect(area.height).toBeCloseTo(56.8);
+});
+
+test('drawing outlines text before filling and resets line width after arrows and text', () => {
+  const operations: string[] = [];
+  const ctx = {
+    drawImage() {},
+    beginPath() {},
+    lineTo() {},
+    closePath() {},
+    stroke() {
+      operations.push('stroke ' + ctx.lineWidth);
+    },
+    fill() {
+      operations.push('fill');
+    },
+    strokeText() {
+      operations.push(String(ctx.strokeStyle));
+      expect(ctx.lineWidth).toBeCloseTo(2.8);
+    },
+    fillText() {
+      operations.push('text');
+    },
+    strokeRect() {
+      operations.push('rect ' + ctx.lineWidth);
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const image = { naturalWidth: 800, naturalHeight: 600 } as HTMLImageElement;
+  const points = [
+    { x: 0, y: 0 },
+    { x: 200, y: 100 },
+  ];
+  const texts = (['red', 'blue', 'yellow', 'black'] as const).map<TextShape>((color) => ({
+    type: 'text',
+    at: points[0],
+    color,
+    text: 'Test',
+  }));
+  draw(ctx, image, {
+    crop: null,
+    shapes: [
+      { type: 'arrow', points, color: 'red' },
+      rect,
+      ...texts,
+      { type: 'pen', points, color: 'black' },
+    ],
+  });
+  expect(ctx.lineJoin).toBe('round');
+  expect(operations).toEqual([
+    'stroke 0.48',
+    'fill',
+    'rect 4',
+    '#fff',
+    'text',
+    '#fff',
+    'text',
+    'rgba(0,0,0,0.75)',
+    'text',
+    '#fff',
+    'text',
+    'stroke 4',
+  ]);
+});
+
+test('solid arrows taper and shrink the entire outline together below 13.2 line widths', () => {
+  const start = { x: 0, y: 0 };
+  for (const length of [300, 132, 66, 1, 0.1]) {
+    const tip = { x: length, y: 0 };
+    const { points, radius } = arrowGeometry([start, tip], 10);
+    const unit = Math.min(10, length / 13.2);
+    expect(points[3]).toEqual(tip);
+    expect(points[0].y - points[6].y).toBeCloseTo(0.8 * unit);
+    expect(points[1].y - points[5].y).toBeCloseTo(2.4 * unit);
+    expect(points[2].y - points[4].y).toBeCloseTo(6.6 * unit);
+    expect(length - points[2].x).toBeCloseTo(6 * unit);
+    expect(points[2].x).toBeGreaterThan(length / 2);
+    expect(radius).toBeLessThan(0.1 * unit);
+    const arrow: Shape = { type: 'arrow', points: [start, tip], color: 'red' };
+    const wing = { x: length - 5 * unit, y: 2.5 * unit };
+    expect(hitTest([arrow], wing, 0, 10, () => box)).toBe(0);
+    expect(hitTest([arrow], { ...wing, y: 4 * unit }, 0, 10, () => box)).toBe(-1);
   }
+  expect(arrowGeometry([start, start], 10)).toEqual({ points: [start], radius: 0 });
+});
+
+test('arrow bounds include the wings and hit testing follows the filled outline with tolerance', () => {
+  const arrow: Shape = {
+    type: 'arrow',
+    color: 'yellow',
+    points: [
+      { x: 0, y: 0 },
+      { x: 200, y: 0 },
+    ],
+  };
+  const hit = (x: number, y: number, tolerance = 0) =>
+    hitTest([arrow], { x, y }, tolerance, 10, () => box);
+  expect(hit(10, 8)).toBe(-1);
+  expect(hit(130, 10)).toBe(0);
+  expect(hit(150, 16)).toBe(0);
+  expect(hit(138, 28)).toBe(-1);
+  expect(hit(138, 28, 2)).toBe(0);
+  expect(hit(190, 25, 2)).toBe(-1);
+  const area = bounds(arrow, 10, () => box);
+  expect(area.y).toBeLessThanOrEqual(-33);
+  expect(area.y + area.height).toBeGreaterThanOrEqual(33);
+  const origin = arrow.points[0];
+  const tip = { x: 0, y: -150 };
+  const resized = transform(arrow, area, 1, arrow.points[1], tip, box);
+  const moved = transform(
+    resized,
+    bounds(resized, 10, () => box),
+    -1,
+    origin,
+    { x: 50, y: 200 },
+    box
+  );
+  expect(moved).toMatchObject({
+    points: [
+      { x: 50, y: 200 },
+      { x: 50, y: 50 },
+    ],
+  });
+  expect(hitTest([moved], { x: 73, y: 100 }, 0, 10, () => box)).toBe(0);
+  expect(bounds(moved, 10, () => box).width).toBeCloseTo(area.height);
 });

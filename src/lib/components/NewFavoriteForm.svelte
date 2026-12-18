@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { i18n } from '$lib/i18n';
   import Button from '$lib/components/ui/Button.svelte';
@@ -25,7 +26,7 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       cancel();
-    } else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    } else if (quickbarAction(event) === 'oppositeAction') {
       event.preventDefault();
       void submit();
     }

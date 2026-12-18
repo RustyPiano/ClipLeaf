@@ -13,6 +13,10 @@ export function formatShortcutKey(key: string): string {
       return isMac ? '⌥' : 'Alt';
     case 'Shift':
       return isMac ? '⇧' : 'Shift';
+    case 'ArrowUp':
+      return '↑';
+    case 'ArrowDown':
+      return '↓';
     case 'Enter':
       return isMac ? '↵' : 'Enter';
     case 'Backspace':

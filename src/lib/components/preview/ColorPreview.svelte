@@ -32,10 +32,10 @@
         <span class="flex items-center gap-2 font-mono text-xs text-foreground">
           {value}
           {#if copied === label}
-            <Check class="qb-success-text h-3 w-3" />
+            <Check class="qb-success-text h-3.5 w-3.5" />
           {:else if !multi}
             <Copy
-              class="h-3 w-3 text-muted-foreground/40 transition-colors group-hover:text-foreground"
+              class="h-3.5 w-3.5 text-muted-foreground/40 transition-colors group-hover:text-foreground"
             />
           {/if}
         </span>

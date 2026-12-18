@@ -117,6 +117,10 @@ useTauriMock('settings', () => {
     if (cmd === 'list_old_backups') return w.backups ?? [];
     if (cmd === 'delete_old_backups') w.backups = [];
     if (cmd === 'get_update_status') return w.update;
+    if (cmd === 'check_for_updates')
+      return new Promise((resolve) => {
+        w.finishCheck = () => resolve(w.update);
+      });
     if (cmd === 'install_update') {
       w.update = { ...w.update, progress: null, readyToRestart: true };
       return null;
@@ -175,9 +179,7 @@ test('changes save automatically and a rejected save reverts the control', async
       (await calls(page, 'update_settings')).map((c) => c.args.settings.enableAutostart)
     )
     .toEqual([true]);
-  await expect(
-    page.getByRole('status').filter({ hasText: 'Changes are saved automatically' })
-  ).toBeVisible();
+  await expect(page.locator('aside [role=status]')).toBeEmpty();
 
   await page.evaluate(() => {
     (window as any).failSave = true;
@@ -192,8 +194,8 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
 }) => {
   await page.goto('/');
   const shortcut = page.getByRole('group', { name: 'Open favorites' });
-  await shortcut.getByRole('button', { name: 'Set', exact: true }).click();
-  await page.keyboard.press('Control+Shift+p');
+  await shortcut.getByRole('button').click();
+  await page.keyboard.press('Control+Shift+f');
   await expect.poll(async () => (await calls(page, 'update_settings')).length).toBe(1);
   await page.evaluate(() => {
     (window as any).failSave = true;
@@ -201,7 +203,7 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(page.getByText('Failed to save', { exact: true })).toBeVisible();
-  await expect(shortcut.getByText('P', { exact: true })).toBeVisible();
+  await expect(shortcut.getByText('F', { exact: true })).toBeVisible();
   await page.evaluate(() => {
     (window as any).failSave = false;
   });
@@ -209,7 +211,7 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(shortcut.getByText('Not set')).toBeVisible();
   expect((await calls(page, 'update_settings'))[0].args.settings.pinnedShortcut).toMatch(
-    /^(CommandOrControl|Control)\+Shift\+P$/
+    /^(CommandOrControl|Control)\+Shift\+F$/
   );
   expect((await calls(page, 'update_settings')).slice(1).map((c) => c.args)).toEqual([
     { settings: null },
@@ -340,16 +342,87 @@ test('image size enforces the backend bounds and uses the app language', async (
   }
 });
 
+test('sidebar changes without fading and only announces active saves', async ({ page }) => {
+  await page.goto('/');
+  const sidebar = page.locator('aside');
+  await expect(sidebar.getByRole('status')).toBeEmpty();
+  const general = sidebar.getByRole('button', { name: 'General' });
+  const about = sidebar.getByRole('button', { name: 'About' });
+  await about.hover();
+  await expect(about).toHaveCSS('transition-duration', '0s');
+  await about.click();
+  await expect(about).toHaveAttribute('aria-current', 'page');
+  await expect(general).not.toHaveAttribute('aria-current');
+  await expect(general).toHaveCSS('transition-duration', '0s');
+});
+
+test('shortcut buttons accept Space and Enter, Escape keeps the binding', async ({ page }) => {
+  await page.goto('/');
+  const open = page.locator('#globalShortcut-record');
+  await expect(page.getByRole('button', { name: 'Clear', exact: true })).toHaveCount(0);
+  for (const key of ['Space', 'Enter']) {
+    await open.press(key);
+    await expect(open).toHaveText('Press shortcut');
+    await page.keyboard.press('Escape');
+    await expect(open.locator('kbd').last()).toHaveText('V');
+  }
+  expect(await calls(page, 'update_settings')).toEqual([]);
+});
+
+test('Open favorites rejects Command Shift P and restores the previous shortcut', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mac' });
+    (window as any).settings.pinnedShortcut = 'CommandOrControl+Shift+F';
+  });
+  await page.goto('/');
+  const favorites = page.getByRole('group', { name: 'Open favorites' });
+  const clear = favorites.getByRole('button', { name: 'Clear', exact: true });
+  await expect(clear).toHaveAttribute('title', 'Clear');
+  await page.locator('#pinnedShortcut-record').click();
+  await page.keyboard.press('Meta+Shift+p');
+  await expect(
+    page.getByText('ClipLeaf already uses this for “Pause recording”. Choose another.')
+  ).toBeVisible();
+  await expect(favorites.locator('kbd').last()).toHaveText('F');
+  await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
+  expect(await calls(page, 'update_settings')).toEqual([]);
+  await clear.click();
+  await expect(favorites.getByText('Not set')).toBeVisible();
+  await expect(clear).toHaveCount(0);
+});
+
+test('Chinese recorders reject QuickBar settings and numbered slots without saving', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).settings.locale = 'zh-CN';
+  });
+  await page.goto('/');
+  for (const [field, key, action] of [
+    ['globalShortcut', 'Control+,', '设置'],
+    ['previousShortcut', 'Control+9', '快速选择'],
+  ]) {
+    await page.locator('#' + field + '-record').click();
+    await page.keyboard.press(key);
+    await expect(page.getByText(`ClipLeaf 里已用于“${action}”，请换一个组合`)).toBeVisible();
+  }
+  await expect(page.locator('#globalShortcut-record kbd').last()).toHaveText('V');
+  await expect(page.locator('#previousShortcut-record')).toHaveText('未设置');
+  expect(await calls(page, 'update_settings')).toEqual([]);
+});
+
 test('shortcut recording ignores a modifier alone and records the main key', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.locator('#globalShortcut-record').click();
   await page.keyboard.down('Control');
-  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
-  await page.keyboard.press('k');
+  await expect(page.locator('#globalShortcut-record')).toHaveText(/^(⌃|Ctrl)$/);
+  await page.keyboard.press('j');
   await page.keyboard.up('Control');
-  await expect(page.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
+  await expect(page.locator('#globalShortcut-record')).toHaveAttribute('aria-pressed', 'false');
   await expect(
-    page.getByRole('group', { name: 'Open ClipLeaf' }).getByText('K', { exact: true })
+    page.getByRole('group', { name: 'Open ClipLeaf' }).getByText('J', { exact: true })
   ).toBeVisible();
 });
 
@@ -358,7 +431,7 @@ test('ordinary keys keep the recorder open and a function key works on its own',
 }) => {
   await page.goto('/');
   const favorites = page.getByRole('group', { name: 'Open favorites' });
-  await favorites.getByRole('button', { name: 'Set', exact: true }).click();
+  await favorites.getByRole('button').click();
   for (const key of ['a', 'Shift+Q', 'Space', 'Enter']) {
     await page.keyboard.press(key);
     await expect(favorites.getByText(/Hold Ctrl, Alt/)).toBeVisible();
@@ -376,8 +449,8 @@ test('leaving settings restores shortcuts even while disable is pending', async 
   await page.evaluate(() => {
     (window as any).holdDisable = true;
   });
-  await page.getByRole('button', { name: 'Change', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+  await page.locator('#globalShortcut-record').click();
+  await expect(page.locator('#globalShortcut-record')).toHaveText('Press shortcut');
   await page.evaluate(async () => {
     await (window as any).__TAURI_INTERNALS__.invoke('plugin:event|emit', {
       event: 'settings-hidden',
@@ -390,12 +463,12 @@ test('leaving settings restores shortcuts even while disable is pending', async 
   ).toBe(false);
   await page.evaluate(() => (window as any).finishDisable());
   await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
-  await expect(page.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
+  await expect(page.locator('#globalShortcut-record')).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('native hidden event and blur restore a recording only once', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.locator('#globalShortcut-record').click();
   await page.evaluate(async () => {
     await (window as any).__TAURI_INTERNALS__.invoke('plugin:event|emit', {
       event: 'settings-hidden',
@@ -403,6 +476,50 @@ test('native hidden event and blur restore a recording only once', async ({ page
     window.dispatchEvent(new Event('blur'));
   });
   await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
+});
+
+test('segments slide on selection and snap on resize, theme reveal and reduced motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'dark' });
+  await page.addInitScript(() => {
+    (window as any).settings.historyRetentionDays = 1;
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  const group = page.locator('#history-retention');
+  const indicator = page.locator('#history-retention > span');
+  const aligned = () =>
+    group.evaluate((el) => {
+      const button = el.querySelector('[aria-checked=true]')!.getBoundingClientRect();
+      const marker = el.querySelector('span')!.getBoundingClientRect();
+      return (
+        Math.abs(button.left - marker.left) < 1 &&
+        Math.abs(button.top - marker.top) < 1 &&
+        Math.abs(button.width - marker.width) < 1
+      );
+    });
+  await expect.poll(aligned).toBe(true);
+  await expect(indicator).toHaveCSS('transition-duration', '0s');
+  await expect(indicator).toHaveCSS('background-color', 'rgb(70, 70, 77)');
+  await expect(indicator).not.toHaveCSS('box-shadow', 'none');
+  await group.getByRole('radio', { name: '7 days' }).click();
+  await expect(indicator).toHaveCSS('transition-duration', /^0\.16s/);
+  await expect(indicator).toHaveCSS('transition-timing-function', /^ease-out/);
+  await expect.poll(aligned).toBe(true);
+  await page.setViewportSize({ width: 480, height: 560 });
+  await expect(indicator).toHaveCSS('transition-duration', '0s');
+  await expect.poll(aligned).toBe(true);
+  await page.locator('html').evaluate((el) => el.classList.add('switching-theme'));
+  await group.getByRole('radio', { name: 'No time limit' }).click();
+  await expect(indicator).toHaveCSS('transition-duration', '0s');
+  await expect.poll(aligned).toBe(true);
+  await page.locator('html').evaluate((el) => el.classList.remove('switching-theme'));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('radio', { name: '简体中文' }).click();
+  const language = page.locator('[aria-labelledby=lang-label] > span');
+  await expect(language).not.toHaveCSS('transition-duration', /^0\.16s/);
 });
 
 test('native radios support arrow navigation and saved locale updates document language', async ({
@@ -534,6 +651,32 @@ test('a reset confirmed while a save is in flight runs after it', async ({ page 
     .toEqual([false, true]);
 });
 
+test('About keeps updates beside the version and groups diagnostic actions', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const row = page.locator('main div:has(> img)').filter({ hasText: 'v2.5.3' });
+  const github = row.getByRole('button', { name: 'GitHub' });
+  await expect(row.locator('p').filter({ has: page.getByText('GitHub') })).toContainText(
+    'Clipboard manager ·'
+  );
+  await github.click();
+  await row.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(row.getByRole('button', { name: 'Checking' })).toBeDisabled();
+  await page.evaluate(() => (window as any).finishCheck());
+  await expect(row.getByText('You are on the latest version')).toBeVisible();
+  const report = page.getByRole('button', { name: 'Report an issue' });
+  await expect(report.locator('svg')).toBeVisible();
+  const outline = await report.getAttribute('class');
+  for (const name of ['Open log folder', 'Copy diagnostics']) {
+    expect(await page.getByRole('button', { name }).getAttribute('class')).toBe(outline);
+  }
+  await report.click();
+  expect((await calls(page, 'open_url')).map((call) => call.args.url)).toEqual([
+    'https://github.com/RustyPiano/ClipLeaf',
+    'https://github.com/RustyPiano/ClipLeaf/issues/new',
+  ]);
+});
+
 test('an installed update keeps the restart button after switching tabs', async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as any;
@@ -541,8 +684,10 @@ test('an installed update keeps the restart button after switching tabs', async 
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'About', exact: true }).click();
-  await page.getByRole('button', { name: 'Install update', exact: true }).click();
-  const restart = page.getByRole('button', { name: 'Restart now', exact: true });
+  const row = page.locator('main div:has(> img)').filter({ hasText: 'v2.5.3' });
+  await expect(row.getByText('Update available 2.6.0')).toBeVisible();
+  await row.getByRole('button', { name: 'Install update', exact: true }).click();
+  const restart = row.getByRole('button', { name: 'Restart now', exact: true });
   await expect(restart).toBeVisible();
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('button', { name: 'About', exact: true }).click();
@@ -562,9 +707,8 @@ test('tabs restore their own scroll position and a shortcut conflict opens the r
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   await expect.poll(() => content.evaluate((main) => main.scrollTop)).toBe(500);
   await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'pinnedShortcut'));
-  await expect(
-    page.getByRole('group', { name: 'Open favorites' }).getByRole('button', { name: 'Cancel' })
-  ).toBeFocused();
+  await expect(page.locator('#pinnedShortcut-record')).toBeFocused();
+  await expect(page.locator('#pinnedShortcut-record')).toHaveText('Press shortcut');
   await page.keyboard.press('Escape');
   await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
 });
@@ -616,7 +760,7 @@ test('returning to About restores a pending download with known or unknown total
   await expect(page.getByText('Downloading 70%')).toBeVisible();
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('button', { name: 'About', exact: true }).click();
-  const bar = page.getByRole('progressbar');
+  const bar = page.locator('main div:has(> img)').getByRole('progressbar');
   await expect(bar).toHaveAttribute('value', '70');
   await expect(page.getByRole('button', { name: 'Install update', exact: true })).toHaveCount(0);
   await page.evaluate(() =>
@@ -644,6 +788,9 @@ test('a new shortcut saves before restoring shortcuts even if another save is pe
   });
   await page.locator('#enable-autostart').check();
   await expect.poll(async () => (await calls(page, 'update_settings')).length).toBe(1);
+  const saving = page.locator('aside [role=status]');
+  await expect(saving).toHaveText('Saving');
+  await expect(saving.locator('svg')).toBeVisible();
   await page.locator('#globalShortcut-record').click();
   await page.keyboard.press('Control+Shift+K');
   await expect(
@@ -652,6 +799,7 @@ test('a new shortcut saves before restoring shortcuts even if another save is pe
   expect(await calls(page, 'enable_global_shortcut')).toEqual([]);
   await page.evaluate(() => (window as any).finishSave());
   await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
+  await expect(saving).toBeEmpty();
   const events = await calls(
     page,
     'update_settings',
@@ -727,6 +875,9 @@ test.describe('Devices', () => {
     await expect(page.getByText('有 1 条收藏可能含有密钥，将留在本机。')).toBeVisible();
     await page.getByRole('button', { name: '完成' }).click();
     await expect(page.getByRole('switch', { checked: true })).toHaveCount(2);
+    await expect(
+      page.getByRole('switch', { name: '共享剪贴板', exact: true })
+    ).toHaveAccessibleDescription('其他电脑复制的内容，可以直接在这里粘贴');
     await expect(page.getByRole('button', { name: '连接手机' })).toHaveCount(0);
   });
 
@@ -794,7 +945,11 @@ test.describe('Devices', () => {
     await expect(page.getByRole('switch', { checked: true })).toHaveCount(2);
     await page.getByRole('switch', { name: 'Sync favorites' }).uncheck();
     await expect(page.getByText(/secret keys/)).toHaveCount(0);
-    await page.getByRole('switch', { name: /Paste items/ }).uncheck();
+    const shared = page.getByRole('switch', { name: 'Shared clipboard', exact: true });
+    await expect(shared).toHaveAccessibleDescription(
+      'Paste what you copy on your other computers.'
+    );
+    await shared.uncheck();
     await expect
       .poll(async () => (await calls(page, 'set_sync_choices')).map((call) => call.args))
       .toEqual([
@@ -853,6 +1008,49 @@ test.describe('Devices', () => {
     await expect(dialog).toContainText('ABCD 2345 EFGH');
   });
 
+  test('device menu fades out inert and closes immediately with reduced motion', async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      Object.assign(w.syncStatus, {
+        devices: [w.peer],
+        receiveToClipboard: true,
+        syncFavorites: false,
+      });
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    });
+    const manage = page.getByRole('button', { name: 'Manage Office PC' });
+    for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+      await page.emulateMedia({ reducedMotion });
+      await manage.click();
+      const menu = page.getByRole('menu');
+      await expect(menu.getByRole('menuitem').first()).toBeFocused();
+      const close = await menu.evaluate(async (el) => {
+        await Promise.all(el.getAnimations().map((animation) => animation.finished));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await new Promise(requestAnimationFrame);
+        const inert = el.hasAttribute('inert');
+        const blocked = getComputedStyle(el).pointerEvents === 'none';
+        for (let frame = 0; el.isConnected && frame < 10; frame++) {
+          for (const animation of el.getAnimations()) {
+            const effect = animation.effect as KeyframeEffect;
+            if (effect.getTiming().duration === 80) {
+              return { inert, blocked, opacity: Number(effect.getKeyframes().at(-1)?.opacity) };
+            }
+          }
+          await new Promise(requestAnimationFrame);
+        }
+        return null;
+      });
+      expect(close).toEqual(
+        reducedMotion === 'reduce' ? null : { inert: true, blocked: true, opacity: 0 }
+      );
+      await expect(page.locator('.device-menu')).toHaveCount(0);
+      await expect(manage).toBeFocused();
+    }
+  });
+
   test('live status, keyboard menus, rename, remove and leave', async ({ page }) => {
     await page.setViewportSize({ width: 480, height: 460 });
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -903,7 +1101,9 @@ test.describe('Devices', () => {
       ['Office PC', 'Desktop'],
     ]) {
       await page.getByRole('button', { name: 'Manage ' + from }).press('Enter');
-      await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeFocused();
+      await expect(
+        page.getByRole('menu', { name: 'Manage ' + from }).getByRole('menuitem', { name: 'Rename' })
+      ).toBeFocused();
       await page.keyboard.press('Enter');
       const name = page.getByRole('textbox', { name: 'Computer name' });
       await expect(name).toBeFocused();
@@ -1187,7 +1387,7 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
     w.settings.locale = 'zh-CN';
     w.settings.maxHistoryItems = 5000;
     w.settings.historyRetentionDays = 30;
-    w.settings.pinnedShortcut = 'CommandOrControl+Shift+P';
+    w.settings.pinnedShortcut = 'CommandOrControl+Shift+F';
     w.settings.previousShortcut = 'Alt+V';
     w.settings.ignoredApps = ['1Password', 'Keychain Access'];
     w.settings.cleanTrackingLinks = true;
@@ -1246,19 +1446,36 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
     else await expect(page.locator('html')).not.toHaveClass(/dark|light-pink/);
   };
 
-  await setTheme('light');
-  for (const tab of tabs) {
-    await page.getByRole('button', { name: tab.label, exact: true }).click();
-    await page.screenshot({ path: testInfo.outputPath(`settings-${tab.id}-light.png`) });
+  const palettes = new Set<string>();
+  async function checkPalette() {
+    const markers = page.locator('main [class*="--usage-"]');
+    await expect(markers).toHaveCount(8);
+    const colors = await markers.evaluateAll((elements) =>
+      elements.map((el) => getComputedStyle(el).backgroundColor)
+    );
+    expect(new Set(colors).size).toBe(4);
+    expect(colors.slice(0, 4)).toEqual(colors.slice(4));
+    expect(colors).not.toContain('rgb(0, 0, 0)');
+    palettes.add(colors.join('/'));
   }
 
-  await setTheme('dark');
-  for (const tab of tabs) {
-    await page.getByRole('button', { name: tab.label, exact: true }).click();
-    await page.screenshot({ path: testInfo.outputPath(`settings-${tab.id}-dark.png`) });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(theme);
+    for (const tab of tabs) {
+      await page.getByRole('button', { name: tab.label, exact: true }).click();
+      if (tab.id === 'storage') await checkPalette();
+      if (tab.id === 'devices')
+        await expect(page.getByRole('switch', { name: '共享剪贴板' })).toBeVisible();
+      if (tab.id === 'about') await expect(page.getByText('v2.5.3')).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`settings-${tab.id}-${theme}.png`) });
+    }
   }
 
   await setTheme('light-pink');
+  await page.getByRole('button', { name: '存储', exact: true }).click();
+  await checkPalette();
+  expect(palettes.size).toBe(3);
+  await page.screenshot({ path: testInfo.outputPath('settings-storage-pink.png') });
   await page.getByRole('button', { name: '剪贴板', exact: true }).click();
   await page.screenshot({ path: testInfo.outputPath('settings-clipboard-pink.png') });
 
@@ -1287,5 +1504,18 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
       true
     );
     await page.screenshot({ path: testInfo.outputPath(`settings-narrow-${tab.id}.png`) });
+    if (tab.id === 'general') {
+      for (const field of ['globalShortcut', 'pinnedShortcut', 'previousShortcut']) {
+        const title = (await page.locator('#' + field + '-label').boundingBox())!;
+        const frame = (await page.locator('#' + field + '-record').boundingBox())!;
+        expect(frame.x).toBeGreaterThan(title.x + title.width);
+        expect(frame.y).toBeLessThan(title.y + title.height);
+        expect(frame.y + frame.height).toBeGreaterThan(title.y);
+      }
+      await page.locator('#pinnedShortcut-record').click();
+      await expect(page.locator('#pinnedShortcut-record')).toHaveText('按下快捷键');
+      await page.screenshot({ path: testInfo.outputPath('settings-narrow-general-recording.png') });
+      await page.keyboard.press('Escape');
+    }
   }
 });

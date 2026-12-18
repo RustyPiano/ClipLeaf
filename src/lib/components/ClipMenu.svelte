@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy, tick, type Snippet } from 'svelte';
-  import { Check, ChevronRight, FileText, Search } from 'lucide-svelte';
+  import { Check, ChevronRight, Search } from 'lucide-svelte';
   import { matchesAction, type Action, type MenuEntry } from '$lib/actions';
   import { actionIcons } from './quickbar/action-icons';
   import { i18n } from '$lib/i18n';
@@ -114,7 +114,7 @@
   }
 
   function activate(entry: MenuEntry) {
-    if (entry.disabled) return;
+    if (entry.disabled || root.closest('[inert]')) return;
     if ('children' in entry) return expand(entry);
     close();
     execute(entry);
@@ -150,7 +150,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (composing || event.isComposing || event.keyCode === 229) return;
+    if (composing || event.isComposing || event.keyCode === 229 || root.closest('[inert]')) return;
     const key = event.key;
     if (key === 'Escape' || (parent && key === 'ArrowLeft')) {
       if (parent) collapse();
@@ -186,7 +186,7 @@
   }}
 />
 {#snippet row(entry: MenuEntry, sub = false)}
-  {@const Icon = entry.id.startsWith('file-') ? FileText : actionIcons[entry.id]}
+  {@const Icon = actionIcons[entry.id]}
   {@const active = current?.id === entry.id}
   {@const nested = 'children' in entry}
   <button
@@ -208,7 +208,11 @@
     onmousedown={(event) => event.preventDefault()}
     onclick={() => activate(entry)}
   >
-    <Icon class="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.7} />
+    {#if Icon}
+      <Icon class="h-3.5 w-3.5 shrink-0 opacity-80" strokeWidth={1.7} />
+    {:else}
+      <span aria-hidden="true" class="w-3.5 shrink-0"></span>
+    {/if}
     <span class="min-w-0 flex-1 truncate">{entry.label}</span>
     {#if nested}<ChevronRight class="h-3.5 w-3.5 shrink-0" />
     {:else if entry.checked}<Check class="h-3.5 w-3.5" />

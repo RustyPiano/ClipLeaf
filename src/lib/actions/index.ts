@@ -1,3 +1,4 @@
+import { quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
 import { favoriteTemplate, MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
 import { invoke } from '@tauri-apps/api/core';
 import { removeAnnotation } from '$lib/annotation/canvas';
@@ -98,7 +99,7 @@ function standardActions(item: ClipItem, full?: ClipDetail | null) {
       label: t.paste,
       pinyin: 'zhan tie',
       disabled,
-      shortcut: store.autoPaste ? 'Enter' : 'CommandOrControl+Enter',
+      shortcut: store.autoPaste ? 'Enter' : quickbarShortcuts.oppositeAction[0],
       run: (mode) => clipActions.useClip(item, mode === 'default' ? pasteMode : copyMode),
     },
     {
@@ -107,7 +108,7 @@ function standardActions(item: ClipItem, full?: ClipDetail | null) {
       label: t.copy,
       pinyin: 'fu zhi',
       disabled,
-      shortcut: store.autoPaste ? 'CommandOrControl+Enter' : 'Enter',
+      shortcut: store.autoPaste ? quickbarShortcuts.oppositeAction[0] : 'Enter',
       run: (mode) => clipActions.useClip(item, mode === 'default' ? copyMode : pasteMode),
     },
   ];
@@ -116,7 +117,7 @@ function standardActions(item: ClipItem, full?: ClipDetail | null) {
       id: 'literal',
       label: store.autoPaste ? t.pasteLiteral : t.copyLiteral,
       pinyin: store.autoPaste ? 'yuan yang zhan tie' : 'yuan yang fu zhi',
-      shortcut: 'Alt+Enter',
+      shortcut: quickbarShortcuts.pasteFormat[0],
       take: 'default',
       run: (mode) => clipActions.useClip(item, mode, { literal: true }),
     });
@@ -128,7 +129,7 @@ function standardActions(item: ClipItem, full?: ClipDetail | null) {
       id: 'format',
       label: clipActions.alternateFormatLabel,
       pinyin: store.autoPaste ? format + ' zhan tie' : 'fu zhi wei ' + format,
-      shortcut: template ? undefined : 'Alt+Enter',
+      shortcut: template ? undefined : quickbarShortcuts.pasteFormat[0],
       take: 'default',
       run: (mode) => clipActions.useClip(item, mode, { plain }),
     });
@@ -142,7 +143,7 @@ export function editAction(item: ClipItem, detail: ActionHost['detail']): Action
     id: image ? 'annotate' : 'edit',
     label: image ? i18n.t.annotate : i18n.t.editContent,
     pinyin: image ? 'biao zhu' : 'bian ji nei rong',
-    shortcut: 'CommandOrControl+E',
+    shortcut: quickbarShortcuts.editContent[0],
     run: () => detail('edit'),
   };
 }
@@ -154,7 +155,7 @@ function itemActions(item: ClipItem, host: ActionHost) {
       id: 'pin',
       label: item.isPinned ? t.unpin : t.pin,
       pinyin: item.isPinned ? 'qu xiao shou cang' : 'shou cang',
-      shortcut: 'CommandOrControl+P',
+      shortcut: quickbarShortcuts.pin[0],
       run: () => store.togglePin(item.id),
     },
   ];
@@ -177,7 +178,7 @@ function deleteAction(item: ClipItem): Action {
     id: 'delete',
     label: i18n.t.delete,
     pinyin: 'shan chu',
-    shortcut: 'CommandOrControl+Backspace',
+    shortcut: quickbarShortcuts.delete[0],
     run: () => store.deleteItem(item.id),
   };
 }
@@ -518,6 +519,27 @@ export function contentActions(
   return actions;
 }
 
+export function featuredLabel(action: Action) {
+  switch (action.id) {
+    case 'qr':
+      return name('二维码', 'QR code');
+    case 'imageText':
+      return name('提取文字', 'Extract text');
+    case 'compress':
+      return name('压缩', 'Compress');
+    case 'format':
+      return clipActions.takesPlainText ? i18n.t.richTextFormat : i18n.t.plainTextFormat;
+    case 'joinLines':
+      return name('合并换行', 'Join lines');
+    case 'reveal':
+      return name('显示位置', 'Reveal');
+    case 'withoutLocation':
+      return name('移除位置', 'Remove location');
+    default:
+      return action.label;
+  }
+}
+
 export function featuredActions(
   item: ClipItem,
   full: ActionDetail | null,
@@ -711,14 +733,14 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
   const manage: Action = {
     id: 'pin',
     label: pinned ? t.batchUnpin : t.batchPin,
-    shortcut: 'CommandOrControl+P',
+    shortcut: quickbarShortcuts.pin[0],
     pinyin: pinned ? 'qu xiao shou cang' : 'shou cang xuan zhong',
     run: () => store.batchTogglePin(ids),
   };
   const remove: Action = {
     id: 'delete',
     label: t.deleteSelected,
-    shortcut: 'CommandOrControl+Backspace',
+    shortcut: quickbarShortcuts.delete[0],
     pinyin: 'shan chu xuan zhong',
     run: () => store.batchDeleteItems(ids),
   };
