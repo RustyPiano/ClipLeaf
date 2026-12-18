@@ -13,7 +13,11 @@
     "test:types": "tsc -p tests/tsconfig.json --noEmit",
     "format": "prettier --write \"src/**/*.{ts,svelte}\"",
     "tauri": "tauri",
-    "test:ui": "playwright test"
+    "test:ui": "playwright test",
+    "phone:dev": "bun --bun vite --config phone/vite.config.ts --mode mock",
+    "phone:build": "bun --bun vite build --config phone/vite.config.ts",
+    "phone:check": "bun --bun svelte-check --workspace phone --tsconfig ./tsconfig.json",
+    "phone:test": "bun --bun playwright test --config phone/playwright.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

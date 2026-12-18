@@ -49,5 +49,6 @@ ClipLeaf-signing/
 .agents/
 /.comment-audit/
 /test-results/
+/phone/test-results/
 /playwright-report/
 .env*
