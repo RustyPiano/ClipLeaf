@@ -12,4 +12,5 @@
 - Windows MSI 固定 `upgradeCode` 为旧产品名推导出的 `37b0ab03-ac3b-5161-9116-4ffd3268dc29`，否则新 MSI 会与旧版并存。Windows NSIS 安装前通过 `src-tauri/windows/hooks.nsh` 静默卸载登记在 `Software\clipman\ClipMan` 和 `Software\clipman\ClipLeaf` 下的旧安装（保留应用数据）；旧卸载程序无法启动或退出码不为 0 时提示并中止安装，不删除旧卸载程序和注册表项。旧版启用了开机自启时为新安装写入 `Run` 项。
 - Linux deb 声明 `Conflicts`/`Replaces: clip-man`，rpm 声明 `Obsoletes: clip-man`。两种包都保留 `/usr/bin/clipman` 转发脚本，旧版写入的自启项和更新后的重启仍能启动应用。
 - 只有 identifier 为 `app.clipleaf.desktop` 的正式版执行迁移。ClipLeaf Preview 和 ClipLeaf QA 不移动旧数据，Preview 的 NSIS 安装包也不带卸载旧版的脚本。
+- 应用图标在 macOS 26 及以上使用 Icon Composer 格式的 `src-tauri/icons/AppIcon.icon`：叶子是取自原图标的一层，深色底由 `icon.json` 的渐变填充生成。Tauri 打包时用 Xcode 26 以上的 actool 把它编译成 `Assets.car` 并写入 `CFBundleIconName`。只有 `icon.icns` 的应用在 macOS 26 上会被系统缩小并垫上一层灰底。`icon.icns` 保留，供更早的系统使用。
 - 旧版本遗留的历史名称只在迁移代码中出现：`com.clipman.manager`、`clipman.db`、`.clipman.key`（v1 之前的加密密钥）、自启项名称 `ClipMan` 和 NSIS 注册表路径。
