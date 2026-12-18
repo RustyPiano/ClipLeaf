@@ -20,11 +20,36 @@ impl ClipStorage {
         Ok(result)
     }
 
+    pub(crate) fn insert_from_phone(
+        &self,
+        item: &ClipItem,
+        phone: &str,
+        limit: usize,
+    ) -> Result<(String, Vec<String>)> {
+        let tx = self.conn.unchecked_transaction()?;
+        let (duplicate, removed) = self.insert_capture(&tx, item, limit, Some(phone))?;
+        let id = duplicate.unwrap_or_else(|| item.id.clone());
+        tx.commit()?;
+        self.discard_files()?;
+        self.reclaim_space();
+        Ok((id, removed))
+    }
+
     pub(super) fn insert_with_conn(
         &self,
         conn: &Connection,
         item: &ClipItem,
         max_history_items: usize,
+    ) -> Result<(Option<String>, Vec<String>)> {
+        self.insert_capture(conn, item, max_history_items, None)
+    }
+
+    fn insert_capture(
+        &self,
+        conn: &Connection,
+        item: &ClipItem,
+        max_history_items: usize,
+        phone: Option<&str>,
     ) -> Result<(Option<String>, Vec<String>)> {
         let content_hash = hash_bytes(&item.content);
 
@@ -68,6 +93,14 @@ impl ClipStorage {
             Self::sync_fts_for_clip_id_with_conn(conn, id)?;
         } else {
             Self::insert_row(conn, item, &content_hash)?;
+        }
+        if let Some(phone) = phone {
+            let id = existing_id.as_deref().unwrap_or(&item.id);
+            conn.execute(
+                "UPDATE clips SET source_device=?1, source_app=NULL, html=NULL WHERE id=?2",
+                params![phone, id],
+            )?;
+            Self::sync_fts_for_clip_id_with_conn(conn, id)?;
         }
         if self.paired {
             sync::stamp_local(

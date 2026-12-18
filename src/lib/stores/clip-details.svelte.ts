@@ -20,7 +20,7 @@ const IMAGE_DETAIL_CACHE_LIMIT = 4;
 const MAX_CACHEABLE_CONTENT_LENGTH = 256 * 1024;
 
 export function isRemoteFileClip(item: ClipItem) {
-  return item.contentType === 'files' && !!item.sourceDevice;
+  return item.contentType === 'files' && !!item.sourceDevice && !item.localFiles;
 }
 
 type Transfer = {

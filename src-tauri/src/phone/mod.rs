@@ -1,0 +1,466 @@
+mod content;
+mod direct;
+#[path = "../../../phone/protocol.rs"]
+mod protocol;
+#[cfg(test)]
+mod tests;
+mod transfer;
+
+use crate::AppState;
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use content::History;
+use data_encoding::BASE64URL_NOPAD;
+use iroh::{
+    endpoint::{presets, Connection, ConnectionError, QuicTransportConfig},
+    Endpoint, RelayMode, RelayUrl,
+};
+use protocol::*;
+use serde::Serialize;
+use std::{
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+use subtle::ConstantTimeEq;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::{
+    sync::{watch, Semaphore},
+    time::timeout,
+};
+use transfer::Transfers;
+use ts_rs::TS;
+
+const IDLE: Duration = Duration::from_secs(3600);
+
+#[derive(Clone, Serialize, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PhoneState {
+    Idle,
+    Waiting,
+    Connected,
+}
+
+#[derive(Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PhoneStatus {
+    state: PhoneState,
+    phone: Option<String>,
+    url: Option<String>,
+}
+impl PhoneStatus {
+    fn idle() -> Self {
+        Self {
+            state: PhoneState::Idle,
+            phone: None,
+            url: None,
+        }
+    }
+}
+
+enum Gate {
+    Waiting { url: String, token: String },
+    Connected { phone: String, credential: String },
+    Closed(&'static str),
+}
+
+impl Gate {
+    fn status(&self) -> PhoneStatus {
+        match self {
+            Self::Waiting { url, .. } => PhoneStatus {
+                state: PhoneState::Waiting,
+                phone: None,
+                url: Some(url.clone()),
+            },
+            Self::Connected { phone, .. } => PhoneStatus {
+                state: PhoneState::Connected,
+                phone: Some(phone.clone()),
+                url: None,
+            },
+            Self::Closed(_) => PhoneStatus::idle(),
+        }
+    }
+
+    fn authenticate(&mut self, hello: Hello) -> Result<String, &'static str> {
+        if !matches!(
+            hello.phone.as_str(),
+            "iPhone" | "iPad" | "Android" | "手机" | "Phone"
+        ) {
+            return Err("invalid");
+        }
+        let matches =
+            |expected: &str| bool::from(expected.as_bytes().ct_eq(hello.secret.as_bytes()));
+        match self {
+            Self::Waiting { token, .. } => {
+                if hello.resume {
+                    return Err("ended");
+                }
+                if !matches(token) {
+                    return Err("invalid");
+                }
+                let mut secret = [0; 32];
+                getrandom::fill(&mut secret).map_err(|_| "unreachable")?;
+                let credential = BASE64URL_NOPAD.encode(&secret);
+                *self = Self::Connected {
+                    phone: hello.phone,
+                    credential: credential.clone(),
+                };
+                Ok(credential)
+            }
+            Self::Connected { credential, .. } => {
+                if !hello.resume {
+                    return Err("used");
+                }
+                if !matches(credential) {
+                    return Err("ended");
+                }
+                Ok(credential.clone())
+            }
+            Self::Closed(reason) if hello.resume => {
+                let reason = *reason;
+                Err(reason)
+            }
+            Self::Closed(_) => Err("used"),
+        }
+    }
+}
+
+struct Access {
+    gate: Gate,
+    connection: Option<Connection>,
+    generation: u64,
+}
+
+struct Server {
+    computer: String,
+    access: Mutex<Access>,
+    transfers: Transfers,
+    stopped: watch::Sender<bool>,
+    direct: watch::Sender<u64>,
+}
+
+impl Server {
+    async fn start(history: History, computer: String, relay: RelayUrl) -> Result<Arc<Self>> {
+        let mut address = url::Url::from(relay.clone());
+        if let Some(domain) = relay.domain().and_then(|s| s.strip_suffix('.')) {
+            address.set_host(Some(domain))?;
+        }
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::custom([relay]))
+            .alpns(vec![ALPN.to_vec()])
+            .transport_config(
+                QuicTransportConfig::builder()
+                    .send_window(256 * 1024)
+                    .build(),
+            )
+            .bind()
+            .await?;
+        timeout(Duration::from_secs(15), endpoint.online()).await?;
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).map_err(|e| anyhow!("{e}"))?;
+        let hash = Invite::encode(endpoint.id(), address.as_str(), &random);
+        let Invite { id, relay, token } = Invite::parse(&hash).map_err(anyhow::Error::msg)?;
+        ensure!(
+            id == endpoint.id() && relay.as_str() == address.as_str(),
+            "Invalid phone invite"
+        );
+        let url = format!("https://clipleaf.app/m/#{hash}");
+        let server = Arc::new(Self {
+            computer,
+            access: Mutex::new(Access {
+                gate: Gate::Waiting { url, token },
+                connection: None,
+                generation: 0,
+            }),
+            transfers: Transfers::new(history),
+            stopped: watch::channel(false).0,
+            direct: watch::channel(0).0,
+        });
+        tokio::spawn(server.clone().serve(endpoint));
+        Ok(server)
+    }
+
+    fn emit(&self, gate: &Gate) {
+        if let Some(app) = &self.transfers.history.app {
+            if let Err(e) = app.emit("phone-status", gate.status()) {
+                log::error!("Phone status: {e}");
+            }
+        }
+    }
+
+    fn status(&self) -> PhoneStatus {
+        self.access.lock().unwrap().gate.status()
+    }
+
+    fn stop(&self, code: u32, waiting_only: bool) {
+        let mut access = self.access.lock().unwrap();
+        if matches!(access.gate, Gate::Closed(_))
+            || (waiting_only && !matches!(access.gate, Gate::Waiting { .. }))
+        {
+            return;
+        }
+        self.finish(&mut access, code);
+    }
+
+    fn finish(&self, access: &mut Access, code: u32) {
+        access.gate = Gate::Closed(if code == EXPIRED { "expired" } else { "ended" });
+        if let Some(connection) = access.connection.take() {
+            connection.close(code.into(), b"closed");
+        }
+        self.stopped.send_replace(true);
+        self.transfers.cancel();
+        self.emit(&access.gate);
+    }
+
+    async fn until_stopped(&self) {
+        let mut rx = self.stopped.subscribe();
+        let _ = rx.wait_for(|ended| *ended).await;
+    }
+
+    async fn serve(self: Arc<Self>, endpoint: Endpoint) {
+        let slots = Arc::new(Semaphore::new(8));
+        loop {
+            let incoming = tokio::select! {
+                _ = self.until_stopped() => break,
+                _ = tokio::time::sleep(self.transfers.remaining()) => {
+                    if self.transfers.remaining().is_zero() {
+                        self.stop(EXPIRED, false);
+                    }
+                    continue;
+                }
+                next = endpoint.accept() => next,
+            };
+            let Some(incoming) = incoming else {
+                self.stop(ENDED, false);
+                break;
+            };
+            let Ok(slot) = slots.clone().try_acquire_owned() else {
+                incoming.refuse();
+                continue;
+            };
+            let server = self.clone();
+            tokio::spawn(async move {
+                let handshake = async {
+                    let connection = incoming.await?;
+                    let generation = server.login(&connection).await?;
+                    anyhow::Ok((connection, generation))
+                };
+                let result = timeout(Duration::from_secs(15), handshake).await;
+                drop(slot);
+                match result {
+                    Ok(Ok((connection, Some(generation)))) => {
+                        server.run(connection, generation).await
+                    }
+                    Ok(Ok((_, None))) => {}
+                    _ => log::warn!("Phone handshake interrupted"),
+                }
+            });
+        }
+        endpoint.close().await;
+    }
+
+    async fn login(&self, connection: &Connection) -> Result<Option<u64>> {
+        let (mut send, mut recv) = connection.accept_bi().await?;
+        let data = recv.read_to_end(1024).await?;
+        let (reply, generation) = {
+            let mut access = self.access.lock().unwrap();
+            if self.transfers.remaining().is_zero() && !matches!(access.gate, Gate::Closed(_)) {
+                self.finish(&mut access, EXPIRED);
+            }
+            let first = matches!(access.gate, Gate::Waiting { .. });
+            match serde_json::from_slice(&data)
+                .map_err(|_| "invalid")
+                .and_then(|hello| access.gate.authenticate(hello))
+            {
+                Ok(credential) => {
+                    if let Some(old) = access.connection.replace(connection.clone()) {
+                        old.close(0u32.into(), b"replaced");
+                    }
+                    access.generation += 1;
+                    if first {
+                        self.transfers.touch();
+                        self.emit(&access.gate);
+                    }
+                    (
+                        Reply::Welcome {
+                            credential,
+                            computer: self.computer.clone(),
+                        },
+                        Some(access.generation),
+                    )
+                }
+                Err(reason) => (Reply::Refused(reason.into()), None),
+            }
+        };
+        send.write_all(&serde_json::to_vec(&reply)?).await?;
+        send.finish()?;
+        if generation.is_none() {
+            ensure!(send.stopped().await?.is_none(), "Refusal not received");
+        }
+        Ok(generation)
+    }
+
+    async fn run(self: Arc<Self>, connection: Connection, generation: u64) {
+        let streams = Arc::new(Semaphore::new(12));
+        while let Ok((send, mut recv)) = connection.accept_bi().await {
+            let Ok(slot) = streams.clone().try_acquire_owned() else {
+                continue;
+            };
+            let server = self.clone();
+            tokio::spawn(async move {
+                let _slot = slot;
+                let process = async {
+                    let mut kind = [0];
+                    timeout(Duration::from_secs(15), recv.read_exact(&mut kind)).await??;
+                    match kind[0] {
+                        SIGNAL => direct::signal(send, recv, server.clone()).await,
+                        TRANSFER => transfer::Pipe::Relay(send, recv).transfer(&server).await,
+                        _ => bail!("Invalid stream"),
+                    }
+                };
+                tokio::select! {
+                    _ = server.until_stopped() => {}
+                    result = process => {
+                        if let Err(e) = result {
+                            log::debug!("Phone stream ended: {e}");
+                        }
+                    }
+                }
+            });
+        }
+        let reason = connection.closed().await;
+        let mut access = self.access.lock().unwrap();
+        if access.generation == generation && matches!(access.gate, Gate::Connected { .. }) {
+            access.connection = None;
+            if matches!(reason,ConnectionError::ApplicationClosed(close) if close.error_code.into_inner()==u64::from(ENDED))
+            {
+                self.finish(&mut access, ENDED);
+            }
+        }
+    }
+
+    async fn send(&self, id: String) -> Result<()> {
+        ensure!(
+            self.status().state == PhoneState::Connected,
+            "Phone disconnected"
+        );
+        let db = self.transfers.history.db.clone();
+        let items = tokio::task::spawn_blocking(move || {
+            let clip = crate::output::source(&db, &id).map_err(anyhow::Error::msg)?;
+            content::outgoing(clip)
+        })
+        .await??;
+        for item in items {
+            tokio::select! {
+                _ = self.until_stopped() => bail!("Phone disconnected"),
+                result = self.transfers.send(item) => result?,
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct Service {
+    server: Mutex<Weak<Server>>,
+    starting: tokio::sync::Mutex<()>,
+}
+
+impl Service {
+    fn current(&self) -> Option<Arc<Server>> {
+        self.server.lock().unwrap().upgrade()
+    }
+
+    pub fn shutdown(&self) {
+        if let Some(server) = self.current() {
+            server.stop(ENDED, false);
+        }
+    }
+
+    async fn start(&self, app: AppHandle) -> Result<PhoneStatus> {
+        let _guard = self.starting.lock().await;
+        if let Some(server) = self.current() {
+            server.stop(ENDED, true);
+            ensure!(
+                server.status().state == PhoneState::Idle,
+                "Already connected"
+            );
+        }
+        let db = app.state::<AppState>().storage.clone();
+        let storage = db.clone();
+        let (computer, relay) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let db = storage.lock().unwrap();
+            if let Some(group) = db.sync_group()? {
+                let (_, me) = db.saved_identity()?;
+                let own = group
+                    .members
+                    .iter()
+                    .find(|m| m.device == me)
+                    .context("Missing device")?;
+                let relay = group
+                    .members
+                    .iter()
+                    .any(|m| m.device != me && !m.removed)
+                    .then_some(group.relay);
+                return Ok((own.name.clone(), relay));
+            }
+            Ok((
+                crate::sync::machine::name().map_err(anyhow::Error::msg)?,
+                None,
+            ))
+        })
+        .await??;
+        let relay = match relay {
+            Some(address) => address.parse()?,
+            None => crate::sync::phone_relay()
+                .await
+                .map_err(anyhow::Error::msg)?,
+        };
+        let history = History {
+            app: Some(app),
+            db,
+            downloads: dirs::download_dir(),
+        };
+        let server = Server::start(history, computer, relay).await?;
+        *self.server.lock().unwrap() = Arc::downgrade(&server);
+        let access = server.access.lock().unwrap();
+        server.emit(&access.gate);
+        Ok(access.gate.status())
+    }
+}
+
+#[tauri::command]
+pub fn get_phone_status(service: State<'_, Service>) -> Result<PhoneStatus, String> {
+    Ok(service
+        .current()
+        .map_or_else(PhoneStatus::idle, |s| s.status()))
+}
+
+#[tauri::command]
+pub async fn start_phone_link(
+    service: State<'_, Service>,
+    app: AppHandle,
+) -> Result<PhoneStatus, String> {
+    service.start(app).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cancel_phone_link(service: State<'_, Service>) -> Result<(), String> {
+    let _guard = service.starting.lock().await;
+    if let Some(server) = service.current() {
+        server.stop(ENDED, true);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn disconnect_phone(service: State<'_, Service>) -> Result<(), String> {
+    service.shutdown();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn send_to_phone(service: State<'_, Service>, id: String) -> Result<(), String> {
+    let server = service.current().ok_or("Phone disconnected")?;
+    server.send(id).await.map_err(|e| e.to_string())
+}

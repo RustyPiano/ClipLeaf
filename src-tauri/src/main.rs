@@ -12,6 +12,7 @@ mod links;
 mod migration;
 mod output;
 mod paste;
+mod phone;
 mod photos;
 mod qr;
 mod search;
@@ -287,6 +288,7 @@ fn main() {
         }))
         .plugin(diagnostics::log_plugin())
         .manage(updates::UpdateState::default())
+        .manage(phone::Service::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -447,6 +449,11 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            phone::get_phone_status,
+            phone::start_phone_link,
+            phone::cancel_phone_link,
+            phone::disconnect_phone,
+            phone::send_to_phone,
             sync::get_sync_status,
             sync::get_remote_file_status,
             sync::fetch_remote_files,
@@ -543,8 +550,11 @@ fn main() {
         .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
-            if matches!(event,tauri::RunEvent::Exit){
-                if let Some(state)=app.try_state::<AppState>(){state.sync.shutdown();}
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<phone::Service>().shutdown();
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.sync.shutdown();
+                }
             }
             if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
                 if app.try_state::<RecoveringStorage>().is_some() {

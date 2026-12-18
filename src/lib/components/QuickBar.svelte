@@ -5,6 +5,9 @@
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
+  import PhoneLinkDialog from './PhoneLinkDialog.svelte';
+  import { phoneLink } from '$lib/stores/phone.svelte';
+  import { phoneText } from '$lib/i18n/phone';
   import ItemMenu from './quickbar/ItemMenu.svelte';
   import SplitEditor from '$lib/split/SplitEditor.svelte';
   import AnnotationEditor from '$lib/annotation/AnnotationEditor.svelte';
@@ -47,7 +50,7 @@
   import PermissionCheck from '$lib/components/PermissionCheck.svelte';
   import Onboarding from '$lib/components/Onboarding.svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import { PanelRight, Pin, Settings } from 'lucide-svelte';
+  import { PanelRight, Pin, Settings, Smartphone } from 'lucide-svelte';
 
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted);
@@ -174,6 +177,11 @@
 
   const labels = $derived(quickbarLabels[i18n.locale]);
   const guideText = $derived(guide[i18n.locale]);
+  const phoneTitle = $derived(
+    i18n.format(phoneText[i18n.locale][phoneLink.sending ? 'footerSending' : 'footer'], {
+      phone: phoneLink.status.phone ?? '',
+    })
+  );
   let preview = $state<ClipPreview>();
   let menu = $state<{
     id: string;
@@ -279,7 +287,8 @@
       !editorOpen &&
       !labelEditorVisible &&
       !clipboardStore.newFavoriteOpen &&
-      !newsOpen,
+      !newsOpen &&
+      !phoneLink.dialog,
     drag:
       !!selectedItem &&
       rowVisible &&
@@ -734,7 +743,7 @@
   }
 
   function handleKey(event: KeyboardEvent) {
-    if (editorOpen || clipActions.dragging) return;
+    if (editorOpen || clipActions.dragging || phoneLink.dialog) return;
     if (form) return templateEditor?.handleKey(event);
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (list?.isReordering()) {
@@ -887,6 +896,7 @@
       void checkShortcuts(true);
     });
     focusSearch();
+    void phoneLink.initialize();
     const unlisteners: (() => void)[] = [];
     let disposed = false;
     for (const subscription of [
@@ -980,6 +990,7 @@
         tips.reset();
         menu = null;
         newsOpen = false;
+        phoneLink.closeDialog();
         narrowOpen = false;
         list?.scrollToTop();
         gearMenu = undefined;
@@ -1208,6 +1219,7 @@
     {/if}
   {/key}
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
+  {#if phoneLink.dialog}<PhoneLinkDialog restoreFocus={focusSearch} />{/if}
   <footer
     class="qb-footer relative flex flex-none items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-muted-foreground"
     inert={onboardingOpen}
@@ -1254,6 +1266,25 @@
           n: displayItems.length + (clipboardStore.hasMoreDisplayItems ? '+' : ''),
         })}
       </span>
+      {#if phoneLink.connected}
+        <button
+          type="button"
+          class="qb-footer-icon relative flex h-7 w-7 items-center justify-center rounded-md"
+          title={phoneTitle}
+          aria-label={phoneTitle}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => void phoneLink.disconnect()}
+        >
+          <Smartphone class="h-4 w-4" />
+          <span
+            class={[
+              'qb-phone-dot absolute top-[5px] right-[7px] h-[7px] w-[7px] rounded-full bg-[var(--success-accent)]',
+              phoneLink.sending && 'qb-pulse',
+            ]}
+            aria-hidden="true"
+          ></span>
+        </button>
+      {/if}
       {#if clipboardStore.keepOpen}
         <button
           type="button"

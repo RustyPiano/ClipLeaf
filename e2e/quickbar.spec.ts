@@ -154,6 +154,16 @@ useTauriMock('main', () => {
     w.splitHtml = html;
     w.emitTestEvent('clips-used', null);
   };
+  w.loadFolder = () => {
+    clips[0] = {
+      ...clips[0],
+      id: 'folder',
+      contentType: 'files',
+      content: btoa(JSON.stringify(['/Users/me/Projects'])),
+      fileCount: 1,
+    };
+    w.emitTestEvent('clips-used', null);
+  };
   w.loadRemoteFiles = () => {
     w.syncStatus.devices = [w.peer];
     for (const index of [0, 1]) {
@@ -4854,7 +4864,7 @@ async function expectMenu(page: Page, groups: string[][]) {
 }
 
 const take = ['paste', 'copy'];
-const save = ['copyFile', 'saveFile'];
+const save = ['copyFile', 'saveFile', 'sendToPhone'];
 const organize = ['pin', 'edit', 'label', 'selectMultiple', 'source'];
 for (const [id, groups] of [
   [0, [take, ['split', 'transform'], save, organize, ['delete']]],
@@ -4864,13 +4874,22 @@ for (const [id, groups] of [
     [
       take,
       ['scan', 'compress'],
-      [...save, 'paths'],
+      ['copyFile', 'saveFile', 'paths', 'sendToPhone'],
       ['pin', 'annotate', 'label', 'selectMultiple', 'source'],
       ['delete'],
     ],
   ],
   [3, [[...take, 'format'], ['formatJson', 'compactJson'], save, organize, ['delete']]],
-  [4, [take, ['reveal'], ['paths'], ['pin', 'label', 'selectMultiple', 'source'], ['delete']]],
+  [
+    4,
+    [
+      take,
+      ['reveal'],
+      ['paths', 'sendToPhone'],
+      ['pin', 'label', 'selectMultiple', 'source'],
+      ['delete'],
+    ],
+  ],
 ] as [number, string[][]][]) {
   test(
     'item action groups for ' + ['multiline text', 'link', 'image', 'JSON', 'files'][id],
@@ -4950,7 +4969,7 @@ test('gear groups window commands and the count has a unit', async ({ page }) =>
   await gear.click();
   const linux = await page.evaluate(() => /linux/i.test(navigator.userAgent));
   await expectMenu(page, [
-    linux ? ['newPinned', 'pause'] : ['newPinned', 'keepOpen', 'pause'],
+    linux ? ['newPinned', 'phone', 'pause'] : ['newPinned', 'phone', 'keepOpen', 'pause'],
     ['delete'],
     ['shortcuts'],
     ['settings'],
@@ -5142,6 +5161,7 @@ test('row and preview menus match right-click, align to the button and work from
     'Show QR code',
     'Copy as file',
     'Save as file',
+    'Send to phone',
     /^\s*Favorite/,
     /^\s*Edit content/,
     'Edit label',
@@ -5177,7 +5197,13 @@ test('row and preview menus match right-click, align to the button and work from
         return Math.abs(box.x + box.width - bounds.x - bounds.width);
       })
       .toBeLessThan(2);
-    expect((await menu.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+    await menu.evaluate((el) =>
+      Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished))
+    );
+    const box = (await menu.boundingBox())!;
+    const fitsBelow = box.y >= bounds.y + bounds.height;
+    const keptInWindow = Math.abs(box.y + box.height - (page.viewportSize()!.height - 6)) < 1;
+    expect(fitsBelow || keptInWindow).toBe(true);
     await page.keyboard.press('Escape');
   }
   await page.keyboard.press('Shift+F10');
@@ -5283,4 +5309,259 @@ test('the menu starts multiple selection and the second item enables paste in or
   await expect
     .poll(async () => (await calls(page, 'start_paste_sequence'))[0]?.args.ids)
     .toEqual(['clip-1', 'clip-0']);
+});
+
+test.describe('phone', () => {
+  async function openPhoneLink(page: Page) {
+    await page.getByRole('button', { name: 'Settings and more' }).click();
+    await page.getByRole('menuitem', { name: 'Connect phone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
+    await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    return dialog;
+  }
+
+  function footerPhone(page: Page, name = 'iPhone') {
+    return page
+      .locator('.qb-footer')
+      .getByRole('button', { name: `Connected to ${name}. Click to disconnect` });
+  }
+
+  function toast(page: Page, text: string) {
+    return page.locator('.qb-toast-pill').filter({ hasText: text });
+  }
+
+  test('the gear menu shows a QR code and closing it cancels the code', async ({ page }) => {
+    const dialog = await openPhoneLink(page);
+    await expect(dialog).toContainText('Scan with your phone camera');
+    await expect(dialog.getByRole('status')).toHaveText('Waiting for your phone');
+    expect(await calls(page, 'start_phone_link')).toHaveLength(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(1);
+    await expect(page.getByRole('combobox')).toBeFocused();
+    await openPhoneLink(page);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(2);
+    expect(await calls(page, 'start_phone_link')).toHaveLength(2);
+  });
+
+  test('hiding QuickBar closes the QR code and cancels it, also while it is created', async ({
+    page,
+  }) => {
+    const dialog = await openPhoneLink(page);
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(1);
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+    await expect(page.getByRole('row').first()).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await page.evaluate(() => ((window as any).holdPhoneLink = true));
+    await page.getByRole('button', { name: 'Settings and more' }).click();
+    await page.getByRole('menuitem', { name: 'Connect phone' }).click();
+    await expect(dialog.getByRole('status')).toHaveText('Creating QR code…');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(await calls(page, 'cancel_phone_link')).toHaveLength(1);
+    await page.evaluate(() => (window as any).releasePhoneLink());
+    await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(2);
+  });
+
+  test('a failed QR code shows the reason and can be retried', async ({ page }) => {
+    await page.evaluate(() => ((window as any).phoneLinkError = 'Relay unavailable'));
+    await page.getByRole('button', { name: 'Settings and more' }).click();
+    await page.getByRole('menuitem', { name: 'Connect phone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
+    await expect(dialog.getByRole('alert')).toHaveText('Couldn’t create the QR code. Try again.');
+    await expect(dialog.getByRole('img')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Close' })).toBeVisible();
+    await page.evaluate(() => ((window as any).phoneLinkError = null));
+    await dialog.getByRole('button', { name: 'Try again' }).click();
+    await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await page.evaluate(() => (window as any).endPhoneLink());
+    await expect(dialog.getByRole('status')).toHaveText('QR code expired');
+    await expect(dialog.getByRole('img')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'New QR code' }).click();
+    await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    expect(await calls(page, 'start_phone_link')).toHaveLength(3);
+  });
+
+  test('connecting closes the QR code, shows the phone and clicking it disconnects', async ({
+    page,
+  }) => {
+    const dialog = await openPhoneLink(page);
+    await page.evaluate(() => (window as any).connectPhone('iPhone'));
+    await expect(dialog).toHaveCount(0);
+    await expect(toast(page, 'Connected to iPhone')).toBeVisible();
+    await expect(page.getByRole('combobox')).toBeFocused();
+    const phone = footerPhone(page);
+    await expect(phone).toHaveAttribute('title', 'Connected to iPhone. Click to disconnect');
+    expect(await calls(page, 'cancel_phone_link')).toEqual([]);
+    await page.getByRole('button', { name: 'Settings and more' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Disconnect iPhone' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Connect phone' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await phone.click();
+    await expect(phone).toHaveCount(0);
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    expect(await calls(page, 'disconnect_phone')).toHaveLength(1);
+    await page.getByRole('button', { name: 'Settings and more' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Connect phone' })).toBeVisible();
+  });
+
+  test('a phone connected elsewhere appears without a QR code or a message', async ({ page }) => {
+    await page.evaluate(() => (window as any).connectPhone('Android'));
+    await expect(footerPhone(page, 'Android')).toBeVisible();
+    await expect(page.locator('.qb-toast-pill')).toHaveCount(0);
+    await page.evaluate(() => (window as any).endPhoneLink());
+    await expect(footerPhone(page, 'Android')).toHaveCount(0);
+  });
+
+  test('sending without a phone shows the QR code and sends after connecting', async ({ page }) => {
+    await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Send to phone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
+    await expect(dialog).toContainText('This item is sent once it connects.');
+    await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    expect(await calls(page, 'send_to_phone')).toEqual([]);
+    await page.evaluate(() => (window as any).connectPhone('iPhone'));
+    await expect(dialog).toHaveCount(0);
+    await expect
+      .poll(() => calls(page, 'send_to_phone'))
+      .toEqual([{ cmd: 'send_to_phone', args: { id: 'clip-0' } }]);
+    await expect(toast(page, 'Sent to iPhone')).toBeVisible();
+    expect(await calls(page, 'paste_clip', 'cancel_phone_link')).toEqual([]);
+  });
+
+  test('closing the QR code drops the item waiting to be sent', async ({ page }) => {
+    await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Send to phone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
+    await expect(dialog.getByRole('img')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await page.evaluate(() => (window as any).connectPhone('iPhone'));
+    await expect(footerPhone(page)).toBeVisible();
+    expect(await calls(page, 'send_to_phone')).toEqual([]);
+  });
+
+  test('a connected phone gets items directly, from the preview too, and failures explain why', async ({
+    page,
+  }) => {
+    await page.evaluate(() => (window as any).connectPhone('iPhone'));
+    await expect(footerPhone(page)).toBeVisible();
+    const send = page.locator('aside footer').getByRole('button', { name: 'Send to phone' });
+    await expect(page.locator('aside footer .featured button')).toHaveCount(2);
+    await expect(send).toBeVisible();
+    await page.evaluate(() => ((window as any).holdSend = true));
+    await send.click();
+    await expect(footerPhone(page)).toHaveCount(0);
+    const sending = page
+      .locator('.qb-footer')
+      .getByRole('button', { name: 'Sending to iPhone. Click to disconnect' });
+    await expect(sending.locator('.qb-phone-dot')).toHaveClass(/qb-pulse/);
+    await page.evaluate(() => (window as any).finishSend());
+    await expect(toast(page, 'Sent to iPhone')).toBeVisible();
+    await expect(footerPhone(page).locator('.qb-phone-dot')).not.toHaveClass(/qb-pulse/);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.evaluate(() => ((window as any).holdSend = false));
+    for (const [error, message] of [
+      ['Phone disconnected', 'Your phone is disconnected. Connect it again.'],
+      ['Too large', 'This item is too large to send to your phone.'],
+      ['No files', 'This item can’t be sent to your phone.'],
+      ['Phone transfer failed', 'Couldn’t send to your phone. Try again.'],
+    ]) {
+      await page.evaluate((value) => ((window as any).sendError = value), error);
+      await page.locator('#clip-item-clip-2 .clip-hit').click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Send to phone' }).click();
+      await expect(toast(page, message)).toBeVisible();
+    }
+    expect((await calls(page, 'send_to_phone')).map((call) => call.args.id)).toEqual([
+      'clip-0',
+      'clip-2',
+      'clip-2',
+      'clip-2',
+      'clip-2',
+    ]);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('records with only folders cannot be sent but single files can', async ({ page }) => {
+    await page.evaluate(() => (window as any).loadFolder());
+    await expect(page.locator('#clip-item-folder')).toBeVisible();
+    await page.locator('#clip-item-folder .clip-hit').click({ button: 'right' });
+    await expect(page.locator('#action-paths')).toBeVisible();
+    await expect(page.locator('#action-sendToPhone')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.locator('#clip-item-clip-8 .clip-hit').click({ button: 'right' });
+    await expect(page.locator('#action-paths')).toBeVisible();
+    await expect(page.locator('#action-sendToPhone')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => (window as any).connectPhone('iPhone'));
+    await page.locator('#clip-item-folder').hover();
+    await expect(page.locator('aside footer .featured button')).toHaveCount(1);
+    await expect(
+      page.locator('aside footer').getByRole('button', { name: 'Send to phone' })
+    ).toHaveCount(0);
+  });
+
+  test('screenshots cover the QR code in light, dark and Chinese, and the footer phone', async ({
+    page,
+  }, info) => {
+    const dialog = await openPhoneLink(page);
+    await page.screenshot({ path: info.outputPath('phone-qr-light.png'), animations: 'disabled' });
+    await page.evaluate(() => {
+      localStorage.setItem('theme', 'dark');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }));
+    });
+    await expect(page.locator('html')).toHaveClass(/dark/);
+    await page.screenshot({ path: info.outputPath('phone-qr-dark.png'), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await page.evaluate(() => {
+      localStorage.setItem('theme', 'light');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'light' }));
+      const w = window as any;
+      w.locale = 'zh-CN';
+      w.emitTestEvent('settings-changed');
+    });
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
+    await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '发到手机' }).click();
+    const zh = page.getByRole('dialog', { name: '连接手机' });
+    await expect(zh).toContainText('用手机相机扫码，连上后自动发送这条内容');
+    await expect(zh.getByRole('img')).toBeVisible();
+    await page.setViewportSize({ width: 420, height: 480 });
+    await page.screenshot({ path: info.outputPath('phone-qr-zh.png'), animations: 'disabled' });
+    await page.setViewportSize({ width: 820, height: 600 });
+    await page.evaluate(() => (window as any).connectPhone('iPhone'));
+    await expect(zh).toHaveCount(0);
+    const phone = page
+      .locator('.qb-footer')
+      .getByRole('button', { name: '已连接 iPhone，点击断开' });
+    await expect(phone).toBeVisible();
+    await expect(page.locator('.qb-toast-pill').filter({ hasText: '已发到 iPhone' })).toBeVisible();
+    await page.locator('#clip-item-clip-2').hover();
+    await expect(
+      page.locator('aside footer').getByRole('button', { name: '发到手机' })
+    ).toBeVisible();
+    await page.screenshot({ path: info.outputPath('phone-footer.png'), animations: 'disabled' });
+    await phone.hover();
+    await expect(phone).toHaveAttribute('title', '已连接 iPhone，点击断开');
+    await page.locator('.qb-footer').screenshot({
+      path: info.outputPath('phone-footer-hover.png'),
+      animations: 'disabled',
+    });
+    await page.evaluate(() => {
+      localStorage.setItem('theme', 'dark');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }));
+    });
+    await expect(page.locator('html')).toHaveClass(/dark/);
+    await page.mouse.move(10, 10);
+    await page.screenshot({
+      path: info.outputPath('phone-footer-dark.png'),
+      animations: 'disabled',
+    });
+  });
 });

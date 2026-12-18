@@ -27,6 +27,9 @@ function errorKey(message: string, fallback: MessageKey): MessageKey {
   if (message.includes('Unpin exceeds history limit')) return 'unpinLimit';
   if (message.includes('1 MiB safe editing limit')) return 'cannotEditTruncated';
   if (message.startsWith('Content exceeds max text limit')) return 'contentTooLarge';
+  if (message === 'Phone disconnected') return 'phoneDisconnected';
+  if (message === 'Too large') return 'phoneTooLarge';
+  if (message === 'No files' || message === 'Unsupported file') return 'phoneUnsupported';
   return fallback;
 }
 

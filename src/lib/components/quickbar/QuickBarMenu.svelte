@@ -5,6 +5,8 @@
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { i18n } from '$lib/i18n';
   import { isLinux } from '$lib/utils/platform';
+  import { phoneLink } from '$lib/stores/phone.svelte';
+  import { phoneText } from '$lib/i18n/phone';
   import type { MenuEntry } from '$lib/actions';
   import ClipMenu from '../ClipMenu.svelte';
 
@@ -32,7 +34,17 @@
   const labels = $derived(quickbarLabels[i18n.locale]);
   const groups = $derived.by((): MenuEntry[][] => {
     const paused = clipboardStore.capturePaused;
-    const main: MenuEntry[] = [{ id: 'newPinned', label: t.newPinnedTitle, run: openNewPinned }];
+    const phone = phoneText[i18n.locale];
+    const main: MenuEntry[] = [
+      { id: 'newPinned', label: t.newPinnedTitle, run: openNewPinned },
+      phoneLink.connected
+        ? {
+            id: 'disconnectPhone',
+            label: i18n.format(phone.disconnectPhone, { phone: phoneLink.status.phone ?? '' }),
+            run: () => phoneLink.disconnect(),
+          }
+        : { id: 'phone', label: phone.connect, run: () => phoneLink.connect() },
+    ];
     if (!isLinux)
       main.push({
         id: 'keepOpen',

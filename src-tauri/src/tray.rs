@@ -340,8 +340,9 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                         return;
                     }
                 };
-                let remote =
-                    item.content_type == ContentType::Files && item.source_device.is_some();
+                let remote = item.content_type == ContentType::Files
+                    && item.source_device.is_some()
+                    && !item.local_files;
                 let result = async {
                     if remote {
                         let status =
