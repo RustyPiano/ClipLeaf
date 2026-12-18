@@ -1,6 +1,7 @@
 export const previewLabels = {
   'zh-CN': {
     back: '返回列表',
+    split: '拆分',
     pasteSelection: '粘贴已选项',
     copySelection: '复制已选项',
     merge: '{action} {n} 项',
@@ -17,6 +18,7 @@ export const previewLabels = {
   },
   en: {
     back: 'Back to list',
+    split: 'Split',
     pasteSelection: 'Paste selected item',
     copySelection: 'Copy selected item',
     merge: '{action} · {n}',

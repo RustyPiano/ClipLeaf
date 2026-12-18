@@ -1,3 +1,4 @@
+import { getAbortSignal } from 'svelte';
 import { splitContent, type Content } from '$lib/split/model';
 import { SvelteMap } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
@@ -342,3 +343,28 @@ class ClipDetails {
 }
 
 export const clipDetails = new ClipDetails();
+
+export function trackSplitTable(detail: () => ClipDetail | null, hasHtml: () => boolean) {
+  let table = $state.raw<ClipDetail | null>(null);
+  $effect(() => {
+    const source = detail();
+    table = null;
+    if (
+      !source ||
+      source.contentType !== 'text' ||
+      source.truncated ||
+      (!hasHtml() && !source.text.includes('\t'))
+    )
+      return;
+    const signal = getAbortSignal();
+    void clipDetails
+      .forSplit(source, hasHtml())
+      .then((content) => {
+        if (!signal.aborted && content.columns) table = source;
+      })
+      .catch((error) => {
+        if (!signal.aborted) toastStore.add(userError(error, 'loadContentFailed'), 'error');
+      });
+  });
+  return () => table !== null && table === detail();
+}

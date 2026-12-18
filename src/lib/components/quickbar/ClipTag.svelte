@@ -24,15 +24,20 @@
     tag,
     backLabel,
     close,
-  }: { tag: ReturnType<typeof clipTag>; backLabel: string; close: () => void } = $props();
+  }: { tag: ReturnType<typeof clipTag>; backLabel?: string; close?: () => void } = $props();
+  const tagClass =
+    'flex h-6 max-w-[45%] items-center gap-1.5 rounded-md bg-[var(--qb-selection)] px-2 text-xs';
 </script>
 
-<button
-  type="button"
-  class="flex h-6 max-w-[45%] items-center gap-1.5 rounded-md bg-[var(--qb-selection)] px-2 text-xs"
-  aria-label={backLabel}
-  onclick={close}
->
+{#snippet content()}
   <span class="shrink-0"><ClipGlyph clip={tag.clip} /></span>
   <span class="truncate">{tag.summary}</span>
-</button>
+{/snippet}
+
+{#if close}
+  <button type="button" class={tagClass} aria-label={backLabel} onclick={close}>
+    {@render content()}
+  </button>
+{:else}
+  <span class={tagClass}>{@render content()}</span>
+{/if}

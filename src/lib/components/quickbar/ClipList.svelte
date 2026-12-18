@@ -26,6 +26,8 @@
     focusSearch,
     openNewPinned,
     onShowRecent,
+    menuId,
+    onMenu,
     onScroll,
   }: {
     displayItems: ClipItem[];
@@ -36,6 +38,8 @@
     focusSearch: () => void;
     openNewPinned: () => void;
     onShowRecent: () => void;
+    menuId?: string;
+    onMenu: (position: number, button: HTMLButtonElement) => void;
     onScroll: () => void;
   } = $props();
 
@@ -312,6 +316,8 @@
           ? shortcutLabel(`CommandOrControl+${position + 1}`)
           : null}
         {position}
+        menuOpen={menuId === item.id}
+        onMenu={(button) => onMenu(position, button)}
         onSelect={() => selectionStore.setSelectedIndex(position, displayItems)}
         onToggleSelect={() => selectionStore.toggleSelected(item.id)}
         onExtendSelect={() => selectionStore.extendTo(item.id, displayItems)}

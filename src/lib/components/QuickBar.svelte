@@ -47,6 +47,7 @@
   const selectedItem = $derived(history?.loading ? history.anchor : displayItems[selectedIndex]);
   let list: ClipList | undefined = $state();
   let actionList = $state<ActionList>();
+  let initialAction = $state<string>();
   let actionTarget = $state<string | null>(null);
   let annotation = $state.raw<ClipItem>();
   let splitting = $state.raw<{ full: ClipDetail; hasHtml: boolean }>();
@@ -160,7 +161,7 @@
   const labels = $derived(quickbarLabels[i18n.locale]);
   const guideText = $derived(guide[i18n.locale]);
   let preview = $state<ClipPreview>();
-  let menu = $state<{ id: string; x: number; y: number } | null>(null);
+  let menu = $state<{ id: string; x: number; y: number; anchor?: 'row' | 'preview' } | null>(null);
   let quickbar: HTMLDivElement;
   let newsOpen = $state(false);
   let showNews = $state(false);
@@ -301,12 +302,13 @@
     }
   }
 
-  function openActions() {
+  function openActions(id?: string) {
     if (!selectedItem || editing || clipboardStore.interactionPending || clipActions.isUsing)
       return;
     hover.disarm();
     selectionStore.cancelUse();
     selectionStore.selectedId = selectedItem.id;
+    initialAction = id;
     actionTarget = selectedItem.id;
   }
 
@@ -342,6 +344,11 @@
     detail: showDetail,
     editLabel,
     more: openActions,
+    selectMultiple() {
+      narrowOpen = false;
+      selectionStore.toggleSelected(selectedItem.id);
+      list?.revealSelection();
+    },
     filter(app: string) {
       clipboardStore.leaveCopyHistory();
       clipboardStore.setFilter(clipboardStore.filter, app);
@@ -361,18 +368,28 @@
     const row = target.closest<HTMLElement>('.clip-row');
     if (!row || target.closest('[data-row-editor]')) return;
     event.preventDefault();
-    if (clipboardStore.interactionPending || editing || multiCount) return;
     const idx = Number(row.getAttribute('aria-rowindex')) - 1;
     openMenu(idx, event.clientX, event.clientY);
   }
 
-  function openMenu(index: number, x: number, y: number) {
+  function openButtonMenu(index: number, button: HTMLButtonElement) {
+    const bounds = button.getBoundingClientRect();
+    openMenu(
+      index,
+      bounds.right,
+      bounds.bottom + 4,
+      button.closest('.clip-row') ? 'row' : 'preview'
+    );
+  }
+
+  function openMenu(index: number, x: number, y: number, anchor?: 'row' | 'preview') {
+    if (clipboardStore.interactionPending || editing || multiCount || clipActions.isUsing) return;
     const item = displayItems[index];
     if (!item) return;
     actionsOpen = false;
     hover.disarm();
     selectionStore.setSelectedIndex(index, displayItems);
-    menu = { id: item.id, x, y };
+    menu = { id: item.id, x, y, anchor };
     fileRefresh++;
   }
 
@@ -546,31 +563,14 @@
     }
   }
 
-  function submitActiveEdit() {
-    if (labelEditorVisible || clipboardStore.newFavoriteOpen) {
-      quickbar.querySelector<HTMLFormElement>('form[data-row-editor]')?.requestSubmit();
-    } else if (showPreview && selectedItem?.id === clipboardStore.editingClipId) {
-      preview?.saveEditContent();
-    }
-  }
-
-  function cancelActiveEdit() {
-    if (labelEditorVisible && clipboardStore.editingLabelId) {
-      delete clipboardStore.labelDrafts[clipboardStore.editingLabelId];
-      clipboardStore.editingLabelId = null;
-      focusSearch();
-    } else if (clipboardStore.newFavoriteOpen) {
-      clipboardStore.resetNewFavoriteDraft();
-      focusSearch();
-    } else if (showPreview && selectedItem?.id === clipboardStore.editingClipId) {
-      preview?.cancelEditContent();
-    }
-  }
-
   function handleKey(event: KeyboardEvent) {
     if (editorOpen || clipActions.dragging) return;
     if (form) return templateEditor?.handleKey(event);
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (menu || actionsOpen) {
+      handleMenuKey(event, quickbar, closeMenu);
+      return;
+    }
     if (
       event.key === 'Escape' &&
       (preview?.clearImageSelection() ||
@@ -590,10 +590,6 @@
     }
     const target = event.target as HTMLElement;
     if (target.closest('dialog,[data-row-editor]')) return;
-    if (menu || actionsOpen) {
-      handleMenuKey(event, quickbar, closeMenu);
-      return;
-    }
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key === ',') {
       event.preventDefault();
@@ -894,6 +890,7 @@
         bind:this={actionList}
         item={selectedItem}
         selected={selectedClips}
+        {initialAction}
         split={showPreview && !narrow}
         {host}
         close={closeActions}
@@ -909,7 +906,6 @@
           {displayItems}
           {mergeLabel}
           {openNewPinned}
-          onLearn={tips.learn}
           onMoreActions={openActions}
           onFilter={(filter) => {
             clipboardStore.setFilter(filter);
@@ -964,6 +960,8 @@
         {openNewPinned}
         onShowRecent={() => resetPanel('recent')}
         onScroll={hover.cancel}
+        menuId={menu?.anchor === 'row' ? menu.id : undefined}
+        onMenu={openButtonMenu}
       />
     </main>
 
@@ -985,9 +983,9 @@
             onBack={togglePreview}
             onUseSelection={() => void useSelection()}
             item={selectedItem}
-            onFilterSource={host.filter}
-            onDetail={host.detail}
-            onMoreActions={openActions}
+            {host}
+            menuOpen={menu?.anchor === 'preview'}
+            onMenu={(button) => openButtonMenu(selectedIndex, button)}
           />
         {/if}
       </aside>
@@ -1003,7 +1001,7 @@
       onmousedown={(event) => event.preventDefault()}
       onclick={closeMenu}
     ></button>
-    <ClipMenu item={selectedItem} x={menu.x} y={menu.y} close={closeMenu} {host} />
+    <ClipMenu item={selectedItem} position={menu} close={closeMenu} {host} />
   {/if}
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   <footer
@@ -1023,28 +1021,6 @@
       counts={{ selected: multiCount, skippedImages }}
       stitchLabel={stitching ? mergeLabel : undefined}
       backToList={narrow && showPreview}
-      onEnter={() => {
-        if (actionTarget) actionList?.trigger('default');
-        else if (editing) submitActiveEdit();
-        else void useSelection('default');
-      }}
-      onOpposite={() => {
-        if (actionTarget) actionList?.trigger('opposite');
-        else if (editing) submitActiveEdit();
-        else void useSelection('opposite');
-      }}
-      onAlternate={() => {
-        if (form) templateEditor?.submit(false, true);
-        else void useSelection('default', true);
-      }}
-      onMoreActions={openActions}
-      onEscape={() => {
-        if (form) {
-          if (!clipActions.isUsing) closeTemplate();
-        } else if (actionTarget) closeActions();
-        else if (editing) cancelActiveEdit();
-        else handleEscape();
-      }}
     />
 
     <div class="flex flex-none items-center gap-1" inert={!!form}>
@@ -1103,8 +1079,8 @@
         <button
           type="button"
           class="qb-footer-icon flex h-7 w-7 items-center justify-center rounded-md"
-          title={t.actions}
-          aria-label={t.actions}
+          title={labels.more}
+          aria-label={labels.more}
           aria-expanded={actionsOpen}
           aria-haspopup="menu"
           onclick={() => {
