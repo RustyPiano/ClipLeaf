@@ -885,7 +885,7 @@ test.describe('Devices', () => {
     await expect(
       page.getByRole('switch', { name: '共享剪贴板', exact: true })
     ).toHaveAccessibleDescription('其他电脑复制的内容，可以直接在这里粘贴');
-    await expect(page.getByRole('button', { name: '连接手机' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '连接手机' })).toBeVisible();
   });
 
   test('the host answers both questions even with no favorites, or returns later', async ({
@@ -1058,6 +1058,74 @@ test.describe('Devices', () => {
     }
   });
 
+  test('a phone connects without paired computers, closes on hide and disconnects', async ({
+    page,
+  }) => {
+    const connect = page.getByRole('button', { name: 'Connect phone' });
+    await expect(connect).toHaveCount(1);
+    await expect(page.getByText('Share with your phone')).toBeVisible();
+    await connect.click();
+    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
+    await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    await expect(dialog).toContainText('Scan with your phone camera');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(connect).toBeFocused();
+    await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(1);
+    await connect.click();
+    await expect(dialog.getByRole('img')).toBeVisible();
+    await page.evaluate(() => (window as any).emitTestEvent('settings-hidden'));
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(2);
+    await connect.click();
+    await expect(dialog.getByRole('img')).toBeVisible();
+    await page.evaluate(() => (window as any).connectPhone('iPhone'));
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('status').filter({ hasText: 'Connected to iPhone' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Phone', exact: true })).toBeVisible();
+    await expect(page.getByText('iPhone', { exact: true })).toBeVisible();
+    const disconnect = page.getByRole('button', { name: 'Disconnect', exact: true });
+    await expect(disconnect).toBeFocused();
+    await expect(connect).toHaveCount(0);
+    expect(await calls(page, 'cancel_phone_link')).toHaveLength(2);
+    await disconnect.click();
+    await expect(connect).toBeFocused();
+    expect(await calls(page, 'disconnect_phone')).toHaveLength(1);
+    await expect(page.getByText('iPhone', { exact: true })).toHaveCount(0);
+  });
+
+  test('paired computers keep Add computer beside Connect phone and a failed code can retry', async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      Object.assign(w.syncStatus, {
+        devices: [w.peer],
+        receiveToClipboard: true,
+        syncFavorites: false,
+      });
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+      w.phoneLinkError = 'Relay unavailable';
+    });
+    const add = page.getByRole('button', { name: 'Add computer' });
+    const connect = page.getByRole('button', { name: 'Connect phone' });
+    await expect(page.getByText('Share with your phone')).toHaveCount(0);
+    const [addBox, connectBox] = [(await add.boundingBox())!, (await connect.boundingBox())!];
+    expect(connectBox.y).toBe(addBox.y);
+    await connect.click();
+    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
+    await expect(dialog.getByRole('alert')).toHaveText('Couldn’t create the QR code. Try again.');
+    await page.evaluate(() => ((window as any).phoneLinkError = null));
+    await dialog.getByRole('button', { name: 'Try again' }).click();
+    await expect(dialog.getByRole('img')).toBeVisible();
+    await page.evaluate(() => (window as any).connectPhone('Android'));
+    await expect(dialog).toBeHidden();
+    const section = page.locator('section').filter({ hasText: 'Android' });
+    await expect(section).toContainText('Connected');
+    expect((await section.boundingBox())!.y).toBeLessThan((await add.boundingBox())!.y);
+    await expect(connect).toHaveCount(0);
+  });
+
   test('live status, keyboard menus, rename, remove and leave', async ({ page }) => {
     await page.setViewportSize({ width: 480, height: 460 });
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -1146,6 +1214,69 @@ test.describe('Devices', () => {
       { cmd: 'leave_sync_group', args: {} },
     ]);
     await expect(page.getByRole('switch')).toHaveCount(0);
+  });
+});
+
+test('screenshots cover the devices page with a phone and the QR code', async ({ page }, info) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.settings.locale = 'zh-CN';
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '设备', exact: true }).click();
+  const connect = page.getByRole('button', { name: '连接手机' });
+  await expect(connect).toBeVisible();
+  await page.screenshot({ path: info.outputPath('settings-devices-phone-empty.png') });
+  await connect.click();
+  const dialog = page.getByRole('dialog', { name: '连接手机' });
+  await expect(dialog.getByRole('img', { name: '扫码连接手机' })).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath('settings-devices-phone-qr.png'),
+    animations: 'disabled',
+  });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await page.setViewportSize({ width: 820, height: 720 });
+  await page.evaluate(() => {
+    const w = window as any;
+    Object.assign(w.syncStatus, {
+      devices: [
+        { ...w.peer, name: '办公电脑', connected: true },
+        {
+          ...w.peer,
+          id: 'home',
+          name: '家里的台式机',
+          connected: false,
+          lastSeen: Date.now() / 1000 - 3600,
+        },
+      ],
+      receiveToClipboard: true,
+      syncFavorites: true,
+    });
+    w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    w.connectPhone('iPhone');
+  });
+  await expect(page.getByRole('button', { name: '断开', exact: true })).toBeVisible();
+  await page.mouse.move(0, 0);
+  await page.screenshot({
+    path: info.outputPath('settings-devices-phone-light.png'),
+    animations: 'disabled',
+  });
+  await page.evaluate(() => {
+    localStorage.setItem('theme', 'dark');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }));
+  });
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await page.screenshot({
+    path: info.outputPath('settings-devices-phone-dark.png'),
+    animations: 'disabled',
+  });
+  await page.getByRole('button', { name: '断开', exact: true }).click();
+  await expect(connect).toBeVisible();
+  await page.mouse.move(0, 0);
+  await page.screenshot({
+    path: info.outputPath('settings-devices-phone-buttons-dark.png'),
+    animations: 'disabled',
   });
 });
 

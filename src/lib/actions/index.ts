@@ -7,12 +7,21 @@ import { quickbarLabels } from '$lib/i18n/quickbar';
 import { clipActions } from '$lib/stores/clip-actions.svelte';
 import { clipboardStore as store } from '$lib/stores/clipboard.svelte';
 import { clipDetails } from '$lib/stores/clip-details.svelte';
+import { phoneLink } from '$lib/stores/phone.svelte';
+import { phoneText } from '$lib/i18n/phone';
 import { toastStore } from '$lib/stores/toast.svelte';
 import type { ClipDetail, ClipItem, ImagePreview, PasteMode, TableLayout } from '$lib/types';
 import { userError } from '$lib/utils/user-error';
 import { isMac } from '$lib/utils/platform';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
-import { fileBasename, isSingleUrl, looksLikeCode, parseColorValue } from '$lib/utils/clip-items';
+import {
+  decodeFilePaths,
+  fileBasename,
+  isSingleUrl,
+  looksLikeCode,
+  looksLikeDirectory,
+  parseColorValue,
+} from '$lib/utils/clip-items';
 import { imageTextBody } from '$lib/utils/image-text';
 import {
   canJoin,
@@ -540,6 +549,24 @@ export function featuredLabel(action: Action) {
   }
 }
 
+function onlyFolders(item: ClipItem, full: ActionDetail | null) {
+  const detail = full?.contentType === 'files' && full.id === item.id ? full : null;
+  if (detail?.remoteFiles) return detail.remoteFiles.every((file) => file.directory);
+  const paths = detail?.filePaths.length ? detail.filePaths : decodeFilePaths(item);
+  return paths.every(looksLikeDirectory);
+}
+
+function phoneAction(item: ClipItem, full: ActionDetail | null): Action | undefined {
+  if (item.contentType === 'files' && onlyFolders(item, full)) return;
+  return {
+    id: 'sendToPhone',
+    label: phoneText[i18n.locale].send,
+    pinyin: 'fa dao shou ji',
+    disabled: clipDetails.fileMissing(item.id),
+    run: () => phoneLink.send(item),
+  };
+}
+
 export function featuredActions(
   item: ClipItem,
   full: ActionDetail | null,
@@ -548,6 +575,18 @@ export function featuredActions(
   table: boolean
 ): Action[] {
   if (!full || full.id !== item.id || !content.length) return [];
+  const featured = contentFeatured(item, full, host, content, table);
+  const phone = phoneLink.connected ? phoneAction(item, full) : undefined;
+  return phone && !phone.disabled ? [...featured.slice(0, 1), phone] : featured;
+}
+
+function contentFeatured(
+  item: ClipItem,
+  full: ActionDetail,
+  host: ActionHost,
+  content: MenuEntry[],
+  table: boolean
+): Action[] {
   const pick = (...ids: string[]) =>
     ids.flatMap((id) => {
       const entry = content.find((action) => action.id === id);
@@ -617,6 +656,8 @@ function saveActions(item: ClipItem, full: Detail | null) {
     actions.push(pathsAction(item, full.filePaths));
   }
   if (item.contentType === 'image') actions.push(pathsAction(item));
+  const phone = phoneAction(item, full);
+  if (phone) actions.push(phone);
   return actions;
 }
 

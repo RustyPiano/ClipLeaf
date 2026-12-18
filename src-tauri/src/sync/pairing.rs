@@ -198,7 +198,15 @@ fn relay_index(value: &str) -> Result<usize, Error> {
         .ok_or(Error::InvalidRelay)
 }
 
-async fn select_relay() -> Result<usize, Error> {
+pub(crate) async fn phone_relay() -> Result<RelayUrl, String> {
+    let index = select_relay()
+        .await
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("Relay unreachable")?;
+    relay(index).map_err(|e| format!("{e:?}"))
+}
+
+async fn select_relay() -> Result<Option<usize>, Error> {
     let tls = CaTlsConfig::default()
         .client_config(default_provider())
         .map_err(|_| Error::Crypto)?;
@@ -220,11 +228,10 @@ async fn select_relay() -> Result<usize, Error> {
     }
     while let Some(result) = probes.join_next().await {
         if let Some(index) = result.map_err(|_| Error::Transport)? {
-            return Ok(index);
+            return Ok(Some(index));
         }
     }
-    log::warn!("sync relay probes unreachable, pairing over LAN with relay slot 0");
-    Ok(0)
+    Ok(None)
 }
 
 pub struct Pairing {
@@ -279,7 +286,10 @@ pub async fn show(mut local: Identity) -> Result<(String, Pairing), Error> {
     let index = if local.grouped() {
         relay_index(&local.group.relay)?
     } else {
-        select_relay().await?
+        select_relay().await?.unwrap_or_else(|| {
+            log::warn!("sync relay probes unreachable, pairing over LAN with relay slot 0");
+            0
+        })
     };
     let code = Code::generate(index)?;
     let url = code.relay()?;

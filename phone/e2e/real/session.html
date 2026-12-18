@@ -1,0 +1,12 @@
+<!doctype html>
+<input type="file" multiple aria-label="Session.sendFiles" />
+<script type="module">
+  import { open } from '../../web/src/lib/session';
+
+  const session = open(location.hash.slice(1));
+  session.subscribe((snapshot) => {
+    window.snapshot = snapshot;
+  });
+  const input = document.querySelector('input');
+  input.onchange = () => session.sendFiles(Array.from(input.files));
+</script>

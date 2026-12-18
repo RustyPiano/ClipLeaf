@@ -582,6 +582,14 @@ describe('clipboard store races', () => {
     }
   });
 
+  test('phone files in Downloads need no remote transfer even with a device name', () => {
+    const item = clip({ contentType: 'files', sourceDevice: 'iPhone', localFiles: true });
+    expect(clipDetails.needsDownload(item)).toBe(false);
+    expect(clipDetails.needsDownload(clip({ contentType: 'files', sourceDevice: 'iPhone' }))).toBe(
+      true
+    );
+  });
+
   test('drag errors explain unavailable files without downloading or pasting', async () => {
     const item = clip({ contentType: 'files', sourceDevice: 'Office PC' });
     for (const [reason, message] of [

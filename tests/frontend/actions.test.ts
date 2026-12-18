@@ -97,7 +97,7 @@ describe('QuickBar actions', () => {
     expect(groups(clip, full)).toEqual([
       ['paste', 'copy'],
       ['split', 'joinLines', 'sourceUrl', 'transform'],
-      ['copyFile', 'saveFile'],
+      ['copyFile', 'saveFile', 'sendToPhone'],
       ['pin', 'edit', 'label', 'selectMultiple', 'source'],
       ['delete'],
     ]);
@@ -115,7 +115,7 @@ describe('QuickBar actions', () => {
     expect(content(clip, full)[2].preview?.()).toBe('b\na\nhttps://example.org/');
     expect(groups({ ...item, contentBytes: 1048577 }, null)).toEqual([
       ['paste', 'copy'],
-      ['copyFile', 'saveFile'],
+      ['copyFile', 'saveFile', 'sendToPhone'],
       ['pin', 'label', 'selectMultiple'],
       ['delete'],
     ]);
@@ -223,7 +223,7 @@ describe('QuickBar actions', () => {
     expect(groups(files, full)).toEqual([
       ['paste', 'copy'],
       ['reveal', 'withoutLocation'],
-      ['paths'],
+      ['paths', 'sendToPhone'],
       ['pin', 'label', 'selectMultiple'],
       ['delete'],
     ]);
@@ -347,7 +347,7 @@ describe('QuickBar actions', () => {
     expect(groups(image, null)).toEqual([
       ['paste', 'copy'],
       ['scan', 'compress'],
-      ['copyFile', 'saveFile', 'paths'],
+      ['copyFile', 'saveFile', 'paths', 'sendToPhone'],
       ['pin', 'annotate', 'label', 'selectMultiple'],
       ['delete'],
     ]);
@@ -395,7 +395,8 @@ describe('QuickBar actions', () => {
     expect(outputName({ ...text, label: 'a.TXT' }, false)).toBe('a.txt');
     expect(outputName({ ...image, label: '中'.repeat(100) }, false)).toBe('中'.repeat(83) + '.png');
     expect(actionGroups(image, null, host)[2].some((a) => 'preview' in a)).toBe(false);
-    expect(groups({ ...item, contentType: 'files' }, null).flat()).not.toContain('copyFile');
+    const files = { ...item, contentType: 'files' as const, content: btoa('["/a/b.pdf"]') };
+    expect(groups(files, null).flat()).not.toContain('copyFile');
   });
   test('multi-selection offers stitching only for two or more images alone', () => {
     const image = { ...item, contentType: 'image' as const };

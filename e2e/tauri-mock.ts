@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { RemoteFileStatus, SyncDevice, SyncStatus } from '../src/lib/types';
+import type { PhoneStatus, RemoteFileStatus, SyncDevice, SyncStatus } from '../src/lib/types';
 
 type CommandHandler = (cmd: string, args: any) => unknown;
 export type Call = { cmd: string; args: any };
@@ -44,6 +44,15 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
     publish();
     w.emitTestEvent('pairing-finished', { device: peer });
   };
+  const phone: PhoneStatus = { state: 'idle', phone: null, url: null };
+  let phoneLinks = 0;
+  const publishPhone = (next: PhoneStatus) => {
+    Object.assign(phone, next);
+    w.emitTestEvent('phone-status', structuredClone(phone));
+  };
+  w.connectPhone = (name = 'iPhone') =>
+    publishPhone({ state: 'connected', phone: name, url: null });
+  w.endPhoneLink = () => publishPhone({ state: 'idle', phone: null, url: null });
   w.emitTestEvent = (event: string, payload: unknown = {}) => {
     for (const handler of listeners.get(event) ?? [])
       callbacks.get(handler)?.({ event, payload, id: handler });
@@ -85,6 +94,31 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
         return null;
       }
       if (cmd === 'get_sync_status') return structuredClone(status);
+      if (cmd === 'get_phone_status') return structuredClone(phone);
+      if (cmd === 'start_phone_link') {
+        if (w.holdPhoneLink) await new Promise<void>((resolve) => (w.releasePhoneLink = resolve));
+        if (w.phoneLinkError) throw w.phoneLinkError;
+        if (phone.state === 'connected') throw 'Already connected';
+        const secret = Array.from({ length: 150 }, (_, i) =>
+          'k7Qz2LmX9pRvT4bWc8NdYh3sJf6GaE5u'.charAt((i * 7 + ++phoneLinks) % 32)
+        ).join('');
+        publishPhone({ state: 'waiting', phone: null, url: 'https://clipleaf.app/m/#' + secret });
+        return structuredClone(phone);
+      }
+      if (cmd === 'cancel_phone_link') {
+        if (phone.state === 'waiting') w.endPhoneLink();
+        return null;
+      }
+      if (cmd === 'disconnect_phone') {
+        w.endPhoneLink();
+        return null;
+      }
+      if (cmd === 'send_to_phone') {
+        if (w.holdSend) await new Promise<void>((resolve) => (w.finishSend = resolve));
+        if (phone.state !== 'connected') throw 'Phone disconnected';
+        if (w.sendError) throw w.sendError;
+        return null;
+      }
       if (cmd === 'get_remote_file_status') {
         if (w.statusError) throw w.statusError;
         return structuredClone(remote[args.id]);

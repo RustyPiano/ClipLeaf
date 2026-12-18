@@ -68,6 +68,8 @@ export default [
       '.svelte-kit/',
       'test-results/',
       'playwright-report/',
+      'phone/dist/',
+      'phone/test-results/',
     ],
   },
   eslint.configs.recommended,

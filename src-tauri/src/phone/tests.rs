@@ -1,0 +1,216 @@
+use super::content::{item, outgoing, Header, Incoming, Kind, Source, MAX_FILE, MAX_TEXT};
+use super::*;
+use crate::storage::{self, annotations::Annotation, test_support, ContentType};
+use serde_json::json;
+use std::{
+    fs,
+    io::{self, BufRead, Write},
+    path::Path,
+};
+
+pub(super) fn history(dir: &Path) -> History {
+    History {
+        db: Arc::new(Mutex::new(test_support::memory())),
+        downloads: Some(dir.to_owned()),
+        app: None,
+    }
+}
+
+fn hello(secret: &str, resume: bool) -> Hello {
+    Hello {
+        phone: "iPhone".into(),
+        secret: secret.into(),
+        resume,
+    }
+}
+
+#[test]
+fn compact_invite_and_version_errors() {
+    let id = iroh::SecretKey::from_bytes(&[42; 32]).public();
+    let relay = "https://relay.example.com/path/";
+    let hash = Invite::encode(id, relay, &[7; 16]);
+    assert!(hash.len() <= 110);
+    let invite = Invite::parse(&hash).unwrap();
+    assert_eq!(invite.id, id);
+    assert_eq!(invite.relay.as_str(), relay);
+    assert_eq!(invite.token, BASE64URL_NOPAD.encode(&[7; 16]));
+    for bad in ["", "!", "AQ", "AA=", "AAAA", "Ag"] {
+        assert_eq!(Invite::parse(bad).unwrap_err(), "invalid");
+    }
+    for (version, reason) in [(0, "update-computer"), (2, "reload")] {
+        let mut data = BASE64URL_NOPAD.decode(hash.as_bytes()).unwrap();
+        data[0] = version;
+        assert_eq!(
+            Invite::parse(&BASE64URL_NOPAD.encode(&data)).unwrap_err(),
+            reason
+        );
+    }
+    assert!(Invite::parse(&Invite::encode(id, "http://example.com/", &[0; 16])).is_err());
+}
+
+#[test]
+fn only_first_phone_gets_a_credential() {
+    let mut gate = Gate::Waiting {
+        token: "once".into(),
+        url: "url".into(),
+    };
+    assert_eq!(
+        gate.authenticate(hello("wrong", false)).unwrap_err(),
+        "invalid"
+    );
+    assert_eq!(gate.authenticate(hello("once", true)).unwrap_err(), "ended");
+    let mut bad = hello("once", false);
+    bad.phone = "laptop".into();
+    assert_eq!(gate.authenticate(bad).unwrap_err(), "invalid");
+    let credential = gate.authenticate(hello("once", false)).unwrap();
+    assert_eq!(gate.status().phone.as_deref(), Some("iPhone"));
+    assert!(gate.status().url.is_none());
+    assert_eq!(gate.authenticate(hello("once", false)).unwrap_err(), "used");
+    assert_eq!(gate.authenticate(hello("once", true)).unwrap_err(), "ended");
+    assert_eq!(
+        gate.authenticate(hello(&credential, true)).unwrap(),
+        credential
+    );
+    for reason in ["expired", "ended"] {
+        let mut closed = Gate::Closed(reason);
+        assert_eq!(
+            closed.authenticate(hello(&credential, true)).unwrap_err(),
+            reason
+        );
+        assert_eq!(
+            closed.authenticate(hello("once", false)).unwrap_err(),
+            "used"
+        );
+    }
+}
+
+pub(super) fn header(kind: Kind, name: &str, size: u64) -> Header {
+    Header {
+        id: "one".into(),
+        name: name.into(),
+        kind,
+        size,
+        mime: String::new(),
+    }
+}
+
+fn receive(store: &History, kind: Kind, name: &str, data: &[u8]) -> Result<String> {
+    let mut tmp = store.temporary(kind)?;
+    match &mut tmp {
+        Incoming::Text(text) => text.extend_from_slice(data),
+        Incoming::Binary(file) => file.write_all(data)?,
+    }
+    store.receive(&header(kind, name, data.len() as u64), tmp, "Android")
+}
+
+#[test]
+fn history_downloads_and_output() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = history(dir.path());
+    let id = receive(&store, Kind::Text, "", b"https://example.com/")?;
+    let mut text = store.db.lock().unwrap().get_by_id(&id)?.unwrap();
+    text.html = Some("<p>formatted</p>".into());
+    store.db.lock().unwrap().insert(&text, 100)?;
+    let sent = outgoing(text)?;
+    assert!(matches!(&sent[0].source,Source::Bytes(b) if b==b"https://example.com/"));
+    assert_eq!(
+        receive(&store, Kind::Text, "", b"https://example.com/")?,
+        id
+    );
+    assert!(store
+        .db
+        .lock()
+        .unwrap()
+        .get_by_id(&id)?
+        .unwrap()
+        .html
+        .is_none());
+    let pixels = image::RgbaImage::new(3, 3);
+    let png = crate::clipboard::encode_png(&pixels.into()).unwrap();
+    let image = receive(&store, Kind::Image, "one.png", &png)?;
+    let annotation = Annotation::decode(test_support::annotation_body(
+        "{}",
+        &image::RgbaImage::new(2, 2),
+    ))
+    .unwrap();
+    store
+        .db
+        .lock()
+        .unwrap()
+        .update_annotation(&image, Some(&annotation))?;
+    let clip = store.db.lock().unwrap().get_by_id(&image)?.unwrap();
+    assert_eq!(clip.content, png);
+    assert!(matches!(&outgoing(clip)?[0].source,Source::Bytes(data) if *data==annotation.png));
+    receive(&store, Kind::Image, "photo.heic", b"unknown")?;
+    let file = receive(&store, Kind::File, "photo.heic", b"next")?;
+    assert_eq!(fs::read(dir.path().join("photo.heic"))?, b"unknown");
+    let saved = dir.path().join("photo (2).heic");
+    assert_eq!(fs::read(&saved)?, b"next");
+    let db = store.db.lock().unwrap();
+    let preview = db.get_preview_by_id(&file)?.unwrap();
+    assert!(preview.local_files);
+    assert_eq!(preview.source_device.as_deref(), Some("Android"));
+    let folder = dir.path().to_str().unwrap().to_owned();
+    let files = |paths: &[String]| {
+        item(
+            ContentType::Files,
+            storage::encode_file_paths(paths).into_bytes(),
+        )
+    };
+    assert!(outgoing(files(std::slice::from_ref(&folder))).is_err());
+    let list = outgoing(files(&[folder, saved.to_str().unwrap().into()]))?;
+    assert_eq!(list.len(), 1);
+    assert!(matches!(&list[0].source,Source::File(path,_) if path==&saved));
+    assert!(header(Kind::File, "../file", 1).validate().is_err());
+    assert!(header(Kind::File, "file", MAX_FILE + 1).validate().is_err());
+    assert!(header(Kind::Text, "", MAX_TEXT + 1).validate().is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn phone_test_host() -> Result<()> {
+    let root = std::env::var("PHONE_DOWNLOADS")?;
+    let store = history(Path::new(&root));
+    let relay = crate::sync::phone_relay()
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let server = Server::start(store, "Phone Test Computer".into(), relay).await?;
+    println!("host {}", json!({"url":server.status().url}));
+    let (tx, mut commands) = tokio::sync::mpsc::channel(8);
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines() {
+            if tx.blocking_send(line).is_err() {
+                break;
+            }
+        }
+    });
+    while let Some(command) = commands.recv().await {
+        let command = command?;
+        if command == "disconnect" {
+            server.stop(ENDED, false);
+            println!("host {}", json!({"ended":true}));
+        } else if command == "history" {
+            let db = server.transfers.history.db.lock().unwrap();
+            let mut rows = vec![];
+            for preview in db.get_recent_clip_previews(20)? {
+                let clip = db.get_by_id(&preview.id)?.unwrap();
+                let bytes = if clip.content_type == ContentType::Files {
+                    let paths = storage::split_file_paths(std::str::from_utf8(&clip.content)?);
+                    fs::read(&paths[0])?
+                } else {
+                    clip.content
+                };
+                rows.push(json!({"id":preview.id,"kind":preview.content_type,"phone":preview.source_device,"hash":storage::hash_bytes(&bytes)}));
+            }
+            println!("host {}", json!({"history":rows}));
+        } else if let Some(id) = command.strip_prefix("send ") {
+            server.send(id.to_owned()).await?;
+            println!("host {}", json!({"sent":id}));
+        } else {
+            bail!("Unexpected test command");
+        }
+    }
+    server.stop(ENDED, false);
+    Ok(())
+}

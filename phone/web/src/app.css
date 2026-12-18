@@ -1,0 +1,109 @@
+@import 'tailwindcss' source('..');
+
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI',
+    'Microsoft YaHei', Roboto, 'Noto Sans SC', sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-chrome: var(--chrome);
+  --color-card: var(--card);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-pressed: var(--secondary-pressed);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-bubble: var(--bubble);
+  --color-bubble-foreground: var(--bubble-foreground);
+  --color-bubble-muted: var(--bubble-muted);
+  --color-bubble-track: var(--bubble-track);
+  --color-bubble-danger: var(--bubble-danger);
+  --color-track: var(--track);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+}
+
+:root {
+  color-scheme: light dark;
+  --background: #f4f4f5;
+  --foreground: #171717;
+  --chrome: #ffffff;
+  --card: #ffffff;
+  --muted-foreground: #6b6b72;
+  --secondary: #f0f0f1;
+  --secondary-pressed: #e4e4e7;
+  --border: rgba(0, 0, 0, 0.08);
+  --input: rgba(0, 0, 0, 0.13);
+  --ring: rgba(0, 0, 0, 0.35);
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --bubble: #1c1c1e;
+  --bubble-foreground: #ffffff;
+  --bubble-muted: rgba(255, 255, 255, 0.62);
+  --bubble-track: rgba(255, 255, 255, 0.2);
+  --bubble-danger: #fca5a5;
+  --track: rgba(0, 0, 0, 0.08);
+  --success: #059669;
+  --warning: #d97706;
+  --danger: #dc2626;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #111113;
+    --foreground: #ececef;
+    --chrome: #19191c;
+    --card: #1e1e21;
+    --muted-foreground: #a1a1aa;
+    --secondary: #2a2a2e;
+    --secondary-pressed: #343439;
+    --border: rgba(255, 255, 255, 0.08);
+    --input: rgba(255, 255, 255, 0.14);
+    --ring: rgba(255, 255, 255, 0.4);
+    --primary: #f4f4f5;
+    --primary-foreground: #141416;
+    --bubble: #e4e4e8;
+    --bubble-foreground: #141416;
+    --bubble-muted: rgba(20, 20, 22, 0.58);
+    --bubble-track: rgba(0, 0, 0, 0.14);
+    --bubble-danger: #dc2626;
+    --track: rgba(255, 255, 255, 0.1);
+    --success: #34d399;
+    --warning: #fbbf24;
+    --danger: #f87171;
+  }
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: var(--chrome);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}

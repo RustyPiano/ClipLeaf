@@ -2,9 +2,11 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
-  import { AlertCircle, KeyRound, Laptop, Loader2, Lock, Plus } from 'lucide-svelte';
+  import { AlertCircle, KeyRound, Laptop, Loader2, Lock, Plus, Smartphone } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import { deviceText } from '$lib/i18n/devices';
+  import { phoneText } from '$lib/i18n/phone';
+  import { phoneLink } from '$lib/stores/phone.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { userError } from '$lib/utils/user-error';
@@ -16,8 +18,10 @@
   import Card from '$lib/components/ui/Card.svelte';
   import DeviceRow from './DeviceRow.svelte';
   import PairingDialog from './PairingDialog.svelte';
+  import PhoneLinkDialog from '$lib/components/PhoneLinkDialog.svelte';
 
   const labels = $derived(deviceText[i18n.locale]);
+  const phoneLabels = $derived(phoneText[i18n.locale]);
   const t = $derived(i18n.t);
   const reads = new RequestSequencer();
   let unsubscribe: (() => void) | undefined;
@@ -63,15 +67,23 @@
 
   onMount(() => {
     void refresh();
+    void phoneLink.initialize();
     return () => {
       disposed = true;
       unsubscribe?.();
+      phoneLink.closeDialog();
     };
   });
 
   export function hideDialogs() {
     pairing = null;
+    phoneLink.closeDialog();
     nameDialog.close();
+  }
+
+  async function focusPhone() {
+    await tick();
+    document.getElementById(phoneLink.connected ? 'disconnect-phone' : 'connect-phone')?.focus();
   }
 
   function start(mode: 'show' | 'enter') {
@@ -183,6 +195,60 @@
       <span>{labels.kept(status.keptFavorites)}</span>
     </p>
   {/if}
+{/snippet}
+
+{#snippet phone()}
+  {#if phoneLink.connected}
+    <section class="space-y-2">
+      <h3 class="px-1 text-xs font-medium text-muted-foreground">{phoneLabels.section}</h3>
+      <Card>
+        <div class="flex items-center gap-3.5 px-4 py-3.5 sm:px-5">
+          <Smartphone
+            class="h-5 w-5 shrink-0 text-muted-foreground"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <div class="min-w-0 flex-1 space-y-0.5">
+            <p class="truncate text-sm font-medium leading-snug text-foreground">
+              {phoneLink.status.phone}
+            </p>
+            <p class="flex items-center gap-1.5 text-xs leading-snug text-muted-foreground">
+              <span
+                class="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success-accent)]"
+                aria-hidden="true"
+              ></span>
+              <span class="truncate">{labels.connected}</span>
+            </p>
+          </div>
+          <Button
+            id="disconnect-phone"
+            size="sm"
+            variant="outline"
+            class="shrink-0 rounded-lg"
+            onclick={async () => {
+              await phoneLink.disconnect();
+              await focusPhone();
+            }}
+          >
+            {phoneLabels.disconnect}
+          </Button>
+        </div>
+      </Card>
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet connectPhone()}
+  <Button
+    id="connect-phone"
+    size="sm"
+    variant="outline"
+    class="gap-1.5 rounded-lg"
+    onclick={() => phoneLink.connect()}
+  >
+    <Smartphone class="h-3.5 w-3.5" aria-hidden="true" />
+    {phoneLabels.connect}
+  </Button>
 {/snippet}
 
 {#snippet questions(current: SyncStatus, inDialog: boolean)}
@@ -426,6 +492,7 @@
           {/each}
         </Card>
       </section>
+      {@render phone()}
       <div class="flex flex-wrap items-center gap-2">
         <Button
           id="add-computer"
@@ -449,6 +516,7 @@
           <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
           {labels.enter}
         </Button>
+        {#if !phoneLink.connected}{@render connectPhone()}{/if}
       </div>
     {:else}
       <Card class="p-5 sm:p-6">
@@ -489,6 +557,26 @@
           </div>
         </div>
       </Card>
+      {#if phoneLink.connected}
+        {@render phone()}
+      {:else}
+        <Card class="p-5 sm:p-6">
+          <div class="flex flex-col gap-3.5 sm:flex-row sm:items-start">
+            <div
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground/80"
+            >
+              <Smartphone class="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+            </div>
+            <div class="min-w-0 flex-1 space-y-4">
+              <div class="space-y-1">
+                <h3 class="text-sm font-medium text-foreground">{phoneLabels.cardTitle}</h3>
+                <p class="text-xs leading-relaxed text-muted-foreground">{phoneLabels.cardText}</p>
+              </div>
+              {@render connectPhone()}
+            </div>
+          </div>
+        </Card>
+      {/if}
     {/if}
   {:else}
     <Card role="status" class="flex items-center gap-2.5 p-5 text-sm text-muted-foreground sm:p-6">
@@ -497,6 +585,8 @@
     </Card>
   {/if}
 </div>
+
+{#if phoneLink.dialog}<PhoneLinkDialog restoreFocus={focusPhone} />{/if}
 
 {#if pairing && status}
   <PairingDialog mode={pairing} {close} {paired}>

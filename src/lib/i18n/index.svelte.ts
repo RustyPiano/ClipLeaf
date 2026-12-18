@@ -354,6 +354,11 @@ const zh = {
   invalidDomain: '请输入有效的网站域名。',
   fileMissing: '文件或文件夹已不存在。',
   contentTooLarge: '内容超过设置中的文本大小上限。',
+  phoneLinkFailed: '无法生成二维码，请重试。',
+  sendToPhoneFailed: '没有发到手机，请重试。',
+  phoneDisconnected: '手机已断开，请重新连接。',
+  phoneTooLarge: '内容太大，不能发到手机。',
+  phoneUnsupported: '这条内容不能发到手机。',
 };
 
 type Translations = typeof zh;
@@ -726,6 +731,11 @@ const en: Translations = {
   invalidDomain: 'Enter a valid website domain.',
   fileMissing: 'The file or folder no longer exists.',
   contentTooLarge: 'This content exceeds the text size limit in Settings.',
+  phoneLinkFailed: 'Couldn’t create the QR code. Try again.',
+  sendToPhoneFailed: 'Couldn’t send to your phone. Try again.',
+  phoneDisconnected: 'Your phone is disconnected. Connect it again.',
+  phoneTooLarge: 'This item is too large to send to your phone.',
+  phoneUnsupported: 'This item can’t be sent to your phone.',
 };
 
 const translations: Record<Locale, Translations> = { 'zh-CN': zh, en };

@@ -70,28 +70,35 @@ fn local_name(s: &str) -> String {
     name
 }
 
-fn reserve(parent: &Path, entry: &Entry) -> Result<PathBuf> {
-    let name = local_name(&entry.name);
-    let ext = if entry.directory {
+pub(crate) fn filenames(filename: &str, directory: bool) -> impl Iterator<Item = String> {
+    let name = local_name(filename);
+    let ext = if directory {
         None
     } else {
         Path::new(&name).extension().and_then(|s| s.to_str())
     };
     let ext = ext.filter(|s| s.len() < 240);
-    let (stem, extension) = name.split_at(name.len() - ext.map_or(0, |e| e.len() + 1));
-    for n in 1usize.. {
+    let split = name.len() - ext.map_or(0, |e| e.len() + 1);
+    (1usize..).map(move |n| {
+        let (stem, extension) = name.split_at(split);
         let suffix = if n == 1 {
             String::new()
         } else {
             format!(" ({n})")
         };
         let keep = 255usize.saturating_sub(suffix.len() + extension.len());
-        let path = parent.join(format!(
+        format!(
             "{}{}{}",
             &stem[..stem.floor_char_boundary(keep)],
             suffix,
             extension
-        ));
+        )
+    })
+}
+
+fn reserve(parent: &Path, entry: &Entry) -> Result<PathBuf> {
+    for name in filenames(&entry.name, entry.directory) {
+        let path = parent.join(name);
         let result = if entry.directory && entry.target.is_none() {
             fs::create_dir(&path)
         } else {

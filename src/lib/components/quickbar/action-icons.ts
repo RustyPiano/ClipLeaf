@@ -48,6 +48,8 @@ import {
   ClipboardPaste,
   Search,
   TextCursorInput,
+  Smartphone,
+  Unplug,
 } from 'lucide-svelte';
 
 export const actionIcons: Record<string, typeof Copy> = {
@@ -103,4 +105,7 @@ export const actionIcons: Record<string, typeof Copy> = {
   sequence: ListOrdered,
   filter: Search,
   exclude: EyeOff,
+  phone: Smartphone,
+  disconnectPhone: Unplug,
+  sendToPhone: Smartphone,
 };
