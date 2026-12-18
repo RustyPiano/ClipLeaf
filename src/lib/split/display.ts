@@ -87,7 +87,7 @@ export function columnWidths(content: Content, numbered: boolean) {
 }
 
 export function pointOffset(body: HTMLElement, x: number, y: number) {
-  const cell = document.elementFromPoint(x, y)?.closest<HTMLElement>('[role="cell"]');
+  const cell = document.elementFromPoint(x, y)?.closest<HTMLElement>('.cell');
   if (cell && body.contains(cell)) {
     const rect = cell.getBoundingClientRect();
     y = rect.top + rect.height / 2;

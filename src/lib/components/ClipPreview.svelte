@@ -24,7 +24,7 @@
   import {
     decodeClipText,
     decodeFilePaths,
-    firstTextMatch,
+    highlightSegments,
     isSingleUrl,
     looksLikeCode,
     parseColorValue,
@@ -97,7 +97,6 @@
   let imageDimensions = $state<{ width: number; height: number } | null>(null);
   let imagePreview = $state<ImagePreview>();
   let copied = $state<string | number | null>(null);
-  let decodedQrCode = $state.raw<{ id: string; text: string } | null>(null);
   let copyTimer: ReturnType<typeof setTimeout>;
   let autoLoadTimer: ReturnType<typeof setTimeout>;
   let transferDoneTimer: ReturnType<typeof setTimeout>;
@@ -209,7 +208,6 @@
     void itemId;
     void clipboardStore.imageRevision;
     imageDimensions = null;
-    decodedQrCode = null;
   });
 
   $effect(() => {
@@ -262,16 +260,20 @@
           ? decodeFilePaths(item).join('\n')
           : '')
   );
-  const query = $derived(clipboardStore.displayQuery);
-  const match = $derived(itemType === 'text' ? firstTextMatch(text, query) : null);
-  let matchElement: HTMLElement | undefined = $state();
+  const matches = $derived(
+    clipboardStore.displayQuery && itemType === 'text'
+      ? ((full ? item?.highlights?.textRanges : item?.highlights?.title) ?? [])
+      : []
+  );
 
   $effect(() => {
-    if (!body || !match || !matchElement) return;
-    body.scrollTop +=
-      matchElement.getBoundingClientRect().top -
-      body.getBoundingClientRect().top -
-      body.clientHeight / 2;
+    if (!body || !text || !matches.length || editingContent) return;
+    const first = body.querySelector('pre mark');
+    if (first)
+      body.scrollTop +=
+        first.getBoundingClientRect().top -
+        body.getBoundingClientRect().top -
+        body.clientHeight / 2;
   });
 
   const textIsPartial = $derived(
@@ -305,9 +307,6 @@
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
   const isCode = $derived(item?.contentType === 'text' && !color && looksLikeCode(text));
-  const imageQrText = $derived(
-    decodedQrCode && decodedQrCode.id === item?.id ? decodedQrCode.text : null
-  );
   const tip = $derived.by((): PreviewTip | null => {
     if (multi || clipboardStore.interactionPending) return null;
     if (editingContent) return 'edit';
@@ -321,17 +320,7 @@
   });
 
   $effect(() => {
-    const id = full?.contentType === 'image' ? full.id : null;
-    if (!id) return;
-    let active = true;
-    const timer = setTimeout(async () => {
-      const decoded = await clipActions.decodeQrCode(id);
-      if (active && decoded) decodedQrCode = { id, text: decoded };
-    }, 250);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
+    if (full?.qrUnreadable) untrack(() => toastStore.add(i18n.t.qrUnreadable, 'error'));
   });
 
   const typeTitle = $derived(
@@ -388,6 +377,9 @@
       remoteFiles: null,
       imageUrl: null,
       imageText: [],
+      qrText: null,
+      qrUnreadable: false,
+      qrPending: false,
       truncated: false,
       originalText: null,
       removedTracking: [],
@@ -562,7 +554,6 @@
             {loading}
             {multi}
             copied={copied === 'qr'}
-            {imageQrText}
             bind:imageDimensions
             onCopy={(value) => void copyText(value, 'qr')}
           />
@@ -577,15 +568,11 @@
             ? CODE_PREVIEW_CLASS
             : isUrl
               ? 'qb-link-text font-sans text-[13px] leading-[1.6]'
-              : 'font-sans text-[13px] leading-[1.65]'}">{#each template?.parts ?? [{ text, start: 0, field: undefined }] as part, index (index)}{@const offset =
-              match ? match.index - part.start : -1}<span
+              : 'font-sans text-[13px] leading-[1.65]'}">{#each template?.parts ?? [{ text, start: 0, field: undefined }] as part, index (index)}<span
               class={part.field !== undefined ? 'rounded bg-primary/10 text-primary' : undefined}
-              >{#if match && offset < part.text.length && offset + match[0].length > 0}{part.text.slice(
-                  0,
-                  Math.max(0, offset)
-                )}<mark class="qb-mark" bind:this={matchElement}
-                  >{part.text.slice(Math.max(0, offset), offset + match[0].length)}</mark
-                >{part.text.slice(offset + match[0].length)}{:else}{part.text}{/if}</span
+              >{#each highlightSegments( part.text, matches, { offset: part.start } ) as segment}{#if segment.match}<mark
+                    class="qb-mark">{segment.text}</mark
+                  >{:else}{segment.text}{/if}{/each}</span
             >{/each}</pre>
       {/if}
 

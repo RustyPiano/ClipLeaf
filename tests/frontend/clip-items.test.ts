@@ -110,7 +110,7 @@ describe('clip item helpers', () => {
     });
   });
 
-  test('sorts pinned items by explicit pin order before timestamp', () => {
+  test('sorts pinned items by explicit pin order with unnumbered items last', () => {
     const items = [
       clip({ id: 'later-no-order', isPinned: true, pinOrder: null, timestamp: 30 }),
       clip({ id: 'second', isPinned: true, pinOrder: 2, timestamp: 20 }),
@@ -122,6 +122,17 @@ describe('clip item helpers', () => {
       'second',
       'later-no-order',
     ]);
+  });
+
+  test('keeps backend tie order when a favorite is copied again', () => {
+    const first = clip({ id: 'a', isPinned: true, pinOrder: 1, timestamp: 1 });
+    const second = { ...first, id: 'b', timestamp: 2 };
+    const result = applyClipboardChanged({
+      recentItems: [],
+      pinnedItems: [first, second],
+      incoming: first,
+    });
+    expect(result.pinnedItems).toEqual([first, second]);
   });
 
   test('history display includes pinned and recent items ordered by timestamp', () => {
@@ -190,12 +201,7 @@ describe('file path display helpers', () => {
 
 describe('row display helpers', () => {
   test('only code-like text uses the monospace font and URLs are classified as links', () => {
-    for (const code of [
-      '{ "a": 1 }',
-      'bun run check && bun test',
-      '  indented()',
-      'const x = 1;',
-    ])
+    for (const code of ['{ "a": 1 }', 'bun run check && bun test', '  indented()', 'const x = 1;'])
       expect(looksLikeCode(code)).toBe(true);
     for (const nonCode of [
       'https://example.com/a',
@@ -251,29 +257,40 @@ describe('row display helpers', () => {
       { text: ' · 昨天', match: false },
     ]);
     expect(highlightSegments('昨天', [])).toEqual([{ text: '昨天', match: false }]);
-    expect(highlightSegments('copy as text', 'copy text')).toEqual([
-      { text: 'copy as text', match: false },
+  });
+
+  test('clips full-text ranges at template boundaries without moving subsequent hits', () => {
+    expect(
+      highlightSegments(
+        '{{客户}}您好',
+        [
+          [1, 6],
+          [8, 14],
+          [20, 24],
+        ],
+        { offset: 4 }
+      )
+    ).toEqual([
+      { text: '{{', match: true },
+      { text: '客户', match: false },
+      { text: '}}您好', match: true },
     ]);
   });
 
-  test('highlights matching search terms case-insensitively and filters by type', () => {
-    expect(highlightSegments('ClipLeaf QuickBar', 'clip')).toEqual([
-      { text: 'Clip', match: true },
-      { text: 'Leaf QuickBar', match: false },
-    ]);
-    expect(highlightSegments('İfoo bar', 'foo')).toEqual([
-      { text: 'İ', match: false },
-      { text: 'foo', match: true },
-      { text: ' bar', match: false },
-    ]);
+  test('limits the list excerpt before a match and filters by type', () => {
     expect(
-      highlightSegments('请使用 Paratera 的 API 生成图片，保存到本地并返回', '本地', 6)
+      highlightSegments('请使用 Paratera 的 API 生成图片，保存到本地并返回', [[27, 29]], {
+        maxLeadingChars: 6,
+      })
     ).toEqual([
       { text: '…图片，保存到', match: false },
       { text: '本地', match: true },
       { text: '并返回', match: false },
     ]);
-    expect(highlightSegments('short 本地', '本地', 6)[0]).toEqual({ text: 'short ', match: false });
+    expect(highlightSegments('short 本地', [[6, 8]], { maxLeadingChars: 6 })[0]).toEqual({
+      text: 'short ',
+      match: false,
+    });
     const urlItem = clip({ content: encodeText('…/tail-of-a-long-link'), isLink: true });
     const textItem = clip({ content: encodeText('plain note') });
     const imgItem = clip({ contentType: 'image', content: 'data:image/png;base64,AA==' });

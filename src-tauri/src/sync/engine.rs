@@ -997,16 +997,11 @@ impl Engine {
                     let db = self.db.clone();
                     self.installs.spawn_blocking(move || {
                         if host.sequence() == Some(job.question.sequence) && job.link.current() {
-                            let item = {
-                                let db = db.lock().unwrap();
-                                match db
-                                    .copied_id(&job.key, &job.peer.device, job.seq)
-                                    .map_err(error)?
-                                {
-                                    Some(id) => db.get_by_id(&id).map_err(error)?,
-                                    None => None,
-                                }
-                            };
+                            let item = db
+                                .lock()
+                                .unwrap()
+                                .copied_item(&job.key, &job.peer.device, job.seq)
+                                .map_err(error)?;
                             if let Some(item) = item {
                                 host.install(item, &job)?;
                             }

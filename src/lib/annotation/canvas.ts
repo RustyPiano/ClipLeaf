@@ -11,12 +11,12 @@ import {
 } from './model';
 
 export async function loadAnnotation(id: string) {
-  const { document, original } = await invoke<AnnotationSource>('get_annotation', { id });
+  const { document, original, synced } = await invoke<AnnotationSource>('get_annotation', { id });
   const image = new Image();
   image.src = original;
   await image.decode();
   const saved: AnnotationDocument | null = document === null ? null : JSON.parse(document);
-  return { image, document: saved };
+  return { image, document: saved, synced };
 }
 
 export function imageArea(image: HTMLImageElement): Rect {

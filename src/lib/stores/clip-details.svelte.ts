@@ -34,6 +34,7 @@ class ClipDetails {
   private errors = new SvelteMap<string, string>();
   private transfers = new SvelteMap<string, Transfer>();
   private missingFiles = new SvelteMap<string, ReadonlySet<number>>();
+  private qrWaiters = new Map<string, () => void>();
   private pendingDetails = new Map<string, Promise<ClipDetail | null>>();
   private fullClipCache = new Map<string, ClipDetail>();
   private imageDetailCache = new Map<string, ClipDetail>();
@@ -224,13 +225,33 @@ class ClipDetails {
     return this.fullClipCache.get(id) ?? this.imageDetailCache.get(id);
   }
 
+  clearImageCache() {
+    this.imageDetailCache.clear();
+  }
+
+  qrReady(id: string) {
+    this.qrWaiters.get(id)?.();
+  }
+
+  private async readDetail(id: string) {
+    for (;;) {
+      let notify!: () => void;
+      const ready = new Promise<void>((resolve) => (notify = resolve));
+      this.qrWaiters.set(id, notify);
+      const detail = await invoke<ClipDetail | null>('get_clip', { id });
+      if (!detail?.qrPending) return detail;
+      await ready;
+      if (this.qrWaiters.get(id) !== notify) return null;
+    }
+  }
+
   async fetchFullClip(id: string): Promise<ClipDetail | null> {
     const cached = this.getCachedFullClip(id);
     if (cached) return cached;
 
     const pending = this.pendingDetails.get(id);
     if (pending) return pending;
-    const request: Promise<ClipDetail | null> = invoke<ClipDetail | null>('get_clip', { id })
+    const request: Promise<ClipDetail | null> = this.readDetail(id)
       .then((full) => {
         if (!full || this.pendingDetails.get(id) !== request) return null;
         const image = full.contentType === 'image';
@@ -246,7 +267,10 @@ class ClipDetails {
         return null;
       })
       .finally(() => {
-        if (this.pendingDetails.get(id) === request) this.pendingDetails.delete(id);
+        if (this.pendingDetails.get(id) === request) {
+          this.pendingDetails.delete(id);
+          this.qrWaiters.delete(id);
+        }
       });
     this.pendingDetails.set(id, request);
     return request;
@@ -315,6 +339,8 @@ class ClipDetails {
   }
 
   invalidate(id: string) {
+    this.qrReady(id);
+    this.qrWaiters.delete(id);
     this.pendingDetails.delete(id);
     this.fullClipCache.delete(id);
   }
@@ -335,9 +361,11 @@ class ClipDetails {
     }
     for (const id of this.remote.keys())
       if (!keepActive || !this.transfers.has(id)) this.remote.delete(id);
+    for (const resolve of this.qrWaiters.values()) resolve();
+    this.qrWaiters.clear();
     this.pendingDetails.clear();
     this.fullClipCache.clear();
-    this.imageDetailCache.clear();
+    this.clearImageCache();
     this.clearFileStatus();
   }
 }

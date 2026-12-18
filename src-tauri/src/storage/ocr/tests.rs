@@ -16,7 +16,9 @@ fn new_images_precede_backfill_in_reverse_copy_order() {
     storage.insert(&image("older", 1), 100).unwrap();
     storage.insert(&image("newer", 2), 100).unwrap();
     let (sender, receiver) = mpsc::channel();
-    Queue(sender).attach(&storage).unwrap();
+    crate::storage::image_queue::Queue(vec![sender])
+        .attach(&storage)
+        .unwrap();
     let mut old = backlog(&storage.conn).unwrap();
     storage.insert(&image("incoming", 0), 100).unwrap();
     for expected in ["incoming", "newer", "older"] {

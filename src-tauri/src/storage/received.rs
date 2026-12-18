@@ -59,33 +59,40 @@ pub fn directory(path: &Path) -> io::Result<bool> {
 
 impl Target {
     pub fn ready_paths(&self) -> io::Result<Option<Vec<String>>> {
-        let folder = self.root.join(&self.id);
-        if self.download.names.len() != self.files.len()
-            || self.files.is_empty()
-            || !directory(&self.root)?
-            || !directory(&folder)?
-        {
+        if self.download.names.len() != self.files.len() {
             return Ok(None);
         }
-        let mut paths = Vec::new();
-        for name in &self.download.names {
-            if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            let path = folder.join(name);
-            match path.symlink_metadata() {
-                Ok(meta) if meta.is_file() || meta.is_dir() => paths.push(
-                    path.into_os_string()
-                        .into_string()
-                        .map_err(|_| io::ErrorKind::InvalidData)?,
-                ),
-                Ok(_) => return Ok(None),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(Some(paths))
+        ready_paths(&self.root, &self.id, &self.download.names)
     }
+}
+
+pub(crate) fn ready_paths(
+    root: &Path,
+    id: &str,
+    names: &[String],
+) -> io::Result<Option<Vec<String>>> {
+    let folder = root.join(id);
+    if names.is_empty() || !valid_id(id) || !directory(root)? || !directory(&folder)? {
+        return Ok(None);
+    }
+    let mut paths = Vec::new();
+    for name in names {
+        if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let path = folder.join(name);
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() || meta.is_dir() => paths.push(
+                path.into_os_string()
+                    .into_string()
+                    .map_err(|_| io::ErrorKind::InvalidData)?,
+            ),
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Some(paths))
 }
 
 pub(crate) fn remove_later(paths: Vec<PathBuf>) {

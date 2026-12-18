@@ -147,9 +147,11 @@ pub struct ImagePreview {
     bytes: usize,
     width: u32,
     height: u32,
+    original_bytes: usize,
     original_width: u32,
     original_height: u32,
     jpeg: bool,
+    has_transparency: bool,
 }
 
 enum ResultImage {
@@ -212,9 +214,11 @@ pub async fn prepare_image(
                     bytes: compressed.bytes.len(),
                     width: compressed.width,
                     height: compressed.height,
+                    original_bytes: image_bytes(&item).len(),
                     original_width: compressed.original.0,
                     original_height: compressed.original.1,
                     jpeg: compressed.jpeg,
+                    has_transparency: compressed.has_transparency,
                 };
                 (ResultImage::File(compressed), preview)
             }
@@ -233,9 +237,11 @@ pub async fn prepare_image(
                     bytes: 0,
                     width,
                     height,
+                    original_bytes: 0,
                     original_width: width,
                     original_height: height,
                     jpeg: false,
+                    has_transparency: false,
                 };
                 (ResultImage::Stitched(image.into_rgba8()), preview)
             }
@@ -417,7 +423,9 @@ mod tests {
         #[cfg(any(target_os = "macos", windows))]
         let queue = {
             let (sender, receiver) = std::sync::mpsc::channel();
-            crate::storage::ocr::Queue(sender).attach(&db).unwrap();
+            crate::storage::image_queue::Queue(vec![sender])
+                .attach(&db)
+                .unwrap();
             receiver
         };
         let storage = Mutex::new(db);

@@ -48,6 +48,8 @@ useTauriMock('settings', () => {
     images: 0,
     databaseBytes: 4096,
     imageBytes: 0,
+    receivedBytes: 0,
+    exportBytes: 0,
   };
   w.imageCleanupOptions = [
     { olderThanDays: 7, images: 0, bytes: 0 },
@@ -72,6 +74,8 @@ useTauriMock('settings', () => {
     }
     if (cmd === 'open_folder' && w.failOpenFolder) throw new Error('folder unavailable');
     if (cmd === 'plugin:dialog|open') return '/qa/new-data';
+    if (cmd === 'plugin:dialog|save') return '/qa/favorites.json';
+    if (cmd === 'export_favorites') return { exported: 3, skipped: 2 };
     if (cmd === 'count_expired_clips') return 2;
     if (cmd === 'get_storage_usage') return structuredClone(w.storageUsage);
     if (cmd === 'image_cleanup_options') {
@@ -423,12 +427,16 @@ test('destructive confirmation focuses Cancel and Escape cancels', async ({ page
   expect(await calls(page, 'update_settings')).toEqual([]);
 });
 
-test('migration dialog focuses Cancel and Escape cancels', async ({ page }) => {
+test('migration dialog focuses Cancel, Escape cancels and screenshots cover backup deletion', async ({
+  page,
+}, info) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   await page.getByRole('button', { name: 'Change location', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Confirm data migration' });
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await expect(dialog.getByText('Delete data and backups from the old location')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('settings-storage-migration.png') });
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).focus();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -968,6 +976,8 @@ test('storage image cleanup shows breakdown, disables empty ranges, cleans with 
       images: 86,
       databaseBytes: 120 * 1024 * 1024,
       imageBytes: 96 * 1024 * 1024,
+      receivedBytes: 8 * 1024 * 1024,
+      exportBytes: 128 * 1024 * 1024,
     };
     w.imageCleanupOptions = [
       { olderThanDays: 7, images: 42, bytes: 48 * 1024 * 1024 },
@@ -979,7 +989,11 @@ test('storage image cleanup shows breakdown, disables empty ranges, cleans with 
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
-  await expect(page.getByText('120.0 MB', { exact: true })).toBeVisible();
+  await expect(page.getByText('256.0 MB', { exact: true })).toBeVisible();
+  await expect(page.getByText('Received files', { exact: true })).toBeVisible();
+  await expect(page.getByText('8.0 MB', { exact: true })).toBeVisible();
+  await expect(page.getByText('Export cache', { exact: true })).toBeVisible();
+  await expect(page.getByText('128.0 MB', { exact: true })).toBeVisible();
   await expect(page.getByText('96.0 MB', { exact: true })).toBeVisible();
   await expect(page.getByText('24.0 MB', { exact: true })).toBeVisible();
 
@@ -1009,7 +1023,7 @@ test('storage image cleanup shows breakdown, disables empty ranges, cleans with 
   await expect(
     page.getByRole('status').filter({ hasText: 'Cleaned 18 images and freed 20.0 MB' })
   ).toBeVisible();
-  await expect(page.getByText('100.0 MB', { exact: true })).toBeVisible();
+  await expect(page.getByText('236.0 MB', { exact: true })).toBeVisible();
   await expect(page.getByText('76.0 MB', { exact: true })).toBeVisible();
   expect(await calls(page, 'image_cleanup_options', 'clean_images')).toEqual([
     { cmd: 'image_cleanup_options', args: {} },
@@ -1047,6 +1061,99 @@ test('storage image cleanup handles empty state and backend errors without fakin
   await expect(page.getByRole('alert')).toContainText('Failed to clear');
 });
 
+test('screenshots cover storage totals and skipped file favorites', async ({ page }, info) => {
+  await page.addInitScript(() => {
+    Object.assign((window as any).storageUsage, {
+      images: 1,
+      imageBytes: 3072,
+      exportBytes: 8192,
+      receivedBytes: 2048,
+    });
+  });
+  await page.setViewportSize({ width: 640, height: 640 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  await expect(page.getByText('14.0 KB', { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('settings-storage-usage.png') });
+  await page.getByRole('button', { name: 'Export favorites', exact: true }).click();
+  await expect(
+    page.getByText('Exported 3 favorites. Skipped 2 with files from other computers.')
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath('settings-storage-export-skipped.png') });
+});
+
+test('screenshots cover theme reveal from pointer and keyboard', async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  test.skip(!(await page.evaluate(() => typeof document.startViewTransition === 'function')));
+  const root = page.locator('html');
+  const dark = page.locator('label').filter({ has: page.getByRole('radio', { name: 'Dark' }) });
+  const box = (await dark.boundingBox())!;
+  const style = await page.addStyleTag({
+    content:
+      'html.switching-theme::view-transition-new(root) { animation-play-state: paused; animation-delay: -100ms; }',
+  });
+  const x = Math.floor(box.x + 24);
+  const y = Math.floor(box.y + 30);
+  await page.mouse.click(x, y);
+  await expect(root).toHaveClass(/switching-theme/);
+  await expect(root).toHaveClass(/dark/);
+  const origin = () => root.evaluate((el) => el.style.getPropertyValue('--theme-origin'));
+  expect(await origin()).toBe(x + 'px ' + y + 'px');
+  const radius = await root.evaluate((el) =>
+    parseFloat(el.style.getPropertyValue('--theme-radius'))
+  );
+  const viewport = page.viewportSize()!;
+  expect(radius).toBeCloseTo(
+    Math.hypot(Math.max(x, viewport.width - x), Math.max(y, viewport.height - y))
+  );
+  await expect(dark).toHaveCSS('transition-duration', '0s');
+  await page.screenshot({ path: info.outputPath('settings-theme-reveal.png') });
+  await style.evaluate((el) => el.parentNode!.removeChild(el));
+  await expect(root).not.toHaveClass(/switching-theme/);
+  const pink = page.locator('label').filter({ has: page.getByRole('radio', { name: 'Pink' }) });
+  const rect = (await pink.boundingBox())!;
+  await page.getByRole('radio', { name: 'Dark' }).press('ArrowRight');
+  await expect(root).toHaveClass(/light-pink/);
+  expect(await origin()).toBe(rect.x + rect.width / 2 + 'px ' + (rect.y + rect.height / 2) + 'px');
+  await expect(root).not.toHaveClass(/switching-theme/);
+});
+
+test('theme changes immediately with reduced motion or without View Transitions', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  const root = page.locator('html');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.transitions = 0;
+    const original = document.startViewTransition?.bind(document);
+    if (original)
+      document.startViewTransition = (callback) => {
+        w.transitions++;
+        return original(callback);
+      };
+  });
+  await page.getByText('Dark', { exact: true }).click();
+  await expect(root).toHaveClass('dark');
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
+  await page.evaluate(() =>
+    window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'system' }))
+  );
+  await expect(root).not.toHaveClass(/dark/);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(root).toHaveClass('dark');
+  expect(await page.evaluate(() => (window as any).transitions)).toBe(0);
+  await page.evaluate(() =>
+    Object.defineProperty(document, 'startViewTransition', { value: undefined })
+  );
+  await page.getByText('Pink', { exact: true }).click();
+  await expect(root).toHaveClass('light-pink');
+});
+
 test('screenshots cover all settings tabs in light, dark, storage cleanup states and narrow window', async ({
   page,
 }, testInfo) => {
@@ -1068,6 +1175,8 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
       images: 184,
       databaseBytes: Math.round(128.4 * 1024 * 1024),
       imageBytes: Math.round(96.2 * 1024 * 1024),
+      receivedBytes: Math.round(18.6 * 1024 * 1024),
+      exportBytes: 12 * 1024 * 1024,
     };
     w.imageCleanupOptions = [
       { olderThanDays: 7, images: 64, bytes: Math.round(42.5 * 1024 * 1024) },

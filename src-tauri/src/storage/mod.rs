@@ -2,12 +2,15 @@ pub(crate) mod annotations;
 mod favorites;
 mod fts;
 mod image_cleanup;
+mod image_qr;
+pub(crate) mod image_queue;
 mod maintenance;
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) mod ocr;
 mod outputs;
 pub(crate) use outputs::output_extension;
 mod query;
+pub(crate) use query::PreviousCandidate;
 pub(crate) mod received;
 mod schema;
 mod search;
@@ -22,7 +25,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-pub(crate) use maintenance::{is_corrupt_database_error, quarantine_corrupt_database};
+pub(crate) use maintenance::{
+    delete_backups_in, is_corrupt_database_error, is_received_backup, quarantine_corrupt_database,
+};
 
 pub fn current_timestamp() -> f64 {
     chrono::Utc::now().timestamp_micros() as f64 / 1_000_000.0
@@ -137,6 +142,9 @@ pub struct SearchHighlights {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image_ranges: Option<Vec<(usize, usize)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text_ranges: Option<Vec<(usize, usize)>>,
     pub title: Vec<(usize, usize)>,
     pub label: Vec<(usize, usize)>,
     pub source_app: Vec<(usize, usize)>,
@@ -261,6 +269,9 @@ pub struct FrontendClipDetail {
     pub remote_files: Option<Vec<received::RemoteFileInfo>>,
     pub image_url: Option<String>,
     pub image_text: Vec<ImageTextLine>,
+    pub qr_text: Option<String>,
+    pub qr_unreadable: bool,
+    pub qr_pending: bool,
     pub truncated: bool,
     pub original_text: Option<String>,
     pub removed_tracking: Vec<String>,
@@ -279,6 +290,8 @@ pub struct StorageUsage {
     pub images: usize,
     pub image_bytes: u64,
     pub database_bytes: u64,
+    pub received_bytes: u64,
+    pub export_bytes: u64,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -310,6 +323,8 @@ pub struct FavoritesFile {
 #[derive(Debug, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportedClip {
+    #[serde(default)]
+    pub local_only: bool,
     pub content_type: String,
     pub content: String,
     pub thumbnail: Option<String>,
@@ -334,6 +349,7 @@ pub(crate) struct DeletedClip {
 }
 
 pub struct ClipStorage {
+    scanning_qr: Option<String>,
     metadata: std::cell::RefCell<Option<sync::metadata::Worker>>,
     pub(crate) deleted: Option<DeletedClip>,
     paired: bool,

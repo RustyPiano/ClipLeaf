@@ -48,6 +48,7 @@ impl ClipStorage {
              BEGIN
                 DELETE FROM annotations WHERE clip_id=OLD.id;
                 DELETE FROM image_text WHERE clip_id=OLD.id;
+                DELETE FROM image_qr WHERE clip_id=OLD.id;
                 UPDATE clips_fts SET search_text='' WHERE rowid=OLD.rowid AND clip_id=OLD.id;
              END;",
         )

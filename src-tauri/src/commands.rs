@@ -91,23 +91,32 @@ pub async fn get_annotation(
 }
 
 async fn update_annotation(
+    app: AppHandle,
     state: &AppState,
     id: String,
     annotation: Option<Annotation>,
 ) -> Result<AnnotationUpdate, String> {
     let _operation = state.clipboard_use_lock.lock().await;
-    with_storage(state.storage.clone(), move |storage| {
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
         let update = storage
+            .lock()
+            .unwrap()
             .update_annotation(&id, annotation.as_ref())
             .map_err(|e| e.to_string())?;
         crate::output::invalidate_preview();
+        if let Err(error) = crate::tray::refresh_menu(&app, true, Some(&id)) {
+            log::error!("Failed to refresh tray menu after annotation change: {error}");
+        }
         Ok(update)
     })
     .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn save_annotation(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<AnnotationUpdate, String> {
@@ -125,15 +134,16 @@ pub async fn save_annotation(
     let annotation = tauri::async_runtime::spawn_blocking(move || Annotation::decode(bytes))
         .await
         .map_err(|e| e.to_string())??;
-    update_annotation(&state, id, Some(annotation)).await
+    update_annotation(app, &state, id, Some(annotation)).await
 }
 
 #[tauri::command]
 pub async fn remove_annotation(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AnnotationUpdate, String> {
-    update_annotation(&state, id, None).await
+    update_annotation(app, &state, id, None).await
 }
 
 #[tauri::command]
@@ -165,8 +175,15 @@ pub async fn get_clip(
     for_actions: Option<bool>,
 ) -> Result<Option<FrontendClipDetail>, String> {
     let rules = state.link_rules.lock().unwrap().clone();
-    let excluded_domains = state.settings.get().tracking_excluded_domains;
-    with_storage(state.storage.clone(), move |storage| {
+    let settings = state.settings.get();
+    let shared = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut storage = shared.lock().unwrap();
+        if storage.needs_qr(&id)? {
+            drop(storage);
+            ClipStorage::scan_qr(&shared, &id, false)?;
+            storage = shared.lock().unwrap();
+        }
         let mut detail = storage.get_detail(&id)?;
         if let Some(detail) = detail.as_mut() {
             if for_actions == Some(true) && (detail.truncated || detail.original_text.is_some()) {
@@ -188,11 +205,13 @@ pub async fn get_clip(
                 }
                 detail.truncated = false;
             }
-            describe_detail_actions(detail, &rules, &excluded_domains);
+            detail.qr_text = clean_qr(detail.qr_text.take(), &settings, &rules);
+            describe_detail_actions(detail, &rules, &settings.tracking_excluded_domains);
         }
         Ok(detail)
     })
     .await
+    .map_err(|e| e.to_string())?
 }
 
 fn describe_detail_actions(
@@ -220,24 +239,21 @@ pub async fn decode_qr_code(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Option<String>, String> {
-    let image = with_storage(state.storage.clone(), move |storage| {
-        storage
-            .get_by_id(&id)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "Clip not found".to_string())
-    })
-    .await?;
-    let content = tauri::async_runtime::spawn_blocking(move || {
-        crate::qr::decode(&crate::output::png(&image)?)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let storage = state.storage.clone();
+    let content =
+        tauri::async_runtime::spawn_blocking(move || ClipStorage::decode_qr(&storage, &id))
+            .await
+            .map_err(|e| e.to_string())??;
     let settings = state.settings.get();
-    if !settings.clean_tracking_links {
-        return Ok(content);
-    }
     let rules = state.link_rules.lock().unwrap().clone();
-    Ok(content.map(|text| rules.clean_qr_content(text, &settings.tracking_excluded_domains)))
+    Ok(clean_qr(content, &settings, &rules))
+}
+
+fn clean_qr(content: Option<String>, settings: &Settings, rules: &LinkRules) -> Option<String> {
+    if !settings.clean_tracking_links {
+        return content;
+    }
+    content.map(|text| rules.clean_qr_content(text, &settings.tracking_excluded_domains))
 }
 
 #[tauri::command]

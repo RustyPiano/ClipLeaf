@@ -6,6 +6,18 @@ use super::{
 };
 use super::{CopyHistoryCursor, CopyHistoryPage, FrontendClipItem};
 
+#[derive(PartialEq)]
+pub(crate) enum PreviousCandidate {
+    Content(String),
+    Files(String, Vec<String>),
+    Received {
+        id: String,
+        root: std::path::PathBuf,
+        names: Vec<String>,
+    },
+}
+
+pub(super) const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
 pub(super) const CLIP_COLUMNS: &str =
     "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only, remote_files IS NOT NULL";
 pub(super) const TEXT_HEAD_PREVIEW: &str = "substr(content, 1, 4096)";
@@ -179,40 +191,41 @@ impl ClipStorage {
         })
     }
 
-    pub fn previous_id(&self) -> Result<Option<String>> {
+    pub(crate) fn previous_candidates(&self) -> Result<Vec<PreviousCandidate>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, remote_files IS NOT NULL,
-                    CASE WHEN content_type='files' AND remote_files IS NULL THEN CAST(content AS TEXT) END
-             FROM clips ORDER BY timestamp DESC, id DESC",
+                    CASE WHEN remote_files IS NOT NULL THEN json_extract(download, '$.names')
+                         WHEN content_type='files' THEN CAST(content AS TEXT) END
+             FROM clips WHERE remote_files IS NULL OR
+                 (download IS NOT NULL AND json_array_length(download, '$.names') = json_array_length(remote_files))
+             ORDER BY timestamp DESC, id DESC",
         )?;
         let mut rows = stmt.query([])?;
-        let mut first = true;
-        'candidate: while let Some(row) = rows.next()? {
+        let mut candidates = Vec::new();
+        let mut non_files = 0;
+        while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             if row.get::<_, bool>(1)? {
-                if self.received_paths(&id)?.is_none() {
-                    continue;
-                }
+                candidates.push(PreviousCandidate::Received {
+                    id,
+                    root: self.data_dir.join("received"),
+                    names: split_file_paths(row.get_ref(2)?.as_str()?),
+                });
             } else if let Some(content) = row.get_ref(2)?.as_str_or_null()? {
-                let paths = split_file_paths(content);
-                if paths.is_empty() {
-                    continue;
-                }
-                for path in paths {
-                    if !std::path::Path::new(&path)
-                        .try_exists()
-                        .map_err(super::io_to_rusqlite_error)?
-                    {
-                        continue 'candidate;
-                    }
+                candidates.push(PreviousCandidate::Files(id, split_file_paths(content)));
+            } else {
+                candidates.push(PreviousCandidate::Content(id));
+                non_files += 1;
+                if non_files == 2 {
+                    break;
                 }
             }
-            if !first {
-                return Ok(Some(id));
-            }
-            first = false;
         }
-        Ok(None)
+        Ok(candidates)
+    }
+
+    pub(crate) fn previous_is_current(&self, candidates: &[PreviousCandidate]) -> Result<bool> {
+        Ok(self.previous_candidates()? == candidates)
     }
 
     pub fn get_by_id(&self, id: &str) -> Result<Option<ClipItem>> {
@@ -260,7 +273,6 @@ impl ClipStorage {
     }
 
     pub fn get_detail(&self, id: &str) -> std::result::Result<Option<FrontendClipDetail>, String> {
-        const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
         let result = self
             .conn
             .query_row(
@@ -302,10 +314,17 @@ impl ClipStorage {
                 if size > IMAGE_LIMIT {
                     return Err("Image exceeds the 16 MiB preview limit".into());
                 }
-                let image = self
-                    .get_by_id(id)
-                    .map_err(|e| e.to_string())?
-                    .ok_or("Clip not found")?;
+                let qr = self.qr_result(id).map_err(|e| e.to_string())?;
+                let qr_pending = qr.is_none() && self.scanning_qr.as_deref() == Some(id);
+                let image_url = if qr_pending {
+                    None
+                } else {
+                    let image = self
+                        .get_by_id(id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("Clip not found")?;
+                    Some(png_data_url(crate::output::image_bytes(&image)))
+                };
                 FrontendClipDetail {
                     id: id.into(),
                     content_type,
@@ -315,8 +334,11 @@ impl ClipStorage {
                     text: String::new(),
                     file_paths: Vec::new(),
                     remote_files: None,
-                    image_url: Some(png_data_url(crate::output::image_bytes(&image))),
+                    image_url,
                     image_text: self.get_image_text(id)?,
+                    qr_pending,
+                    qr_unreadable: qr.as_ref().is_some_and(|result| result.unreadable),
+                    qr_text: qr.and_then(|result| result.body),
                     truncated: false,
                     original_text: None,
                     removed_tracking: Vec::new(),
@@ -364,6 +386,9 @@ impl ClipStorage {
                     remote_files,
                     image_url: None,
                     image_text: Vec::new(),
+                    qr_text: None,
+                    qr_unreadable: false,
+                    qr_pending: false,
                     original_text: None,
                     removed_tracking: Vec::new(),
                     report_sites: Vec::new(),
@@ -390,6 +415,9 @@ impl ClipStorage {
                     remote_files: None,
                     image_url: None,
                     image_text: Vec::new(),
+                    qr_text: None,
+                    qr_unreadable: false,
+                    qr_pending: false,
                     truncated,
                     original_text,
                     removed_tracking: Vec::new(),
@@ -600,19 +628,29 @@ mod tests {
         let mut item = test_item("gone", files.as_bytes(), 30, false, None);
         item.content_type = ContentType::Files;
         storage.insert(&item, 100).unwrap();
-        assert_eq!(storage.previous_id().unwrap(), None);
+        let mut invalid = test_item("invalid", br#"["bad\u0000path"]"#, 70, false, None);
+        invalid.content_type = ContentType::Files;
+        storage.insert(&invalid, 100).unwrap();
+        let previous = || {
+            let candidates = storage.previous_candidates().unwrap();
+            crate::paste::select_previous(&candidates).map(|(id, _)| id.to_owned())
+        };
+        assert_eq!(previous(), None);
         storage
             .insert(&test_item("recent", b"new", 20, false, None), 100)
             .unwrap();
         for (time, expected) in [(40.0, "favorite"), (50.0, "recent")] {
-            let id = storage.previous_id().unwrap().unwrap();
+            let id = previous().unwrap();
             assert_eq!(id, expected);
             storage.touch_timestamps(&[id], time).unwrap();
         }
-        assert_eq!(storage.previous_id().unwrap().as_deref(), Some("favorite"));
+        assert_eq!(previous().as_deref(), Some("favorite"));
         fs::write(&missing, b"now present").unwrap();
         storage.touch_timestamps(&["gone".into()], 60.0).unwrap();
-        assert_eq!(storage.previous_id().unwrap().as_deref(), Some("recent"));
+        assert_eq!(previous().as_deref(), Some("recent"));
+        let candidates = storage.previous_candidates().unwrap();
+        storage.batch_delete(&["recent".into()]).unwrap();
+        assert!(!storage.previous_is_current(&candidates).unwrap());
         fs::remove_file(missing).unwrap();
     }
 

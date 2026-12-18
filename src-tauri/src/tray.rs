@@ -99,6 +99,10 @@ impl TrayIconCache {
         Some(icon)
     }
 
+    fn invalidate(&self, id: &str) {
+        self.cache.lock().unwrap().pop(id);
+    }
+
     pub fn clear(&self) {
         self.cache.lock().unwrap().clear();
         log::info!("Icon cache cleared");
@@ -475,14 +479,21 @@ pub fn update_indicator(app: &AppHandle) {
 }
 
 pub fn update_tray_menu(app: &AppHandle) {
-    if let Err(error) = refresh_menu(app, false) {
+    if let Err(error) = refresh_menu(app, false, None) {
         log::error!("Failed to refresh tray menu: {error}");
     }
 }
 
-pub fn refresh_menu(app: &AppHandle, restrict_content: bool) -> Result<(), String> {
+pub fn refresh_menu(
+    app: &AppHandle,
+    restrict_content: bool,
+    changed_image: Option<&str>,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let _guard = state.tray_menu_lock.lock().unwrap();
+    if let Some(id) = changed_image {
+        state.icon_cache.invalidate(id);
+    }
     let tray = app.tray_by_id(TRAY_ID).ok_or("Tray unavailable")?;
     let result = build_tray_menu(app).and_then(|menu| Ok(tray.set_menu(Some(menu))?));
     if let Err(error) = result {
@@ -507,6 +518,24 @@ pub fn refresh_menu(app: &AppHandle, restrict_content: bool) -> Result<(), Strin
 mod tests {
     use super::*;
     use crate::storage::ContentType;
+
+    #[test]
+    fn annotation_changes_replace_only_the_affected_icon() {
+        let cache = TrayIconCache::new();
+        let original = crate::qr::tests::qr_png("original", false);
+        let masked = crate::clipboard::encode_png(&image::DynamicImage::new_rgba8(2, 2)).unwrap();
+        let before = cache.get_or_create("image", &original).unwrap();
+        cache.get_or_create("other", &original).unwrap();
+        cache.invalidate("image");
+        let after = cache.get_or_create("image", &masked).unwrap();
+        assert_ne!(before.rgba(), after.rgba());
+        assert!(cache.cache.lock().unwrap().contains("other"));
+        cache.invalidate("image");
+        assert_eq!(
+            cache.get_or_create("image", &original).unwrap().rgba(),
+            before.rgba()
+        );
+    }
 
     #[test]
     fn test_truncate_content_text() {

@@ -105,12 +105,14 @@ Mac 安装包约 6 MB，Windows MSI 约 4 MB，Linux AppImage 约 83 MB。
 - **环境要求：** Bun 1.3+、Rust 1.96.0（由 `rust-toolchain.toml` 固定）、Windows 10+（WebView2 111+）/ macOS 13.3+ / Linux（WebKitGTK 4.1）
 
 ```bash
-git clone https://github.com/RustyPiano/ClipLeaf.git
+git clone --branch 3.0 https://github.com/RustyPiano/ClipLeaf.git
 cd ClipLeaf
 bun install
-bun tauri dev    # 开发模式
-bun tauri build  # 生产构建
+bun tauri dev --config src-tauri/tauri.preview.conf.json
+bun tauri build --config src-tauri/tauri.preview.conf.json
 ```
+
+`3.0` 分支使用预览配置，开发版与正式版分开保存数据。用 3.0 打开 2.x 数据库会自动升级，升级后无法用 2.x 打开。
 
 设计决策见 [docs/adr/](docs/adr/)。
 

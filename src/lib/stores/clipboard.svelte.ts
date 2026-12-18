@@ -186,6 +186,7 @@ class ClipboardStore {
   }
 
   async initialize() {
+    await listen<string>('image-qr-ready', ({ payload }) => clipDetails.qrReady(payload));
     await listen<string>('image-text-ready', ({ payload }) => this.imageTextReady(payload));
     await listen<{ changed: number; removed: string[] } | null>('clips-used', ({ payload }) => {
       if (!payload && this.keepOpen) {
@@ -396,9 +397,20 @@ class ClipboardStore {
     }
   }
 
+  private qrCleaning?: string;
+
   async refreshSettings() {
     try {
       const settings = await invoke<Settings>('get_settings');
+      const cleaning = JSON.stringify([
+        settings.cleanTrackingLinks,
+        settings.trackingExcludedDomains,
+      ]);
+      if (this.qrCleaning !== undefined && this.qrCleaning !== cleaning) {
+        clipDetails.clearImageCache();
+        this.imageRevision++;
+      }
+      this.qrCleaning = cleaning;
       if (!this.settingsLoaded) this.firstLaunch = !settings.onboardingCompleted;
       this.settingsLoaded = true;
       this.pinnedShortcut = settings.pinnedShortcut;

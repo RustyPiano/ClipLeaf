@@ -15,6 +15,7 @@ impl ClipStorage {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.execute_batch("BEGIN")?;
         Ok(Some(Self {
+            scanning_qr: None,
             metadata: Default::default(),
             conn,
             data_dir: self.data_dir.clone(),
@@ -82,7 +83,7 @@ impl ClipStorage {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?,row.get::<_,u64>(3)?)),
         )?;
         let db_path = self.data_dir.join(crate::identity::DATABASE_FILE);
-        let mut database_bytes = received;
+        let mut database_bytes = 0;
         for suffix in ["", "-wal"] {
             match fs::metadata(sqlite_sidecar_path(&db_path, suffix)) {
                 Ok(metadata) => database_bytes += metadata.len(),
@@ -96,40 +97,56 @@ impl ClipStorage {
             images,
             image_bytes: self.image_bytes()?,
             database_bytes,
+            received_bytes: received,
+            export_bytes: self.export_bytes().map_err(io_to_rusqlite_error)?,
         })
     }
 
     pub fn old_backups(&self) -> Result<Vec<BackupFile>> {
         let mut backups = Vec::new();
-        for entry in fs::read_dir(&self.data_dir).map_err(io_to_rusqlite_error)? {
-            let entry = entry.map_err(io_to_rusqlite_error)?;
+        for entry in backup_entries(&self.data_dir).map_err(io_to_rusqlite_error)? {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if is_received_backup(&name)
-                && entry.file_type().map_err(io_to_rusqlite_error)?.is_dir()
-            {
-                let bytes = directory_bytes(&entry.path()).map_err(io_to_rusqlite_error)?;
-                backups.push(BackupFile { name, bytes });
-            } else if is_old_backup_name(&name) {
-                let bytes = entry.metadata().map_err(io_to_rusqlite_error)?.len();
-                backups.push(BackupFile { name, bytes });
-            }
+            let bytes = if is_received_backup(&name) {
+                directory_bytes(&entry.path()).map_err(io_to_rusqlite_error)?
+            } else {
+                entry.metadata().map_err(io_to_rusqlite_error)?.len()
+            };
+            backups.push(BackupFile { name, bytes });
         }
         backups.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(backups)
     }
 
     pub fn delete_old_backups(&self) -> Result<usize> {
-        let backups = self.old_backups()?;
-        for backup in &backups {
-            let path = self.data_dir.join(&backup.name);
-            if is_received_backup(&backup.name) {
-                fs::remove_dir_all(path).map_err(io_to_rusqlite_error)?;
-            } else {
-                fs::remove_file(path).map_err(io_to_rusqlite_error)?;
-            }
-        }
-        Ok(backups.len())
+        delete_backups_in(&self.data_dir).map_err(io_to_rusqlite_error)
     }
+}
+
+fn backup_entries(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if (is_received_backup(name) && entry.file_type()?.is_dir())
+            || (is_old_backup_name(name) && entry.file_type()?.is_file())
+        {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+
+pub(crate) fn delete_backups_in(dir: &Path) -> std::io::Result<usize> {
+    let entries = backup_entries(dir)?;
+    for entry in &entries {
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(entries.len())
 }
 
 pub(super) fn directory_bytes(path: &Path) -> std::io::Result<u64> {
@@ -146,7 +163,7 @@ pub(super) fn directory_bytes(path: &Path) -> std::io::Result<u64> {
     Ok(bytes)
 }
 
-fn is_received_backup(name: &str) -> bool {
+pub(crate) fn is_received_backup(name: &str) -> bool {
     name.strip_prefix("clipleaf.db.corrupt-")
         .and_then(|rest| rest.strip_suffix(".received"))
         .is_some_and(super::received::valid_id)
@@ -162,6 +179,10 @@ fn is_old_backup_name(name: &str) -> bool {
                 .is_some_and(is_uuid)
         });
     upgrade
+        || name
+            .strip_prefix("clipleaf.pre-v4-")
+            .and_then(|rest| rest.strip_suffix(".key"))
+            .is_some_and(is_uuid)
         || ["clipleaf", "clipman"].into_iter().any(|stem| {
             name.strip_prefix(&format!("{stem}.db.corrupt-"))
                 .is_some_and(|rest| {
@@ -291,6 +312,7 @@ mod tests {
             format!("clipleaf.db.corrupt-{id}-wal"),
             format!("clipleaf.pre-v3-{id}.db"),
             format!("clipleaf.pre-v4-{id}.db"),
+            format!("clipleaf.pre-v4-{id}.key"),
             format!("clipman.db.corrupt-{id}-shm"),
             format!("clipman.pre-v3-{id}.db"),
         ];
@@ -298,6 +320,8 @@ mod tests {
             "notes.txt".to_string(),
             "report.corrupt-draft.txt".to_string(),
             "clipleaf.pre-v3-1.db".to_string(),
+            "clipleaf.pre-v4-personal.key".to_string(),
+            format!("clipman.pre-v3-{id}.key"),
             format!("clipleaf.db.corrupt-{id}.txt"),
             format!("other.db.corrupt-{id}"),
         ];

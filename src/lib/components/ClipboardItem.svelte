@@ -251,7 +251,7 @@
 </script>
 
 {#snippet highlighted(value: string, ranges?: [number, number][])}
-  {#each highlightSegments(value, ranges ?? [], MATCH_LEADING_CHARS) as seg, i (i)}
+  {#each highlightSegments( value, ranges ?? [], { maxLeadingChars: MATCH_LEADING_CHARS } ) as seg, i (i)}
     {#if seg.match}<mark class="qb-mark">{seg.text}</mark>{:else}{seg.text}{/if}
   {/each}
 {/snippet}
@@ -649,9 +649,13 @@
     z-index: 1;
     pointer-events: none;
     cursor: grabbing;
-    background-color: var(--qb-surface);
-    background-image: linear-gradient(var(--qb-selection), var(--qb-selection));
-    border-color: var(--primary);
+    background: var(--qb-selection);
+    border: none;
+    box-shadow: 0 3px 10px rgb(0 0 0 / 14%);
+  }
+  .clip-row.reordering:focus-visible,
+  .clip-row.reordering :global(:focus-visible) {
+    outline: none;
   }
   .featured span {
     display: none;

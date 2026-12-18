@@ -117,6 +117,47 @@ describe('clipboard store races', () => {
     selectionStore.resetSelection();
   });
 
+  test('QR notification before the pending response releases one shared image detail', async () => {
+    const id = 'new-qr';
+    const image = {
+      id,
+      contentType: 'image',
+      imageUrl: 'data:image/png;base64,eA==',
+      qrText: 'code',
+      qrPending: false,
+    };
+    let reads = 0;
+    installTauriInvoke((cmd) => {
+      expect(cmd).toBe('get_clip');
+      return ++reads === 1 ? { id, qrPending: true } : image;
+    });
+    const preview = clipDetails.fetchFullClip(id);
+    const menu = clipDetails.fetchFullClip(id);
+    clipDetails.qrReady(id);
+    expect(await preview).toEqual(image);
+    expect(await menu).toEqual(image);
+    expect(await clipDetails.fetchFullClip(id)).toEqual(image);
+    expect(reads).toBe(2);
+  });
+
+  test('an invalidated QR request cannot consume the next notification for the same image', async () => {
+    const id = 'edited-qr';
+    let reads = 0;
+    installTauriInvoke(() =>
+      ++reads <= 2
+        ? { id, qrPending: true }
+        : { id, contentType: 'image', imageUrl: 'new', qrText: null }
+    );
+    const stale = clipDetails.fetchFullClip(id);
+    clipDetails.remove(id);
+    const current = clipDetails.fetchFullClip(id);
+    expect(await stale).toBeNull();
+    expect(reads).toBe(2);
+    clipDetails.qrReady(id);
+    expect((await current)?.imageUrl).toBe('new');
+    expect(reads).toBe(3);
+  });
+
   test('image recognition overtakes an old detail response without reading the image again', async () => {
     const id = 'in-flight-photo';
     let finish!: (detail: unknown) => void;
@@ -1291,6 +1332,21 @@ describe('copy history', () => {
     const repeated = { ...older, copiedAt: 9 };
     history.capture(repeated);
     expect(history.items).toEqual([repeated, incoming, newer]);
+  });
+
+  test('orders late images by copy time and ID both during and after the initial read', async () => {
+    const history = new CopyHistory(anchor, 0);
+    installTauriInvoke(() => ({ items: [anchor], hasNewer: false, hasOlder: false }));
+    const image = clip({ id: 'image', contentType: 'image', timestamp: 10, copiedAt: 4.5 });
+    const initial = history.load();
+    history.capture(newer);
+    history.capture(image);
+    await initial;
+    expect(history.items).toEqual([newer, image, anchor]);
+    history.capture(older);
+    const tied = { ...image, id: 'abc' };
+    history.capture(tied);
+    expect(history.items).toEqual([newer, image, tied, anchor, older]);
   });
 
   test('keeps captures at the newest end and discards pages after leaving', async () => {

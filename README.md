@@ -105,12 +105,14 @@ ClipLeaf uses the system webview. The Mac installer is about 6 MB, the Windows M
 - **Requirements:** Bun 1.3+, Rust 1.96.0 (pinned in `rust-toolchain.toml`), Windows 10+ (WebView2 111+) / macOS 13.3+ / Linux (WebKitGTK 4.1)
 
 ```bash
-git clone https://github.com/RustyPiano/ClipLeaf.git
+git clone --branch 3.0 https://github.com/RustyPiano/ClipLeaf.git
 cd ClipLeaf
 bun install
-bun tauri dev    # development
-bun tauri build  # production build
+bun tauri dev --config src-tauri/tauri.preview.conf.json
+bun tauri build --config src-tauri/tauri.preview.conf.json
 ```
+
+Use the preview configuration on `3.0` to keep development data separate from your installed version. Opening a 2.x database with 3.0 upgrades it permanently.
 
 See [docs/adr/](docs/adr/) for design decisions.
 

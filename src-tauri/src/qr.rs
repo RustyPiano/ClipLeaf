@@ -1,3 +1,5 @@
+pub const UNREADABLE: &str = "Found a QR code but could not read its content";
+
 const MAX_DECODE_SIDE: u32 = 2048;
 
 pub fn decode(image_bytes: &[u8]) -> Result<Option<String>, String> {
@@ -22,17 +24,12 @@ pub fn decode(image_bytes: &[u8]) -> Result<Option<String>, String> {
     if grids.is_empty() {
         return Ok(None);
     }
-    let mut failure = None;
     for grid in grids {
-        match grid.decode() {
-            Ok((_, content)) => return Ok(Some(content)),
-            Err(e) => failure = Some(e),
+        if let Ok((_, content)) = grid.decode() {
+            return Ok(Some(content));
         }
     }
-    Err(format!(
-        "Found a QR code but could not read its content: {}",
-        failure.expect("at least one grid failed to decode")
-    ))
+    Err(UNREADABLE.into())
 }
 
 #[cfg(test)]

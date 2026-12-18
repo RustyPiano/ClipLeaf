@@ -46,7 +46,8 @@ impl ClipStorage {
         use data_encoding::BASE64;
 
         let mut stmt = self.conn.prepare(
-            "SELECT content_type, CASE WHEN content_type!='image' THEN content END, output_thumbnail, label, html, original_text, copied_at, source_url,remote_files IS NOT NULL,id
+            "SELECT content_type, CASE WHEN content_type!='image' THEN content END, output_thumbnail,
+                    label, html, original_text, copied_at, source_url, remote_files IS NOT NULL, id, local_only IS 1
              FROM clip_outputs WHERE is_pinned = 1
              ORDER BY pin_order IS NULL, pin_order, timestamp DESC",
         )?;
@@ -63,11 +64,8 @@ impl ClipStorage {
                         BASE64.encode(crate::output::image_bytes(&image))
                     }
                     ContentType::Files if row.get::<_, bool>(8)? => {
-                        let Some(paths) = self.received_paths(id)? else {
-                            *skipped += 1;
-                            return Ok(None);
-                        };
-                        super::encode_file_paths(&paths)
+                        *skipped += 1;
+                        return Ok(None);
                     }
                     ContentType::Text | ContentType::Files => String::from_utf8(row.get(1)?)
                         .map_err(|e| {
@@ -79,6 +77,7 @@ impl ClipStorage {
                         })?,
                 };
                 Ok(Some(ExportedClip {
+                    local_only: row.get(10)?,
                     content_type: content_type.as_db_value().to_string(),
                     content,
                     thumbnail: thumbnail.map(|bytes| BASE64.encode(&bytes)),
@@ -123,7 +122,8 @@ impl ClipStorage {
                     return Err(invalid("invalid source URL".into()));
                 }
                 let label = normalize_label(item.label);
-                let local_only = super::sync::private_label(label.as_deref())
+                let local_only = item.local_only
+                    || super::sync::private_label(label.as_deref())
                     || (item.content_type != "image"
                         && crate::secrets::contains_secret(
                             &item.content,
@@ -286,6 +286,7 @@ mod tests {
         let mut first = test_item("saved", b"https://example.org/article", 1, true, Some(1));
         first.original_text = Some("https://example.org/article?utm_source=mail".into());
         first.label = Some("label".into());
+        first.local_only = Some(true);
         first.copied_at = Some(0.375);
         first.source_url = Some("https://example.org/posts".into());
         source.insert(&first, 10).unwrap();
@@ -295,6 +296,7 @@ mod tests {
         let mut image = test_item("image", &tiny_png(), 3, true, Some(6));
         image.content_type = ContentType::Image;
         image.thumbnail = Some(tiny_png());
+        image.local_only = Some(true);
         image.copied_at = Some(2.625);
         image.source_url = first.source_url.clone();
         source.insert(&image, 10).unwrap();
@@ -310,6 +312,10 @@ mod tests {
         assert_eq!((4, 0), source.export_pinned_to(&export_path).unwrap());
         let json = fs::read(&export_path).unwrap();
         let exported: FavoritesFile = serde_json::from_slice(&json).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&json).unwrap()["items"][0]["localOnly"],
+            true
+        );
         assert_eq!("https://example.org/article", exported.items[0].content);
         assert_eq!(Some("label".to_string()), exported.items[0].label);
         assert!(!fs::read_dir(&source_root).unwrap().any(|entry| entry
@@ -346,7 +352,16 @@ mod tests {
         assert_eq!(Some(tiny_png()), restored_image.thumbnail);
         assert_eq!(restored_image.copied_at, image.copied_at);
         assert_eq!(restored_image.source_url, image.source_url);
+        assert_eq!(
+            target
+                .get_by_id(&restored_image.id)
+                .unwrap()
+                .unwrap()
+                .local_only,
+            Some(true)
+        );
         let merged = target.get_by_id("existing").unwrap().unwrap();
+        assert_eq!(merged.local_only, Some(true));
         assert_eq!(merged.copied_at, first.copied_at);
         assert_eq!(merged.source_url, first.source_url);
         let merged_html: Option<String> = target
@@ -370,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn imported_favorites_without_copy_time_check_only_body_and_original_text() {
+    fn imports_legacy_favorites_and_rechecks_secrets_even_with_local_only_false() {
         let path = temp_db_path("old_favorites");
         let storage = ClipStorage::new(&path).unwrap();
         let secret = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
@@ -379,7 +394,7 @@ mod tests {
             {"contentType": "text", "content": "old", "html": secret},
             {"contentType": "text", "content": "page", "sourceUrl": signed_url},
             {"contentType": "text", "content": "cleaned", "originalText": secret},
-            {"contentType": "text", "content": secret}
+            {"contentType": "text", "content": secret, "localOnly": false}
         ]});
         storage
             .import_pinned(serde_json::from_value(file).unwrap())
@@ -438,6 +453,7 @@ mod tests {
             version: FAVORITES_FILE_VERSION,
             items: vec![
                 ExportedClip {
+                    local_only: false,
                     content_type: "text".into(),
                     content: "valid".into(),
                     thumbnail: None,
@@ -448,6 +464,7 @@ mod tests {
                     source_url: None,
                 },
                 ExportedClip {
+                    local_only: false,
                     content_type: content_type.into(),
                     content: content.into(),
                     thumbnail: None,

@@ -63,16 +63,25 @@
   let cleanupError = $state('');
   let cleanupResult = $state.raw<ImageCleanup | null>(null);
 
-  const otherBytes = $derived(usage ? Math.max(0, usage.databaseBytes - usage.imageBytes) : 0);
-  const barTotal = $derived(usage ? Math.max(usage.databaseBytes, usage.imageBytes) : 0);
-  const imageBarPct = $derived(
-    usage && barTotal > 0 && usage.imageBytes > 0
-      ? Math.min(100, Math.max(2, (usage.imageBytes / barTotal) * 100))
-      : 0
+  const categories = $derived(
+    usage
+      ? [
+          { label: labels.imagesUsage, bytes: usage.imageBytes, color: 'bg-primary' },
+          {
+            label: labels.receivedUsage,
+            bytes: usage.receivedBytes,
+            color: 'bg-[var(--success-accent)]',
+          },
+          { label: labels.exportUsage, bytes: usage.exportBytes, color: 'bg-amber-500' },
+          {
+            label: labels.otherUsage,
+            bytes: usage.databaseBytes - usage.imageBytes,
+            color: 'bg-[var(--settings-bar-other)]',
+          },
+        ]
+      : []
   );
-  const otherBarPct = $derived(
-    usage && barTotal > 0 && otherBytes > 0 ? Math.max(0, 100 - imageBarPct) : 0
-  );
+  const totalBytes = $derived(categories.reduce((sum, item) => sum + item.bytes, 0));
   const selectedOption = $derived(
     cleanupOptions?.find((opt) => opt.olderThanDays === selectedDays && opt.images > 0) ?? null
   );
@@ -232,9 +241,9 @@
           <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <div class="flex items-baseline gap-2">
               <span class="text-xl font-semibold tracking-tight tabular-nums text-foreground">
-                {formatBytes(usage.databaseBytes)}
+                {formatBytes(totalBytes)}
               </span>
-              <span class="text-xs text-muted-foreground">{labels.databaseLabel}</span>
+              <span class="text-xs text-muted-foreground">{labels.totalUsage}</span>
             </div>
             <p class="text-xs tabular-nums text-muted-foreground">
               {i18n.format(t.usageSummary, {
@@ -245,37 +254,26 @@
             </p>
           </div>
           <div class="flex h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            {#if imageBarPct > 0}
-              <div
-                class="h-full bg-primary transition-[width] duration-150"
-                style:width="{imageBarPct}%"
-              ></div>
-            {/if}
-            {#if otherBarPct > 0}
-              <div
-                class="h-full bg-[var(--settings-bar-other)] transition-[width] duration-150"
-                style:width="{otherBarPct}%"
-              ></div>
-            {/if}
+            {#each categories as item (item.label)}
+              {#if item.bytes > 0}
+                <div
+                  class={['h-full', item.color]}
+                  style:width="{(item.bytes / totalBytes) * 100}%"
+                ></div>
+              {/if}
+            {/each}
           </div>
           <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
-            <span class="inline-flex items-center gap-1.5 text-muted-foreground">
-              <span class="h-2 w-2 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
-              <span>{labels.imagesUsage}</span>
-              <span class="font-medium tabular-nums text-foreground">
-                {formatBytes(usage.imageBytes)}
+            {#each categories as item (item.label)}
+              <span class="inline-flex items-center gap-1.5 text-muted-foreground">
+                <span class={['h-2 w-2 shrink-0 rounded-full', item.color]} aria-hidden="true"
+                ></span>
+                <span>{item.label}</span>
+                <span class="font-medium tabular-nums text-foreground">
+                  {formatBytes(item.bytes)}
+                </span>
               </span>
-            </span>
-            <span class="inline-flex items-center gap-1.5 text-muted-foreground">
-              <span
-                class="h-2 w-2 shrink-0 rounded-full bg-[var(--settings-bar-other)]"
-                aria-hidden="true"
-              ></span>
-              <span>{labels.otherUsage}</span>
-              <span class="font-medium tabular-nums text-foreground">
-                {formatBytes(otherBytes)}
-              </span>
-            </span>
+            {/each}
           </div>
         {:else}
           <div class="flex items-center gap-2 py-1 text-xs text-muted-foreground" role="status">

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Undo2 } from 'lucide-svelte';
   import EditorShell from '$lib/components/quickbar/EditorShell.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -39,6 +39,7 @@
           manual: 'Select',
         }
   );
+  let grid = $state<CellGrid>();
   let body = $state<HTMLDivElement>();
   let content = $state.raw<Content>();
   let modes = $state.raw(new Map<Mode, Span[]>());
@@ -51,6 +52,14 @@
   let historySize = $state(0);
   const choices = $derived([...modes.keys()]);
   const spans = $derived(mode === 'manual' ? manual : (modes.get(mode) ?? []));
+  let active = $derived(spans.length ? 0 : -1);
+  const readerAttributes = $derived({
+    role: mode === 'cells' ? ('grid' as const) : ('listbox' as const),
+    tabindex: active >= 0 ? 0 : -1,
+    'aria-activedescendant': active >= 0 ? 'split-piece-' + active : undefined,
+    'aria-rowcount': mode === 'cells' ? spans.length / content!.columns : undefined,
+    'aria-colcount': mode === 'cells' ? content!.columns : undefined,
+  });
   const parts = $derived(content && mode !== 'cells' ? displayParts(content, spans) : []);
   const numbers = $derived.by(() => {
     void revision;
@@ -124,10 +133,50 @@
     flip();
   }
 
+  async function revealActive() {
+    if (active < 0) return;
+    if (grid) {
+      const index =
+        mode === 'cells'
+          ? active
+          : parts.findIndex((chunk) => chunk.some((part) => part.index === active));
+      if (index >= 0) grid.reveal(index);
+    }
+    await tick();
+    document
+      .getElementById('split-piece-' + active)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   function key(event: KeyboardEvent) {
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       undo();
+    } else if (event.target === body && active >= 0) {
+      const columns = mode === 'cells' ? content!.columns : 0;
+      let next = active;
+      switch (event.key) {
+        case ' ':
+          if (!event.repeat) toggle(active);
+          break;
+        case 'ArrowLeft':
+          if (!columns || active % columns !== 0) next--;
+          break;
+        case 'ArrowRight':
+          if (!columns || active % columns !== columns - 1) next++;
+          break;
+        case 'ArrowUp':
+          next -= columns || 1;
+          break;
+        case 'ArrowDown':
+          next += columns || 1;
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      if (next >= 0 && next < spans.length) active = next;
+      void revealActive();
     } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       mode =
@@ -168,7 +217,8 @@
     } else if (!drag && start.target instanceof Element) {
       const piece = start.target.closest<HTMLElement>('[data-piece]');
       if (piece) {
-        toggle(Number(piece.dataset.piece));
+        active = Number(piece.dataset.piece);
+        toggle(active);
         firstClick = history.at(-1);
       }
     }
@@ -190,7 +240,18 @@
 <svelte:window onmousedown={begin} onmouseup={finish} />
 {#snippet pieces(index: number)}
   {#each parts[index] as part}
-    <span data-start={part.start} data-piece={part.index}>
+    {@const first = part.index !== undefined && part.start === spans[part.index].start}
+    <span
+      data-start={part.start}
+      data-piece={part.index}
+      role={first ? 'option' : undefined}
+      id={first ? 'split-piece-' + part.index : undefined}
+      aria-selected={first ? !!numbers[part.index!] : undefined}
+      aria-label={first && content?.columns
+        ? content.text.slice(spans[part.index!].start, spans[part.index!].end)
+        : undefined}
+      class:current={part.index === active}
+    >
       <span
         class:marked={part.index !== undefined && !!numbers[part.index]}
         class:excluded={part.index !== undefined && !numbers[part.index]}
@@ -243,10 +304,21 @@
       {/if}
     </div>
   {/snippet}
-  <div bind:this={body} class="reader h-full cursor-text overflow-auto select-text">
+  <div
+    bind:this={body}
+    class="reader h-full cursor-text overflow-auto select-text"
+    {...readerAttributes}
+    aria-label={labels[mode]}
+    aria-multiselectable="true"
+    onfocus={(event) => {
+      if (event.currentTarget.matches(':focus-visible')) void revealActive();
+    }}
+  >
     {#if content?.columns}
       <div class="sheet-wrap" class:single={content.columns === 1}>
         <CellGrid
+          bind:this={grid}
+          {active}
           {content}
           scroller={body}
           numbers={mode === 'cells' ? numbers : undefined}
@@ -264,6 +336,17 @@
     background: var(--qb-surface);
     color: var(--foreground);
     overflow-anchor: none;
+  }
+  .reader:focus-visible {
+    outline: none;
+  }
+  .reader:focus-visible :global(.current) {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+    border-radius: 4px;
+  }
+  .reader:focus-visible span.current {
+    outline-offset: 2px;
   }
   .sheet-wrap {
     min-width: 100%;

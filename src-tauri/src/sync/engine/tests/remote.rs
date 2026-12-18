@@ -165,7 +165,7 @@ async fn tree_names_links_migration_leave_and_cleanup() {
         );
         {
             let db = pair.b.db.lock().unwrap();
-            assert!(db.usage().unwrap().database_bytes >= 9);
+            assert!(db.usage().unwrap().received_bytes >= 9);
             assert!(db.check_sequence_files(std::slice::from_ref(&id)).is_ok());
         }
         #[cfg(unix)]
@@ -194,7 +194,22 @@ async fn tree_names_links_migration_leave_and_cleanup() {
         let files: Vec<PathBuf> = serde_json::from_slice(&item.content).unwrap();
         assert!(files[0].starts_with(dest.canonicalize().unwrap()));
         assert_eq!(fs::read(&files[0]).unwrap(), b"one");
+        moved
+            .batch_update_pin(std::slice::from_ref(&id), true, 100)
+            .unwrap();
+        let export = dest.join("favorites.json");
+        assert_eq!(moved.export_pinned_to(&export).unwrap(), (0, 1));
+        assert!(moved.export_pinned().unwrap().items.is_empty());
+        moved.create_pinned_text("recent", None).unwrap();
+        moved
+            .touch_timestamps(std::slice::from_ref(&id), 1.)
+            .unwrap();
+        let candidates = moved.previous_candidates().unwrap();
+        let (selected, resolved) = crate::paste::select_previous(&candidates).unwrap();
+        assert_eq!(selected, id);
+        assert_eq!(resolved.unwrap().len(), files.len());
         moved.delete(&id).unwrap();
+        assert!(!moved.previous_is_current(&candidates).unwrap());
         moved.undo_delete(&id, 100).unwrap();
         assert!(moved.get_by_id(&id).unwrap().is_some());
         moved.batch_delete(std::slice::from_ref(&id)).unwrap();

@@ -19,6 +19,23 @@ pub(crate) fn output_extension(name: &str) -> Result<&str, String> {
 }
 
 impl ClipStorage {
+    pub(super) fn export_bytes(&self) -> io::Result<u64> {
+        let Some(root) = &self.output_root else {
+            return Ok(0);
+        };
+        if !directory(root)? {
+            return Ok(0);
+        }
+        let mut bytes = 0;
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            if entry.file_name().to_str().is_some_and(valid_id) && entry.file_type()?.is_dir() {
+                bytes += super::maintenance::directory_bytes(&entry.path())?;
+            }
+        }
+        Ok(bytes)
+    }
+
     pub fn attach_outputs(&mut self, cache: PathBuf) -> Result<(), String> {
         let root = cache.join("exports");
         self.conn

@@ -57,6 +57,7 @@ impl ClipStorage {
             );
         }
         let storage = Self {
+            scanning_qr: None,
             metadata: Default::default(),
             conn,
             data_dir,
@@ -162,6 +163,13 @@ impl ClipStorage {
                     coalesce(a.preview,clips.thumbnail) AS output_thumbnail,
                     coalesce(length(a.png),length(clips.content)) AS output_size
              FROM clips LEFT JOIN annotations a ON a.clip_id=clips.id;
+             CREATE TABLE IF NOT EXISTS image_qr(
+                clip_id TEXT PRIMARY KEY, body TEXT, unreadable INTEGER NOT NULL
+             );
+             CREATE TRIGGER IF NOT EXISTS delete_image_qr AFTER DELETE ON clips
+             WHEN OLD.content_type='image' BEGIN
+                DELETE FROM image_qr WHERE clip_id=OLD.id;
+             END;
              CREATE TABLE IF NOT EXISTS image_text(
                 clip_id TEXT PRIMARY KEY, body TEXT NOT NULL, lines TEXT NOT NULL
              );
