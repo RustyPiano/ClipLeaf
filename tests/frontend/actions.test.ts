@@ -180,9 +180,19 @@ describe('QuickBar actions', () => {
     }
   });
 
-  test('tracking cleanup stays outside featured actions', () => {
+  test('tracking cleanup leads featured actions until the link has been cleaned', () => {
     expect(
       featured(item, { ...detail('https://a.co/?utm_source=a'), cleanedText: 'https://a.co/' })
+    ).toEqual(['cleanLinks', 'open']);
+    const shared = 'See\nhttps://a.co/?utm_source=a';
+    expect(featured(item, { ...detail(shared), cleanedText: 'See\nhttps://a.co/' })[0]).toBe(
+      'cleanLinks'
+    );
+    expect(
+      featured({ ...item, hasHtml: true }, { ...detail(shared), cleanedText: 'See\nhttps://a.co/' })
+    ).toHaveLength(2);
+    expect(
+      featured(item, { ...detail('https://a.co/'), originalText: 'https://a.co/?utm_source=a' })
     ).toEqual(['open', 'qr']);
   });
 

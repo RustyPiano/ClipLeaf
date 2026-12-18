@@ -256,14 +256,19 @@ function reportCleaningIssue(cleaned: ClipDetail) {
 
 export function trackingActions(full: ClipDetail): Action[] {
   const original = full.originalText;
-  if (original)
+  if (original) {
+    const link = isSingleUrl(original);
+    const label = store.autoPaste
+      ? link
+        ? name('粘贴原链接', 'Paste original link')
+        : name('粘贴原文', 'Paste original text')
+      : link
+        ? name('复制原链接', 'Copy original link')
+        : name('复制原文', 'Copy original text');
+    const pinyin =
+      (store.autoPaste ? 'zhan tie' : 'fu zhi') + (link ? ' yuan lian jie' : ' yuan wen');
     return [
-      textResult(
-        'original',
-        name('取用清理前的原文', 'Use original text'),
-        'qu yong qing li qian de yuan wen',
-        () => original
-      ),
+      textResult('original', label, pinyin, () => original),
       {
         id: 'report',
         label: i18n.t.reportCleaningIssue,
@@ -271,6 +276,7 @@ export function trackingActions(full: ClipDetail): Action[] {
         run: () => reportCleaningIssue(full),
       },
     ];
+  }
   const cleaned = full.cleanedText;
   if (!cleaned) return [];
   return [
@@ -540,6 +546,8 @@ export function featuredLabel(action: Action) {
       return clipActions.takesPlainText ? i18n.t.richTextFormat : i18n.t.plainTextFormat;
     case 'joinLines':
       return name('合并换行', 'Join lines');
+    case 'cleanLinks':
+      return name('清理链接', 'Clean link');
     case 'reveal':
       return name('显示位置', 'Reveal');
     case 'withoutLocation':
@@ -599,16 +607,17 @@ function contentFeatured(
       ...pick(item.contentBytes > 1024 * 1024 ? 'compress' : 'imageText'),
     ];
   if (item.contentType === 'files') return pick('reveal', 'withoutLocation');
+  const clean = pick('cleanLinks');
   const link = pick('open', 'qr');
-  if (link.length) return link;
+  if (link.length) return [...clean, ...link].slice(0, 2);
   const json = pick('formatJson');
   if (json.length) return json;
-  const featured: Action[] = [];
+  const featured = [...clean];
   if (table || (hasLines(full.text) && !looksLikeCode(full.text)))
     featured.push(...pick(!table && canJoin(full.text) ? 'joinLines' : 'split'));
   if (item.hasHtml)
     featured.push(...standardActions(item, full).filter((action) => action.id === 'format'));
-  return featured;
+  return featured.slice(0, 2);
 }
 
 export async function runQuickAction(action: Action, host: ActionHost, original = '') {
