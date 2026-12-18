@@ -13,7 +13,6 @@ node_modules/
 .svelte-kit/
 build/
 dist/
-website/dist/
 dist-ssr/
 
 src-tauri/target/
@@ -45,7 +44,5 @@ ClipLeaf-signing/
 *_CERTIFICATE.base64.txt
 
 /test-results/
-/promo/out/
 /playwright-report/
-.vercel
 .env*

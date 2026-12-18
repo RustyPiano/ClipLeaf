@@ -61,9 +61,6 @@ export default [
   {
     ignores: [
       'dist/',
-      'promo/out/',
-      'website/dist/',
-      'website/dist-ssr/',
       'node_modules/',
       'src-tauri/target/',
       'src-tauri/gen/',
@@ -113,21 +110,9 @@ export default [
     },
   },
   {
-    files: ['website/src/**'],
-    languageOptions: {
-      globals: { __RELEASE_VERSION__: 'readonly' },
-    },
-  },
-  {
     files: ['tests/**', 'e2e/**', '*.config.{js,ts}'],
     languageOptions: {
       globals: globals.node,
-    },
-  },
-  {
-    files: ['promo/render.ts'],
-    languageOptions: {
-      globals: { ...globals.node, Bun: 'readonly' },
     },
   },
   {
