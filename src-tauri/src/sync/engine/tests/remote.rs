@@ -246,10 +246,12 @@ async fn reconnect_cancel_and_text_while_receiving() {
         drop(hold);
         next.await.unwrap().unwrap();
         assert_eq!(*pair.a.host.offsets.lock().unwrap(), [0, 65536, 131072]);
-        assert_eq!(fs::read(&pair.paths(&id)[0]).unwrap(), content);
+        let received = pair.paths(&id);
+        assert_eq!(fs::read(&received[0]).unwrap(), content);
         fs::write(&path, b"recopied").unwrap();
         assert_eq!(pair.copy(&[&path]).await, id);
         assert!(pair.paths(&id).is_empty());
+        until(|| !received[0].exists()).await;
         let (tx, rx) = oneshot::channel();
         pair.a.commands.send(Command::Stop(tx)).unwrap();
         rx.await.unwrap();
@@ -277,7 +279,8 @@ async fn changing_and_deleting_a_source_during_a_read() {
         fs::write(&path, b"replacement").unwrap();
         drop(hold);
         fetch.await.unwrap().unwrap();
-        assert_eq!(fs::read(&pair.paths(&id)[0]).unwrap(), b"replacement");
+        let received = pair.paths(&id);
+        assert_eq!(fs::read(&received[0]).unwrap(), b"replacement");
         let state = pair.b.status_for(&id).await.unwrap();
         assert!(state.changed && state.ready);
         let saved = pair.root.join("saved");
@@ -297,6 +300,7 @@ async fn changing_and_deleting_a_source_during_a_read() {
             "remote_file_missing"
         );
         assert!(pair.paths(&id).is_empty());
+        until(|| !received[0].exists()).await;
     })
     .await
     .unwrap()
