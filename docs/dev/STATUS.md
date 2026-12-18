@@ -38,7 +38,7 @@
 - v2.8.0 调整了 macOS 文件粘贴的写入方式，见 [ADR 0013](../adr/0013-macos-file-write-nspasteboard.md)。2.7.2 曾在文件粘贴后清理后台线程时崩溃，具体出错对象尚未确定，需观察新版是否仍有崩溃报告。
 - Windows 正式构建会裁剪静态权限清单之外的插件命令，使用 16 个代码生成单元。冷编译耗时和 MSI、NSIS 大小见[同机对照](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)。开发测试包可用 `python3 -B scripts/windows-package.py <远端分支或标签>` 获取。
 - 仓库首页为英文，中文入口为 [`README_ZH.md`](../../README_ZH.md)。官网下载区提供 Homebrew 安装命令和 WinGet 审核链接。
-- QuickBar 支持搜索命中定位、单个文件路径复制、多选顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
+- QuickBar 支持搜索命中定位、单个文件路径复制、多选顺序编号和按来源应用筛选。文本预览可合并段内换行并复制，保留空行、列表和历史原文。macOS 菜单栏图标已换成叶子造型，源文件为 `src-tauri/icons/tray-icon.svg`，叶子约占 18pt 中的 12.5pt。macOS 26 起应用图标由 `src-tauri/icons/AppIcon.icon` 编译，旧系统沿用 icns（ADR 0023）。设置里新增“点击图标打开 QuickBar”（默认关闭，Linux 不显示，ADR 0026），回应 #12；macOS 上需要 Tauri 2.13.0（tray-icon 0.27.0）才能让左键打开 QuickBar，v2.7.1 起生效。
 - v2.8.0 新增：清理链接跟踪参数（设置项默认关闭，规则库每天随更新检查刷新，ADR 0027）、链接转二维码、识别图片里的二维码、仅含支持格式的照片时可去掉位置信息后复制（ADR 0028）。规则库 v2 保留 YouTube 评论与时间参数，分享文案保留正文排版。规则文件随官网部署远程更新。
 - 最新正式版为 [v2.10.1](https://github.com/RustyPiano/ClipLeaf/releases/tag/v2.10.1)。历版更新说明见 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases)。
 - macOS 可用 `brew install --cask rustypiano/tap/clipleaf` 安装。v2.10.1 的 Homebrew [自动推送再次返回 403](https://github.com/RustyPiano/ClipLeaf/actions/runs/49058684016/job/150905099759)，已[手动同步版本和两份 DMG 的 SHA-256](https://github.com/RustyPiano/homebrew-tap/commit/1f4f8349dab71707b679794ca4444eb6e620087a)。下次发布前仍需核查 `HOMEBREW_TAP_TOKEN` 的写权限。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
