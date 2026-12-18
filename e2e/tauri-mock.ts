@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { RemoteFileStatus, SyncDevice, SyncStatus } from '../src/lib/types';
 
 type CommandHandler = (cmd: string, args: any) => unknown;
@@ -174,6 +174,38 @@ export function useTauriMock(label: string, createHandler: () => CommandHandler)
   test.afterEach(async ({ page }) => {
     expect(await page.pageErrors({ filter: 'all' })).toEqual([]);
   });
+}
+
+export async function expectFixedWindow(page: Page) {
+  for (const root of [page.locator('html'), page.locator('body')]) {
+    await expect(root).toHaveCSS('overflow', 'hidden');
+    await expect(root).toHaveCSS('overscroll-behavior', 'none');
+  }
+}
+
+export async function expectInternalScroll(panel: Locator, scroller: Locator) {
+  const page = panel.page();
+  await expect(scroller).toHaveCSS('overscroll-behavior', 'contain');
+  expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await scroller.hover();
+  await scroller.evaluate((el) => (el.scrollTop = 0));
+  const bounds = await panel.evaluate((el) => el.getBoundingClientRect().toJSON());
+  for (const [x, y] of [
+    [160, 0],
+    [0, -160],
+    [0, 160],
+  ]) {
+    await page.mouse.wheel(x, y);
+    if (y > 0) await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    const position = await panel.evaluate(async (el) => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+      const { scrollLeft, scrollTop } = document.scrollingElement!;
+      return { scrollLeft, scrollTop, bounds: el.getBoundingClientRect().toJSON() };
+    });
+    expect(position).toEqual({ scrollLeft: 0, scrollTop: 0, bounds });
+  }
 }
 
 export function calls(page: Page, ...cmds: string[]): Promise<Call[]> {

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { calls, useTauriMock } from './tauri-mock';
+import { calls, expectFixedWindow, expectInternalScroll, useTauriMock } from './tauri-mock';
 
 useTauriMock('settings', () => {
   const w = window as any;
@@ -693,6 +693,13 @@ test('an installed update keeps the restart button after switching tabs', async 
   await page.getByRole('button', { name: 'About', exact: true }).click();
   await expect(restart).toBeVisible();
   await expect(page.getByRole('button', { name: 'Install update', exact: true })).toHaveCount(0);
+});
+
+test('wheel scrolling stays inside the settings page', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  await expectFixedWindow(page);
+  await expectInternalScroll(page.locator('.settings-shell'), page.locator('main'));
 });
 
 test('tabs restore their own scroll position and a shortcut conflict opens the requested recorder', async ({
@@ -1494,11 +1501,7 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
   await page.screenshot({ path: testInfo.outputPath('settings-storage-cleanup-done.png') });
 
   await page.setViewportSize({ width: 480, height: 560 });
-  for (const tab of [
-    { id: 'general', label: '常规' },
-    { id: 'clipboard', label: '剪贴板' },
-    { id: 'storage', label: '存储' },
-  ]) {
+  for (const tab of tabs) {
     await page.getByRole('button', { name: tab.label, exact: true }).click();
     expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true

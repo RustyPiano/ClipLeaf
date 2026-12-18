@@ -8,7 +8,7 @@
   import ItemMenu from './quickbar/ItemMenu.svelte';
   import SplitEditor from '$lib/split/SplitEditor.svelte';
   import AnnotationEditor from '$lib/annotation/AnnotationEditor.svelte';
-  import { getAbortSignal, onMount, tick } from 'svelte';
+  import { flushSync, getAbortSignal, onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { listen } from '@tauri-apps/api/event';
@@ -193,7 +193,7 @@
   let shortcutFailures = $state.raw<string[]>([]);
   const shortcutFailed = $derived(shortcutFailures.includes('globalShortcut'));
   let recordingBusy = $state(false);
-  let quickbarOpen = $state(false);
+  const quickbarOpen = $derived(clipboardStore.quickbarOpen);
   let targetRevision = $state(0);
   let pasteTarget = $state<string | null>(null);
 
@@ -214,6 +214,13 @@
   });
 
   let openAnimation: Animation | undefined;
+
+  function finishHiddenAnimations() {
+    for (const animation of document.getAnimations()) {
+      if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+    }
+  }
+
   let hiddenDetail = $state.raw<ActionDetail | null>(null);
   $effect(() => {
     hiddenDetail = null;
@@ -912,9 +919,10 @@
       }),
       listen('shortcut-failed', () => void checkShortcuts(true)),
       listen<{ panel?: QuickBarPanel }>('quickbar-opened', (event) => {
+        if (!quickbarOpen) finishHiddenAnimations();
         clipboardStore.leaveCopyHistory();
         clipActions.form = null;
-        quickbarOpen = true;
+        clipboardStore.quickbarOpen = true;
         result = null;
         menu = null;
         void checkShortcuts();
@@ -955,6 +963,10 @@
       listen('quickbar-focus-search', focusSearch),
       listen('quickbar-target-changed', () => targetRevision++, { target: 'main' }),
       listen('quickbar-hidden', () => {
+        clipboardStore.quickbarOpen = false;
+        openAnimation?.cancel();
+        clearTimeout(previewTimer);
+        resizing = false;
         if (clipboardStore.keepOpen) clipActions.useNotice = '';
         clipActions.form = null;
         splitting = undefined;
@@ -964,7 +976,6 @@
         confirmStore.cancel();
         hover.disarm();
         list?.cancelReorder();
-        quickbarOpen = false;
         result = null;
         tips.reset();
         menu = null;
@@ -972,6 +983,8 @@
         narrowOpen = false;
         list?.scrollToTop();
         gearMenu = undefined;
+        flushSync();
+        finishHiddenAnimations();
       }),
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
@@ -1149,49 +1162,51 @@
         {/if}
       </aside>
     {/if}
-    {#if !editorOpen}<Toast inline />{/if}
+    {#if quickbarOpen && !editorOpen}<Toast inline />{/if}
   </div>
 
-  {#if menuShown}
-    <div
-      class="fixed inset-0 z-40"
-      out:fadeMenu
-      {@attach (node) => {
-        menuLayer = node;
-      }}
-    >
-      <button
-        type="button"
-        class="absolute inset-0"
-        tabindex="-1"
-        aria-label={t.close}
-        onmousedown={(event) => event.preventDefault()}
-        onclick={closeMenu}
-      ></button>
-      {#key gearMenu ?? menu}
-        {#if gearMenu && gear}
-          <QuickBarMenu
-            button={gear}
-            keyboard={gearMenu?.keyboard === true}
-            close={closeMenu}
-            openSettings={() => openSettings()}
-            {openNewPinned}
-            {changeRecording}
-            {clearHistory}
-            {recordingBusy}
-          />
-        {:else if menu && selectedItem}
-          <ItemMenu
-            selected={selectedClips}
-            item={selectedItem}
-            position={menu}
-            close={closeMenu}
-            {host}
-          />
-        {/if}
-      {/key}
-    </div>
-  {/if}
+  {#key quickbarOpen}
+    {#if menuShown}
+      <div
+        class="fixed inset-0 z-40"
+        out:fadeMenu
+        {@attach (node) => {
+          menuLayer = node;
+        }}
+      >
+        <button
+          type="button"
+          class="absolute inset-0"
+          tabindex="-1"
+          aria-label={t.close}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={closeMenu}
+        ></button>
+        {#key gearMenu ?? menu}
+          {#if gearMenu && gear}
+            <QuickBarMenu
+              button={gear}
+              keyboard={gearMenu?.keyboard === true}
+              close={closeMenu}
+              openSettings={() => openSettings()}
+              {openNewPinned}
+              {changeRecording}
+              {clearHistory}
+              {recordingBusy}
+            />
+          {:else if menu && selectedItem}
+            <ItemMenu
+              selected={selectedClips}
+              item={selectedItem}
+              position={menu}
+              close={closeMenu}
+              {host}
+            />
+          {/if}
+        {/key}
+      </div>
+    {/if}
+  {/key}
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   <footer
     class="qb-footer relative flex flex-none items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-muted-foreground"
@@ -1286,8 +1301,10 @@
     </div>
   </footer>
 </div>
-{#if splitting}
-  <SplitEditor bind:this={splitEditor} {...splitting} close={closeEditor} />
-{:else if annotation}
-  <AnnotationEditor bind:this={editor} item={annotation} close={closeEditor} />
-{/if}
+{#key quickbarOpen || !!annotation}
+  {#if splitting}
+    <SplitEditor bind:this={splitEditor} {...splitting} close={closeEditor} />
+  {:else if annotation}
+    <AnnotationEditor bind:this={editor} item={annotation} close={closeEditor} />
+  {/if}
+{/key}

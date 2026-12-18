@@ -334,6 +334,7 @@
       following.push(node);
     const height = row.offsetHeight;
     void tick().then(() => {
+      if (!clipboardStore.quickbarOpen) return;
       for (const node of following) {
         if (!node.isConnected) continue;
         node.getAnimations().forEach((animation) => animation.cancel());
@@ -447,7 +448,7 @@
     aria-busy={clipboardStore.interactionPending}
     bind:this={resultsScroller}
     {@attach observeScroller}
-    class="relative min-h-0 flex-1 overflow-y-auto px-2"
+    class="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2"
     class:ordering={!!drag}
     onpointermove={moveReorder}
     onpointerup={dropReorder}

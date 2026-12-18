@@ -307,7 +307,7 @@
   {/snippet}
   <div
     bind:this={body}
-    class="reader h-full cursor-text overflow-auto select-text"
+    class="reader h-full cursor-text overflow-auto overscroll-contain select-text"
     {...readerAttributes}
     aria-label={labels[mode]}
     aria-multiselectable="true"
