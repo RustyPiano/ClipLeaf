@@ -1,0 +1,889 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { useTauriMock } from './tauri-mock';
+
+export function useQuickbarMock() {
+  useTauriMock('main', () => {
+    const w = window as any;
+    let initialHistory = true;
+    let keepOpen = false;
+    w.pasteTarget = 'PowerPoint';
+    let imageToken = 0;
+    const clips = Array.from({ length: 1001 }, (_, index) => ({
+      id: `clip-${index}`,
+      contentType: 'text',
+      content: btoa(`Clipboard entry ${index}`),
+      timestamp: Math.floor(Date.now() / 1000) - index * 60,
+      copiedAt: null as number | null,
+      sourceUrl: null as string | null,
+      sourceDevice: null as string | null,
+      isPinned: false,
+      pinOrder: null as number | null,
+      label: null as string | null,
+      sourceApp: 'Editor',
+      hasHtml: false,
+      contentBytes: 20,
+      fileCount: 0,
+      isLink: false,
+    }));
+    const isLinkText = (text: string) => /^\s*https?:\/\/\S+\s*$/.test(text);
+    const decodeContent = (content: string) =>
+      new TextDecoder().decode(Uint8Array.from(atob(content), (c) => c.charCodeAt(0)));
+    const searchExample = 'ＡＢＣ 设计评审';
+    const searchPrefix = 'Project notes\n'.repeat(40) + '𠮷 ';
+    const examples = [
+      'Keep common actions close to the content.\n\nThe list should be easy to scan, with room for text and a consistent visual rhythm.',
+      'https://developer.apple.com/design/human-interface-guidelines/',
+      '',
+      '{ "theme": "system", "autoPaste": true }',
+      '',
+      '周会纪要：确认搜索体验、鼠标操作与发布验收。',
+      'bun run check && bun run test:ui',
+      'Release notes — clipboard history and search improvements',
+    ];
+    examples.forEach((text, index) => {
+      if (text) {
+        clips[index].content = btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+        clips[index].isLink = isLinkText(text);
+      }
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 80;
+    canvas.height = 40;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#476ac7';
+    context.fillRect(0, 0, 80, 40);
+    context.fillStyle = '#d9e5ff';
+    context.fillRect(12, 12, 56, 16);
+    clips[1] = {
+      ...clips[1],
+      sourceApp: 'A Very Long Source Application Name That Forces Metadata Truncation',
+    };
+    clips[2] = {
+      ...clips[2],
+      contentType: 'image',
+      content: canvas.toDataURL(),
+      contentBytes: 750 * 1024,
+    };
+    clips[4] = {
+      ...clips[4],
+      contentType: 'files',
+      content: btoa(JSON.stringify(['/tmp/report.pdf', '/tmp/budget.xlsx'])),
+      fileCount: 2,
+    };
+    clips[3].hasHtml = true;
+    clips[9] = { ...clips[2], id: 'clip-9', timestamp: clips[9].timestamp };
+    const agenda = document.createElement('canvas');
+    agenda.width = 800;
+    agenda.height = 520;
+    const pen = agenda.getContext('2d')!;
+    pen.fillStyle = '#fcfbf8';
+    pen.fillRect(0, 0, agenda.width, agenda.height);
+    pen.fillStyle = '#d9d5cb';
+    pen.fillRect(68, 175, 664, 2);
+    const agendaLines = ['Team meeting', 'Review  design notes', 'Review launch dates'].map(
+      (text, row) => {
+        pen.font = row ? '42px sans-serif' : 'bold 56px sans-serif';
+        pen.fillStyle = row ? '#344459' : '#173c32';
+        const baseline = 120 + row * 130;
+        pen.fillText(text, 68, baseline);
+        const segments = Array.from(text.matchAll(/\S+/g), (match) => {
+          const start = match.index!;
+          const metrics = pen.measureText(match[0]);
+          return {
+            start,
+            end: start + match[0].length,
+            x: (68 + pen.measureText(text.slice(0, start)).width) / agenda.width,
+            y: (baseline - metrics.actualBoundingBoxAscent - 5) / agenda.height,
+            width: metrics.width / agenda.width,
+            height:
+              (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent + 10) /
+              agenda.height,
+          };
+        });
+        return { text, segments };
+      }
+    );
+    clips[9].content = agenda.toDataURL();
+    const annotations = new Map<string, string>();
+    const imageText = (id: string) =>
+      id === 'clip-9' && !w.recognizing && !annotations.has(id) ? agendaLines : [];
+    clips[6] = { ...clips[6], label: 'Build gate' };
+    clips[7] = {
+      ...clips[7],
+      contentType: 'files',
+      content: btoa(JSON.stringify(['/tmp/report.pdf', '/tmp/budget.xlsx'])),
+      fileCount: 3,
+    };
+    clips[8] = {
+      ...clips[8],
+      contentType: 'files',
+      content: btoa(JSON.stringify(['C:\\Users\\me\\report.docx'])),
+      fileCount: 1,
+    };
+    clips[22].copiedAt = clips[500].timestamp - 0.375;
+    const browserIcon = document.createElement('canvas');
+    browserIcon.width = browserIcon.height = 32;
+    const brush = browserIcon.getContext('2d')!;
+    brush.fillStyle = '#2f7d5b';
+    brush.beginPath();
+    brush.arc(16, 16, 15, 0, Math.PI * 2);
+    brush.fill();
+    brush.fillStyle = '#f4f1e6';
+    brush.beginPath();
+    brush.arc(16, 16, 6, 0, Math.PI * 2);
+    brush.fill();
+    const extraDetails: Record<string, object> = {};
+    w.loadMetadataExamples = () => {
+      const now = Date.now() / 1000;
+      const tracked =
+        'https://www.bilibili.com/video/BV1q5CLzcEaV/?spm_id_from=333.1007.tianma.1-1-1.click&vd_source=2c8f7f0b1a9d';
+      const cleaned = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+      const notes = [
+        'Writing guidelines',
+        '',
+        'Use plain words that people already know, and name controls by what they do.',
+        'Keep labels short so they scan well in narrow windows.',
+        'Write errors that explain what happened and how to fix it.',
+        'Leave out decoration that does not help people finish the task.',
+      ].join('\n');
+      const examples = [
+        {
+          id: 'meta-tracked',
+          text: tracked,
+          sourceUrl: 'https://www.bilibili.com/video/BV1q5CLzcEaV/',
+          copiedAt: now - 20,
+          isLink: true,
+          hasHtml: false,
+        },
+        {
+          id: 'meta-cleaned',
+          text: cleaned,
+          sourceUrl: 'https://news.ycombinator.com/item?id=42',
+          copiedAt: now - 5 * 60,
+          isLink: true,
+          hasHtml: false,
+        },
+        {
+          id: 'meta-notes',
+          text: notes,
+          sourceUrl: 'https://developer.apple.com/design/human-interface-guidelines/writing',
+          copiedAt: now - 25 * 60,
+          isLink: false,
+          hasHtml: true,
+        },
+      ];
+      extraDetails['meta-tracked'] = {
+        cleanedText: 'https://www.bilibili.com/video/BV1q5CLzcEaV/',
+        originalText: null,
+      };
+      extraDetails['meta-cleaned'] = {
+        cleanedText: null,
+        originalText: cleaned + '&si=Xk2s9a8LmQ',
+        removedTracking: ['si'],
+        reportSites: ['youtube.com'],
+        reportParams: ['si'],
+      };
+      clips.unshift(
+        ...examples.map(({ text, ...example }, index) => {
+          const bytes = new TextEncoder().encode(text);
+          return {
+            ...clips[0],
+            ...example,
+            contentType: 'text',
+            content: btoa(String.fromCharCode(...bytes)),
+            contentBytes: bytes.length,
+            timestamp: now + 3 - index,
+            sourceApp: 'Google Chrome',
+            sourceDevice: null,
+            fileCount: 0,
+          };
+        })
+      );
+      w.emitTestEvent('clips-used', null);
+    };
+    const remoteFiles = [
+      { name: 'notes.pdf', bytes: 2048, directory: false },
+      { name: 'Archive.zip', bytes: 0, directory: true },
+    ];
+    w.loadTemplate = (text: string, clipboard: string) => {
+      w.clipboardText = clipboard;
+      const bytes = new TextEncoder().encode(text);
+      clips.unshift({
+        ...clips[0],
+        id: 'template',
+        content: btoa(String.fromCharCode(...bytes)),
+        contentBytes: bytes.length,
+        isPinned: true,
+        pinOrder: 1,
+        hasHtml: true,
+      });
+      w.emitTestEvent('clips-used', null);
+    };
+    w.splitExample = (text: string, html: string | null) => {
+      const bytes = new TextEncoder().encode(text);
+      clips[1] = {
+        ...clips[0],
+        id: 'split-example',
+        timestamp: clips[1].timestamp,
+        content: btoa(String.fromCharCode(...bytes)),
+        contentBytes: bytes.length,
+        hasHtml: html !== null,
+      };
+      w.splitHtml = html;
+      w.emitTestEvent('clips-used', null);
+    };
+    w.loadFolder = () => {
+      clips[0] = {
+        ...clips[0],
+        id: 'folder',
+        contentType: 'files',
+        content: btoa(JSON.stringify(['/Users/me/Projects'])),
+        fileCount: 1,
+      };
+      w.emitTestEvent('clips-used', null);
+    };
+    w.loadRemoteFiles = () => {
+      w.syncStatus.devices = [w.peer];
+      for (const index of [0, 1]) {
+        const id = 'remote-' + index;
+        w.remote[id] = { ready: false, online: true, changed: false, received: 0, total: 2048 };
+        clips[index] = {
+          ...clips[index],
+          id,
+          contentType: 'files',
+          sourceDevice: w.peer.name,
+          content: btoa(JSON.stringify(remoteFiles.map((file) => file.name))),
+          fileCount: 2,
+          contentBytes: 2048,
+          isLink: false,
+        };
+      }
+      w.emitTestEvent('clips-used', null);
+    };
+    let deleted: { index: number; item: (typeof clips)[number] } | undefined;
+    const appIcon = canvas.toDataURL();
+    const composites = new Map<string, string>();
+    const originals = new Map([['clip-9', clips[9].content]]);
+    w.annotationImage = (width: number, height: number, contrast = false) => {
+      const source = document.createElement('canvas');
+      source.width = width;
+      source.height = height;
+      const ctx = source.getContext('2d')!;
+      ctx.scale(width / 640, height / 416);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 640, 416);
+      ctx.fillStyle = '#f4f6f9';
+      ctx.fillRect(0, 0, 150, 416);
+      ctx.fillStyle = '#18181b';
+      ctx.font = 'bold 16px system-ui';
+      ctx.fillText('Export data', 178, 44);
+      ctx.font = '12px system-ui';
+      ctx.fillText('Project settings', 14, 44);
+      ctx.fillText('Choose the data you want to export.', 178, 83);
+      for (const [i, name] of ['Orders', 'Customers', 'Refunds'].entries()) {
+        ctx.fillText(name, 178, 155 + i * 54);
+        ctx.strokeStyle = '#e8ebef';
+        ctx.strokeRect(178, 170 + i * 54, 432, 1);
+      }
+      ctx.fillStyle = '#3071f4';
+      ctx.fillRect(532, 326, 78, 36);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('Export', 551, 348);
+      if (contrast) {
+        const gradient = ctx.createLinearGradient(220, 0, 520, 0);
+        gradient.addColorStop(0, '#202636');
+        gradient.addColorStop(1, '#fafafa');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(220, 120, 300, 180);
+      }
+      originals.set('clip-2', source.toDataURL());
+    };
+    let pasteFormat = 'original';
+    w.__setPasteFormat = (value: string) => {
+      pasteFormat = value;
+    };
+    const favorites = () =>
+      clips
+        .filter((item) => item.isPinned)
+        .sort((a, b) => (a.pinOrder ?? Infinity) - (b.pinOrder ?? Infinity));
+    w.tieFavorites = () => {
+      clips[1].pinOrder = clips[2].pinOrder = 1;
+      clips[2].timestamp = clips[1].timestamp + 1;
+    };
+    return async (cmd: string, args: any) => {
+      if (cmd === 'set_quickbar_keep_open') {
+        keepOpen = args.enabled;
+        return null;
+      }
+      if (cmd === 'quickbar_target_name') return w.pasteTarget;
+      if (cmd === 'read_clipboard_text') return w.clipboardText;
+      if (cmd === 'shortcut_failures') return [];
+      if (cmd === 'missing_file_indices') return w.missingFiles ?? [];
+      if (cmd === 'set_capture_paused') {
+        w.paused = args.paused;
+        w.emitTestEvent('settings-changed');
+        return null;
+      }
+      if (cmd === 'get_settings')
+        return {
+          autoPaste: w.autoPaste ?? true,
+          maxHistoryItems: 10000,
+          capturePaused: w.paused ?? false,
+          ignoredApps: [],
+          pasteFormat,
+          locale: w.locale ?? 'en',
+          onboardingCompleted: true,
+          globalShortcut: 'CommandOrControl+Shift+V',
+        };
+      if (cmd === 'get_update_status')
+        return {
+          available: false,
+          currentVersion: '2.5.3',
+          latestVersion: null,
+          body: null,
+          date: null,
+        };
+      if (cmd === 'check_accessibility_permission') return true;
+      if (cmd === 'get_app_icon')
+        return args.name === 'Editor'
+          ? appIcon
+          : args.name === 'Google Chrome'
+            ? browserIcon.toDataURL()
+            : null;
+      if (cmd === 'get_pinned_clips') return structuredClone(favorites());
+      if (cmd === 'move_pinned' || cmd === 'reorder_pinned') {
+        if (w.failMove) throw new Error('Move failed');
+        const pinned = favorites();
+        const from = pinned.findIndex((item) => item.id === args.id);
+        if (from < 0) throw new Error('Not a favorite');
+        const [item] = pinned.splice(from, 1);
+        let to = 0;
+        if (cmd === 'reorder_pinned') to = Math.max(0, from + (args.direction === 'up' ? -1 : 1));
+        else if (args.after !== null) {
+          to = pinned.findIndex((entry) => entry.id === args.after) + 1;
+          if (!to) throw new Error('Missing favorite');
+        }
+        pinned.splice(to, 0, item);
+        pinned.forEach((entry, index) => (entry.pinOrder = index + 1));
+        return null;
+      }
+      const matchesFilter = (item: (typeof clips)[number], filter?: string) => {
+        if (args.sourceApp && item.sourceApp !== args.sourceApp) return false;
+        if (!filter || filter === 'all') return true;
+        if (filter === 'image') return item.contentType === 'image';
+        if (filter === 'files') return item.contentType === 'files';
+        if (filter === 'text') return item.contentType === 'text';
+        if (filter === 'link') return item.contentType === 'text' && item.isLink;
+        return true;
+      };
+      if (cmd === 'get_recent_clips') {
+        if (initialHistory) {
+          initialHistory = false;
+          setTimeout(() => w.emitTestEvent('quickbar-opened'), 5);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const pool = clips.filter((item) => !item.isPinned && matchesFilter(item, args.filter));
+        const start = args.beforeId ? pool.findIndex((item) => item.id === args.beforeId) + 1 : 0;
+        return structuredClone(pool.slice(start, start + args.limit));
+      }
+      if (cmd === 'get_copy_history') {
+        type Clip = (typeof clips)[number];
+        const time = (item: Clip) => item.copiedAt ?? item.timestamp;
+        const compare = (item: Clip, boundary: { time: number; id: string }) =>
+          boundary.time - time(item) ||
+          (item.id < boundary.id ? 1 : item.id > boundary.id ? -1 : 0);
+        const rows = [...clips].sort((a, b) => compare(a, { time: time(b), id: b.id }));
+        const index = rows.findIndex((row) => row.id === args.id);
+        if (index < 0) throw new Error('Missing history anchor');
+        const { newer, older } = args.cursor ?? {};
+        const before = newer ? rows.filter((row) => compare(row, newer) < 0) : rows.slice(0, index);
+        const after = older ? rows.filter((row) => compare(row, older) > 0) : rows.slice(index + 1);
+        const items = [
+          ...(older ? [] : before.slice(-args.limit)),
+          ...(args.cursor ? [] : [rows[index]]),
+          ...(newer ? [] : after.slice(0, args.limit)),
+        ];
+        return structuredClone({
+          items,
+          hasNewer: !!older || before.length > args.limit,
+          hasOlder: !!newer || after.length > args.limit,
+        });
+      }
+      if (cmd === 'delete_clip') {
+        const index = clips.findIndex((row) => row.id === args.id);
+        if (index < 0) throw new Error('Missing clip');
+        deleted = { index, item: clips.splice(index, 1)[0] };
+        return null;
+      }
+      if (cmd === 'undo_delete_clip') {
+        if (!deleted || deleted.item.id !== args.id) throw new Error('Missing deleted clip');
+        clips.splice(deleted.index, 0, deleted.item);
+        deleted = undefined;
+        return null;
+      }
+      if (cmd === 'search_clips') {
+        await new Promise((resolve) => setTimeout(resolve, 90));
+        if (args.query === 'needle' || args.query === 'abc "设计"') {
+          const needle = args.query === 'needle';
+          const excerpt = needle ? 'needle' : searchExample;
+          const offset = needle ? 'A wrapped line\n'.repeat(120).length : searchPrefix.length;
+          const title = needle
+            ? [[0, 6]]
+            : [
+                [0, 3],
+                [4, 6],
+              ];
+          const textRanges = title.map(([start, end]) => [start + offset, end + offset]);
+          if (!needle)
+            textRanges.push([offset + searchExample.length + 1, offset + searchExample.length + 4]);
+          return [
+            {
+              ...clips[0],
+              id: needle ? 'needle' : 'mixed-search',
+              content: btoa(String.fromCharCode(...new TextEncoder().encode(excerpt))),
+              contentBytes: 2000,
+              highlights: {
+                title,
+                textRanges,
+                label: [],
+                sourceApp: [],
+                filenames: [],
+                directory: [],
+              },
+            },
+          ];
+        }
+        if (args.query === 'review')
+          return [
+            {
+              ...clips[9],
+              contentBytes: 5 * 1024 * 1024,
+              highlights: {
+                imageExcerpt: agendaLines[1].text,
+                title: [[0, 6]],
+                imageRanges: [
+                  [13, 19],
+                  [34, 40],
+                ],
+                label: [],
+                sourceApp: [],
+                filenames: [],
+                directory: [],
+              },
+            },
+          ];
+        return args.query === 'many'
+          ? clips.filter(
+              (item) => (!args.pinnedOnly || item.isPinned) && matchesFilter(item, args.filter)
+            )
+          : [
+              {
+                ...clips[0],
+                id: args.query,
+                contentBytes: args.query === 'large' ? 2_000_000 : 100,
+                content: btoa(String.fromCharCode(...new TextEncoder().encode(args.query))),
+              },
+            ];
+      }
+      if (cmd === 'toggle_pin' || cmd === 'set_clip_label') {
+        const item = clips.find((item) => item.id === args.id);
+        if (item) {
+          if (cmd === 'toggle_pin') item.isPinned = args.isPinned;
+          else item.label = args.label;
+        }
+        return null;
+      }
+      if (cmd === 'batch_toggle_pin') {
+        let changed = 0;
+        for (const id of args.ids) {
+          const item = clips.find((entry) => entry.id === id);
+          if (item && item.isPinned !== args.isPinned) {
+            item.isPinned = args.isPinned;
+            changed += 1;
+          }
+        }
+        return changed;
+      }
+      if (cmd === 'set_quickbar_panel') return null;
+      if (cmd === 'update_clip_content') {
+        const item = clips.find((entry) => entry.id === args.id);
+        if (item) {
+          item.content = btoa(String.fromCharCode(...new TextEncoder().encode(args.content)));
+          item.contentBytes = args.content.length;
+          item.hasHtml = false;
+          item.isLink = isLinkText(args.content);
+        }
+        return null;
+      }
+      if (cmd === 'create_pinned_clip') {
+        const created = {
+          id: 'created-pinned',
+          contentType: 'text',
+          content: btoa(String.fromCharCode(...new TextEncoder().encode(args.content))),
+          timestamp: Math.floor(Date.now() / 1000) + 10,
+          isPinned: true,
+          copiedAt: Math.floor(Date.now() / 1000) + 10,
+          sourceUrl: null,
+          sourceDevice: null,
+          pinOrder: 99,
+          label: args.label,
+          sourceApp: 'ClipLeaf',
+          hasHtml: false,
+          contentBytes: args.content.length,
+          fileCount: 0,
+          isLink: isLinkText(args.content),
+        };
+        clips.unshift(created);
+        return structuredClone(created);
+      }
+      if (cmd === 'drag_clips') {
+        for (const [id, name] of args.items) {
+          if (name !== null) continue;
+          if (w.remote[id] && !w.remote[id].ready) throw 'remote_files_not_ready';
+          if (w.missingFiles?.length) throw 'File or folder no longer exists';
+        }
+        if (w.holdDrag) await new Promise<void>((resolve) => (w.cancelDrag = resolve));
+        return null;
+      }
+      if (cmd === 'save_clip_file') {
+        window.dispatchEvent(new Event('blur'));
+        if (w.saveFails) throw new Error('Permission denied');
+        return false;
+      }
+      if (cmd === 'discard_image') return null;
+      if (cmd === 'prepare_image') {
+        const result = {
+          token: ++imageToken,
+          url: canvas.toDataURL(),
+          bytes: args.targetKb ? (args.targetKb - 1) * 1024 : 0,
+          originalBytes: args.targetKb
+            ? clips.find((item) => item.id === args.ids[0])!.contentBytes
+            : 0,
+          hasTransparency: !!args.targetKb && !!w.transparentImage,
+          originalWidth: 80,
+          originalHeight: 40,
+          width: args.targetKb ? (w.transparentImage ? 80 : 40) : args.horizontal ? 160 : 80,
+          height: args.targetKb ? (w.transparentImage ? 40 : 20) : args.horizontal ? 40 : 80,
+          jpeg: !!args.targetKb,
+        };
+        if (w.deferImage === args.targetKb && args.targetKb)
+          return new Promise((resolve) => (w.finishImage = () => resolve(result)));
+        return result;
+      }
+      if (cmd === 'get_clip_html') return args.id === 'split-example' ? w.splitHtml : null;
+      if (cmd === 'preview_table_cells') {
+        return args.ids.flatMap((id: string) => {
+          const item = clips.find((entry) => entry.id === id)!;
+          if (item.contentType === 'image') return [];
+          const value = decodeContent(item.content);
+          return [item.contentType === 'files' ? JSON.parse(value).join('\n') : value];
+        });
+      }
+      if (cmd === 'preview_clip_text') {
+        if (args.joinLines && args.ids[0] === 'needle')
+          return 'A wrapped line '.repeat(120) + 'needle at the end';
+        const items = args.ids.map((id: string) => clips.find((entry) => entry.id === id));
+        return items
+          .filter((item: (typeof clips)[number]) => item.contentType !== 'image')
+          .map((item: (typeof clips)[number]) => {
+            const value = decodeContent(item.content);
+            if (item.contentType !== 'files') return value;
+            return w.remote[item.id]?.ready
+              ? remoteFiles.map((file) => '/received/' + item.id + '/' + file.name).join('\n')
+              : JSON.parse(value).join('\n');
+          })
+          .join('\n');
+      }
+      if (cmd === 'decode_qr_code')
+        return args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null;
+      if (cmd === 'get_clip' && args.id === 'uncleaned') {
+        return {
+          id: args.id,
+          contentType: 'text',
+          text: 'https://example.org/?utm_source=feed',
+          cleanedText: 'https://example.org/',
+          originalText: null,
+          removedTracking: [],
+          truncated: false,
+        };
+      }
+      if (cmd === 'get_clip' && (args.id === 'tracked' || args.id === 'shared-post')) {
+        const text =
+          args.id === 'shared-post'
+            ? 'Read this: https://reader@example.com:8443/post?id=1'
+            : 'https://reader@example.com:8443/post?id=1';
+        return {
+          id: args.id,
+          contentType: 'text',
+          text,
+          filePaths: [],
+          truncated: false,
+          imageUrl: null,
+          originalText: text + '&utm_source=feed&spm_id_from=333',
+          removedTracking: ['utm_source', 'spm_id_from'],
+          reportSites: ['example.com'],
+          reportParams: ['utm_*', 'spm_id_from'],
+          cleanedText: null,
+          hasPhotos: false,
+        };
+      }
+      if (cmd === 'get_annotation')
+        return {
+          original: originals.get(args.id) ?? canvas.toDataURL(),
+          document: annotations.get(args.id) ?? null,
+          synced: w.syncStatus.devices.length > 0,
+        };
+      if (cmd === 'save_annotation' || cmd === 'remove_annotation') {
+        if (w.holdAnnotation) await new Promise<void>((resolve) => (w.finishAnnotation = resolve));
+        if (w.failAnnotation) throw new Error('Save failed');
+        const clip = clips.find((entry) => entry.id === args.id)!;
+        const hasAnnotation = cmd === 'save_annotation';
+        let source: HTMLCanvasElement | HTMLImageElement;
+        if (hasAnnotation) {
+          source = document.createElement('canvas');
+          source.width = args.image.width;
+          source.height = args.image.height;
+          source.getContext('2d')!.putImageData(args.image, 0, 0);
+          annotations.set(args.id, args.json);
+          composites.set(args.id, source.toDataURL());
+        } else {
+          annotations.delete(args.id);
+          composites.delete(args.id);
+          source = new Image();
+          source.src = originals.get(args.id) ?? canvas.toDataURL();
+          await source.decode();
+        }
+        const full = composites.get(args.id) ?? originals.get(args.id) ?? canvas.toDataURL();
+        const thumb = document.createElement('canvas');
+        const scale = Math.min(1, 256 / Math.max(source.width, source.height));
+        thumb.width = Math.round(source.width * scale);
+        thumb.height = Math.round(source.height * scale);
+        thumb.getContext('2d')!.drawImage(source, 0, 0, thumb.width, thumb.height);
+        const patch = {
+          content: thumb.toDataURL(),
+          contentBytes: atob(full.split(',')[1]).length,
+          hasAnnotation,
+        };
+        Object.assign(clip, patch);
+        return patch;
+      }
+      if (cmd === 'get_image_text') return imageText(args.id);
+      if (cmd === 'get_clip' && args.id === 'clip-2' && w.qrPending)
+        return { id: args.id, contentType: 'image', qrPending: true, imageUrl: null };
+      if (cmd === 'get_clip' && (args.id === 'clip-2' || args.id === 'clip-9'))
+        return {
+          id: args.id,
+          contentType: 'image',
+          text: '',
+          filePaths: [],
+          imageUrl:
+            composites.get(args.id) ??
+            originals.get(args.id) ??
+            w.qrImage ??
+            clips.find((entry) => entry.id === args.id)!.content,
+          imageText: imageText(args.id),
+          qrPending: false,
+          qrUnreadable: false,
+          qrText:
+            args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null,
+        };
+      if (cmd === 'get_clip') {
+        const item = clips.find((entry) => entry.id === args.id);
+        if (item?.contentType === 'files') {
+          const remote = w.remote[item.id];
+          const filePaths: string[] = remote
+            ? remote.ready
+              ? remoteFiles.map((file) => '/received/' + item.id + '/' + file.name)
+              : []
+            : JSON.parse(decodeContent(item.content));
+          return {
+            id: args.id,
+            contentType: 'files',
+            sourceDevice: item.sourceDevice,
+            remoteFiles: remote ? remoteFiles : null,
+            hasPhotos: !!remote?.ready,
+            text: filePaths.join('\n'),
+            filePaths,
+            truncated: false,
+            imageUrl: null,
+          };
+        }
+        return {
+          id: args.id,
+          contentType: 'text',
+          sourceDevice: item?.sourceDevice ?? null,
+          text:
+            args.id === 'large' && args.forActions
+              ? 'long '.repeat(210000) + 'tail'
+              : args.id === 'mixed-search'
+                ? searchPrefix + searchExample + '\nABC'
+                : args.id === 'needle'
+                  ? 'A wrapped line\n'.repeat(120) + 'needle at the end'
+                  : item
+                    ? decodeContent(item.content)
+                    : `Detail for ${args.id}`,
+          filePaths: [],
+          truncated: args.id === 'large' && !args.forActions,
+          imageUrl: null,
+          ...extraDetails[args.id],
+        };
+      }
+      if (
+        [
+          'paste_clip',
+          'paste_clips',
+          'hide_quickbar',
+          'use_draft',
+          'start_paste_sequence',
+          'start_fragment_sequence',
+          'use_image_result',
+          'use_clip_file',
+        ].includes(cmd)
+      ) {
+        if (keepOpen && cmd !== 'hide_quickbar' && !cmd.startsWith('start_')) {
+          if (cmd === 'paste_clip' || cmd === 'paste_clips') {
+            const index = clips.findIndex((entry) => entry.id === (args.id ?? args.ids[0]));
+            if (index >= 0) {
+              const [entry] = clips.splice(index, 1);
+              entry.timestamp = Math.max(Date.now() / 1000, clips[0].timestamp) + 1;
+              clips.unshift(entry);
+            }
+            w.emitTestEvent('clips-used', null);
+          }
+          const paste = (args.mode === 'default') === (w.autoPaste ?? true);
+          if (!paste) return 'copied';
+          window.dispatchEvent(new Event('blur'));
+          return w.pasteTarget ? 'pasteRequested' : 'copiedOnly';
+        }
+        keepOpen = false;
+        w.emitTestEvent('quickbar-hidden');
+        return 'pasteRequested';
+      }
+      return null;
+    };
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('row').first()).toBeVisible();
+  });
+}
+
+export async function editRowLabel(page: Page, row: Locator) {
+  await row.locator('.clip-hit').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit label' }).click();
+}
+
+export async function hideWithoutAnimation(page: Page) {
+  await page.evaluate(async () => {
+    for (const animation of document.getAnimations()) animation.pause();
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args);
+      animation.pause();
+      return animation;
+    };
+    window.dispatchEvent(new Event('blur'));
+    await Promise.resolve();
+    (window as any).emitTestEvent('quickbar-hidden');
+  });
+}
+
+export async function expectListOnReopen(page: Page) {
+  const overlays = page.locator('section.quickbar-panel, [role=menu], [data-result], .reordering');
+  expect(await overlays.count()).toBe(0);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  expect(await overlays.count()).toBe(0);
+  await expect(page.getByRole('row').first()).toBeVisible();
+  await expect(page.getByRole('combobox')).toBeFocused();
+}
+
+export async function pressCenter(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded();
+  const box = (await target.boundingBox())!;
+  const x = Math.floor(box.x + box.width / 2);
+  const y = Math.floor(box.y + box.height / 2);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  return { x, y };
+}
+
+export async function openFavorites(page: Page, ids = ['clip-1', 'clip-2', 'clip-3']) {
+  await page.evaluate(async (ids) => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    await clipboardStore.batchTogglePin(ids);
+  }, ids);
+  await page
+    .getByRole('button', { name: /^Favorites/ })
+    .first()
+    .click();
+  await expect(page.locator('#clipboard-results')).toHaveAttribute(
+    'aria-rowcount',
+    String(ids.length)
+  );
+}
+
+export async function dragFavorite(page: Page, source: number, destination: number) {
+  const row = page.locator('#clip-item-clip-' + source);
+  const box = (await page.locator('#clip-item-clip-' + destination).boundingBox())!;
+  const { x } = await pressCenter(page, row.locator('.clip-hit'));
+  await page.mouse.move(x, box.y + box.height / 2, { steps: 5 });
+  await expect(row).toHaveClass(/reordering/);
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+}
+
+export async function showInHistory(page: Page) {
+  await expect(page.locator('#clipboard-results')).toHaveAttribute('aria-busy', 'false');
+  const input = page.getByRole('combobox');
+  await input.press('ControlOrMeta+k');
+  await expect(page.locator('#action-history')).toContainText('Show in history');
+  await page.getByPlaceholder('Search actions').fill('zlszck');
+  await expect(page.locator('#action-history')).toHaveAttribute('data-active', 'true');
+  await page.keyboard.press('Enter');
+  await expect(input).toHaveValue('Sorted by copy time');
+  await expect(input).not.toBeEditable();
+  await expect(page.locator('#clipboard-results')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.locator('.qb-filter-bar')).toHaveCount(0);
+}
+
+export async function searchForHistoryAnchor(page: Page) {
+  const input = page.getByRole('combobox');
+  await input.fill('many');
+  await expect(page.getByRole('grid')).toHaveAttribute('aria-rowcount', '1000');
+  for (let i = 0; i < 22; i++) await input.press('ArrowDown');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-22');
+}
+
+export async function showTemplate(page: Page, text: string, clipboard = '') {
+  await page.evaluate(
+    ([text, clipboard]) => (window as any).loadTemplate(text, clipboard),
+    [text, clipboard]
+  );
+  await page.getByRole('button', { name: /^Favorites/ }).click();
+  await expect(page.locator('#clip-item-template')).toBeVisible();
+  await page.locator('#quickbar-search').focus();
+}
+
+export async function keepQuickBarOpen(page: Page) {
+  await page.locator('[data-actions] > button').click();
+  await page.getByRole('menuitem', { name: 'Keep open' }).click();
+  await expect(page.getByRole('button', { name: 'Unpin window' })).toBeVisible();
+}
+
+export async function expectMenu(page: Page, groups: string[][]) {
+  const entries = page.locator('#menu-entries');
+  await expect
+    .poll(() =>
+      entries
+        .locator(':scope > button,:scope > hr')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => (node.tagName === 'HR' ? '|' : node.id.slice(7))).join(' ')
+        )
+    )
+    .toBe(groups.map((group) => group.join(' ')).join(' | '));
+}
+
+export const take = ['paste', 'copy'];
+export const save = ['copyFile', 'saveFile', 'sendToPhone'];
+export const organize = ['pin', 'edit', 'label', 'selectMultiple', 'source'];
