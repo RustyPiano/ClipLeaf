@@ -215,8 +215,8 @@
     close();
   }}
   class={[
-    'pairing-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md rounded-lg border border-border bg-card text-card-foreground shadow-lg backdrop:bg-background/80 backdrop:backdrop-blur-sm',
-    peer ? 'overflow-hidden p-0' : 'overflow-y-auto p-6',
+    'settings-dialog max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md',
+    peer ? 'overflow-hidden p-0' : 'overflow-y-auto p-5 sm:p-6',
   ]}
 >
   {#if peer}
@@ -259,13 +259,13 @@
           spellcheck="false"
           readonly={connecting}
           class={[
-            'w-full rounded-lg border px-4 py-3.5 text-center font-mono text-[clamp(1.25rem,5.5vw,1.75rem)] font-semibold uppercase tracking-[0.08em] [word-spacing:0.25em] transition-colors placeholder:text-muted-foreground/40 focus-visible:outline-none focus-visible:ring-2',
+            'settings-input-bare w-full rounded-lg border px-4 py-3.5 text-center font-mono text-[clamp(1.25rem,5.5vw,1.75rem)] font-semibold uppercase tracking-[0.08em] [word-spacing:0.25em] transition-colors placeholder:text-muted-foreground/40 focus-visible:outline-none focus-visible:ring-2',
             connecting
               ? 'cursor-wait bg-muted/60 text-muted-foreground'
-              : 'bg-muted/35 text-foreground',
+              : 'bg-[var(--settings-control-bg)] text-foreground',
             error
               ? 'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/30'
-              : 'border-input focus-visible:border-ring focus-visible:ring-ring/40',
+              : 'border-input focus-visible:border-foreground/35 focus-visible:ring-ring/25',
           ]}
           oninput={(event) => {
             if (!(event instanceof InputEvent && event.isComposing)) readCode();
@@ -296,10 +296,10 @@
           </p>
         {/if}
       </div>
-      <div class="flex flex-wrap justify-end gap-2.5 pt-1">
-        <Button variant="outline" onclick={close}>{t.cancel}</Button>
+      <div class="flex flex-wrap justify-end gap-2 pt-1">
+        <Button variant="outline" size="sm" class="rounded-lg" onclick={close}>{t.cancel}</Button>
         {#if canRetry}
-          <Button type="submit" class="gap-1.5">
+          <Button type="submit" size="sm" class="gap-1.5 rounded-lg">
             <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
             {labels.retry}
           </Button>
@@ -360,12 +360,12 @@
           <span class="leading-relaxed">{error}</span>
         </p>
       {/if}
-      <div class="flex flex-wrap justify-end gap-2.5 pt-1">
-        <Button variant="outline" onclick={close}>
+      <div class="flex flex-wrap justify-end gap-2 pt-1">
+        <Button variant="outline" size="sm" class="rounded-lg" onclick={close}>
           {code && remaining > 0 ? t.cancel : !code && !error ? t.cancel : t.close}
         </Button>
         {#if code && remaining > 0}
-          <Button onclick={copyCode} class="gap-1.5">
+          <Button size="sm" onclick={copyCode} class="gap-1.5 rounded-lg">
             {#if copied}
               <Check class="h-3.5 w-3.5" aria-hidden="true" />
               {t.copied}
@@ -375,7 +375,7 @@
             {/if}
           </Button>
         {:else if error || code}
-          <Button data-regenerate onclick={generate} class="gap-1.5">
+          <Button size="sm" data-regenerate onclick={generate} class="gap-1.5 rounded-lg">
             <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
             {labels.regenerate}
           </Button>
@@ -387,28 +387,6 @@
 
 <style>
   @media (prefers-reduced-motion: no-preference) {
-    @keyframes pairing-dialog-in {
-      from {
-        opacity: 0;
-        translate: 0 6px;
-        scale: 0.985;
-      }
-      to {
-        opacity: 1;
-        translate: 0 0;
-        scale: 1;
-      }
-    }
-
-    @keyframes pairing-backdrop-in {
-      from {
-        opacity: 0;
-      }
-      to {
-        opacity: 1;
-      }
-    }
-
     @keyframes pairing-pulse {
       0%,
       100% {
@@ -417,14 +395,6 @@
       50% {
         opacity: 0.35;
       }
-    }
-
-    .pairing-dialog[open] {
-      animation: pairing-dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-
-    .pairing-dialog[open]::backdrop {
-      animation: pairing-backdrop-in 120ms ease-out both;
     }
 
     .pairing-pulse {

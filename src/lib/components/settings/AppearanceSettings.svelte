@@ -1,8 +1,9 @@
 <script lang="ts">
   import Card from '$lib/components/ui/Card.svelte';
+  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import { themeStore } from '$lib/stores/theme.svelte';
   import { i18n, type Locale } from '$lib/i18n';
-  import { Monitor, Moon, Sun, Heart, Globe } from 'lucide-svelte';
+  import { Check } from 'lucide-svelte';
   import type { Settings } from '$lib/types';
 
   let {
@@ -14,10 +15,10 @@
   const t = $derived(i18n.t);
 
   const themes = [
-    { value: 'light' as const, icon: Sun, labelKey: 'themeLight' as const },
-    { value: 'dark' as const, icon: Moon, labelKey: 'themeDark' as const },
-    { value: 'light-pink' as const, icon: Heart, labelKey: 'themePink' as const },
-    { value: 'system' as const, icon: Monitor, labelKey: 'themeSystem' as const },
+    { value: 'light' as const, labelKey: 'themeLight' as const },
+    { value: 'dark' as const, labelKey: 'themeDark' as const },
+    { value: 'light-pink' as const, labelKey: 'themePink' as const },
+    { value: 'system' as const, labelKey: 'themeSystem' as const },
   ];
 
   const languages: { value: Locale; label: string }[] = [
@@ -27,73 +28,114 @@
 </script>
 
 <div class="space-y-6">
-  <h2 class="text-lg font-semibold">{t.settingsAppearance}</h2>
+  <h2 class="text-lg font-semibold tracking-[-0.015em]">{t.settingsAppearance}</h2>
 
-  <Card class="p-6 space-y-6">
-    <div class="space-y-3">
-      <span class="block text-sm font-medium" id="theme-label">{t.themeMode}</span>
+  <Card class="divide-y divide-border">
+    <div class="space-y-3 px-4 py-4 sm:px-5">
+      <span class="block text-sm font-medium leading-snug text-foreground" id="theme-label">
+        {t.themeMode}
+      </span>
       <div
-        class="grid grid-cols-2 sm:grid-cols-4 gap-4"
+        class="grid grid-cols-2 gap-3 sm:grid-cols-4"
         role="radiogroup"
         aria-labelledby="theme-label"
       >
         {#each themes as theme (theme.value)}
+          {@const selected = themeStore.current === theme.value}
           <label
-            class="flex flex-col items-center gap-3 p-4 rounded-lg border-2 transition-all hover:bg-muted/50 cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2
-                        {themeStore.current === theme.value
-              ? 'border-primary bg-primary/5'
-              : 'border-transparent bg-muted/20'}"
+            class={[
+              'group flex cursor-pointer flex-col gap-2 rounded-xl border p-2 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-2',
+              selected
+                ? 'border-primary bg-primary/[0.04]'
+                : 'border-border bg-background/40 hover:border-foreground/20 hover:bg-accent/40',
+            ]}
           >
             <input
               type="radio"
               name="theme"
               class="sr-only"
               aria-label={t[theme.labelKey]}
-              checked={themeStore.current === theme.value}
+              checked={selected}
               onchange={() => themeStore.setTheme(theme.value)}
             />
             <div
-              class="p-2 rounded-full {themeStore.current === theme.value
-                ? 'bg-primary text-primary-foreground'
-                : 'bg-background text-muted-foreground'}"
+              class="relative h-14 w-full overflow-hidden rounded-lg border border-black/10 dark:border-white/10"
+              aria-hidden="true"
             >
-              <theme.icon class="h-5 w-5" />
+              {#if theme.value === 'light'}
+                <div class="flex h-full flex-col bg-[#ffffff] p-2">
+                  <div class="h-1.5 w-10 rounded-full bg-[#e4e4e7]"></div>
+                  <div class="mt-2 space-y-1">
+                    <div class="h-2.5 w-full rounded bg-[#eeeeef]"></div>
+                    <div class="h-1.5 w-3/4 rounded-full bg-[#f0f0f2]"></div>
+                  </div>
+                  <div class="mt-auto ml-auto h-1.5 w-5 rounded-full bg-[#171717]"></div>
+                </div>
+              {:else if theme.value === 'dark'}
+                <div class="flex h-full flex-col bg-[#19191b] p-2">
+                  <div class="h-1.5 w-10 rounded-full bg-[#323238]"></div>
+                  <div class="mt-2 space-y-1">
+                    <div class="h-2.5 w-full rounded bg-[#28282d]"></div>
+                    <div class="h-1.5 w-3/4 rounded-full bg-[#242429]"></div>
+                  </div>
+                  <div class="mt-auto ml-auto h-1.5 w-5 rounded-full bg-[#f4f4f5]"></div>
+                </div>
+              {:else if theme.value === 'light-pink'}
+                <div class="flex h-full flex-col bg-[#fdfafb] p-2">
+                  <div class="h-1.5 w-10 rounded-full bg-[#ebd9df]"></div>
+                  <div class="mt-2 space-y-1">
+                    <div class="h-2.5 w-full rounded bg-[#f3eaed]"></div>
+                    <div class="h-1.5 w-3/4 rounded-full bg-[#f6eef1]"></div>
+                  </div>
+                  <div class="mt-auto ml-auto h-1.5 w-5 rounded-full bg-[#9f3c5c]"></div>
+                </div>
+              {:else}
+                <div class="grid h-full grid-cols-2">
+                  <div class="flex flex-col bg-[#ffffff] p-2 pr-1">
+                    <div class="h-1.5 w-5 rounded-full bg-[#e4e4e7]"></div>
+                    <div class="mt-2 h-2.5 w-full rounded-l bg-[#eeeeef]"></div>
+                    <div class="mt-1 h-1.5 w-4/5 rounded-full bg-[#f0f0f2]"></div>
+                  </div>
+                  <div class="flex flex-col border-l border-black/10 bg-[#19191b] p-2 pl-1">
+                    <div class="h-1.5 w-5 rounded-full bg-[#323238]"></div>
+                    <div class="mt-2 h-2.5 w-full rounded-r bg-[#28282d]"></div>
+                    <div class="mt-auto ml-auto h-1.5 w-4 rounded-full bg-[#f4f4f5]"></div>
+                  </div>
+                </div>
+              {/if}
+              {#if selected}
+                <span
+                  class="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xs"
+                >
+                  <Check class="settings-check-icon h-2.5 w-2.5" />
+                </span>
+              {/if}
             </div>
-            <span class="text-sm font-medium">{t[theme.labelKey]}</span>
+            <span
+              class={[
+                'text-center text-xs transition-colors',
+                selected
+                  ? 'font-medium text-foreground'
+                  : 'text-muted-foreground group-hover:text-foreground',
+              ]}
+            >
+              {t[theme.labelKey]}
+            </span>
           </label>
         {/each}
       </div>
     </div>
 
-    <div class="space-y-3 pt-4 border-t border-border">
-      <span class="block text-sm font-medium" id="lang-label">{t.language}</span>
-      <div class="grid grid-cols-2 gap-4" role="radiogroup" aria-labelledby="lang-label">
-        {#each languages as lang (lang.value)}
-          <label
-            class="flex items-center gap-3 p-3 rounded-lg border-2 transition-all hover:bg-muted/50 cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2
-                        {settings.locale === lang.value
-              ? 'border-primary bg-primary/5'
-              : 'border-transparent bg-muted/20'}"
-          >
-            <input
-              type="radio"
-              name="locale"
-              class="sr-only"
-              aria-label={lang.label}
-              value={lang.value}
-              bind:group={settings.locale}
-            />
-            <div
-              class="p-2 rounded-full {settings.locale === lang.value
-                ? 'bg-primary text-primary-foreground'
-                : 'bg-background text-muted-foreground'}"
-            >
-              <Globe class="h-4 w-4" />
-            </div>
-            <span class="text-sm font-medium">{lang.label}</span>
-          </label>
-        {/each}
-      </div>
+    <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+      <span class="text-sm font-medium leading-snug text-foreground" id="lang-label">
+        {t.language}
+      </span>
+      <SegmentedControl
+        labelledBy="lang-label"
+        options={languages}
+        value={settings.locale}
+        onSelect={(locale) => (settings.locale = locale)}
+      />
     </div>
   </Card>
 </div>

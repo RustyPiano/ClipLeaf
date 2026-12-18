@@ -2,7 +2,15 @@
   import Card from '$lib/components/ui/Card.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
-  import { Loader2, RefreshCw, Download, RotateCw, ClipboardCopy, FolderOpen } from 'lucide-svelte';
+  import {
+    Loader2,
+    RefreshCw,
+    Download,
+    RotateCw,
+    ClipboardCopy,
+    FolderOpen,
+    ExternalLink,
+  } from 'lucide-svelte';
   import WhatsNew from '$lib/components/WhatsNew.svelte';
   import { settingsText } from '$lib/i18n/settings';
   import { invoke } from '@tauri-apps/api/core';
@@ -121,57 +129,72 @@
 </script>
 
 <div class="space-y-6">
-  <h2 class="text-lg font-semibold">{t.settingsAbout}</h2>
+  <h2 class="text-lg font-semibold tracking-[-0.015em]">{t.settingsAbout}</h2>
 
-  <Card class="space-y-5 p-6">
-    <div class="flex items-center gap-4">
-      <img src={appIcon} alt="" class="h-12 w-12" />
-      <div>
-        <h3 class="text-base font-semibold">{t.appName}</h3>
-        <p class="text-sm text-muted-foreground">{t.appTagline}</p>
-        <p class="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-          {#if status}<span class="font-mono">v{status.currentVersion}</span>{/if}
-          <button type="button" onclick={() => openGitHub()} class="text-primary hover:underline">
-            GitHub
-          </button>
-        </p>
+  <Card class="divide-y divide-border">
+    <div class="flex flex-wrap items-center gap-4 px-4 py-4 sm:px-5">
+      <img src={appIcon} alt="" class="h-12 w-12 shrink-0 rounded-xl shadow-xs" />
+      <div class="min-w-0 flex-1 space-y-0.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-base font-semibold leading-snug text-foreground">{t.appName}</h3>
+          {#if status}
+            <span
+              class="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground"
+            >
+              v{status.currentVersion}
+            </span>
+          {/if}
+        </div>
+        <p class="text-xs leading-snug text-muted-foreground">{t.appTagline}</p>
       </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        class="h-7 shrink-0 gap-1 rounded-lg px-2.5 text-xs text-muted-foreground hover:text-foreground"
+        onclick={() => openGitHub()}
+      >
+        GitHub
+        <ExternalLink class="h-3 w-3" aria-hidden="true" />
+      </Button>
     </div>
 
-    <div class="space-y-3 border-t border-border pt-5">
+    <div class="space-y-3 px-4 py-3.5 sm:px-5">
       {#if status?.available && status.latestVersion && !status.readyToRestart}
         {#if !installing}
-          <div class="flex items-center justify-between text-sm">
-            <span class="font-medium">{t.updateAvailable}</span>
-            <span class="font-mono">{status.latestVersion}</span>
+          <div class="flex items-center justify-between gap-3 text-sm">
+            <span class="font-medium text-foreground">{t.updateAvailable}</span>
+            <span class="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+              {status.latestVersion}
+            </span>
           </div>
         {/if}
         {#if status.body}
-          <div class="max-h-48 overflow-y-auto rounded-md border border-border bg-muted/40 p-3">
+          <div class="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40 p-3">
             <p class="mb-1 text-xs font-medium text-muted-foreground">{t.releaseNotes}</p>
-            <p class="whitespace-pre-wrap text-sm">{status.body}</p>
+            <p class="whitespace-pre-wrap text-xs leading-relaxed text-foreground">
+              {status.body}
+            </p>
           </div>
         {/if}
       {/if}
 
       {#if installing}
-        <div class="space-y-1.5" role="status">
-          <div class="flex items-center justify-between text-sm">
-            <span class="font-medium">
+        <div class="space-y-2" role="status">
+          <div class="flex items-center justify-between gap-3 text-xs">
+            <span class="font-medium text-foreground">
               {progressPercent === 100
                 ? t.installing
                 : progressPercent === null
                   ? t.downloadingUpdate
                   : i18n.format(t.downloadProgress, { percent: progressPercent })}
             </span>
-            <span class="font-mono">{status?.latestVersion}</span>
+            <span class="font-mono text-muted-foreground">{status?.latestVersion}</span>
           </div>
           {#if progressPercent === null}
-            <progress class="block h-2 w-full accent-primary" aria-label={t.installUpdate}
-            ></progress>
+            <progress class="qb-progress h-1.5 w-full" aria-label={t.installUpdate}></progress>
           {:else}
             <progress
-              class="block h-2 w-full accent-primary"
+              class="qb-progress h-1.5 w-full"
               aria-label={t.installUpdate}
               max="100"
               value={progressPercent}
@@ -179,70 +202,86 @@
           {/if}
         </div>
       {:else if status?.readyToRestart}
-        <div class="flex items-center justify-between gap-3 text-sm" role="status">
-          <span>{t.updateInstalled}</span>
-          <Button size="sm" class="gap-1.5" onclick={restart}>
-            <RotateCw class="h-3.5 w-3.5" />{t.restartNow}
+        <div class="flex flex-wrap items-center justify-between gap-3 text-sm" role="status">
+          <span class="text-foreground">{t.updateInstalled}</span>
+          <Button size="sm" class="gap-1.5 rounded-lg" onclick={restart}>
+            <RotateCw class="h-3.5 w-3.5" aria-hidden="true" />{t.restartNow}
           </Button>
         </div>
       {:else}
-        <div class="flex gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <Button
-            variant="secondary"
-            class="flex-1 gap-2"
+            variant="outline"
+            size="sm"
+            class="gap-1.5 rounded-lg"
             onclick={checkForUpdates}
             disabled={checking}
           >
             {#if checking}
-              <Loader2 class="h-4 w-4 animate-spin" /> {t.checking}
+              <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> {t.checking}
             {:else}
-              <RefreshCw class="h-4 w-4" /> {t.checkUpdate}
+              <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" /> {t.checkUpdate}
             {/if}
           </Button>
           {#if status?.available}
-            <Button class="flex-1 gap-2" onclick={installUpdate} disabled={checking}>
-              <Download class="h-4 w-4" />
+            <Button
+              size="sm"
+              class="gap-1.5 rounded-lg"
+              onclick={installUpdate}
+              disabled={checking}
+            >
+              <Download class="h-3.5 w-3.5" aria-hidden="true" />
               {t.installUpdate}
             </Button>
+          {/if}
+          {#if message}
+            <p class="cursor-text text-xs text-muted-foreground select-text" role="status">
+              {message}
+            </p>
           {/if}
         </div>
       {/if}
 
-      {#if message}
-        <p class="cursor-text text-center text-sm text-muted-foreground select-text" role="status">
+      {#if message && (installing || status?.readyToRestart)}
+        <p class="cursor-text text-xs text-muted-foreground select-text" role="status">
           {message}
         </p>
       {/if}
     </div>
 
-    <div class="flex items-center justify-between gap-4 border-t border-border pt-5">
-      <div class="space-y-0.5">
-        <label for="auto-check-updates" class="cursor-pointer text-sm font-medium">
+    <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+      <div class="min-w-0 space-y-0.5">
+        <span class="block text-sm font-medium leading-snug text-foreground">
           {t.autoCheckUpdates}
-        </label>
-        <p class="text-xs text-muted-foreground">{t.autoCheckUpdatesDesc}</p>
+        </span>
+        <p class="text-xs leading-relaxed text-muted-foreground">{t.autoCheckUpdatesDesc}</p>
       </div>
       <Switch id="auto-check-updates" bind:checked={settings.autoCheckUpdates} />
-    </div>
+    </label>
   </Card>
 
   <WhatsNew />
 
-  <Card class="space-y-3 p-6">
-    <div class="space-y-0.5">
-      <span class="text-sm font-medium">{t.diagnostics}</span>
-      <p class="text-xs text-muted-foreground">{t.diagnosticsDesc}</p>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <Button variant="outline" size="sm" class="gap-1.5" onclick={copyDiagnostics}>
-        <ClipboardCopy class="h-3.5 w-3.5" />{t.copyDiagnostics}
-      </Button>
-      <Button variant="outline" size="sm" class="gap-1.5" onclick={openLogs}>
-        <FolderOpen class="h-3.5 w-3.5" />{t.openLogs}
-      </Button>
-      <Button variant="ghost" size="sm" onclick={() => openGitHub('/issues/new')}>
-        {settingsText[i18n.locale].feedback}
-      </Button>
-    </div>
-  </Card>
+  <section class="space-y-2">
+    <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.diagnostics}</h3>
+    <Card class="space-y-3 px-4 py-3.5 sm:px-5">
+      <p class="text-xs leading-relaxed text-muted-foreground">{t.diagnosticsDesc}</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" class="gap-1.5 rounded-lg" onclick={copyDiagnostics}>
+          <ClipboardCopy class="h-3.5 w-3.5" aria-hidden="true" />{t.copyDiagnostics}
+        </Button>
+        <Button variant="outline" size="sm" class="gap-1.5 rounded-lg" onclick={openLogs}>
+          <FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />{t.openLogs}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="rounded-lg text-muted-foreground hover:text-foreground"
+          onclick={() => openGitHub('/issues/new')}
+        >
+          {settingsText[i18n.locale].feedback}
+        </Button>
+      </div>
+    </Card>
+  </section>
 </div>

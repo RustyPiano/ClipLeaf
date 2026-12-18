@@ -196,10 +196,10 @@ const zh = {
   skipSecrets: '自动跳过疑似密钥',
   skipSecretsDesc: '不记录疑似私钥、API 密钥等敏感内容。',
 
-  maxTextBytes: '文本大小上限 (MB)',
+  maxTextBytes: '文本大小上限',
   textSizeRange: '请输入 {min}～{max} MB。',
   maxTextBytesDesc: '超过上限的文本和文件路径不予记录。',
-  maxImageDimension: '图片尺寸上限 (px)',
+  maxImageDimension: '图片尺寸上限',
   imageSizeRange: '请输入 {min}～{max}，或输入 0 保留原尺寸。',
   maxImageDimensionDesc: '超过上限的图片会等比例缩小。设为 0 时保留原尺寸。',
 
@@ -301,7 +301,6 @@ const zh = {
   resetSettingsDesc: '快捷键、粘贴、隐私和托盘设置恢复为默认值，不影响历史记录、收藏和数据位置。',
   storageUsage: '占用空间',
   usageSummary: '{count} 条记录，其中 {pinned} 条收藏、{images} 张图片',
-  databaseSize: '已用 {size}',
   favoritesBackup: '收藏备份',
   favoritesBackupDesc: '导入时自动跳过重复内容。',
   exportFavorites: '导出收藏',
@@ -319,7 +318,7 @@ const zh = {
   oldBackupsDeleted: '已删除旧备份文件',
   deleteOldBackupsFailed: '未能删除所有旧备份。请检查文件夹权限并重试。',
   clearHistoryTitle: '清空历史记录',
-  clearHistoryDesc: '删除历史记录，保留收藏。',
+  clearHistoryDesc: '删除全部未收藏的文字、图片和文件，保留收藏。',
   clearHistoryAction: '清空',
   diagnostics: '诊断信息',
   diagnosticsDesc: '反馈问题时附上诊断信息和日志。两者都不包含剪贴板内容。',
@@ -560,10 +559,10 @@ const en: Translations = {
   skipSecrets: 'Skip likely secrets',
   skipSecretsDesc: 'Skip items that look like private keys, API keys, or other secrets.',
 
-  maxTextBytes: 'Max text size (MB)',
+  maxTextBytes: 'Max text size',
   textSizeRange: 'Enter a value from {min} to {max} MB.',
   maxTextBytesDesc: 'Skip text and file path lists larger than this limit.',
-  maxImageDimension: 'Max image dimension (px)',
+  maxImageDimension: 'Max image dimension',
   imageSizeRange: 'Enter {min}–{max}, or 0 to keep the original size.',
   maxImageDimensionDesc:
     'Scale down larger images while keeping their proportions. Set to 0 to keep the original size.',
@@ -669,7 +668,6 @@ const en: Translations = {
     'Resets shortcuts, paste, privacy, and tray settings. History, favorites, and the data location are kept.',
   storageUsage: 'Storage used',
   usageSummary: '{count} items, including {pinned} favorites and {images} images',
-  databaseSize: '{size} used',
   favoritesBackup: 'Favorites backup',
   favoritesBackupDesc: 'Duplicates are skipped on import.',
   exportFavorites: 'Export favorites',
@@ -689,7 +687,7 @@ const en: Translations = {
   deleteOldBackupsFailed:
     'Could not delete all old backups. Check the folder permissions and try again.',
   clearHistoryTitle: 'Clear history',
-  clearHistoryDesc: 'Delete history and keep your favorites.',
+  clearHistoryDesc: 'Delete all non-favorite text, images, and files. Favorites are kept.',
   clearHistoryAction: 'Clear',
   diagnostics: 'Diagnostics',
   diagnosticsDesc:

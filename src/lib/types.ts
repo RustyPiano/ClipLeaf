@@ -23,6 +23,7 @@ export type { SyncDevice } from './bindings/SyncDevice';
 export type { SyncStatus } from './bindings/SyncStatus';
 export type { SettingsUpdateResult } from './bindings/SettingsUpdateResult';
 export type { StorageUsage } from './bindings/StorageUsage';
+export type { ImageCleanup } from './bindings/ImageCleanup';
 export type { UpdateInfo } from './bindings/UpdateInfo';
 export type { UpdateProgress } from './bindings/UpdateProgress';
 export type { TableLayout } from './bindings/TableLayout';
