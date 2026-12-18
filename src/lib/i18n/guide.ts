@@ -6,16 +6,14 @@ const zh = {
   changeShortcut: '更改快捷键',
   whatsNew: '新功能',
   features: [
+    ['收藏排序', '在收藏夹上下拖动记录即可调整顺序。'],
     ['操作菜单', '右键一条记录或点「…」，可以转换文本、格式化 JSON，先看结果再粘贴。'],
     ['搜索', '在搜索框输入多个词、拼音或首字母，找到记录后可在菜单里选「在历史中查看」。'],
     ['拖出', '把一条记录拖到桌面或聊天窗口，就是一个文件。'],
     ...(isLinux ? [] : [['图中文字', '直接搜索图片里的文字，或在预览图上拖动选字。']]),
-    ['图片标注', '点图片预览上方的铅笔，画箭头、遮盖或裁剪。'],
+    ['图片标注', '选中图片后点「标注」，画箭头、遮盖或裁剪。'],
     ['图片和文件', '点「…」可压缩图片、复制为文件或存储为文件，多选图片可拼接。'],
-    [
-      '拆分粘贴',
-      '选中表格或多行文字，点预览区下方的「拆分粘贴」，按行、单元格或划选顺序逐项粘贴。',
-    ],
+    ['拆分粘贴', '选中表格或多行文字，点「拆分粘贴」，按行、单元格或划选顺序逐项粘贴。'],
     ['表格粘贴', '多选后点「更多操作」，把内容粘贴为一行或一列。'],
     ['收藏模板', '在收藏里写入 {{称呼}}，粘贴时在预览区填写。'],
     ...(isLinux
@@ -36,6 +34,7 @@ const en: typeof zh = {
   changeShortcut: 'Change shortcut',
   whatsNew: 'What’s new',
   features: [
+    ['Reorder favorites', 'Drag favorites up or down to reorder them.'],
     [
       'Item actions',
       'Right-click a row or click … to transform text or format JSON and preview the result before pasting.',
@@ -53,14 +52,14 @@ const en: typeof zh = {
             'Search for words in images or drag across the preview to select text.',
           ],
         ]),
-    ['Annotations', 'Click the pencil above an image to draw arrows, cover details or crop.'],
+    ['Annotations', 'Select an image and click Annotate to draw arrows, cover details or crop.'],
     [
       'Images and files',
       'Click … to compress an image or save a clip as a file, or select several images to stitch them together.',
     ],
     [
       'Split paste',
-      'Select a table or several lines and click Split paste below the preview to paste lines, cells or selected passages in order.',
+      'Select a table or several lines and click Split paste to paste lines, cells or selected passages in order.',
     ],
     ['Tables', 'Select several items and click More actions to paste a row or column.'],
     ['Templates', 'Add {{name}} to a favorite and fill it in from the preview when pasting.'],

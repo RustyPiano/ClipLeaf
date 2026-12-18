@@ -12,7 +12,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
+  import { clipDetails, isRemoteFileClip, trackSplitTable } from '$lib/stores/clip-details.svelte';
   import { selectionStore, type QuickBarPanel } from '$lib/stores/selection.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
@@ -23,9 +23,10 @@
   import {
     selectionActions,
     contentActions,
-    canShowQr,
+    featuredActions,
     runQuickAction,
     type Action,
+    type ActionDetail,
   } from '$lib/actions';
   import { createQuickbarTips, finishTip } from '$lib/utils/quickbar-tips.svelte';
   import { acknowledgeFeatures, recordLaunch } from '$lib/utils/feature-history';
@@ -205,7 +206,7 @@
   });
 
   let openAnimation: Animation | undefined;
-  let hiddenDetail = $state.raw<ClipDetail | null>(null);
+  let hiddenDetail = $state.raw<ActionDetail | null>(null);
   $effect(() => {
     hiddenDetail = null;
     if (
@@ -213,20 +214,36 @@
       showPreview ||
       multiCount ||
       !selectedItem ||
-      selectedItem.contentType !== 'text' ||
+      clipDetails.needsDownload(selectedItem) ||
       clipboardStore.interactionPending
     )
       return;
     const id = selectedItem.id;
+    const image = selectedItem.contentType === 'image';
+    if (image) void clipboardStore.imageRevision;
+    const cached = clipDetails.getCachedFullClip(id);
+    hiddenDetail = cached ?? null;
+    if (cached && !image) return;
     const signal = getAbortSignal();
+    let stop: (() => void) | undefined;
     const timer = setTimeout(
-      () =>
-        void clipDetails.fetchFullClip(id).then((detail) => {
-          if (!signal.aborted) hiddenDetail = detail;
-        }),
-      150
+      () => {
+        if (image) {
+          stop = clipDetails.watchImageText(id, !cached, (imageText) => {
+            hiddenDetail = { id, contentType: 'image', imageText };
+          });
+        } else {
+          void clipDetails.fetchFullClip(id).then((detail) => {
+            if (!signal.aborted) hiddenDetail = detail;
+          });
+        }
+      },
+      cached ? 0 : 150
     );
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+    };
   });
   const rowVisible = $derived(!!list?.rowInView(selectedIndex) && !(narrow && showPreview));
   const tips = createQuickbarTips(() => ({
@@ -258,22 +275,8 @@
     menu:
       !!selectedItem &&
       !editing &&
-      (showPreview
-        ? !!preview?.hasContent()
-        : rowVisible &&
-          (selectedItem.contentType === 'text'
-            ? hiddenDetail?.id === selectedItem.id &&
-              contentActions(selectedItem, hiddenDetail, host).length > 0
-            : !clipDetails.needsDownload(selectedItem) &&
-              !clipDetails.fileMissing(selectedItem.id))),
-    qr:
-      !showPreview &&
-      rowVisible &&
-      !!hiddenDetail &&
-      !hiddenDetail.truncated &&
-      hiddenDetail.id === selectedItem?.id &&
-      canShowQr(hiddenDetail.text),
-
+      (showPreview ? !!preview?.hasContent() : rowVisible && rowContent.length > 0),
+    reorder: canReorder && rowVisible && !editing && displayItems.length >= 2,
     multiCount,
     firstUse:
       rowVisible &&
@@ -281,8 +284,6 @@
       !editing &&
       (clipboardStore.firstLaunch || localStorage.getItem('learned-firstUse') !== null),
     favorite: !!selectedItem?.isPinned && !editing,
-    richText:
-      (rowVisible || showPreview) && !!selectedItem?.hasHtml && !editing && !preview?.isTemplate(),
   }));
   const activeTip = $derived(tips.active);
   let completedUses = clipActions.useCount;
@@ -446,6 +447,21 @@
     },
   };
 
+  const rowTable = trackSplitTable(
+    () => (hiddenDetail?.contentType === 'text' ? hiddenDetail : null),
+    () => !!selectedItem?.hasHtml
+  );
+  const rowContent = $derived(
+    !showPreview && selectedItem && hiddenDetail?.id === selectedItem.id && rowTable() != null
+      ? contentActions(selectedItem, hiddenDetail, host, {
+          table: !!rowTable(),
+        })
+      : []
+  );
+  const rowFeatured = $derived(
+    selectedItem ? featuredActions(selectedItem, hiddenDetail, host, rowContent, !!rowTable()) : []
+  );
+
   $effect(() => {
     if (
       result &&
@@ -549,7 +565,12 @@
       selectedIndex,
       showPreview,
       menuOpen: actionsOpen || !!menu,
-      blocked: clipboardStore.interactionPending || editing || editorOpen || clipActions.dragging,
+      blocked:
+        clipboardStore.interactionPending ||
+        editing ||
+        editorOpen ||
+        clipActions.dragging ||
+        !!list?.isReordering(),
     }),
     (index) => selectionStore.setSelectedIndex(index, displayItems)
   );
@@ -668,6 +689,11 @@
     if (editorOpen || clipActions.dragging) return;
     if (form) return templateEditor?.handleKey(event);
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (list?.isReordering()) {
+      event.preventDefault();
+      if (event.key === 'Escape') list.cancelReorder();
+      return;
+    }
     if (menu || actionsOpen) return;
     if (
       event.key === 'Escape' &&
@@ -905,6 +931,7 @@
         selectionStore.cancelUse();
         confirmStore.cancel();
         hover.disarm();
+        list?.cancelReorder();
         quickbarOpen = false;
         result = null;
         tips.reset();
@@ -1037,7 +1064,17 @@
         {openNewPinned}
         onShowRecent={() => resetPanel('recent')}
         onScroll={hover.cancel}
-        suggestMenu={!showPreview && (activeTip === 'menu' || activeTip === 'qr')}
+        {showPreview}
+        featured={rowFeatured}
+        onAction={(action) =>
+          runQuickAction(
+            action,
+            host,
+            hiddenDetail?.contentType === 'text' ? hiddenDetail.text : ''
+          )}
+        onDragEnd={hover.disarm}
+        onReordered={() => tips.learn('reorder')}
+        suggestMenu={!showPreview && activeTip === 'menu'}
         menuId={menu?.anchor === 'row' ? menu.id : undefined}
         onMenu={openButtonMenu}
       />

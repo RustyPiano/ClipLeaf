@@ -364,6 +364,28 @@ impl ClipStorage {
         last.checked_add(1).ok_or_else(full)
     }
 
+    pub fn move_pinned(&self, id: &str, after: Option<&str>) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut ids = Self::pinned_ids(&tx, false)?;
+        let index = ids
+            .iter()
+            .position(|key| key == id)
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let moved = ids.remove(index);
+        let target = match after {
+            None => 0,
+            Some(anchor) => {
+                ids.iter()
+                    .position(|key| key == anchor)
+                    .ok_or(rusqlite::Error::QueryReturnedNoRows)?
+                    + 1
+            }
+        };
+        ids.insert(target, moved);
+        self.write_pin_order(&tx, &ids)?;
+        tx.commit()
+    }
+
     pub fn reorder_pinned(&self, id: &str, direction: &str) -> Result<()> {
         let move_up = match direction {
             "up" => true,
@@ -945,6 +967,32 @@ mod tests {
             .unwrap();
         assert_eq!(0, fts_count);
 
+        drop(storage);
+        cleanup_db(&db_path);
+    }
+
+    #[test]
+    fn move_pinned_uses_the_preceding_favorite_and_rejects_invalid_ids() {
+        let db_path = temp_db_path("move_pinned");
+        let storage = ClipStorage::new(&db_path).unwrap();
+        for (id, order) in [("a", 10), ("b", 20), ("c", 30)] {
+            storage
+                .insert(&test_item(id, id.as_bytes(), 1, true, Some(order)), 100)
+                .unwrap();
+        }
+        storage
+            .insert(&test_item("recent", b"recent", 2, false, None), 100)
+            .unwrap();
+        let order = || ClipStorage::pinned_ids(&storage.conn, false).unwrap();
+        storage.move_pinned("c", None).unwrap();
+        assert_eq!(order(), ["c", "a", "b"]);
+        storage.move_pinned("b", Some("c")).unwrap();
+        assert_eq!(order(), ["c", "b", "a"]);
+        storage.move_pinned("c", Some("a")).unwrap();
+        assert_eq!(order(), ["b", "a", "c"]);
+        assert!(storage.move_pinned("a", Some("missing")).is_err());
+        assert!(storage.move_pinned("recent", None).is_err());
+        assert_eq!(order(), ["b", "a", "c"]);
         drop(storage);
         cleanup_db(&db_path);
     }

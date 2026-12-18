@@ -764,6 +764,27 @@ class ClipboardStore {
     }
   }
 
+  async movePinned(id: string, after: string | null) {
+    const previous = this.pinnedItems;
+    const next = [...previous].sort(comparePinOrder);
+    const from = next.findIndex((item) => item.id === id);
+    if (from < 0) throw new Error(i18n.t.operationFailed);
+    const [moved] = next.splice(from, 1);
+    const target = after === null ? 0 : next.findIndex((item) => item.id === after) + 1;
+    if (after !== null && !target) throw new Error(i18n.t.operationFailed);
+    next.splice(target, 0, moved);
+    const ordered = next.map((item, index) => ({ ...item, pinOrder: index + 1 }));
+    this.pinnedItems = ordered;
+    try {
+      await invoke('move_pinned', { id, after });
+    } catch (error) {
+      if (this.pinnedItems === ordered) this.pinnedItems = previous;
+      else await this.reloadFromBackend();
+      throw error;
+    }
+    if (this.pinnedItems !== ordered || this.historyRead) await this.reloadFromBackend();
+  }
+
   async reorderPinned(id: string, direction: ReorderDirection) {
     await invoke('reorder_pinned', { id, direction });
     await this.reloadFromBackend();

@@ -140,19 +140,42 @@ describe('QuickBar actions', () => {
       'split'
     );
     expect(matchesAction(content(item, full)[0], 'chaifenzhantie')).toBe(true);
-    for (const [text, table, id] of [
-      ['A\nB', true, 'split'],
-      ['A\nB', false, 'joinLines'],
-      ['A\n\nB', false, 'split'],
-      ['{"n":42}', false, 'formatJson'],
-      ['https://example.org/', false, 'open'],
-    ] as const) {
-      const source = detail(text);
-      expect(
-        featuredActions(contentActions(item, source, host, { table }), source, table)[0].id
-      ).toBe(id);
-    }
   });
+
+  function featured(clip: ClipItem, full: ClipDetail | null, table = false) {
+    const entries = contentActions(clip, full, host, { table });
+    return featuredActions(clip, full, host, entries, table).map((action) => action.id);
+  }
+
+  for (const [text, table, hasHtml, expected] of [
+    ['https://example.org/', false, true, ['open', 'qr']],
+    ['A\tB', true, true, ['split', 'format']],
+    ['A\n\nB', false, false, ['split']],
+    ['A\nB', false, true, ['joinLines', 'format']],
+    ['one line', false, true, ['format']],
+    ['{"n":42}', false, true, ['formatJson']],
+    ['const a = 1;\nconst b = 2;', false, false, []],
+  ] as const) {
+    test('featured text actions for ' + JSON.stringify(text), () => {
+      expect(featured({ ...item, hasHtml }, detail(text), table)).toEqual([...expected]);
+    });
+  }
+
+  test('tracking cleanup stays outside featured actions', () => {
+    expect(
+      featured(item, { ...detail('https://a.co/?utm_source=a'), cleanedText: 'https://a.co/' })
+    ).toEqual(['open', 'qr']);
+  });
+
+  test('featured file actions reveal all available files and offer photo cleanup', () => {
+    const files = { ...item, contentType: 'files' as const };
+    const full = { ...detail(''), contentType: files.contentType, filePaths: ['/a'] };
+    expect(featured(files, full)).toEqual(['reveal']);
+    full.filePaths.push('/b');
+    expect(featured(files, full)).toEqual(['reveal']);
+    expect(featured(files, { ...full, hasPhotos: true })).toEqual(['reveal', 'withoutLocation']);
+  });
+
   test('only result actions open previews and direct actions receive the default mode', async () => {
     const opened: string[] = [];
     const target = { ...host, preview: (action: { id: string }) => opened.push(action.id) };
@@ -286,10 +309,10 @@ describe('QuickBar actions', () => {
       'compress',
       'restoreImage',
     ]);
+    expect(featured(image, null)).toEqual([]);
+    expect(featured(image, data)).toEqual(['annotate']);
     data.imageText = ['报价  A', '第二行'].map((text) => ({ text, segments: [] }));
-    expect(
-      featuredActions(contentActions(image, data, host), data, false).map((action) => action.id)
-    ).toEqual(['imageText']);
+    expect(featured(image, data)).toEqual(['annotate', 'imageText']);
     const locale = i18n.locale;
     const autoPaste = clipboardStore.autoPaste;
     try {

@@ -62,9 +62,9 @@ class ClipActions {
     }
   }
 
-  async revealInFolder(path: string) {
+  async revealInFolder(paths: string[]) {
     try {
-      await invoke('reveal_in_folder', { path });
+      await invoke('reveal_in_folder', { paths });
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
@@ -116,7 +116,6 @@ class ClipActions {
       [item]
     );
     if (used && item.isPinned) finishTip('favorite');
-    if (used && item.hasHtml && options.plain !== undefined) finishTip('format');
     return used;
   }
 

@@ -240,6 +240,24 @@ useTauriMock('main', () => {
     if (cmd === 'check_accessibility_permission') return true;
     if (cmd === 'get_app_icon') return args.name === 'Editor' ? appIcon : null;
     if (cmd === 'get_pinned_clips') return structuredClone(clips.filter((item) => item.isPinned));
+    if (cmd === 'move_pinned' || cmd === 'reorder_pinned') {
+      if (w.failMove) throw new Error('Move failed');
+      const pinned = clips
+        .filter((item) => item.isPinned)
+        .sort((a, b) => (a.pinOrder ?? Infinity) - (b.pinOrder ?? Infinity));
+      const from = pinned.findIndex((item) => item.id === args.id);
+      if (from < 0) throw new Error('Not a favorite');
+      const [item] = pinned.splice(from, 1);
+      let to = 0;
+      if (cmd === 'reorder_pinned') to = Math.max(0, from + (args.direction === 'up' ? -1 : 1));
+      else if (args.after !== null) {
+        to = pinned.findIndex((entry) => entry.id === args.after) + 1;
+        if (!to) throw new Error('Missing favorite');
+      }
+      pinned.splice(to, 0, item);
+      pinned.forEach((entry, index) => (entry.pinOrder = index + 1));
+      return null;
+    }
     const matchesFilter = (item: (typeof clips)[number], filter?: string) => {
       if (args.sourceApp && item.sourceApp !== args.sourceApp) return false;
       if (!filter || filter === 'all') return true;
@@ -434,6 +452,17 @@ useTauriMock('main', () => {
     }
     if (cmd === 'decode_qr_code')
       return args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null;
+    if (cmd === 'get_clip' && args.id === 'uncleaned') {
+      return {
+        id: args.id,
+        contentType: 'text',
+        text: 'https://example.org/?utm_source=feed',
+        cleanedText: 'https://example.org/',
+        originalText: null,
+        removedTracking: [],
+        truncated: false,
+      };
+    }
     if (cmd === 'get_clip' && (args.id === 'tracked' || args.id === 'shared-post')) {
       const text =
         args.id === 'shared-post'
@@ -584,7 +613,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function editRowLabel(page: Page, row: Locator) {
-  await row.getByRole('button', { name: 'Item actions' }).click();
+  await row.locator('.clip-hit').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit label' }).click();
 }
 
@@ -642,6 +671,7 @@ test('row drag excludes controls and label input and leaves small movements as c
   page,
 }) => {
   const row = page.locator('#clip-item-clip-0');
+  await page.keyboard.press('Control+Shift+i');
   await row.hover();
   for (const target of [
     row.locator('.clip-glyph'),
@@ -752,8 +782,8 @@ test.describe('remote files', () => {
     await page.locator('#action-reveal').click();
     await page.locator('#action-file-0').click();
     await expect
-      .poll(async () => (await calls(page, 'reveal_in_folder'))[0]?.args.path)
-      .toBe('/received/remote-0/notes.pdf');
+      .poll(async () => (await calls(page, 'reveal_in_folder'))[0]?.args.paths)
+      .toEqual(['/received/remote-0/notes.pdf']);
     await input.press('Control+k');
     await page.locator('#action-paths').click();
     await expect
@@ -1122,13 +1152,34 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
     animations: 'disabled',
     path: testInfo.outputPath('quickbar-link-preview.png'),
   });
-  await link.getByRole('button', { name: 'Item actions' }).click();
+  await expect(
+    page.locator('aside footer').getByRole('button', { name: 'Show QR code' })
+  ).toBeVisible();
+  await page.keyboard.press('Control+Shift+i');
+  await expect(link.getByRole('button', { name: 'Show QR code' })).toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: testInfo.outputPath('quickbar-link-row.png'),
+  });
+  await page.keyboard.press('Control+Shift+i');
+  await page.locator('aside header').getByRole('button', { name: 'Item actions' }).click();
   await expect(page.getByRole('menuitem', { name: 'Show QR code' })).toBeVisible();
   await page.screenshot({
     animations: 'disabled',
     path: testInfo.outputPath('quickbar-link-menu.png'),
   });
   await page.keyboard.press('Escape');
+  await page.locator('#clip-item-clip-2').hover();
+  await expect(page.locator('aside header').getByRole('button', { name: 'Annotate' })).toHaveCount(
+    0
+  );
+  await expect(
+    page.locator('aside footer').getByRole('button', { name: 'Annotate' })
+  ).toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: testInfo.outputPath('quickbar-image-preview.png'),
+  });
   await page.locator('#clip-item-clip-0').hover();
   await expect(page.locator('aside footer').getByRole('button', { name: 'Split' })).toBeVisible();
   await page.evaluate(() => {
@@ -1188,6 +1239,29 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
     );
   });
   expect(await page.getByRole('row').count()).toBeLessThan(20);
+});
+
+test('tracking metadata offers the original, report and cleanup preview', async ({ page }) => {
+  const input = page.getByRole('combobox');
+  const metadata = page.locator('aside dl');
+  await input.fill('uncleaned');
+  await expect(metadata).toContainText('Tracking parameters');
+  await metadata.getByRole('button', { name: 'Clean up' }).click();
+  await expect(page.locator('[data-result=cleanLinks] pre').first()).toHaveText(
+    'https://example.org/'
+  );
+  expect(await calls(page, 'use_draft')).toEqual([]);
+  await page.keyboard.press('Escape');
+  await input.fill('tracked');
+  await metadata.getByRole('button', { name: 'Report' }).click();
+  await expect.poll(() => calls(page, 'open_url')).toHaveLength(1);
+  await metadata.getByRole('button', { name: 'Use original' }).click();
+  await expect
+    .poll(async () => (await calls(page, 'use_draft'))[0]?.args)
+    .toEqual({
+      text: 'https://reader@example.com:8443/post?id=1&utm_source=feed&spm_id_from=333',
+      mode: 'default',
+    });
 });
 
 test('actions restore cleaned text and report only cleaning metadata', async ({ page }) => {
@@ -1681,6 +1755,7 @@ test('row mouse actions show immediate pin badge, pinned count, and keep row hei
   page,
 }) => {
   const row = page.locator('#clip-item-clip-1');
+  await page.keyboard.press('Control+Shift+i');
   await row.hover();
   await row.getByRole('button', { name: 'Favorite', exact: true }).click();
   await expect(row.getByRole('button', { name: 'Unfavorite', exact: true })).toBeVisible();
@@ -1761,7 +1836,7 @@ test('row content preserves full width before and during hover', async ({ page }
   await row.hover();
   const after = (await content.boundingBox())!;
   expect(after.width).toBe(before.width);
-  await expect(row.locator('.row-actions')).toBeVisible();
+  await expect(row.locator('.row-actions')).toHaveCount(0);
 });
 
 test('file rows show basenames with +N badge and Windows paths split correctly', async ({
@@ -2031,9 +2106,7 @@ test('upgrades show completed 3.0 features without phone transfer', async ({ pag
   await expect(dialog).not.toContainText(/phone|ClipLeaf 2\./i);
 });
 
-test('tips count only sustained views and stop after three views or dismissal', async ({
-  page,
-}) => {
+test('tips count only sustained views and stop after three views', async ({ page }) => {
   const now = Date.now();
   await page.clock.install({ time: now });
   await page.clock.pauseAt(now + 1000);
@@ -2057,18 +2130,6 @@ test('tips count only sustained views and stop after three views or dismissal', 
     await hide();
   }
   await show();
-  await expect(tip).toHaveCount(0);
-  await page.getByRole('combobox').press('Escape');
-  await hide();
-  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
-  await page.getByRole('combobox').press('ArrowDown');
-  await page.clock.runFor(800);
-  await expect(page.locator('.qb-footer')).toContainText('QR');
-  await tip.press('Enter');
-  await hide();
-  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
-  await page.getByRole('combobox').press('ArrowDown');
-  await page.clock.runFor(800);
   await expect(tip).toHaveCount(0);
 });
 
@@ -2159,32 +2220,142 @@ test('clearing a search waits for history under the current filter before pastin
     .toEqual(['clip-0']);
 });
 
-test('filtered favorites cannot reorder hidden neighbors by button or shortcut', async ({
-  page,
-}) => {
-  await page.evaluate(async () => {
+async function openFavorites(page: Page, ids = ['clip-1', 'clip-2', 'clip-3']) {
+  await page.evaluate(async (ids) => {
     const path = '/src/lib/stores/clipboard.svelte.ts';
     const { clipboardStore } = await import(path);
-    await clipboardStore.batchTogglePin(['clip-1', 'clip-2', 'clip-3']);
-  });
+    await clipboardStore.batchTogglePin(ids);
+  }, ids);
   await page
-    .getByRole('button', { name: /Favorites/ })
+    .getByRole('button', { name: /^Favorites/ })
     .first()
     .click();
-  await expect(page.getByRole('row')).toHaveCount(3);
+  await expect(page.locator('#clipboard-results')).toHaveAttribute(
+    'aria-rowcount',
+    String(ids.length)
+  );
+}
+
+async function dragFavorite(page: Page, source: number, destination: number) {
+  const row = page.locator('#clip-item-clip-' + source);
+  const box = (await page.locator('#clip-item-clip-' + destination).boundingBox())!;
+  const { x } = await pressCenter(page, row.locator('.clip-hit'));
+  await page.mouse.move(x, box.y + box.height / 2, { steps: 5 });
+  await expect(row).toHaveClass(/reordering/);
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+}
+
+test('favorites move to first and last without pasting and screenshots cover dragging', async ({
+  page,
+}, info) => {
+  await openFavorites(page);
+  const rows = page.getByRole('row');
+  await dragFavorite(page, 3, 1);
+  await page.screenshot({
+    animations: 'disabled',
+    path: info.outputPath('quickbar-favorites-drag.png'),
+  });
+  await page.mouse.up();
+  await expect(rows.first()).toHaveId('clip-item-clip-3');
+  await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(rows.first().locator('[data-pin-badge]')).toBeVisible();
+  await dragFavorite(page, 3, 2);
+  await page.mouse.up();
+  await expect(rows.last()).toHaveId('clip-item-clip-3');
+  await expect(rows.last()).toHaveAttribute('aria-selected', 'true');
+  expect(await calls(page, 'move_pinned')).toEqual([
+    { cmd: 'move_pinned', args: { id: 'clip-3', after: null } },
+    { cmd: 'move_pinned', args: { id: 'clip-3', after: 'clip-2' } },
+  ]);
+  expect(await calls(page, 'paste_clip', 'drag_clips')).toEqual([]);
+  await page.keyboard.press('Control+Shift+i');
+  await expect(rows.last().locator('.row-actions')).toBeVisible();
+  await expect(rows.last().getByRole('button', { name: /^(Unf|F)avorite$/ })).toHaveCount(0);
+});
+
+test('Escape cancels favorite dragging and a rejected move restores the order', async ({
+  page,
+}) => {
+  await openFavorites(page);
+  await dragFavorite(page, 1, 3);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('.reordering')).toHaveCount(0);
+  await expect(page.getByRole('row').first()).toHaveId('clip-item-clip-1');
+  expect(await calls(page, 'move_pinned', 'hide_quickbar', 'paste_clip')).toEqual([]);
+  await page.evaluate(() => ((window as any).failMove = true));
+  await dragFavorite(page, 1, 2);
+  await page.mouse.up();
+  await expect(page.getByText('Operation failed')).toBeVisible();
+  await expect(page.getByRole('row').first()).toHaveId('clip-item-clip-1');
+});
+
+test('dragging near the bottom scrolls past virtual rows and leaving the window starts a file drag', async ({
+  page,
+}) => {
+  await openFavorites(
+    page,
+    Array.from({ length: 40 }, (_, i) => 'clip-' + i)
+  );
+  const list = page.locator('#clipboard-results');
+  const bounds = (await list.boundingBox())!;
+  const { x } = await pressCenter(page, page.locator('#clip-item-clip-0 .clip-hit'));
+  await page.mouse.move(x, bounds.y + bounds.height - 2, { steps: 4 });
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(600);
+  await expect(page.locator('#clip-item-clip-0.reordering')).toBeInViewport();
+  await page.mouse.move(-10, bounds.y + 20);
+  await expect.poll(async () => (await calls(page, 'drag_clips'))[0]?.args.sourceId).toBe('clip-0');
+  await page.mouse.up();
+  expect(await calls(page, 'move_pinned', 'paste_clip')).toEqual([]);
+});
+
+test('filtered favorites drag out and only unfiltered favorites support keyboard reordering', async ({
+  page,
+}) => {
+  await openFavorites(page);
   await page.getByRole('button', { name: 'Text', exact: true }).click();
   await expect(page.getByRole('row')).toHaveCount(2);
   const row = page.locator('#clip-item-clip-3');
-  const up = row.getByRole('button', { name: 'Move up' });
-  await row.hover();
-  await expect(up).toHaveCount(0);
+  const { x, y } = await pressCenter(page, row.locator('.clip-hit'));
+  await page.mouse.move(x, y - 60);
+  await page.mouse.up();
+  await expect.poll(() => calls(page, 'drag_clips')).toHaveLength(1);
   await page.getByRole('combobox').press('Control+Shift+ArrowUp');
-  expect(await calls(page, 'reorder_pinned')).toHaveLength(0);
+  expect(await calls(page, 'reorder_pinned', 'move_pinned')).toHaveLength(0);
   await page.getByRole('button', { name: 'All', exact: true }).click();
   await expect(page.getByRole('row')).toHaveCount(3);
   await row.hover();
-  await up.click();
-  expect(await calls(page, 'reorder_pinned')).toHaveLength(1);
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Meta+Shift+ArrowUp');
+  await expect(row).toHaveAttribute('aria-rowindex', '2');
+  await page.keyboard.press('Meta+Shift+ArrowDown');
+  await expect(row).toHaveAttribute('aria-rowindex', '3');
+  expect(await calls(page, 'reorder_pinned')).toEqual([
+    { cmd: 'reorder_pinned', args: { id: 'clip-3', direction: 'up' } },
+    { cmd: 'reorder_pinned', args: { id: 'clip-3', direction: 'down' } },
+  ]);
+});
+
+test('reorder discovery requires two favorites and stops after dismissal', async ({ page }) => {
+  await page.evaluate(() => {
+    for (const key of ['favorite', 'menu', 'drag']) localStorage.setItem('learned-' + key, '3');
+  });
+  await openFavorites(page, ['clip-1']);
+  const hint = page.locator('.qb-hints');
+  const text = 'Drag favorites up or down to reorder them';
+  await page.clock.install();
+  await page.clock.fastForward(1000);
+  await expect(hint).not.toContainText(text);
+  await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    await clipboardStore.togglePin('clip-3', false);
+  });
+  await expect(page.getByRole('row')).toHaveCount(2);
+  await page.clock.fastForward(1000);
+  await expect(hint).toContainText(text);
+  await hint.getByRole('button', { name: 'Got it' }).click();
+  expect(await page.evaluate(() => localStorage.getItem('learned-reorder'))).toBe('3');
 });
 
 test('a nonmatching capture removes an evicted link from the filtered view', async ({ page }) => {
@@ -2410,8 +2581,8 @@ test('reveal lists each available basename', async ({ page }) => {
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect
-    .poll(async () => (await calls(page, 'reveal_in_folder'))[0]?.args.path)
-    .toBe('/tmp/budget.xlsx');
+    .poll(async () => (await calls(page, 'reveal_in_folder'))[0]?.args.paths)
+    .toEqual(['/tmp/budget.xlsx']);
 });
 
 test('the rich text menu offers formatting and the favorite shortcut still works', async ({
@@ -2614,7 +2785,8 @@ test.describe('split paste', () => {
     await selectExample(page, sample.text, sample.html);
     const footer = page.locator('aside footer');
     await expect(footer.getByRole('button', { name: 'Split paste' })).toBeVisible();
-    await expect(footer.getByRole('button')).toHaveCount(3);
+    await expect(footer.getByRole('button')).toHaveCount(4);
+    await expect(footer.getByRole('button', { name: 'Paste as plain text' })).toBeVisible();
     await expect(footer).not.toContainText('Join wrapped lines');
     await page.keyboard.press('Shift+F10');
     await expectMenu(page, [
@@ -3313,6 +3485,10 @@ test.describe('image text', () => {
       w.emitTestEvent('image-text-ready', 'clip-9');
     });
     await expect(preview.locator('span')).toHaveCount(8);
+    await expect(page.locator('aside footer .featured button')).toHaveText([
+      'Annotate',
+      'Paste text in image',
+    ]);
     expect(await image.evaluate((el) => el.isConnected)).toBe(true);
     await preview.locator('span').first().dblclick();
     await expect(preview.locator('.selected')).toHaveCount(1);
@@ -3789,31 +3965,99 @@ test('gear groups window commands and the count has a unit', async ({ page }) =>
   await expect.poll(() => calls(page, 'open_settings_window')).toHaveLength(1);
 });
 
-test('row controls follow keyboard selection, stay hidden on other rows and disappear in multi-select', async ({
+test('featured actions and fixed controls follow selection only with the preview hidden', async ({
   page,
 }) => {
-  const first = page.locator('#clip-item-clip-0 .row-actions');
-  const next = page.locator('#clip-item-clip-1 .row-actions');
-  await expect(first).toHaveCSS('opacity', '1');
-  await expect(first.getByRole('button')).toHaveCount(2);
-  await expect(next).toHaveCSS('opacity', '0');
+  const controls = page.locator('.row-actions');
   await page.keyboard.press('ArrowDown');
-  await expect(next).toHaveCSS('opacity', '1');
-  await expect(first).toHaveCSS('opacity', '0');
+  await expect(page.locator('aside footer .featured button')).toHaveText([
+    'Open link',
+    'Show QR code',
+  ]);
+  await expect(controls).toHaveCount(0);
+  await page.keyboard.press('Control+Shift+i');
+  const row = page.locator('#clip-item-clip-1');
+  const buttons = row.locator('.row-actions button');
+  const labels = ['Open link', 'Show QR code', 'Copy', 'Favorite', 'Delete', 'Item actions'];
+  await expect(buttons).toHaveCount(labels.length);
+  for (const [index, label] of labels.entries()) {
+    await expect(buttons.nth(index)).toHaveAccessibleName(label);
+    await expect(buttons.nth(index)).toHaveAttribute('title', label);
+  }
+  await expect(row.locator('.featured span').first()).toBeVisible();
+  await expect(controls).toHaveCount(1);
+  await page.setViewportSize({ width: 560, height: 500 });
+  await expect(row.locator('.featured span:visible')).toHaveCount(0);
+  await expect(row.locator('.featured svg:visible')).toHaveCount(2);
+  await page.keyboard.press('Control+Shift+i');
+  await expect(controls).toHaveCount(0);
+  await expect(page.locator('aside footer .featured button')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await row.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Copied' })).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(row.locator('.row-actions')).toHaveCount(0);
+  await expect(page.locator('#clip-item-clip-2 .row-actions')).toBeVisible();
   await page.keyboard.press('Shift+ArrowDown');
-  await expect(page.locator('.row-actions')).toHaveCount(0);
+  await expect(controls).toHaveCount(0);
 });
 
 for (const preview of [true, false]) {
-  test('QR tip highlights the visible menu button with preview ' + preview, async ({ page }) => {
-    if (!preview) await page.keyboard.press('Control+Shift+i');
-    await page.keyboard.press('ArrowDown');
-    await expect(page.locator('.qb-hints')).toContainText('Click … to show a QR code');
-    const highlighted = page.locator('.suggested[aria-haspopup=menu]');
-    await expect(highlighted).toHaveCount(1);
-    await expect(highlighted).toBeVisible();
-    expect(await highlighted.evaluate((node) => !!node.closest('aside'))).toBe(preview);
+  test(
+    'loading details preserves fixed button positions with preview ' + preview,
+    async ({ page }) => {
+      if (!preview) await page.keyboard.press('Control+Shift+i');
+      await page.evaluate(() => {
+        const w = window as any;
+        const invoke = w.__TAURI_INTERNALS__.invoke;
+        w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+          if (cmd === 'get_clip' && args.id === 'clip-1')
+            await new Promise<void>((resolve) => (w.releaseDetail = resolve));
+          return invoke(cmd, args);
+        };
+      });
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(() => !!(window as any).releaseDetail);
+      const bar = page.locator(preview ? 'aside footer' : '.row-actions');
+      const copy = bar.getByRole('button', { name: 'Copy', exact: true });
+      const qr = bar.getByRole('button', { name: 'Show QR code' });
+      await expect(qr).toHaveCount(0);
+      await copy.hover();
+      const before = await copy.boundingBox();
+      await page.evaluate(() => (window as any).releaseDetail());
+      await expect(qr).toBeVisible();
+      expect(await copy.boundingBox()).toEqual(before);
+      await qr.click();
+      await expect(page.locator('[data-result=qr]')).toBeVisible();
+      await expect(page.locator('.row-actions')).toHaveCount(0);
+    }
+  );
+}
+
+test('copy-only mode puts Paste on the selected row', async ({ page }) => {
+  await page.evaluate(() => {
+    (window as any).autoPaste = false;
+    (window as any).emitTestEvent('settings-changed');
   });
+  await page.keyboard.press('Control+Shift+i');
+  await page.locator('.row-actions').getByRole('button', { name: 'Paste', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe('opposite');
+});
+
+for (const preview of [true, false]) {
+  test(
+    'menu tip highlights the only visible menu button with preview ' + preview,
+    async ({ page }) => {
+      await page.evaluate(() => localStorage.setItem('learned-firstUse', '3'));
+      if (!preview) await page.keyboard.press('Control+Shift+i');
+      await page.keyboard.press('ArrowDown');
+      await expect(page.locator('.qb-hints')).toContainText('Right-click or click …');
+      const highlighted = page.locator('.suggested[aria-haspopup=menu]');
+      await expect(highlighted).toHaveCount(1);
+      await expect(highlighted).toBeVisible();
+      expect(await highlighted.evaluate((node) => !!node.closest('aside'))).toBe(preview);
+    }
+  );
 }
 
 for (const id of [2, 4]) {
@@ -3908,7 +4152,19 @@ test('row and preview menus match right-click, align to the button and work from
   const commands = await items.allTextContents();
   await page.keyboard.press('Escape');
   await row.hover();
-  for (const container of [row, page.locator('aside header')]) {
+  for (const container of [page.locator('aside header'), row]) {
+    if (container === row) {
+      await page.keyboard.press('Control+Shift+i');
+      await expect(row.getByRole('button', { name: 'Show QR code' })).toBeVisible();
+      await row.evaluate((el) =>
+        Promise.all(
+          el
+            .closest('.qb-body')!
+            .getAnimations()
+            .map((animation) => animation.finished)
+        )
+      );
+    }
     const button = container.getByRole('button', { name: 'Item actions' });
     const bounds = (await button.boundingBox())!;
     await button.click();
@@ -3961,7 +4217,9 @@ test('preview footer opens links, reveals files and splits multiline text direct
   await bar.getByRole('button', { name: /Reveal in Finder|Show in folder/ }).click();
   await expect
     .poll(() => calls(page, 'reveal_in_folder'))
-    .toEqual([{ cmd: 'reveal_in_folder', args: { path: '/tmp/report.pdf' } }]);
+    .toEqual([
+      { cmd: 'reveal_in_folder', args: { paths: ['/tmp/report.pdf', '/tmp/budget.xlsx'] } },
+    ]);
   await page.locator('#clip-item-clip-0').hover();
   await bar.getByRole('button', { name: 'Split paste', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Split paste' })).toBeVisible();
@@ -3976,7 +4234,13 @@ test('a narrow preview keeps the featured icon and a menu near the bottom stays 
   const open = page.locator('aside footer').getByRole('button', { name: 'Open link' });
   await expect(open).toHaveAttribute('title', 'Open link');
   await expect(open.locator('svg')).toBeVisible();
-  await expect(open.locator('.featured-label')).toBeHidden();
+  await expect(
+    page
+      .locator('aside footer')
+      .getByRole('button', { name: 'Show QR code' })
+      .locator('.featured-label')
+  ).toBeHidden();
+  await page.keyboard.press('Control+Shift+i');
   const row = page.locator('#clip-item-clip-3');
   await row.hover();
   await row.getByRole('button', { name: 'Item actions' }).click();
@@ -3991,7 +4255,7 @@ test('only hovering the glyph shows the selection circle and footer shortcuts ar
   const row = page.locator('#clip-item-clip-0');
   await row.hover();
   await expect(row.locator('.clip-check')).toBeHidden();
-  await expect(row.locator('.row-actions button')).toHaveCount(2);
+  await expect(row.locator('.row-actions button')).toHaveCount(0);
   await row.locator('.clip-glyph').hover();
   await expect(row.locator('.clip-check')).toBeVisible();
   const hints = page.locator('.qb-footer [aria-live]');

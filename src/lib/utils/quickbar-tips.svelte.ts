@@ -1,15 +1,14 @@
-export type PreviewTip = 'edit' | 'join' | 'qr' | 'clean';
-export type Tip = PreviewTip | 'sequence' | 'favorite' | 'firstUse' | 'format' | 'menu' | 'drag';
+export type PreviewTip = 'edit' | 'join' | 'clean';
+export type Tip = PreviewTip | 'sequence' | 'favorite' | 'firstUse' | 'menu' | 'drag' | 'reorder';
 
 interface TipContext {
   enabled: boolean;
   drag: boolean;
   menu: boolean;
-  qr: boolean;
+  reorder: boolean;
   multiCount: number;
   firstUse: boolean;
   favorite: boolean;
-  richText: boolean;
 }
 
 const MAX_VIEWS = 3;
@@ -28,14 +27,13 @@ export function createQuickbarTips(context: () => TipContext) {
   let shown = false;
 
   const suggested = $derived.by((): Tip | null => {
-    const { enabled, multiCount, firstUse, favorite, richText, drag, menu, qr } = context();
+    const { enabled, multiCount, firstUse, favorite, drag, menu, reorder } = context();
     if (!enabled) return null;
     if (multiCount) return multiCount >= 2 ? 'sequence' : null;
     if (firstUse && views('firstUse') < MAX_VIEWS) return 'firstUse';
     if (preview && views(preview) < MAX_VIEWS) return preview;
-    if (qr && views('qr') < MAX_VIEWS) return 'qr';
     if (drag && views('drag') < MAX_VIEWS) return 'drag';
-    if (richText && views('format') < MAX_VIEWS) return 'format';
+    if (reorder && views('reorder') < MAX_VIEWS) return 'reorder';
     if (favorite && views('favorite') < MAX_VIEWS) return 'favorite';
     if (menu && views('firstUse') >= MAX_VIEWS && views('menu') < MAX_VIEWS) return 'menu';
     return null;

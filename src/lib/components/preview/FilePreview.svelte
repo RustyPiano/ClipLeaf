@@ -86,19 +86,21 @@
             <Copy class="h-3.5 w-3.5" />
           {/if}
         </button>
-        <button
-          type="button"
-          class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote
-            ? 'qb-fade-enter'
-            : ''}"
-          title={isMac ? t.revealInFinder : t.revealInFolder}
-          aria-label={isMac ? t.revealInFinder : t.revealInFolder}
-          disabled={unavailable}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => void clipActions.revealInFolder(path)}
-        >
-          <FolderOpen class="h-3.5 w-3.5" />
-        </button>
+        {#if !full || full.truncated || filePaths.length - missingFiles.size > 1}
+          <button
+            type="button"
+            class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote
+              ? 'qb-fade-enter'
+              : ''}"
+            title={isMac ? t.revealInFinder : t.revealInFolder}
+            aria-label={isMac ? t.revealInFinder : t.revealInFolder}
+            disabled={unavailable}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => void clipActions.revealInFolder([path])}
+          >
+            <FolderOpen class="h-3.5 w-3.5" />
+          </button>
+        {/if}
       {/if}
     </li>
   {/each}

@@ -3,7 +3,6 @@
     featuredActions,
     contentActions,
     runQuickAction,
-    canShowQr,
     editAction,
     type ActionHost,
   } from '$lib/actions';
@@ -287,33 +286,33 @@
     () => !!item?.hasHtml
   );
   const table = $derived(splitTable());
+  const actionDetail = $derived(
+    itemType === 'image' ? (imagePreview?.actionDetail() ?? full) : full
+  );
   const content = $derived(
     !multi && item && ready && !editingContent && table != null
-      ? contentActions(item, full, host, {
-          table,
-          imageText: imagePreview?.recognizedText(),
-        })
+      ? contentActions(item, actionDetail, host, { table })
       : []
   );
   export function hasContent() {
     return content.length > 0;
   }
-  const primary = $derived(featuredActions(content, full, !!table)[0]);
+  let featuredWidth = $state(0);
+  let featuredNeeded = $state(0);
+  const featured = $derived(
+    item ? featuredActions(item, actionDetail, host, content, !!table) : []
+  );
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
   const isCode = $derived(item?.contentType === 'text' && !color && looksLikeCode(text));
-  const canShowQrCode = $derived(
-    !multi && isUrl && !textIsPartial && !editingContent && canShowQr(text)
-  );
   const imageQrText = $derived(
     decodedQrCode && decodedQrCode.id === item?.id ? decodedQrCode.text : null
   );
   const tip = $derived.by((): PreviewTip | null => {
     if (multi || clipboardStore.interactionPending) return null;
     if (editingContent) return 'edit';
-    if (primary?.id === 'cleanLinks') return 'clean';
-    if (canShowQrCode) return 'qr';
-    if (primary?.id === 'joinLines') return 'join';
+    if (full?.cleanedText && !full.originalText) return 'clean';
+    if (featured[0]?.id === 'joinLines') return 'join';
     return null;
   });
   $effect(() => {
@@ -500,9 +499,9 @@
           >
             <Star class="h-3.5 w-3.5 {item.isPinned ? 'fill-current' : ''}" />
           </button>
-          {#if item.contentType === 'text' || item.contentType === 'image'}
+          {#if item.contentType === 'text'}
             {@const action = editAction(item, host.detail)}
-            {@const disabled = item.contentType === 'text' && !canEdit}
+            {@const disabled = !canEdit}
             <button
               type="button"
               class="preview-icon-btn"
@@ -530,7 +529,7 @@
           <button
             type="button"
             class="preview-icon-btn"
-            class:suggested={activeTip === 'qr' || activeTip === 'menu'}
+            class:suggested={activeTip === 'menu'}
             title={t.actions}
             aria-label={t.actions}
             aria-haspopup="menu"
@@ -693,7 +692,8 @@
           {textIsPartial}
           {imageDimensions}
           {multi}
-          onFilterSource={host.filter}
+          {host}
+          suggestClean={activeTip === 'clean'}
         />
       </div>
 
@@ -715,26 +715,36 @@
         {:else}
           <div class="qb-fade-enter flex min-w-0 flex-1 items-center justify-end gap-1.5">
             {#if !multi}
-              {#if primary}
-                {@const Icon = actionIcons[primary.id]}
-                {@const label = primary.label}
-                <div class="featured flex min-w-0 flex-1 items-center gap-0.5">
+              <div
+                class="featured relative flex min-w-0 flex-1 items-center gap-0.5"
+                class:compact={featuredWidth < featuredNeeded}
+                bind:clientWidth={featuredWidth}
+              >
+                {#each featured as action (action.id)}
+                  {@const Icon = actionIcons[action.id]}
                   <button
                     type="button"
-                    class="preview-ghost-btn gap-1"
-                    title={label}
-                    aria-label={label}
+                    class="preview-ghost-btn min-w-0 gap-1"
+                    title={action.label}
+                    aria-label={action.label}
                     disabled={clipActions.isUsing}
                     onmousedown={(event) => event.preventDefault()}
-                    class:suggested={(activeTip === 'clean' && primary.id === 'cleanLinks') ||
-                      (activeTip === 'join' && primary.id === 'joinLines')}
-                    onclick={() => runQuickAction(primary, host, full?.text)}
+                    class:suggested={activeTip === 'join' && action.id === 'joinLines'}
+                    onclick={() => runQuickAction(action, host, full?.text)}
                   >
                     <Icon class="h-3.5 w-3.5 shrink-0" />
-                    <span class="featured-label">{label}</span>
+                    <span class="featured-label truncate">{action.label}</span>
                   </button>
+                {/each}
+                <div aria-hidden="true" class="featured-measure" bind:clientWidth={featuredNeeded}>
+                  {#each featured as action (action.id)}
+                    {@const Icon = actionIcons[action.id]}
+                    <span class="preview-ghost-btn gap-1">
+                      <Icon class="h-3.5 w-3.5 shrink-0" />{action.label}
+                    </span>
+                  {/each}
                 </div>
-              {/if}
+              </div>
               <button
                 type="button"
                 class="preview-ghost-btn gap-1 transition-opacity duration-150 {clipboardStore.autoPaste &&
@@ -789,9 +799,24 @@
     container-type: inline-size;
     white-space: nowrap;
   }
-  @container (width < 9rem) {
-    .featured-label {
-      display: none;
+  .featured button + button {
+    flex-shrink: 0;
+  }
+  .featured-measure {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    display: flex;
+    gap: 0.125rem;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .compact button + button .featured-label {
+    display: none;
+  }
+  @container (width < 8rem) {
+    .featured .preview-ghost-btn {
+      padding-inline: 0.25rem;
     }
   }
   button.suggested,

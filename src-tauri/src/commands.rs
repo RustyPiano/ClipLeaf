@@ -671,16 +671,38 @@ pub async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn reveal_in_folder(app: AppHandle, path: String) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
+pub async fn reveal_in_folder(paths: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if paths.is_empty()
+            || paths
+                .iter()
+                .any(|path| !std::path::Path::new(path).exists())
+        {
+            return Err("File or folder no longer exists".to_string());
+        }
+        tauri_plugin_opener::reveal_items_in_dir(paths)
+            .map_err(|e| format!("Failed to reveal file: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
-    let target = std::path::Path::new(&path);
-    if !target.exists() {
-        return Err("File or folder no longer exists".to_string());
-    }
-    app.opener()
-        .reveal_item_in_dir(target)
-        .map_err(|e| format!("Failed to reveal file: {e}"))
+#[tauri::command]
+pub async fn move_pinned(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    after: Option<String>,
+) -> Result<(), String> {
+    with_storage(state.storage.clone(), move |storage| {
+        storage
+            .move_pinned(&id, after.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+
+    update_tray_menu(&app);
+    Ok(())
 }
 
 #[tauri::command]
