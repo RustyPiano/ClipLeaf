@@ -75,3 +75,15 @@ test('ten thousand cells retain the final blank cell and original offsets', () =
   expect(content.cells).toHaveLength(10000);
   expect(content.cells.at(-1)).toEqual({ start: 14999, end: 14999 });
 });
+
+test('a single-column table offers cells once', () => {
+  const content: Content = {
+    text: 'a\nb',
+    columns: 1,
+    cells: [
+      { start: 0, end: 1 },
+      { start: 2, end: 3 },
+    ],
+  };
+  expect([...splitModes(content).modes.keys()]).toEqual(['cells', 'manual']);
+});
