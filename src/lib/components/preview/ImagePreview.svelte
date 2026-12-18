@@ -1,3 +1,8 @@
+<script module lang="ts">
+  const dimensions = new WeakMap<ClipItem | ClipDetail, { width: number; height: number }>();
+  const displayed = new WeakSet<ClipItem>();
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { ClipItem, ClipDetail, ImageTextLine } from '$lib/types';
@@ -22,7 +27,6 @@
     multi,
     copied,
     loadTextOnly,
-    imageDimensions = $bindable(),
     onCopy,
   }: {
     item: ClipItem;
@@ -31,12 +35,23 @@
     multi: boolean;
     copied: boolean;
     loadTextOnly: boolean;
-    imageDimensions: { width: number; height: number } | null;
     onCopy: (text: string) => void;
   } = $props();
 
   const t = $derived(i18n.t);
   const imageUrl = $derived(full?.imageUrl ?? (loading ? undefined : item.content));
+  const source = $derived(full?.imageUrl ? full : item);
+  let loaded = $state.raw<{ url: string; width: number; height: number; reveal: boolean }>();
+  const imageDimensions = $derived.by(() => {
+    if (!imageUrl) return null;
+    if (loaded?.url === imageUrl) return loaded;
+    return dimensions.get(source) ?? null;
+  });
+
+  export function size() {
+    return imageDimensions;
+  }
+
   const imageQrText = $derived(full?.qrText ?? null);
   const imageQrIsUrl = $derived(imageQrText !== null && isSingleUrl(imageQrText));
   let recognized = $state.raw<ImageTextLine[]>();
@@ -104,14 +119,15 @@
 
 <div
   class:invisible={!imageUrl || !imageDimensions}
-  class="img-checkerboard flex min-h-24 items-center justify-center overflow-hidden rounded-lg border border-border p-2 [container-type:size]"
+  class="bg-muted flex min-h-24 items-center justify-center overflow-hidden rounded-lg border border-border p-2 [container-type:size]"
   style:height={imageQrText || (!loading && !full) || full?.truncated
     ? 'calc(100% - 4.5rem)'
     : '100%'}
 >
   <div
     bind:this={frame}
-    class="relative min-w-0 max-w-full select-none"
+    class="img-checkerboard relative min-w-0 max-w-full overflow-hidden rounded select-none"
+    class:reveal={loaded?.reveal && loaded.url === imageUrl}
     style:width={imageDimensions
       ? `min(${imageDimensions.width}px, ${(100 * imageDimensions.width) / imageDimensions.height}cqh)`
       : undefined}
@@ -120,12 +136,16 @@
       src={imageUrl}
       alt={layout.text || item.label || t.image}
       draggable="false"
-      class="block h-auto w-full rounded"
+      class="block h-auto w-full"
       onload={(event) => {
         const img = event.currentTarget as HTMLImageElement;
-        if (img.naturalWidth && img.naturalHeight) {
-          imageDimensions = { width: img.naturalWidth, height: img.naturalHeight };
+        if (!imageUrl || !img.naturalWidth || !img.naturalHeight) return;
+        if (!dimensions.has(source)) {
+          const size = { width: img.naturalWidth, height: img.naturalHeight };
+          dimensions.set(source, size);
+          loaded = { url: imageUrl, ...size, reveal: !displayed.has(item) };
         }
+        displayed.add(item);
       }}
     />
     {#if imageDimensions}
@@ -188,9 +208,9 @@
         onclick={() => imageQrText && onCopy(imageQrText)}
       >
         {#if copied}
-          <Check class="qb-success-text h-3.5 w-3.5" />
+          <Check class="qb-success-text h-4 w-4" />
         {:else}
-          <Copy class="h-3.5 w-3.5" />
+          <Copy class="h-4 w-4" />
         {/if}
       </button>
       {#if imageQrIsUrl}
@@ -202,7 +222,7 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={() => imageQrText && void clipActions.openUrl(imageQrText)}
         >
-          <ExternalLink class="h-3.5 w-3.5" />
+          <ExternalLink class="h-4 w-4" />
         </button>
       {/if}
     {/if}
@@ -210,6 +230,11 @@
 {/if}
 
 <style>
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal {
+      animation: qb-fade-enter 100ms ease-out;
+    }
+  }
   .matched {
     background: color-mix(in srgb, var(--pin-accent) 35%, transparent);
     box-shadow: inset 0 -1.5px var(--pin-accent);

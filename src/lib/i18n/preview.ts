@@ -13,6 +13,8 @@ export const previewLabels = {
     changed: '复制后有改动',
     resume: '继续',
     transfer: '正在接收',
+    file: '文件',
+    link: '链接',
     folder: '文件夹',
   },
   en: {
@@ -29,6 +31,8 @@ export const previewLabels = {
     changed: 'Changed since copying',
     resume: 'Resume',
     transfer: 'Receiving',
+    file: 'File',
+    link: 'Link',
     folder: 'Folder',
   },
 };

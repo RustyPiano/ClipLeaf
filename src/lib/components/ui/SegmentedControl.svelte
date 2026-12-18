@@ -30,8 +30,32 @@
   } = $props();
 
   let groupEl: HTMLDivElement;
+  let indicator: HTMLSpanElement;
+  const selectedIndex = $derived(options.findIndex((option) => option.value === value));
+  let previousIndex = -1;
 
-  const hasMatch = $derived(options.some((opt) => opt.value === value));
+  function positionIndicator(index: number, slide: boolean) {
+    indicator.hidden = index < 0;
+    if (index < 0) return;
+    const group = groupEl.getBoundingClientRect();
+    const button = groupEl.querySelectorAll('button')[index].getBoundingClientRect();
+    indicator.classList.toggle('sliding', slide);
+    indicator.style.transform = `translate(${button.left - group.left}px, ${button.top - group.top}px)`;
+    indicator.style.width = button.width + 'px';
+    indicator.style.height = button.height + 'px';
+  }
+
+  $effect(() => {
+    positionIndicator(selectedIndex, previousIndex >= 0 && previousIndex !== selectedIndex);
+    previousIndex = selectedIndex;
+  });
+
+  $effect(() => {
+    const observer = new ResizeObserver(() => positionIndicator(selectedIndex, false));
+    observer.observe(groupEl);
+    groupEl.querySelectorAll('button').forEach((button) => observer.observe(button));
+    return () => observer.disconnect();
+  });
 
   function handleKeyDown(event: KeyboardEvent, currentIndex: number) {
     const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
@@ -66,27 +90,30 @@
   aria-labelledby={labelledBy}
   aria-label={label}
   class={[
-    'rounded-lg bg-[var(--settings-segment-track)] p-0.5',
+    'relative rounded-lg bg-[var(--settings-segment-track)] p-0.5',
     layout === 'responsive-grid'
       ? 'grid grid-cols-2 gap-0.5 sm:inline-flex sm:items-center sm:gap-0'
       : 'inline-flex items-center',
     className,
   ]}
 >
+  <span
+    bind:this={indicator}
+    aria-hidden="true"
+    class="pointer-events-none absolute left-0 top-0 rounded-[6px] bg-[var(--settings-segment-active)]"
+    style:box-shadow="var(--settings-segment-shadow)"
+  ></span>
   {#each options as option, index (option.value)}
     {@const selected = option.value === value}
     <button
       type="button"
       role="radio"
       aria-checked={selected}
-      tabindex={selected || (!hasMatch && index === 0) ? 0 : -1}
+      tabindex={selected || (selectedIndex < 0 && index === 0) ? 0 : -1}
       disabled={disabled || option.disabled}
-      style:box-shadow={selected ? 'var(--settings-segment-shadow)' : undefined}
       class={[
-        'settings-no-press flex-1 rounded-[6px] px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-[color,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-initial',
-        selected
-          ? 'bg-[var(--settings-segment-active)] text-foreground'
-          : 'text-muted-foreground hover:text-foreground',
+        'settings-no-press relative flex-1 rounded-[6px] px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45 sm:flex-initial',
+        selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
       ]}
       onclick={() => {
         if (!selected) onSelect(option.value);
@@ -97,3 +124,13 @@
     </button>
   {/each}
 </div>
+
+<style>
+  @media (prefers-reduced-motion: no-preference) {
+    span:global(.sliding) {
+      transition:
+        transform 160ms ease-out,
+        width 160ms ease-out;
+    }
+  }
+</style>

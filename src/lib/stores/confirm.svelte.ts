@@ -1,6 +1,6 @@
 interface ConfirmOptions {
   title: string;
-  message: string;
+  message?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;

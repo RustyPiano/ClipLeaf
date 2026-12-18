@@ -4,35 +4,44 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { fly } from 'svelte/transition';
   import { Check, AlertCircle, Info, Star } from 'lucide-svelte';
+  let { inline = false }: { inline?: boolean } = $props();
 </script>
 
 <div
-  class="pointer-events-none fixed bottom-11 left-1/2 z-[9999] flex -translate-x-1/2 flex-col items-center gap-1.5"
+  class={inline
+    ? 'pointer-events-none relative z-30 col-start-1 row-start-2 h-0 min-w-0'
+    : 'pointer-events-none fixed bottom-11 left-1/2 z-[9999] -translate-x-1/2'}
   role="status"
   aria-live="polite"
   aria-atomic="true"
 >
-  {#each toastStore.toasts as toast (toast.id)}
-    <div
-      class="qb-toast-pill flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg"
-      in:fly={{ y: 8, duration: prefersReducedMotion.current ? 0 : 150 }}
-      out:fly={{ y: -6, duration: prefersReducedMotion.current ? 0 : 130 }}
-    >
-      {#if toast.type === 'success'}
-        <Check class="h-3.5 w-3.5 flex-none text-emerald-400" />
-      {:else if toast.type === 'error'}
-        <AlertCircle class="h-3.5 w-3.5 flex-none text-rose-400" />
-      {:else if toast.type === 'pin'}
-        <Star class="h-3.5 w-3.5 flex-none fill-current text-amber-400" />
-      {:else}
-        <Info class="h-3.5 w-3.5 flex-none text-zinc-400" />
-      {/if}
-      <span>{toast.message}</span>
-      {#if toast.undo}
-        <button type="button" class="pointer-events-auto px-1 underline" onclick={toast.undo}>
-          {i18n.t.undo}
-        </button>
-      {/if}
-    </div>
-  {/each}
+  <div class={['flex flex-col items-center gap-1.5', inline && 'absolute inset-x-2 bottom-2']}>
+    {#each toastStore.toasts as toast (toast.id)}
+      <div
+        class="qb-toast-pill flex max-w-full items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg"
+        in:fly={{ y: 8, duration: prefersReducedMotion.current ? 0 : 150 }}
+        out:fly={{ y: -6, duration: prefersReducedMotion.current ? 0 : 130 }}
+      >
+        {#if toast.type === 'success'}
+          <Check class="h-3.5 w-3.5 flex-none text-emerald-400" />
+        {:else if toast.type === 'error'}
+          <AlertCircle class="h-3.5 w-3.5 flex-none text-rose-400" />
+        {:else if toast.type === 'pin'}
+          <Star class="h-3.5 w-3.5 flex-none fill-current text-amber-400" />
+        {:else}
+          <Info class="h-3.5 w-3.5 flex-none text-zinc-400" />
+        {/if}
+        <span class="min-w-0 [overflow-wrap:anywhere]">{toast.message}</span>
+        {#if toast.undo}
+          <button
+            type="button"
+            class="pointer-events-auto shrink-0 px-1 underline"
+            onclick={toast.undo}
+          >
+            {i18n.t.undo}
+          </button>
+        {/if}
+      </div>
+    {/each}
+  </div>
 </div>

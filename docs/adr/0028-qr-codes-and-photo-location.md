@@ -10,7 +10,7 @@
 
 ### 链接转二维码
 
-- 文本条目整体是一个 http(s) 链接、详情已加载完整内容、UTF-8 长度不超过 2000 字节时，常用操作和菜单提供“显示二维码”。二维码在前端用 `uqr` 生成（纠错等级 M），在浅色和深色主题下都是白底黑码，保证手机能识别。切换条目后自动关闭。
+- 文本条目整体是一个 http(s) 链接、详情已加载完整内容、UTF-8 长度不超过 2000 字节时，菜单提供“显示二维码”，预览底栏简写为“二维码”。二维码在前端用 `uqr` 生成（纠错等级 M），在浅色和深色主题下都是白底黑码，保证手机能识别。切换条目后自动关闭。
 
 ### 图片里的二维码
 
@@ -22,6 +22,6 @@
 
 ### 去掉位置信息后复制
 
-- 文件条目仅包含 JPEG、PNG、WebP 照片（macOS 上还包括 HEIC/HEIF）时，常用操作和菜单提供“去掉位置信息”。混选其他文件时不显示此项。照片复制到 `<应用缓存目录>/without-location/<uuid>/<原文件名>`，剪贴板写入这些副本的路径。超过 24 小时的副本在下一次执行这个操作时删除。
+- 文件条目仅包含 JPEG、PNG、WebP 照片（macOS 上还包括 HEIC/HEIF）时，菜单提供“去掉位置信息”，预览底栏简写为“移除位置”。混选其他文件时不显示此项。照片复制到 `<应用缓存目录>/without-location/<uuid>/<原文件名>`，剪贴板写入这些副本的路径。超过 24 小时的副本在下一次执行这个操作时删除。
 - JPEG、PNG、WebP 用 `img-parts` 改写元数据，不重新编码像素：删除 XMP、IPTC（JPEG APP13）和 PNG 文本块，EXIF 替换为只含方向（Orientation）的最小 EXIF，保留 ICC 色彩配置。相机型号、拍摄时间等 EXIF 字段也一并删除，只留方向是为了保证照片不倒。JPEG 仅保留编码数据、方向、ICC 和标准颜色解释标记。注释、其他应用数据（含扫描段之间的数据）及结束标记（EOI）之后的附加内容都会删除：Android 动态照片和部分厂商把视频或附加数据接在后面，其中可能带位置，副本因此变成静态照片。
 - HEIC 用 ImageIO 的 `CGImageDestinationCopyImageSource` 复制，元数据只放 `tiff:Orientation`，并设置 `kCGImageDestinationMergeMetadata = false`。实测 `kCGImageMetadataShouldExcludeGPS` 在 HEIC 上没有去掉 GPS，在 JPEG 上反而丢了方向，所以没有采用。Windows 和 Linux 没有系统级 HEIC 编解码接口：条目里含 HEIC/HEIF 时不显示这个操作。

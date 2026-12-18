@@ -176,7 +176,7 @@ useTauriMock('main', () => {
   const appIcon = canvas.toDataURL();
   const composites = new Map<string, string>();
   const originals = new Map([['clip-9', clips[9].content]]);
-  w.annotationImage = (width: number, height: number) => {
+  w.annotationImage = (width: number, height: number, contrast = false) => {
     const source = document.createElement('canvas');
     source.width = width;
     source.height = height;
@@ -201,6 +201,13 @@ useTauriMock('main', () => {
     ctx.fillRect(532, 326, 78, 36);
     ctx.fillStyle = '#ffffff';
     ctx.fillText('Export', 551, 348);
+    if (contrast) {
+      const gradient = ctx.createLinearGradient(220, 0, 520, 0);
+      gradient.addColorStop(0, '#202636');
+      gradient.addColorStop(1, '#fafafa');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(220, 120, 300, 180);
+    }
     originals.set('clip-2', source.toDataURL());
   };
   let pasteFormat = 'original';
@@ -1228,6 +1235,7 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   await expect(
     page.locator('aside footer').getByRole('button', { name: 'Annotate' })
   ).toBeVisible();
+  await expect(page.locator('aside .img-checkerboard img')).toBeVisible();
   await page.screenshot({
     animations: 'disabled',
     path: testInfo.outputPath('quickbar-image-preview.png'),
@@ -1244,6 +1252,11 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   await expect(page.getByRole('menuitem', { name: 'Split paste' })).toBeVisible();
   await page.locator('#action-transform').hover();
   await expect(page.locator('#action-upper')).toBeVisible();
+  const cases = page.locator('#action-upper > svg, #action-lower > svg, #action-capitalize > svg');
+  await expect(cases).toHaveCount(3);
+  expect(
+    new Set(await cases.evaluateAll((nodes) => nodes.map((node) => node.innerHTML))).size
+  ).toBe(3);
   await page.screenshot({
     animations: 'disabled',
     path: testInfo.outputPath('quickbar-text-menu-dark.png'),
@@ -1251,6 +1264,10 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.locator('#clip-item-clip-3 .clip-hit').click({ button: 'right' });
+  await expect(page.locator('#action-compactJson > svg')).toBeVisible();
+  expect(await page.locator('#action-compactJson > svg').innerHTML()).not.toBe(
+    await page.locator('#action-formatJson > svg').innerHTML()
+  );
   await page.locator('#action-formatJson').click();
   await expect(page.locator('aside pre').first()).toContainText('"autoPaste": true');
   await page.screenshot({
@@ -1274,6 +1291,266 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   });
   await expect(page.locator('html')).toHaveClass(/light-pink/);
   await page.screenshot({ path: testInfo.outputPath('quickbar-pink.png') });
+});
+
+for (const alpha of ['opaque', 'transparent']) {
+  test('screenshots cover ' + alpha + ' image bounds in all themes', async ({ page }, info) => {
+    if (alpha === 'transparent') {
+      await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 240;
+        canvas.height = 144;
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#476ac7';
+        ctx.fillRect(0, 0, 240, 144);
+        ctx.clearRect(60, 32, 120, 80);
+        (window as any).qrImage = canvas.toDataURL();
+      });
+    }
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    const frame = page.locator('aside .img-checkerboard');
+    await expect(frame.locator('img')).toBeVisible();
+    await expect(frame).toHaveCSS('background-image', /linear-gradient/);
+    await expect(frame.locator('..')).toHaveCSS('background-image', 'none');
+    expect(await frame.boundingBox()).toEqual(await frame.locator('img').boundingBox());
+    expect((await frame.locator('..').boundingBox())!.width).toBeGreaterThan(
+      (await frame.boundingBox())!.width
+    );
+    for (const theme of ['light', 'dark', 'light-pink']) {
+      if (theme !== 'light') {
+        await page.evaluate(
+          (newValue) =>
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue })),
+          theme
+        );
+        await expect(page.locator('html')).toHaveClass(new RegExp(theme));
+      }
+      await page.screenshot({
+        path: info.outputPath('quickbar-' + alpha + '-' + theme + '.png'),
+        animations: 'disabled',
+      });
+    }
+  });
+}
+
+test('screenshots cover multi-selection widths and stitch tabs', async ({ page }, info) => {
+  for (const id of [2, 9]) {
+    const row = page.locator('#clip-item-clip-' + id);
+    await row.hover();
+    await row.getByRole('button', { name: 'Select / deselect' }).click();
+  }
+  const bar = page.locator('.qb-filter-bar');
+  const sequence = bar.getByRole('button', { name: 'Paste in order' });
+  const stitch = bar.getByRole('button', { name: 'Stitch images' });
+  const cancel = bar.getByRole('button', { name: 'Cancel' });
+  await expect(sequence).toBeVisible();
+  for (const label of ['Favorite selected', 'Delete selected']) {
+    const button = bar.getByRole('button', { name: label });
+    await expect(button).toHaveAttribute('title', label);
+    await expect(button).toHaveText('');
+    await expect(button.locator('svg')).toHaveCSS('width', '16px');
+  }
+  await expect(page.locator('aside .img-checkerboard img')).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath('quickbar-multi-wide.png'),
+    animations: 'disabled',
+  });
+  await page.setViewportSize({ width: 420, height: 480 });
+  await expect(sequence).toBeHidden();
+  await expect(stitch).toBeVisible();
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  expect((await stitch.boundingBox())!.y).toEqual((await cancel.boundingBox())!.y);
+  expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({
+    path: info.outputPath('quickbar-multi-narrow.png'),
+    animations: 'disabled',
+  });
+  await bar.getByRole('button', { name: 'More actions' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Paste in order' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 820, height: 600 });
+  await stitch.click();
+  const result = page.locator('[data-result=stitch]');
+  await expect(result).toHaveCSS('animation-duration', '0.12s');
+  const tabs = result.locator('.qb-tabs');
+  await expect(tabs.locator('button')).toHaveText(['Vertical', 'Horizontal']);
+  await tabs.getByText('Horizontal').click();
+  await expect(result.locator('figcaption')).toHaveText('160 × 40');
+  await expect(tabs).toHaveAttribute('data-sliding', '');
+  await expect(tabs.locator('[aria-pressed=true]')).toHaveText('Horizontal');
+  await page.screenshot({
+    path: info.outputPath('quickbar-stitch-tabs.png'),
+    animations: 'disabled',
+  });
+  await page.keyboard.press('ArrowRight');
+  await expect(tabs.locator('[aria-pressed=true]')).toHaveText('Vertical');
+  await expect(result.locator('figcaption')).toHaveText('80 × 80');
+});
+
+for (const layout of ['split', 'hidden', 'narrow']) {
+  test('screenshots cover toast above status bar with layout ' + layout, async ({ page }, info) => {
+    if (layout === 'hidden') await page.keyboard.press('Control+Shift+i');
+    if (layout === 'narrow') await page.setViewportSize({ width: 520, height: 480 });
+    await expect(page.locator('aside')).toHaveCount(layout === 'split' ? 1 : 0);
+    await page.keyboard.press('Control+p');
+    const pill = page.locator('.qb-toast-pill');
+    await expect(pill).toHaveText('Added to Favorites');
+    await page.screenshot({
+      path: info.outputPath('quickbar-toast-' + layout + '.png'),
+      animations: 'disabled',
+    });
+    const toast = (await pill.boundingBox())!;
+    const list = (await page.locator('main').boundingBox())!;
+    const footer = (await page.locator('.qb-footer').boundingBox())!;
+    expect(Math.abs(toast.x + toast.width / 2 - list.x - list.width / 2)).toBeLessThan(1);
+    expect(toast.y + toast.height).toBeLessThan(footer.y);
+    expect(toast.y + toast.height).toBeLessThanOrEqual(list.y + list.height);
+    expect(toast.x + toast.width).toBeLessThanOrEqual(list.x + list.width);
+  });
+}
+
+test('preview titles match link and file counts while filters stay plural', async ({ page }) => {
+  const title = page.locator('aside header');
+  await page.keyboard.press('ArrowDown');
+  await expect(title).toHaveText('Link');
+  await expect(page.locator('.qb-filters')).toContainText('Links');
+  for (let i = 1; i < 4; i++) await page.keyboard.press('ArrowDown');
+  await expect(title).toHaveText('Files');
+  for (let i = 4; i < 8; i++) await page.keyboard.press('ArrowDown');
+  await expect(title).toHaveText('File');
+  await expect(page.locator('aside dd').filter({ hasText: '1 file' })).toHaveText('1 file');
+  await expect(page.locator('.qb-filters')).toContainText('Files');
+});
+
+test('color formats omit icons and align with the other menu labels', async ({ page }) => {
+  await page.evaluate(() => (window as any).splitExample('#476ac7', null));
+  await page.locator('#clip-item-split-example .clip-hit').click({ button: 'right' });
+  const formats = page.locator('#action-hex, #action-rgb, #action-hsl');
+  await expect(formats).toHaveText(['HEX', 'RGB', 'HSL']);
+  await expect(formats.locator('svg')).toHaveCount(0);
+  const labels = page.locator(
+    '#action-copy span.truncate, #action-hex span.truncate, #action-rgb span.truncate, #action-hsl span.truncate'
+  );
+  await expect(labels).toHaveCount(4);
+  expect(
+    new Set(
+      await labels.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).offsetLeft))
+    ).size
+  ).toBe(1);
+});
+
+test('menu fades inert, restores focus and reopens without stale search or duplicate panels', async ({
+  page,
+}) => {
+  await page.keyboard.press('Control+k');
+  const query = page.getByPlaceholder('Search actions');
+  await query.fill('uppercase');
+  await expect(page.locator('#action-upper')).toBeVisible();
+  const closing = await query.evaluate(async (input) => {
+    const menu = input.closest('[role=menu]')!;
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+    await Promise.resolve();
+    const layer = menu.closest('[inert]');
+    const focused = document.activeElement;
+    focused?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })
+    );
+    return { inert: !!layer, focus: focused?.id };
+  });
+  expect(closing).toEqual({ inert: true, focus: 'quickbar-search' });
+  await expect(query).toBeFocused();
+  await expect(query).toHaveValue('');
+  await expect(page.locator('[role=menu]')).toHaveCount(1);
+  await expect(page.locator('#action-paste')).toBeVisible();
+  const duration = await query.evaluate(async (input) => {
+    const panel = input.closest('[role=menu]')!;
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+    await Promise.resolve();
+    const layer = panel.closest('[inert]')!;
+    while (layer.isConnected) {
+      const active = layer.getAnimations().find((a) => a.effect?.getTiming().duration);
+      if (active) return active.effect!.getTiming().duration;
+      await new Promise(requestAnimationFrame);
+    }
+    return 0;
+  });
+  expect(duration).toBe(80);
+  await expect(page.locator('[role=menu]')).toHaveCount(0);
+  await expect(page.locator('#quickbar-search')).toBeFocused();
+});
+
+test('filters and tabs slide only when selection changes', async ({ page }) => {
+  for (const [selector, label] of [
+    ['.qb-filters', 'Links'],
+    ['.qb-header .qb-tabs', 'Favorites'],
+  ]) {
+    const group = page.locator(selector);
+    const indicator = () =>
+      group.evaluate((node) => {
+        const pressed = node.querySelector<HTMLElement>('[aria-pressed=true]')!;
+        const style = getComputedStyle(node, '::before');
+        return {
+          duration: style.transitionDuration,
+          easing: style.transitionTimingFunction,
+          offset: new DOMMatrixReadOnly(style.transform).m41,
+          target: pressed.offsetLeft,
+        };
+      });
+    expect((await indicator()).duration).toBe('0s');
+    await group.getByRole('button', { name: label, exact: true }).click();
+    await expect.poll(async () => (await indicator()).duration).toContain('0.16s');
+    expect((await indicator()).easing).toContain('ease-out');
+    await expect
+      .poll(async () => {
+        const { offset, target } = await indicator();
+        return Math.abs(offset - target);
+      })
+      .toBeLessThan(1);
+    await group.evaluate((node) =>
+      Promise.all(node.getAnimations().map((animation) => animation.finished))
+    );
+    await page.setViewportSize({ width: selector === '.qb-filters' ? 560 : 820, height: 490 });
+    expect(await group.evaluate((node) => node.getAnimations().length)).toBe(0);
+  }
+});
+
+test('reduced motion skips image, result, menu and indicator animations', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const filters = page.locator('.qb-filters');
+  await filters.getByText('Images').click();
+  const frame = page.locator('aside .img-checkerboard');
+  await expect(frame.locator('img')).toBeVisible();
+  await expect(frame).toHaveCSS('animation-name', 'none');
+  expect(
+    await filters.evaluate((el) => getComputedStyle(el, '::before').transitionProperty)
+  ).not.toContain('transform');
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('[role=menu]')).toHaveCSS('animation-name', 'none');
+  await page.locator('#action-compress').click();
+  await expect(page.locator('[data-result=compress]')).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('[role=menu]')).toHaveCount(0);
+});
+
+test('QuickBar icon size follows whether the button shows text', async ({ page }) => {
+  await page.keyboard.press('ArrowDown');
+  const header = page.locator('aside header button svg');
+  await expect(header).toHaveCount(4);
+  for (const icon of await header.all()) await expect(icon).toHaveCSS('width', '16px');
+  for (const icon of await page.locator('.qb-footer-icon svg').all())
+    await expect(icon).toHaveCSS('width', '16px');
+  const featured = page.locator('aside .featured button svg');
+  await expect(featured).toHaveCount(2);
+  await expect(featured.last()).toHaveCSS('width', '14px');
+  await page.setViewportSize({ width: 620, height: 480 });
+  await expect(featured.last()).toHaveCSS('width', '16px');
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('#action-qr > svg')).toHaveCSS('width', '14px');
+  await expect(page.locator('#action-qr')).toHaveAccessibleName('Show QR code');
 });
 
 test('10000 loaded results keep the DOM bounded', async ({ page }) => {
@@ -1392,11 +1669,16 @@ test('screenshots cover QR content with the first visible image after recognitio
   await expect(
     page.locator('aside [role=group]').filter({ hasText: 'https://clipleaf.app/' })
   ).toBeVisible();
-  await page.screenshot({ path: info.outputPath('quickbar-qr-preview.png') });
+  await expect(image).toHaveCSS('animation-duration', '0.1s');
+  await page.screenshot({
+    path: info.outputPath('quickbar-qr-preview.png'),
+    animations: 'disabled',
+  });
   await input.press('ArrowUp');
   await expect(image).toHaveCount(0);
   await input.press('ArrowDown');
   await expect(image).toBeVisible();
+  await expect(image).toHaveCSS('animation-name', 'none');
   await expect(page.locator('aside')).toContainText('https://clipleaf.app/');
   expect(await calls(page, 'decode_qr_code')).toEqual([]);
 });
@@ -1581,12 +1863,16 @@ for (const key of ['Enter', 'Control+Enter']) {
     await page.locator('#action-stitch').click();
     await expect(page.locator('aside figcaption')).toHaveText('80 × 80');
     await input.press('ArrowLeft');
-    await expect(page.locator('aside header')).toContainText('Horizontal');
+    await expect(page.locator('aside header .qb-tabs [aria-pressed=true]')).toHaveText(
+      'Horizontal'
+    );
     await expect(page.locator('aside figcaption')).toHaveText('160 × 40');
     await page.screenshot({ path: testInfo.outputPath('stitch.png') });
     await input.press('Escape');
     await input.press('Enter');
-    await expect(page.locator('aside header')).toContainText('Horizontal');
+    await expect(page.locator('aside header .qb-tabs [aria-pressed=true]')).toHaveText(
+      'Horizontal'
+    );
     await input.press(key);
     await expect
       .poll(async () => (await calls(page, 'use_image_result')).at(-1)?.args.mode)
@@ -1617,10 +1903,11 @@ test('screenshots cover compression budgets, fallback and white fill', async ({ 
   await expect(result.locator('figcaption')).toHaveText(
     'Original 750 KB → 499 KB · Transparent areas filled with white'
   );
-  await page.screenshot({ path: info.outputPath('compress-options.png') });
+  await page.screenshot({ path: info.outputPath('compress-options.png'), animations: 'disabled' });
   await small.click();
   await expect(result.locator('figcaption')).toContainText('199 KB');
   await expect(small).toHaveAttribute('aria-pressed', 'true');
+  await expect(result.locator('.qb-tabs')).toHaveAttribute('data-sliding', '');
   await input.press('ArrowLeft');
   await expect(medium).toHaveAttribute('aria-pressed', 'true');
   await input.press('ArrowRight');
@@ -2949,6 +3236,7 @@ test.describe('split paste', () => {
   }
 
   async function open(page: Page) {
+    await expect(page.locator('section.quickbar-panel')).toHaveCount(0);
     const input = page.getByRole('combobox');
     await input.press('Control+k');
     await page.getByPlaceholder('Search actions').fill('cfzt');
@@ -2965,6 +3253,21 @@ test.describe('split paste', () => {
     });
     await checkHtmlTables(page);
     expect(requests).toBe(0);
+  });
+
+  test('reduced motion skips editor transitions and returns focus to search', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await selectExample(page, 'A\nB');
+    await open(page);
+    const closed = await editor(page).evaluate((panel) => {
+      const animations = panel.getAnimations().length;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+      return new Promise((resolve) =>
+        requestAnimationFrame(() => resolve({ animations, removed: !panel.isConnected }))
+      );
+    });
+    expect(closed).toEqual({ animations: 0, removed: true });
+    await expect(page.getByRole('combobox')).toBeFocused();
   });
 
   test('Excel single column opens from the contextual button', async ({ page }) => {
@@ -3263,6 +3566,9 @@ test.describe('split paste', () => {
     const table = region.locator('.cells');
     const cells = table.getByRole('gridcell');
     await expect(cells).toHaveCount(13);
+    await region.evaluate((el) =>
+      Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished))
+    );
     const metrics = await table.evaluate((el) => {
       const box = el.getBoundingClientRect();
       const scroller = el.closest('.reader')!;
@@ -3385,9 +3691,10 @@ for (const layout of ['row', 'column']) {
 }
 
 test.describe('image annotation', () => {
-  const editor = (page: Page) => page.getByRole('region', { name: 'Annotate' });
+  const editor = (page: Page) => page.locator('section[aria-label="Annotate"]');
   const ready = async (page: Page) => {
     await expect(editor(page).locator('footer')).not.toHaveAttribute('inert');
+    await expect(editor(page)).toHaveCSS('transform', 'none');
   };
   async function drag(page: Page, x = 200, y = 170, right = 400, bottom = 300) {
     await page.mouse.move(x, y);
@@ -3557,7 +3864,7 @@ test.describe('image annotation', () => {
     expect(await calls(page, 'paste_clip')).toEqual([]);
   });
 
-  test('4K export keeps original resolution and excludes selection handles', async ({
+  test('screenshots cover 4K export at original resolution without selection handles', async ({
     page,
   }, info) => {
     await page.evaluate(() => (window as any).annotationImage(3840, 2160));
@@ -3608,20 +3915,93 @@ test.describe('image annotation', () => {
     expect(await calls(page, 'save_annotation')).toHaveLength(1);
   });
 
-  test('cancel button exits annotation like Escape without duplicating undo', async ({ page }) => {
+  test('screenshots cover discard confirmation, keyboard isolation and continuing edits', async ({
+    page,
+  }, info) => {
     await page.keyboard.press('Control+e');
     await ready(page);
     await expect(editor(page).getByRole('button', { name: 'Undo' })).toHaveCount(1);
     await drag(page);
+    const dialog = page.getByRole('alertdialog', { name: 'Discard changes?' });
+    const keep = dialog.getByRole('button', { name: 'Keep Editing' });
+    await page.keyboard.press('Escape');
+    await expect(keep).toBeFocused();
+    await page.screenshot({
+      path: info.outputPath('annotation-discard.png'),
+      animations: 'disabled',
+    });
+    for (const key of ['2', 'Delete', 'Control+z', 'Control+s', 'Meta+s', 'Control+Enter']) {
+      await page.keyboard.press(key);
+      await expect(keep).toBeFocused();
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(editor(page).getByRole('button', { name: 'Rectangle' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(editor(page).getByRole('button', { name: 'Save' })).toBeEnabled();
     await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await keep.click();
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(keep).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press('2');
+    await expect(editor(page).getByRole('button', { name: 'Arrow' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Discard', exact: true }).click();
     await expect(editor(page)).toHaveCount(0);
+    await expect(page.getByRole('combobox')).toBeFocused();
+    expect(await calls(page, 'save_annotation', 'remove_annotation')).toEqual([]);
+    expect(await calls(page, 'paste_clip')).toEqual([]);
+  });
+
+  test('unchanged Escape closes directly and blocks input until the exit animation ends', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await editor(page).evaluate((panel) => {
+      panel.addEventListener('outrostart', () => {
+        const key = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+        window.dispatchEvent(key);
+        (window as any).blockedDuringExit = panel.hasAttribute('inert') && key.defaultPrevented;
+      });
+    });
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).blockedDuringExit)).toBe(true);
+    await expect(page.getByRole('combobox')).toBeFocused();
     await page.keyboard.press('Control+e');
     await ready(page);
     await drag(page);
+    await page.keyboard.press('Control+z');
     await page.keyboard.press('Escape');
     await expect(editor(page)).toHaveCount(0);
-    expect(await calls(page, 'save_annotation', 'remove_annotation')).toEqual([]);
-    expect(await calls(page, 'paste_clip')).toEqual([]);
+    expect(await calls(page, 'save_annotation', 'paste_clip')).toEqual([]);
+  });
+
+  test('hiding during confirmation saves pending text and dismisses the dialog', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await page.keyboard.press('4');
+    await page.mouse.click(270, 190);
+    await editor(page).getByRole('textbox').fill('Pending');
+    await editor(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expect(editor(page)).toHaveCount(0);
+    expect((await calls(page, 'save_annotation'))[0].args.document.shapes).toMatchObject([
+      { type: 'text', text: 'Pending' },
+    ]);
   });
 
   test('Save requires a change, keeps edits and never takes the clip', async ({ page }) => {
@@ -3665,6 +4045,7 @@ test.describe('image annotation', () => {
     await expect(save).toBeDisabled();
     await drag(page);
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await expect(editor(page)).toHaveCount(0);
     const writes = await calls(page, 'save_annotation', 'remove_annotation', 'paste_clip');
     expect(writes).toHaveLength(1);
@@ -3705,15 +4086,22 @@ test.describe('image annotation', () => {
       'aria-pressed',
       'true'
     );
-    await expect(editor(page).getByRole('status')).toHaveCount(0);
+    await expect(
+      editor(page)
+        .getByRole('status')
+        .filter({ hasText: /Covers/ })
+    ).toHaveCount(0);
     await page.keyboard.press('Escape');
+    await expect(editor(page)).toHaveCount(0);
     await page.evaluate(() => {
       const w = window as any;
       w.syncStatus.devices = [{ ...w.peer, connected: false }];
     });
     await page.keyboard.press('Control+e');
     await ready(page);
-    const warning = editor(page).getByRole('status');
+    const warning = editor(page)
+      .getByRole('status')
+      .filter({ hasText: /Covers/ });
     await expect(warning).toHaveCount(0);
     await page.keyboard.press('5');
     await expect(warning).toContainText('Other computers keep the original image');
@@ -3726,6 +4114,94 @@ test.describe('image annotation', () => {
     expect(await calls(page, 'save_annotation')).toHaveLength(1);
   });
 
+  test('screenshots cover long and short arrows, moving and resizing by the tip', async ({
+    page,
+  }, info) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await page.keyboard.press('2');
+    await drag(page, 520, 370, 320, 275);
+    await drag(page, 365, 207, 330, 207);
+    await page.keyboard.press('1');
+    const surface = editor(page).locator('canvas').last();
+    await page.mouse.move(420, 322);
+    await expect(surface).toHaveCSS('cursor', 'move');
+    await page.screenshot({ path: info.outputPath('annotation-arrows.png') });
+    await drag(page, 420, 322, 420, 352);
+    await page.mouse.move(320, 305);
+    await expect(surface).toHaveCSS('cursor', 'nwse-resize');
+    await page.keyboard.down('Shift');
+    await drag(page, 320, 305, 350, 390);
+    await page.keyboard.up('Shift');
+    await page.mouse.move(350, 400);
+    await expect(surface).toHaveCSS('cursor', 'ew-resize');
+    await page.keyboard.press('Control+s');
+    await expect(editor(page)).toHaveCount(0);
+    const { shapes } = (await calls(page, 'save_annotation'))[0].args.document;
+    expect(shapes).toHaveLength(2);
+    for (const shape of shapes) {
+      expect(shape.type).toBe('arrow');
+      expect(shape.points).toHaveLength(2);
+      expect(shape.points[0].y).toBeCloseTo(shape.points[1].y);
+    }
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await page.mouse.move(420, 400);
+    await expect(surface).toHaveCSS('cursor', 'move');
+  });
+
+  test('resize handles, crop, text and space take precedence over the drawing cursor', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await drag(page);
+    const surface = editor(page).locator('canvas').last();
+    const cursor = async (x: number, y: number, name: string) => {
+      await page.mouse.move(x, y);
+      await expect(surface).toHaveCSS('cursor', name);
+    };
+    await cursor(200, 170, 'nwse-resize');
+    await cursor(400, 170, 'nesw-resize');
+    await cursor(300, 170, 'move');
+    await page.keyboard.down('Space');
+    await expect(surface).toHaveCSS('cursor', 'grab');
+    await page.keyboard.up('Space');
+    await page.keyboard.press('4');
+    await expect(surface).toHaveCSS('cursor', 'move');
+    await cursor(300, 200, 'text');
+    await page.keyboard.press('6');
+    await cursor(300, 170, 'crosshair');
+    await drag(page);
+    await cursor(300, 170, 'ns-resize');
+    await cursor(400, 235, 'ew-resize');
+  });
+
+  test('screenshots cover contrasting text outlines while typing and after editing', async ({
+    page,
+  }, info) => {
+    await page.evaluate(() => (window as any).annotationImage(640, 416, true));
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await page.keyboard.press('4');
+    const input = editor(page).getByRole('textbox');
+    for (const [i, color] of ['Red', 'Blue', 'Black', 'Yellow'].entries()) {
+      await page.mouse.click(305, 194 + i * 45);
+      await editor(page).getByRole('button', { name: color, exact: true }).click();
+      await input.fill('Review the selected orders');
+      await expect(input).toHaveCSS(
+        '-webkit-text-stroke-color',
+        color === 'Yellow' ? /^rgba\(0, 0, 0, 0\.7/ : 'rgb(255, 255, 255)'
+      );
+      if (color === 'Yellow')
+        await page.screenshot({ path: info.outputPath('annotation-text-input.png') });
+      await input.press('Enter');
+    }
+    await page.mouse.move(330, 205);
+    await expect(editor(page).locator('canvas').last()).toHaveCSS('cursor', 'move');
+    await page.screenshot({ path: info.outputPath('annotation-text-stroke.png') });
+  });
+
   test('screenshots cover light, dark, pink and 520px toolbar', async ({ page }, info) => {
     await page.keyboard.press('Control+e');
     await ready(page);
@@ -3733,6 +4209,9 @@ test.describe('image annotation', () => {
     await page.keyboard.press('2');
     await drag(page, 530, 515, 685, 482);
     await page.keyboard.press('1');
+    await expect(editor(page).getByRole('button', { name: 'Pen', exact: true })).toBeVisible();
+    const icons = editor(page).locator('footer > div:first-child svg');
+    await expect(icons).toHaveCount(7);
     for (const theme of ['light', 'dark', 'light-pink', 'narrow']) {
       if (theme === 'narrow') await page.setViewportSize({ width: 520, height: 420 });
       else
@@ -3751,6 +4230,14 @@ test.describe('image annotation', () => {
         await editor(page)
           .locator('footer')
           .evaluate((el) => el.scrollWidth <= el.clientWidth)
+      ).toBe(true);
+      expect(
+        await icons.evaluateAll((nodes) =>
+          nodes.every((node) => {
+            const style = getComputedStyle(node);
+            return style.width === '18px' && style.height === '18px' && style.strokeWidth === '2px';
+          })
+        )
       ).toBe(true);
       await page.screenshot({ path: info.outputPath('annotation-' + theme + '.png') });
     }
@@ -3859,7 +4346,7 @@ test.describe('image text', () => {
     await expect(preview.locator('span')).toHaveCount(8);
     await expect(page.locator('aside footer .featured button')).toHaveText([
       'Annotate',
-      'Paste text in image',
+      'Extract text',
     ]);
     expect(await image.evaluate((el) => el.isConnected)).toBe(true);
     await preview.locator('span').first().dblclick();
@@ -4285,7 +4772,9 @@ test('pointer and keyboard share exactly one highlight without focus outlines', 
   ).toBe(true);
 });
 
-test('text submenu supports arrows, hover and diagonal movement', async ({ page }) => {
+test('screenshots cover the text submenu with arrows, hover and diagonal movement', async ({
+  page,
+}, info) => {
   await page.keyboard.press('Shift+F10');
   const transform = page.locator('#action-transform');
   await transform.hover();
@@ -4302,6 +4791,10 @@ test('text submenu supports arrows, hover and diagonal movement', async ({ page 
   await submenu.evaluate((node) =>
     Promise.all(node.getAnimations().map((animation) => animation.finished))
   );
+  await page.screenshot({
+    path: info.outputPath('quickbar-transform.png'),
+    animations: 'disabled',
+  });
   const target = (await page.locator('#action-filename').boundingBox())!;
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
   await expect(page.locator('#action-filename')).toHaveAttribute('data-active', 'true');
@@ -4342,10 +4835,8 @@ test('featured actions and fixed controls follow selection only with the preview
 }) => {
   const controls = page.locator('.row-actions');
   await page.keyboard.press('ArrowDown');
-  await expect(page.locator('aside footer .featured button')).toHaveText([
-    'Open link',
-    'Show QR code',
-  ]);
+  await expect(page.locator('aside footer .featured button')).toHaveText(['Open link', 'QR code']);
+  await expect(page.locator('aside footer .featured-label:visible')).toHaveCount(2);
   await expect(controls).toHaveCount(0);
   await page.keyboard.press('Control+Shift+i');
   const row = page.locator('#clip-item-clip-1');
@@ -4358,9 +4849,15 @@ test('featured actions and fixed controls follow selection only with the preview
   }
   await expect(row.locator('.featured span').first()).toBeVisible();
   await expect(controls).toHaveCount(1);
+  await expect(row.locator('.featured svg').first()).toHaveCSS('width', '14px');
+  await expect(row.locator('.row-action-btn:not(.featured) svg').first()).toHaveCSS(
+    'width',
+    '16px'
+  );
   await page.setViewportSize({ width: 560, height: 500 });
   await expect(row.locator('.featured span:visible')).toHaveCount(0);
   await expect(row.locator('.featured svg:visible')).toHaveCount(2);
+  await expect(row.locator('.featured svg').first()).toHaveCSS('width', '16px');
   await page.keyboard.press('Control+Shift+i');
   await expect(controls).toHaveCount(0);
   await expect(page.locator('aside footer .featured button')).toHaveCount(2);

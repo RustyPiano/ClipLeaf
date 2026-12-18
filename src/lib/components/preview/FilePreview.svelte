@@ -81,9 +81,9 @@
           onclick={() => onCopy(index)}
         >
           {#if copied === index}
-            <Check class="qb-success-text h-3.5 w-3.5" />
+            <Check class="qb-success-text h-4 w-4" />
           {:else}
-            <Copy class="h-3.5 w-3.5" />
+            <Copy class="h-4 w-4" />
           {/if}
         </button>
         {#if !full || full.truncated || filePaths.length - missingFiles.size > 1}
@@ -98,7 +98,7 @@
             onmousedown={(event) => event.preventDefault()}
             onclick={() => void clipActions.revealInFolder([path])}
           >
-            <FolderOpen class="h-3.5 w-3.5" />
+            <FolderOpen class="h-4 w-4" />
           </button>
         {/if}
       {/if}

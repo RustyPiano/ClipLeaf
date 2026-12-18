@@ -1,9 +1,9 @@
 <script lang="ts">
+  import { quickbarLabel, quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { i18n } from '$lib/i18n';
-  import { shortcutLabel } from '$lib/utils/shortcut';
   import { isLinux } from '$lib/utils/platform';
   import type { MenuEntry } from '$lib/actions';
   import ClipMenu from '../ClipMenu.svelte';
@@ -43,7 +43,7 @@
     main.push({
       id: paused ? 'resume' : 'pause',
       label: paused ? labels.resume : labels.pause,
-      shortcut: 'CommandOrControl+Shift+P',
+      shortcut: quickbarShortcuts.pause[0],
       disabled: recordingBusy,
       run: () => changeRecording(!paused),
     });
@@ -62,7 +62,7 @@
         {
           id: 'settings',
           label: t.settings + '…',
-          shortcut: 'CommandOrControl+,',
+          shortcut: quickbarShortcuts.settings[0],
           run: openSettings,
         },
       ],
@@ -87,41 +87,41 @@
     <div class="p-2 text-[11px] leading-relaxed text-muted-foreground">
       <div class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
         <span class="font-mono text-foreground/80">
-          {shortcutLabel('CommandOrControl+K')}
+          {quickbarLabel('moreActions')}
         </span><span>
           {t.moreActions}
         </span>
         <span class="font-mono text-foreground/80">
-          {shortcutLabel('CommandOrControl+P')}
+          {quickbarLabel('pin')}
         </span><span>
           {t.pin} / {t.unpin}
         </span>
         <span class="font-mono text-foreground/80">
-          {shortcutLabel('CommandOrControl+1–9')}
+          {quickbarLabel('slot')}
         </span><span>{t.slot}</span>
         <span class="font-mono text-foreground/80">
-          {shortcutLabel('CommandOrControl+Shift+I')}
+          {quickbarLabel('previewShortcut')}
         </span><span>{labels.previewShortcut}</span>
-        <span class="font-mono text-foreground/80">{shortcutLabel('Alt+Enter')}</span><span>
+        <span class="font-mono text-foreground/80">{quickbarLabel('pasteFormat')}</span><span>
           {clipActions.alternateFormatLabel}
         </span>
         <span class="font-mono text-foreground/80">
-          {shortcutLabel('CommandOrControl+[ / ]')}
+          {quickbarLabel('switchPanel')}
         </span><span>
           {t.switchPanel}
         </span>
         {#if !clipboardStore.copyHistory}
-          <span class="font-mono text-foreground/80">{shortcutLabel('Shift+↑↓')}</span><span>
+          <span class="font-mono text-foreground/80">{quickbarLabel('multiSelectHint')}</span><span>
             {t.multiSelectHint}
           </span>
           <span class="font-mono text-foreground/80">
-            {shortcutLabel('CommandOrControl+Shift+↑↓')}
+            {quickbarLabel('reorder')}
           </span><span>
             {t.reorder}
           </span>
         {/if}
         <span class="font-mono text-foreground/80">
-          {shortcutLabel('CommandOrControl+Backspace')}
+          {quickbarLabel('delete')}
         </span><span>{t.delete}</span>
       </div>
     </div>

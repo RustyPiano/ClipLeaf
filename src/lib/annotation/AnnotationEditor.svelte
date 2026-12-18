@@ -1,15 +1,25 @@
 <script lang="ts">
+  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { onMount, tick } from 'svelte';
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
+  import { confirmStore } from '$lib/stores/confirm.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import type { ClipItem, PasteMode } from '$lib/types';
   import EditorShell from '../components/quickbar/EditorShell.svelte';
   import Toolbar, { tools } from './Toolbar.svelte';
-  import { loadAnnotation, saveAnnotation, draw, imageArea, textBounds, textFont } from './canvas';
+  import {
+    loadAnnotation,
+    saveAnnotation,
+    draw,
+    imageArea,
+    textBounds,
+    textFont,
+    textStroke,
+  } from './canvas';
   import {
     colors,
     bounds,
@@ -73,15 +83,34 @@
   const { line, font } = $derived(metrics(full));
   const shape = $derived(doc.shapes[selected]);
   const box = $derived(
-    tool === 'crop' ? (doc.crop ?? full) : shape && !editing ? bounds(shape, measure) : null
+    tool === 'crop' ? (doc.crop ?? full) : shape && !editing ? bounds(shape, line, measure) : null
   );
   const grips = $derived(
-    !box
+    !box || shape?.type === 'text'
       ? []
       : tool !== 'crop' && shape?.type === 'arrow'
         ? shape.points
         : handles(box, tool === 'crop')
   );
+  let pointer = $state.raw<Point>();
+  const cursor = $derived.by(() => {
+    if (space) return 'grab';
+    const fallback = tool === 'text' ? 'text' : 'crosshair';
+    if (!pointer) return fallback;
+    const p = toImage(pointer, view);
+    if (!inside(p, area)) return fallback;
+    const handle = handleAt(p);
+    if (handle >= 0) {
+      if (shape?.type === 'arrow') {
+        const [a, b] = shape.points;
+        const direction = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / (Math.PI / 4));
+        return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][(direction + 4) % 4];
+      }
+      if (handle >= 4) return handle % 2 ? 'ew-resize' : 'ns-resize';
+      return handle % 2 ? 'nesw-resize' : 'nwse-resize';
+    }
+    return tool !== 'crop' && hit(p) >= 0 ? 'move' : fallback;
+  });
   let ink = $state<Color>((localStorage.getItem('annotation-color') as Color | null) ?? 'red');
   let cover = $state<Color>((localStorage.getItem('annotation-cover') as Color | null) ?? 'black');
   const activeColor = $derived(editing?.color ?? shape?.color ?? (tool === 'mask' ? cover : ink));
@@ -161,7 +190,7 @@
       ui.fill('evenodd');
       ui.strokeStyle = 'white';
       ui.strokeRect(x, y, w, h);
-    } else if (shape.type !== 'arrow') {
+    } else {
       ui.save();
       ui.setLineDash([4, 3]);
       ui.strokeStyle = '#3274ea';
@@ -239,7 +268,23 @@
 
   function position(event: MouseEvent) {
     const rect = canvas.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    return {
+      x: ((event.clientX - rect.left) * width) / rect.width,
+      y: ((event.clientY - rect.top) * height) / rect.height,
+    };
+  }
+
+  function handleAt(point: Point) {
+    let closest = -1;
+    let distance = 8 / view.scale;
+    for (const [i, p] of grips.entries()) {
+      const d = Math.hypot(p.x - point.x, p.y - point.y);
+      if (d <= distance) {
+        closest = i;
+        distance = d;
+      }
+    }
+    return closest;
   }
 
   function hit(p: Point) {
@@ -258,9 +303,7 @@
     } else {
       const outside = !inside(point, area);
       const start = bounded(point, area);
-      const handle = outside
-        ? -1
-        : grips.findIndex((p) => Math.hypot(p.x - start.x, p.y - start.y) * view.scale <= 8);
+      const handle = outside ? -1 : handleAt(start);
       if (outside) {
         selected = -1;
         if (tool === 'text') return;
@@ -272,11 +315,16 @@
       }
       drag = { pointer: event.pointerId, start, handle, points: [start] };
     }
+    pointer = undefined;
     overlay.setPointerCapture(event.pointerId);
   }
 
   function move(event: PointerEvent) {
-    if (!drag || drag.pointer !== event.pointerId) return;
+    if (!drag) {
+      pointer = position(event);
+      return;
+    }
+    if (drag.pointer !== event.pointerId) return;
     const { start, handle, pan, points } = drag;
     const screen = position(event);
     if (pan) {
@@ -298,7 +346,12 @@
       };
     } else if (selected >= 0) {
       const original = base.shapes[selected];
-      const next = transform(original, bounds(original, measure), handle, start, end, full);
+      if (original.type === 'arrow' && handle >= 0) {
+        const fixed = original.points[1 - handle];
+        if (fixed.x === end.x && fixed.y === end.y) return;
+        if (event.shiftKey) end = constrain(fixed, end, 'arrow');
+      }
+      const next = transform(original, bounds(original, line, measure), handle, start, end, full);
       if ('rect' in next && (!next.rect.width || !next.rect.height)) return;
       draft = replace(base, selected, next);
     } else if (tool === 'pen' || tool === 'arrow') {
@@ -364,6 +417,7 @@
   function key(event: KeyboardEvent) {
     const mod = event.metaKey || event.ctrlKey;
     const name = event.key.toLowerCase();
+    const action = quickbarAction(event);
     if (editing) {
       if (name === 'escape') {
         editing = undefined;
@@ -374,9 +428,9 @@
     else if (drag) {
       event.preventDefault();
       return;
-    } else if (mod && name === '0') custom = undefined;
-    else if (mod && name === 'z') step(event.shiftKey);
-    else if (event.ctrlKey && name === 'y') step(true);
+    } else if (action === 'resetZoom') custom = undefined;
+    else if (action === 'undo') step(false);
+    else if (action === 'redo') step(true);
     else if (!mod && /^[1-6]$/.test(name)) choose(tools[Number(name) - 1]);
     else if (name === ' ' && !(event.target instanceof HTMLButtonElement)) space = true;
     else if (name === 'delete' || name === 'backspace') {
@@ -384,6 +438,19 @@
       selected = -1;
     } else return;
     event.preventDefault();
+  }
+
+  async function cancel() {
+    if (canSave) {
+      const discard = await confirmStore.ask({
+        title: i18n.t.discardChanges,
+        cancelLabel: i18n.t.keepEditing,
+        confirmLabel: i18n.t.discard,
+        destructive: true,
+      });
+      if (!discard) return;
+    }
+    close();
   }
 
   async function finish(mode?: PasteMode) {
@@ -414,6 +481,8 @@
   }
 
   export function hide() {
+    if (overlay.closest('section[inert]')) return;
+    confirmStore.cancel();
     space = false;
     selectionStore.cancelUse();
     void finish();
@@ -436,7 +505,7 @@
   {error}
   ready={!!image}
   onKey={key}
-  onExit={close}
+  onExit={cancel}
   onSave={() => void finish()}
   {canSave}
   onUse={(mode) => void finish(mode)}
@@ -462,12 +531,14 @@
         bind:this={overlay}
         tabindex="-1"
         class="absolute inset-0 size-full touch-none outline-none"
-        style:cursor={space ? 'grab' : tool === 'text' ? 'text' : 'crosshair'}
+        style:cursor
         aria-label={i18n.t.image}
         onpointerdown={down}
         onpointermove={move}
+        onpointerleave={() => (pointer = undefined)}
         onpointerup={(e) => {
           if (e.pointerId === drag?.pointer) endDrag();
+          pointer = position(e);
         }}
         onpointercancel={(e) => {
           if (e.pointerId === drag?.pointer) endDrag(true);
@@ -477,6 +548,8 @@
       ></canvas>
       {#if editing}
         {@const point = toScreen(editing.at, view)}
+        {@const stroke = textStroke(editing.color, font * view.scale)}
+        {@const padding = Math.ceil(stroke.width / 2)}
         <textarea
           bind:this={input}
           bind:value={editing.text}
@@ -484,10 +557,13 @@
           rows={editing.text.split('\n').length}
           wrap="off"
           spellcheck="false"
-          class="absolute resize-none bg-transparent p-0 outline-dashed"
-          style:left={point.x + 'px'}
-          style:top={point.y + 'px'}
+          class="absolute resize-none bg-transparent outline-dashed"
+          style:left={point.x - padding + 'px'}
+          style:top={point.y - padding + 'px'}
+          style:padding={padding + 'px'}
           style:color={colors[editing.color]}
+          style:paint-order="stroke fill"
+          style:-webkit-text-stroke={stroke.width + 'px ' + stroke.color}
           style:font={textFont(font * view.scale)}
           style:width={Math.max(
             20,

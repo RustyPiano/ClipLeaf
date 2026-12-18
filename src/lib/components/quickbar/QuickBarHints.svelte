@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide } from '$lib/i18n/guide';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -38,9 +39,9 @@
 
   const t = $derived(i18n.t);
   const enterKey = shortcutLabel('Enter');
-  const modEnterKey = shortcutLabel('CommandOrControl+Enter');
-  const altEnterKey = shortcutLabel('Alt+Enter');
-  const moreKey = shortcutLabel('CommandOrControl+K');
+  const modEnterKey = quickbarLabel('oppositeAction');
+  const altEnterKey = quickbarLabel('pasteFormat');
+  const moreKey = quickbarLabel('moreActions');
   const labels = $derived(quickbarLabels[i18n.locale]);
   const paste = $derived(pasteTarget ? i18n.format(labels.pasteTo, { app: pasteTarget }) : t.paste);
   const guideText = $derived(guide[i18n.locale]);

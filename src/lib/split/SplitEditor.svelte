@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
+  import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
   import { onMount, tick } from 'svelte';
   import { Undo2 } from 'lucide-svelte';
   import EditorShell from '$lib/components/quickbar/EditorShell.svelte';
@@ -6,7 +8,6 @@
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { i18n } from '$lib/i18n';
   import { wordAt } from '$lib/utils/clip-items';
-  import { shortcutLabel } from '$lib/utils/shortcut';
   import { userError } from '$lib/utils/user-error';
   import type { ClipDetail, PasteMode } from '$lib/types';
   import CellGrid from './CellGrid.svelte';
@@ -149,7 +150,7 @@
   }
 
   function key(event: KeyboardEvent) {
-    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+    if (quickbarAction(event) === 'undo') {
       event.preventDefault();
       undo();
     } else if (event.target === body && active >= 0) {
@@ -277,7 +278,7 @@
 >
   {#snippet tools()}
     <div class="flex min-w-0 items-center gap-1.5">
-      <div class="qb-tabs flex gap-0.5 rounded-lg p-0.5">
+      <div {@attach slidingIndicator} class="qb-tabs flex gap-0.5 rounded-lg p-0.5">
         {#each choices as choice}
           <button
             type="button"
@@ -294,7 +295,7 @@
         <button
           type="button"
           class="split-undo inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-          title={t.undo + ' · ' + shortcutLabel('CommandOrControl+Z')}
+          title={t.undo + ' · ' + quickbarLabel('undo')}
           onmousedown={(e) => e.preventDefault()}
           onclick={undo}
         >

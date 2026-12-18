@@ -361,10 +361,20 @@
               saving ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
             ]}
           >
-            <span class="min-w-0 text-sm font-medium leading-snug text-foreground">
-              {labels.pasteHere}
-            </span>
+            <div class="min-w-0 space-y-0.5">
+              <span
+                id="shared-clipboard-label"
+                class="block text-sm font-medium leading-snug text-foreground"
+              >
+                {labels.pasteHere}
+              </span>
+              <p id="shared-clipboard-desc" class="text-xs leading-relaxed text-muted-foreground">
+                {labels.pasteHereDesc}
+              </p>
+            </div>
             <Switch
+              aria-labelledby="shared-clipboard-label"
+              aria-describedby="shared-clipboard-desc"
               disabled={saving}
               bind:checked={receiveSwitch}
               onchange={(event) => save(event.currentTarget.checked, syncSwitch)}

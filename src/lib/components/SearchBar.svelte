@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
   import { onMount } from 'svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { i18n } from '$lib/i18n';
@@ -167,12 +168,16 @@
             title={t.clear}
             aria-label={t.clear}
           >
-            <X class="h-3.5 w-3.5" />
+            <X class="h-4 w-4" />
           </button>
         {/if}
       </div>
     </div>
-    <div class="qb-tabs flex h-8 flex-none gap-0.5 rounded-lg p-0.5" aria-label={t.switchPanel}>
+    <div
+      {@attach slidingIndicator}
+      class="qb-tabs flex h-8 flex-none gap-0.5 rounded-lg p-0.5"
+      aria-label={t.switchPanel}
+    >
       <button
         type="button"
         class="rounded-md px-2.5 text-xs font-medium"

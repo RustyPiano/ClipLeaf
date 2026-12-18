@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     featuredActions,
+    featuredLabel,
     contentActions,
     runQuickAction,
     editAction,
@@ -27,6 +28,7 @@
     highlightSegments,
     isSingleUrl,
     looksLikeCode,
+    looksLikeDirectory,
     parseColorValue,
   } from '$lib/utils/clip-items';
   import Button from './ui/Button.svelte';
@@ -94,7 +96,6 @@
   let loading = $state(false);
   let slowLoad = $state(false);
   let body: HTMLDivElement | undefined = $state();
-  let imageDimensions = $state<{ width: number; height: number } | null>(null);
   let imagePreview = $state<ImagePreview>();
   let copied = $state<string | number | null>(null);
   let copyTimer: ReturnType<typeof setTimeout>;
@@ -204,13 +205,7 @@
     return !fileMissing;
   });
 
-  $effect(() => {
-    void itemId;
-    void clipboardStore.imageRevision;
-    imageDimensions = null;
-  });
-
-  $effect(() => {
+  $effect.pre(() => {
     const id = itemId;
     const type = itemType;
     const bytes = itemBytes;
@@ -301,6 +296,7 @@
   }
   let featuredWidth = $state(0);
   let featuredNeeded = $state(0);
+  const compact = $derived(featuredWidth < featuredNeeded);
   const featured = $derived(
     item ? featuredActions(item, actionDetail, host, content, !!table) : []
   );
@@ -323,17 +319,20 @@
     if (full?.qrUnreadable) untrack(() => toastStore.add(i18n.t.qrUnreadable, 'error'));
   });
 
-  const typeTitle = $derived(
-    item?.contentType === 'image'
-      ? t.image
-      : item?.contentType === 'files'
-        ? t.files
-        : color
-          ? t.colorPreview
-          : isUrl
-            ? t.filterLink
-            : t.text
+  const singleFolder = $derived(
+    item?.contentType === 'files' &&
+      item.fileCount === 1 &&
+      (full?.remoteFiles?.[0]?.directory ?? looksLikeDirectory(decodeFilePaths(item)[0] ?? ''))
   );
+  const typeTitle = $derived.by(() => {
+    if (item?.contentType === 'image') return t.image;
+    if (item?.contentType === 'files') {
+      if (item.fileCount !== 1) return t.files;
+      return singleFolder && i18n.locale === 'en' ? labels.folder : labels.file;
+    }
+    if (color) return t.colorPreview;
+    return isUrl ? labels.link : t.text;
+  });
 
   const canEdit = $derived(
     item?.contentType === 'text' && !full?.truncated && item.contentBytes <= MAX_TEXT_DETAIL_BYTES
@@ -489,7 +488,7 @@
             onmousedown={(event) => event.preventDefault()}
             onclick={() => void clipboardStore.togglePin(item.id, false)}
           >
-            <Star class="h-3.5 w-3.5 {item.isPinned ? 'fill-current' : ''}" />
+            <Star class="h-4 w-4 {item.isPinned ? 'fill-current' : ''}" />
           </button>
           {#if item.contentType === 'text'}
             {@const action = editAction(item, host.detail)}
@@ -505,7 +504,7 @@
               onmousedown={(event) => event.preventDefault()}
               onclick={() => action.run('default', '')}
             >
-              <Pencil class="h-3.5 w-3.5" />
+              <Pencil class="h-4 w-4" />
             </button>
           {/if}
           <button
@@ -516,7 +515,7 @@
             onmousedown={(event) => event.preventDefault()}
             onclick={() => void clipboardStore.deleteItem(item.id)}
           >
-            <Trash2 class="h-3.5 w-3.5" />
+            <Trash2 class="h-4 w-4" />
           </button>
           <button
             type="button"
@@ -530,7 +529,7 @@
             onmousedown={(event) => event.preventDefault()}
             onclick={(event) => onMenu(event.currentTarget)}
           >
-            <MoreHorizontal class="h-3.5 w-3.5" />
+            <MoreHorizontal class="h-4 w-4" />
           </button>
         </div>
       {/if}
@@ -554,7 +553,6 @@
             {loading}
             {multi}
             copied={copied === 'qr'}
-            bind:imageDimensions
             onCopy={(value) => void copyText(value, 'qr')}
           />
         {/key}
@@ -677,7 +675,8 @@
           {full}
           {text}
           {textIsPartial}
-          {imageDimensions}
+          {singleFolder}
+          imageDimensions={imagePreview?.size() ?? null}
           {multi}
           {host}
           suggestClean={activeTip === 'clean'}
@@ -704,10 +703,10 @@
             {#if !multi}
               <div
                 class="featured relative flex min-w-0 flex-1 items-center gap-0.5"
-                class:compact={featuredWidth < featuredNeeded}
+                class:compact
                 bind:clientWidth={featuredWidth}
               >
-                {#each featured as action (action.id)}
+                {#each featured as action, index (action.id)}
                   {@const Icon = actionIcons[action.id]}
                   <button
                     type="button"
@@ -719,15 +718,15 @@
                     class:suggested={activeTip === 'join' && action.id === 'joinLines'}
                     onclick={() => runQuickAction(action, host, full?.text)}
                   >
-                    <Icon class="h-3.5 w-3.5 shrink-0" />
-                    <span class="featured-label truncate">{action.label}</span>
+                    <Icon size={compact && index > 0 ? 16 : 14} class="shrink-0" />
+                    <span class="featured-label truncate">{featuredLabel(action)}</span>
                   </button>
                 {/each}
                 <div aria-hidden="true" class="featured-measure" bind:clientWidth={featuredNeeded}>
                   {#each featured as action (action.id)}
                     {@const Icon = actionIcons[action.id]}
                     <span class="preview-ghost-btn gap-1">
-                      <Icon class="h-3.5 w-3.5 shrink-0" />{action.label}
+                      <Icon class="h-3.5 w-3.5 shrink-0" />{featuredLabel(action)}
                     </span>
                   {/each}
                 </div>
@@ -786,6 +785,9 @@
     container-type: inline-size;
     white-space: nowrap;
   }
+  .featured .preview-ghost-btn {
+    padding-inline: 0.375rem;
+  }
   .featured button + button {
     flex-shrink: 0;
   }
@@ -801,7 +803,7 @@
   .compact button + button .featured-label {
     display: none;
   }
-  @container (width < 8rem) {
+  @container (width < 11rem) {
     .featured .preview-ghost-btn {
       padding-inline: 0.25rem;
     }

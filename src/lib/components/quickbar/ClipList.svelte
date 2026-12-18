@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { tick, untrack } from 'svelte';
@@ -476,8 +477,8 @@
         shift={shiftFor(position)}
         labeled={viewportWidth >= 700}
         searchQuery={clipboardStore.displayQuery}
-        slotLabel={!multiCount && position < 9
-          ? shortcutLabel(`CommandOrControl+${position + 1}`)
+        slotLabel={!multiCount && position < quickbarShortcuts.slot.length
+          ? shortcutLabel(quickbarShortcuts.slot[position])
           : null}
         {position}
         suggestMenu={suggestMenu && position === selectedIndex}

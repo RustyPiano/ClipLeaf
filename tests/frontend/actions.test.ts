@@ -18,6 +18,7 @@ Object.defineProperty(globalThis, '$derived', { configurable: true, value: ident
 const {
   actionGroups,
   featuredActions,
+  featuredLabel,
   runQuickAction,
   contentActions,
   selectionActions,
@@ -163,6 +164,21 @@ describe('QuickBar actions', () => {
       expect(featured({ ...item, hasHtml }, detail(text), table)).toEqual([...expected]);
     });
   }
+
+  test('short link labels keep command search and menu names intact', () => {
+    const previous = i18n.locale;
+    try {
+      for (const locale of ['zh-CN', 'en'] as const) {
+        i18n.setLocale(locale);
+        const [open, qr] = content(item, detail('https://example.org/'));
+        expect(featuredLabel(open)).toBe(open.label);
+        expect(featuredLabel(qr)).toBe(locale === 'en' ? 'QR code' : '二维码');
+        expect(matchesAction(qr, locale === 'en' ? 'Show QR code' : '显示二维码')).toBe(true);
+      }
+    } finally {
+      i18n.setLocale(previous);
+    }
+  });
 
   test('tracking cleanup stays outside featured actions', () => {
     expect(
@@ -352,12 +368,14 @@ describe('QuickBar actions', () => {
         clipboardStore.autoPaste = true;
         const [action, next] = content(image, data);
         expect(action.label).toBe(lang === 'en' ? 'Paste text in image' : '粘贴图中文字');
+        expect(featuredLabel(action)).toBe(lang === 'en' ? 'Extract text' : '提取文字');
         expect(action.preview?.()).toBe('报价  A\n第二行');
         expect(action.take).toBe('default');
         expect(next.id).toBe('scan');
         clipboardStore.autoPaste = false;
         const copy = content(image, data)[0];
         expect(copy.label).toBe(lang === 'en' ? 'Copy text in image' : '复制图中文字');
+        expect(featuredLabel(copy)).toBe(featuredLabel(action));
         expect(matchesAction(copy, 'fztzwz')).toBe(true);
       }
     } finally {

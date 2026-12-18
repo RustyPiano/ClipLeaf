@@ -19,6 +19,7 @@
     full,
     text,
     textIsPartial,
+    singleFolder,
     imageDimensions,
     multi,
     host,
@@ -28,6 +29,7 @@
     full: ClipDetail | null;
     text: string;
     textIsPartial: boolean;
+    singleFolder: boolean;
     imageDimensions: { width: number; height: number } | null;
     multi: boolean;
     host: ActionHost;
@@ -218,7 +220,7 @@
     <div class="flex items-center justify-between gap-2 tabular-nums">
       <dt class="sr-only">{t.files}</dt>
       <dd>
-        {i18n.format(t.fileCount, { n: item.fileCount })}
+        {i18n.fileCount(item.fileCount, singleFolder)}
       </dd>
       {#if remoteTotalBytes !== null}
         <dt class="sr-only">{t.infoSize}</dt>

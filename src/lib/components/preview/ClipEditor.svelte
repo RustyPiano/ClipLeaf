@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { userError } from '$lib/utils/user-error';
@@ -81,7 +82,7 @@
       if (event.key === 'Escape') {
         event.preventDefault();
         cancelEditContent();
-      } else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      } else if (quickbarAction(event) === 'oppositeAction') {
         event.preventDefault();
         void saveContent();
       }

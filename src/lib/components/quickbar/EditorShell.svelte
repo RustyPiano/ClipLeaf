@@ -1,6 +1,11 @@
 <script lang="ts">
+  import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
+  import Toast from '../Toast.svelte';
   import type { Snippet } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { scale } from 'svelte/transition';
   import { i18n } from '$lib/i18n';
+  import { confirmStore } from '$lib/stores/confirm.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import type { PasteMode } from '$lib/types';
@@ -37,18 +42,18 @@
   } = $props();
   const primary = $derived(primaryLabel ?? (clipboardStore.autoPaste ? i18n.t.paste : i18n.t.copy));
   const alternate = $derived(clipboardStore.autoPaste ? i18n.t.copy : i18n.t.paste);
+  let panel: HTMLElement;
 
   function handleKey(event: KeyboardEvent) {
-    if (busy || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (panel.inert || confirmStore.open) {
+      if (panel.inert || event.metaKey || event.ctrlKey) event.preventDefault();
+      return;
+    }
+    if (busy) return;
     if (ready) onKey(event);
     if (event.defaultPrevented) return;
-    if (
-      onSave &&
-      (event.metaKey || event.ctrlKey) &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key.toLowerCase() === 's'
-    ) {
+    if (onSave && quickbarAction(event) === 'save') {
       event.preventDefault();
       if (ready && canSave && !event.repeat) onSave();
     } else if (event.key === 'Escape') {
@@ -61,13 +66,16 @@
     ) {
       event.preventDefault();
       if (!event.repeat && ready && !disabled)
-        onUse(event.metaKey || event.ctrlKey ? 'opposite' : 'default');
+        onUse(quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default');
     }
   }
 </script>
 
 <svelte:window onkeydown={handleKey} />
 <section
+  bind:this={panel}
+  in:scale|global={{ start: 0.98, duration: prefersReducedMotion.current ? 0 : 140 }}
+  out:scale|global={{ start: 0.98, duration: prefersReducedMotion.current ? 0 : 100 }}
   aria-label={label}
   class="quickbar-panel fixed inset-0 z-40 flex flex-col overflow-hidden rounded-xl"
   aria-busy={busy}
@@ -81,6 +89,7 @@
     >
       {error}
     </div>{/if}
+  <Toast inline />
   <footer
     class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t text-xs whitespace-nowrap"
     inert={busy || !ready}
@@ -103,7 +112,7 @@
           type="button"
           disabled={!canSave}
           class="rounded-md px-2 py-1.5 text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground disabled:opacity-45"
-          title={i18n.t.save + ' · ' + shortcutLabel('CommandOrControl+S')}
+          title={i18n.t.save + ' · ' + quickbarLabel('save')}
           onmousedown={(e) => e.preventDefault()}
           onclick={onSave}
         >
@@ -114,7 +123,7 @@
         <button
           type="button"
           class="rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-          title={alternate + ' · ' + shortcutLabel('CommandOrControl+Enter')}
+          title={alternate + ' · ' + quickbarLabel('oppositeAction')}
           onmousedown={(e) => e.preventDefault()}
           onclick={() => onUse('opposite')}
         >
@@ -130,7 +139,7 @@
         onclick={() => onUse('default')}
       >
         {primary}{#if !disabled}<CornerDownLeft
-            size={12}
+            size={14}
             class="opacity-65"
             aria-hidden="true"
           />{/if}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
+  import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
   import CellGrid from '$lib/split/CellGrid.svelte';
   import { tableContent, type Content } from '$lib/split/model';
   import { getAbortSignal } from 'svelte';
@@ -26,6 +28,9 @@
   }: { current: Action; original: string; narrow: boolean; close: () => void } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
+  const tabs = $derived(
+    current.options?.length && current.options.length <= 3 ? current.options : undefined
+  );
   const available = $derived(current.availableOptions ?? current.options?.length ?? 0);
   let option = $derived.by(() => {
     const saved = current.options ? Number(localStorage.getItem('action-option-' + current.id)) : 0;
@@ -150,15 +155,14 @@
     } else if (event.key === 'Enter' && !(event.target as HTMLElement).closest('button')) {
       event.preventDefault();
       if (!event.repeat)
-        void execute(current, event.metaKey || event.ctrlKey ? 'opposite' : 'default');
+        void execute(current, quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default');
     }
   }
 </script>
 
-<div class="flex h-full min-w-0 flex-col text-foreground" data-result={current.id}>
+<div class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground" data-result={current.id}>
   <header
-    class="flex min-h-11 items-center justify-between border-b text-xs text-muted-foreground {current.id ===
-    'compress'
+    class="flex min-h-11 items-center justify-between border-b text-xs text-muted-foreground {tabs
       ? 'shrink-0 flex-wrap gap-y-1 px-3 py-1'
       : 'px-4'}"
   >
@@ -171,13 +175,14 @@
         <ChevronLeft class="h-4 w-4" />
       </button>{/if}
     <span class="mr-auto truncate font-medium">{current.label}</span>
-    {#if current.id === 'compress' && current.options}
+    {#if tabs}
       <div
+        {@attach slidingIndicator}
         class="qb-tabs flex shrink-0 gap-0.5 rounded-lg p-0.5"
         role="group"
         aria-label={current.label}
       >
-        {#each current.options as label, index}
+        {#each tabs as label, index}
           <button
             type="button"
             class="rounded-md px-2 py-1.5 font-medium disabled:pointer-events-none disabled:opacity-40"
@@ -263,7 +268,7 @@
       <button
         type="button"
         class="text-muted-foreground hover:text-foreground"
-        title={alternate + ' · ' + shortcutLabel('CommandOrControl+Enter')}
+        title={alternate + ' · ' + quickbarLabel('oppositeAction')}
         disabled={pending || !!errorMessage || clipActions.isUsing}
         onmousedown={(e) => e.preventDefault()}
         onclick={() => execute(current, 'opposite')}

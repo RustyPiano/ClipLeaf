@@ -41,9 +41,9 @@
 {#if windowLabel === 'sequence'}
   <SequencePanel />
 {:else}
-  <Toast />
   <ConfirmDialog />
   {#if windowLabel === 'settings'}
+    <Toast />
     <SettingsPage />
   {:else}
     <QuickBar />

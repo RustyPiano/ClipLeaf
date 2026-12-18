@@ -66,17 +66,21 @@
   const categories = $derived(
     usage
       ? [
-          { label: labels.imagesUsage, bytes: usage.imageBytes, color: 'bg-primary' },
+          { label: labels.imagesUsage, bytes: usage.imageBytes, color: 'bg-[var(--usage-images)]' },
           {
             label: labels.receivedUsage,
             bytes: usage.receivedBytes,
-            color: 'bg-[var(--success-accent)]',
+            color: 'bg-[var(--usage-received)]',
           },
-          { label: labels.exportUsage, bytes: usage.exportBytes, color: 'bg-amber-500' },
+          {
+            label: labels.exportUsage,
+            bytes: usage.exportBytes,
+            color: 'bg-[var(--usage-export)]',
+          },
           {
             label: labels.otherUsage,
             bytes: usage.databaseBytes - usage.imageBytes,
-            color: 'bg-[var(--settings-bar-other)]',
+            color: 'bg-[var(--usage-other)]',
           },
         ]
       : []

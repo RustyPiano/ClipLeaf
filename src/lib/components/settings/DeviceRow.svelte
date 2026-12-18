@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { Ellipsis, Laptop, LogOut, Monitor, Pencil, Trash2 } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import { deviceText } from '$lib/i18n/devices';
@@ -103,11 +105,12 @@
     {#if open}
       <div
         bind:this={menu}
+        out:fade={{ duration: prefersReducedMotion.current ? 0 : 80 }}
         role="menu"
         aria-label={title}
         tabindex="-1"
         class={[
-          'device-menu absolute right-0 z-20 min-w-32 whitespace-nowrap rounded-xl border border-border bg-card p-1 text-sm text-card-foreground shadow-lg',
+          'device-menu inert:pointer-events-none absolute right-0 z-20 min-w-32 whitespace-nowrap rounded-xl border border-border bg-card p-1 text-sm text-card-foreground shadow-lg',
           openUpward
             ? 'device-menu-up bottom-full mb-1 origin-bottom-right'
             : 'device-menu-down top-full mt-1 origin-top-right',
