@@ -195,15 +195,15 @@
         <div class="space-y-1.5">
           <label
             class={[
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
+              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
               receive === false
-                ? 'border-primary bg-primary/[0.05]'
-                : 'border-border bg-background/50 hover:bg-accent/50',
+                ? 'border-primary/70 bg-primary/[0.04]'
+                : 'border-border bg-background/40 hover:bg-accent/50',
             ]}
           >
             <input
               type="radio"
-              class="h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-background transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
+              class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
               name="receive"
               bind:group={receive}
               value={false}
@@ -214,15 +214,15 @@
           </label>
           <label
             class={[
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
+              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
               receive === true
-                ? 'border-primary bg-primary/[0.05]'
-                : 'border-border bg-background/50 hover:bg-accent/50',
+                ? 'border-primary/70 bg-primary/[0.04]'
+                : 'border-border bg-background/40 hover:bg-accent/50',
             ]}
           >
             <input
               type="radio"
-              class="h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-background transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
+              class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
               name="receive"
               bind:group={receive}
               value={true}
@@ -245,15 +245,15 @@
         <div class="space-y-1.5">
           <label
             class={[
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
+              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
               sync === true
-                ? 'border-primary bg-primary/[0.05]'
-                : 'border-border bg-background/50 hover:bg-accent/50',
+                ? 'border-primary/70 bg-primary/[0.04]'
+                : 'border-border bg-background/40 hover:bg-accent/50',
             ]}
           >
             <input
               type="radio"
-              class="h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-background transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
+              class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
               name="favorites"
               bind:group={sync}
               value={true}
@@ -264,15 +264,15 @@
           </label>
           <label
             class={[
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
+              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
               sync === false
-                ? 'border-primary bg-primary/[0.05]'
-                : 'border-border bg-background/50 hover:bg-accent/50',
+                ? 'border-primary/70 bg-primary/[0.04]'
+                : 'border-border bg-background/40 hover:bg-accent/50',
             ]}
           >
             <input
               type="radio"
-              class="h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-background transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
+              class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
               name="favorites"
               bind:group={sync}
               value={false}
@@ -303,11 +303,14 @@
       ]}
     >
       {#if inDialog}
-        <Button variant="outline" disabled={saving} onclick={close}>{labels.decideLater}</Button>
+        <Button variant="outline" size="sm" class="rounded-lg" disabled={saving} onclick={close}>
+          {labels.decideLater}
+        </Button>
       {/if}
       <Button
+        size="sm"
         disabled={saving || first === null || second === null}
-        class="gap-1.5"
+        class="gap-1.5 rounded-lg"
         onclick={() => {
           if (first !== null && second !== null) void save(first, second);
         }}
@@ -320,7 +323,7 @@
 {/snippet}
 
 <div class="space-y-6">
-  <h2 class="text-lg font-semibold">{t.settingsDevices}</h2>
+  <h2 class="text-lg font-semibold tracking-[-0.015em]">{t.settingsDevices}</h2>
   {#if loadError}
     <Card class="space-y-4 p-5 sm:p-6">
       <div class="flex items-start gap-2.5 text-sm text-destructive">
@@ -364,7 +367,6 @@
             <Switch
               disabled={saving}
               bind:checked={receiveSwitch}
-              class="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
               onchange={(event) => save(event.currentTarget.checked, syncSwitch)}
             />
           </label>
@@ -381,7 +383,6 @@
               <Switch
                 disabled={saving}
                 bind:checked={syncSwitch}
-                class="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                 onchange={(event) => save(receiveSwitch, event.currentTarget.checked)}
               />
             </label>
@@ -398,8 +399,8 @@
           {/if}
         </Card>
       {/if}
-      <section class="space-y-2.5">
-        <h3 class="px-0.5 text-xs font-medium text-muted-foreground">{labels.computers}</h3>
+      <section class="space-y-2">
+        <h3 class="px-1 text-xs font-medium text-muted-foreground">{labels.computers}</h3>
         <Card class="divide-y divide-border">
           <DeviceRow
             device={current.device}
@@ -415,13 +416,13 @@
           {/each}
         </Card>
       </section>
-      <div class="flex flex-wrap items-center gap-2.5">
+      <div class="flex flex-wrap items-center gap-2">
         <Button
           id="add-computer"
           disabled={saving}
           size="sm"
           variant="outline"
-          class="gap-1.5"
+          class="gap-1.5 rounded-lg"
           onclick={() => start('show')}
         >
           <Plus class="h-3.5 w-3.5" aria-hidden="true" />
@@ -432,7 +433,7 @@
           size="sm"
           variant="outline"
           disabled={saving}
-          class="gap-1.5"
+          class="gap-1.5 rounded-lg"
           onclick={() => start('enter')}
         >
           <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
@@ -452,12 +453,12 @@
               <h3 class="text-sm font-medium text-foreground">{labels.emptyTitle}</h3>
               <p class="text-xs leading-relaxed text-muted-foreground">{labels.intro}</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2.5">
+            <div class="flex flex-wrap items-center gap-2">
               <Button
                 id="add-computer"
                 disabled={saving}
                 size="sm"
-                class="gap-1.5"
+                class="gap-1.5 rounded-lg"
                 onclick={() => start('show')}
               >
                 <Plus class="h-3.5 w-3.5" aria-hidden="true" />
@@ -468,7 +469,7 @@
                 size="sm"
                 variant="outline"
                 disabled={saving}
-                class="gap-1.5"
+                class="gap-1.5 rounded-lg"
                 onclick={() => start('enter')}
               >
                 <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
@@ -496,7 +497,7 @@
 <dialog
   bind:this={nameDialog}
   aria-labelledby="rename-title"
-  class="device-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-lg border border-border bg-card p-6 text-card-foreground shadow-lg backdrop:bg-background/80 backdrop:backdrop-blur-sm"
+  class="settings-dialog max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto p-5 sm:p-6"
 >
   <form
     class="space-y-4"
@@ -521,48 +522,20 @@
         <p id="device-name-error" role="alert" class="text-xs text-destructive">{nameError}</p>
       {/if}
     </div>
-    <div class="flex flex-wrap justify-end gap-2.5 pt-1">
-      <Button variant="outline" disabled={saving} onclick={() => nameDialog.close()}>
+    <div class="flex flex-wrap justify-end gap-2 pt-1">
+      <Button
+        variant="outline"
+        size="sm"
+        class="rounded-lg"
+        disabled={saving}
+        onclick={() => nameDialog.close()}
+      >
         {t.cancel}
       </Button>
-      <Button type="submit" disabled={saving || !name.trim()} class="gap-1.5">
+      <Button type="submit" size="sm" disabled={saving || !name.trim()} class="gap-1.5 rounded-lg">
         {#if saving}<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{/if}
         {t.save}
       </Button>
     </div>
   </form>
 </dialog>
-
-<style>
-  @media (prefers-reduced-motion: no-preference) {
-    @keyframes device-dialog-in {
-      from {
-        opacity: 0;
-        translate: 0 6px;
-        scale: 0.985;
-      }
-      to {
-        opacity: 1;
-        translate: 0 0;
-        scale: 1;
-      }
-    }
-
-    @keyframes device-backdrop-in {
-      from {
-        opacity: 0;
-      }
-      to {
-        opacity: 1;
-      }
-    }
-
-    .device-dialog[open] {
-      animation: device-dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-
-    .device-dialog[open]::backdrop {
-      animation: device-backdrop-in 120ms ease-out both;
-    }
-  }
-</style>

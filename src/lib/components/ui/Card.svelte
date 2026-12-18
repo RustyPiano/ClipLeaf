@@ -10,6 +10,10 @@
   let { class: className = '', children, ...rest }: Props = $props();
 </script>
 
-<div class="rounded-lg border border-border bg-card text-card-foreground {className}" {...rest}>
+<div
+  class="rounded-xl border border-border bg-card text-card-foreground {className}"
+  style:box-shadow="var(--settings-card-shadow)"
+  {...rest}
+>
   {@render children?.()}
 </div>

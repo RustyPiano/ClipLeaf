@@ -42,6 +42,19 @@ useTauriMock('settings', () => {
     readyToRestart: false,
     progress: null,
   };
+  w.storageUsage = {
+    total: 3,
+    pinned: 1,
+    images: 0,
+    databaseBytes: 4096,
+    imageBytes: 0,
+  };
+  w.imageCleanupOptions = [
+    { olderThanDays: 7, images: 0, bytes: 0 },
+    { olderThanDays: 30, images: 0, bytes: 0 },
+    { olderThanDays: 90, images: 0, bytes: 0 },
+    { olderThanDays: 0, images: 0, bytes: 0 },
+  ];
   return async (cmd: string, args: any) => {
     if (cmd === 'disable_global_shortcut' && w.holdDisable)
       return new Promise<void>((resolve) => {
@@ -60,7 +73,43 @@ useTauriMock('settings', () => {
     if (cmd === 'open_folder' && w.failOpenFolder) throw new Error('folder unavailable');
     if (cmd === 'plugin:dialog|open') return '/qa/new-data';
     if (cmd === 'count_expired_clips') return 2;
-    if (cmd === 'get_storage_usage') return { total: 3, pinned: 1, images: 0, databaseBytes: 4096 };
+    if (cmd === 'get_storage_usage') return structuredClone(w.storageUsage);
+    if (cmd === 'image_cleanup_options') {
+      if (w.failImageCleanupOptions) throw new Error('options unavailable');
+      return structuredClone(w.imageCleanupOptions);
+    }
+    if (cmd === 'clean_images') {
+      if (w.holdCleanImages) {
+        w.holdCleanImages = false;
+        await new Promise<void>((resolve) => {
+          w.finishCleanImages = resolve;
+        });
+      }
+      if (w.failCleanImages) throw new Error('clean unavailable');
+      if (![7, 30, 90, 0].includes(args.olderThanDays)) throw new Error('invalid retention');
+      const selected = w.imageCleanupOptions.find(
+        (opt: any) => opt.olderThanDays === args.olderThanDays
+      ) ?? { olderThanDays: args.olderThanDays, images: 0, bytes: 0 };
+      const cleaned = structuredClone(selected);
+      w.storageUsage = {
+        ...w.storageUsage,
+        total: Math.max(w.storageUsage.pinned, w.storageUsage.total - cleaned.images),
+        images: Math.max(0, w.storageUsage.images - cleaned.images),
+        databaseBytes: Math.max(0, w.storageUsage.databaseBytes - cleaned.bytes),
+        imageBytes: Math.max(0, w.storageUsage.imageBytes - cleaned.bytes),
+      };
+      w.imageCleanupOptions = w.imageCleanupOptions.map((opt: any) => {
+        if (args.olderThanDays === 0 || opt.olderThanDays >= args.olderThanDays) {
+          return { ...opt, images: 0, bytes: 0 };
+        }
+        return {
+          ...opt,
+          images: Math.max(0, opt.images - cleaned.images),
+          bytes: Math.max(0, opt.bytes - cleaned.bytes),
+        };
+      });
+      return cleaned;
+    }
     if (cmd === 'list_old_backups') return w.backups ?? [];
     if (cmd === 'delete_old_backups') w.backups = [];
     if (cmd === 'get_update_status') return w.update;
@@ -405,16 +454,20 @@ test('settings-open-tab switches the visible page', async ({ page }) => {
 test('retention changes confirm expiration before updating settings', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
-  const select = page.locator('#history-retention');
-  await expect(select).toHaveValue('0');
-  await select.selectOption('7');
+  const retention = page.locator('#history-retention');
+  const unlimited = retention.getByRole('radio', { name: 'No time limit', exact: true });
+  const sevenDays = retention.getByRole('radio', { name: '7 days', exact: true });
+  const oneDay = retention.getByRole('radio', { name: '24 hours', exact: true });
+  await expect(unlimited).toBeChecked();
+  await sevenDays.click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('2 non-favorite');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(select).toHaveValue('0');
-  await select.selectOption('1');
+  await expect(unlimited).toBeChecked();
+  await unlimited.focus();
+  await page.keyboard.press('ArrowRight');
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(select).toHaveValue('1');
+  await expect(oneDay).toBeChecked();
   await expect
     .poll(async () =>
       (await calls(page, 'update_settings')).map((c) => c.args.settings.historyRetentionDays)
@@ -902,4 +955,205 @@ test('paste previous shortcut records, rejects duplicates and clears', async ({ 
       (await calls(page, 'update_settings')).map((call) => call.args.settings.previousShortcut)
     )
     .toEqual([null, 'F9', 'F10', null]);
+});
+
+test('storage image cleanup shows breakdown, disables empty ranges, cleans with progress and refreshes', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.storageUsage = {
+      total: 420,
+      pinned: 24,
+      images: 86,
+      databaseBytes: 120 * 1024 * 1024,
+      imageBytes: 96 * 1024 * 1024,
+    };
+    w.imageCleanupOptions = [
+      { olderThanDays: 7, images: 42, bytes: 48 * 1024 * 1024 },
+      { olderThanDays: 30, images: 18, bytes: 20 * 1024 * 1024 },
+      { olderThanDays: 90, images: 0, bytes: 0 },
+      { olderThanDays: 0, images: 80, bytes: 90 * 1024 * 1024 },
+    ];
+    w.holdCleanImages = true;
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  await expect(page.getByText('120.0 MB', { exact: true })).toBeVisible();
+  await expect(page.getByText('96.0 MB', { exact: true })).toBeVisible();
+  await expect(page.getByText('24.0 MB', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Clean images', exact: true }).click();
+  const group = page.getByRole('radiogroup', { name: /Choose non-favorite images/ });
+  const radios = group.getByRole('radio');
+  await expect(radios).toHaveCount(4);
+  await expect(group.getByText('Unused for over 7 days')).toBeVisible();
+  await expect(group.getByText('42 images')).toBeVisible();
+  await expect(group.getByText('48.0 MB')).toBeVisible();
+  await expect(group.getByText('Unused for over 90 days')).toBeVisible();
+  await expect(radios.nth(2)).toBeDisabled();
+  await expect(
+    page.getByText(/Favorites, text, links, and files are kept\. Images on other computers/)
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Clean images', exact: true })).toBeDisabled();
+
+  await radios.nth(1).check();
+  const confirmBtn = page.getByRole('button', { name: 'Clean 18 images (20.0 MB)', exact: true });
+  await expect(confirmBtn).toBeEnabled();
+  await confirmBtn.click();
+
+  await expect(page.getByRole('button', { name: 'Cleaning…' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+  await page.evaluate(() => (window as any).finishCleanImages());
+
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Cleaned 18 images and freed 20.0 MB' })
+  ).toBeVisible();
+  await expect(page.getByText('100.0 MB', { exact: true })).toBeVisible();
+  await expect(page.getByText('76.0 MB', { exact: true })).toBeVisible();
+  expect(await calls(page, 'image_cleanup_options', 'clean_images')).toEqual([
+    { cmd: 'image_cleanup_options', args: {} },
+    { cmd: 'clean_images', args: { olderThanDays: 30 } },
+  ]);
+});
+
+test('storage image cleanup handles empty state and backend errors without faking success', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  await page.getByRole('button', { name: 'Clean images', exact: true }).click();
+  await expect(page.getByText('No non-favorite images to clean.')).toBeVisible();
+  const radios = page.getByRole('radiogroup').getByRole('radio');
+  for (let i = 0; i < 4; i++) {
+    await expect(radios.nth(i)).toBeDisabled();
+  }
+  await expect(page.getByRole('button', { name: 'Clean images', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await page.evaluate(() => {
+    const w = window as any;
+    w.imageCleanupOptions = [
+      { olderThanDays: 7, images: 5, bytes: 1024 * 1024 },
+      { olderThanDays: 30, images: 0, bytes: 0 },
+      { olderThanDays: 90, images: 0, bytes: 0 },
+      { olderThanDays: 0, images: 5, bytes: 1024 * 1024 },
+    ];
+    w.failCleanImages = true;
+  });
+  await page.getByRole('button', { name: 'Clean images', exact: true }).click();
+  await page.getByRole('radiogroup').getByRole('radio').first().check();
+  await page.getByRole('button', { name: /Clean 5 images/ }).click();
+  await expect(page.getByRole('alert')).toContainText('Failed to clear');
+});
+
+test('screenshots cover all settings tabs in light, dark, storage cleanup states and narrow window', async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mac' });
+    const w = window as any;
+    w.hasAccess = true;
+    w.settings.locale = 'zh-CN';
+    w.settings.maxHistoryItems = 5000;
+    w.settings.historyRetentionDays = 30;
+    w.settings.pinnedShortcut = 'CommandOrControl+Shift+P';
+    w.settings.previousShortcut = 'Alt+V';
+    w.settings.ignoredApps = ['1Password', 'Keychain Access'];
+    w.settings.cleanTrackingLinks = true;
+    w.settings.trackingExcludedDomains = ['internal.example.com'];
+    w.storageUsage = {
+      total: 1240,
+      pinned: 36,
+      images: 184,
+      databaseBytes: Math.round(128.4 * 1024 * 1024),
+      imageBytes: Math.round(96.2 * 1024 * 1024),
+    };
+    w.imageCleanupOptions = [
+      { olderThanDays: 7, images: 64, bytes: Math.round(42.5 * 1024 * 1024) },
+      { olderThanDays: 30, images: 28, bytes: Math.round(19.8 * 1024 * 1024) },
+      { olderThanDays: 90, images: 0, bytes: 0 },
+      { olderThanDays: 0, images: 170, bytes: Math.round(88.6 * 1024 * 1024) },
+    ];
+    Object.assign(w.syncStatus, {
+      devices: [
+        { ...w.peer, name: '办公电脑', connected: true },
+        {
+          ...w.peer,
+          id: 'home',
+          name: '家里的台式机',
+          connected: false,
+          lastSeen: Date.now() / 1000 - 3600,
+        },
+      ],
+      receiveToClipboard: true,
+      syncFavorites: true,
+    });
+  });
+
+  await page.setViewportSize({ width: 860, height: 640 });
+  await page.goto('/');
+  await expect(page.locator('#enable-autostart')).toBeVisible();
+
+  const tabs = [
+    { id: 'general', label: '常规' },
+    { id: 'appearance', label: '外观' },
+    { id: 'clipboard', label: '剪贴板' },
+    { id: 'devices', label: '设备' },
+    { id: 'storage', label: '存储' },
+    { id: 'about', label: '关于' },
+  ] as const;
+
+  const setTheme = async (theme: 'light' | 'dark' | 'light-pink') => {
+    await page.evaluate((value) => {
+      localStorage.setItem('theme', value);
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: value }));
+    }, theme);
+    if (theme === 'dark') await expect(page.locator('html')).toHaveClass(/dark/);
+    else if (theme === 'light-pink') await expect(page.locator('html')).toHaveClass(/light-pink/);
+    else await expect(page.locator('html')).not.toHaveClass(/dark|light-pink/);
+  };
+
+  await setTheme('light');
+  for (const tab of tabs) {
+    await page.getByRole('button', { name: tab.label, exact: true }).click();
+    await page.screenshot({ path: testInfo.outputPath(`settings-${tab.id}-light.png`) });
+  }
+
+  await setTheme('dark');
+  for (const tab of tabs) {
+    await page.getByRole('button', { name: tab.label, exact: true }).click();
+    await page.screenshot({ path: testInfo.outputPath(`settings-${tab.id}-dark.png`) });
+  }
+
+  await setTheme('light-pink');
+  await page.getByRole('button', { name: '剪贴板', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('settings-clipboard-pink.png') });
+
+  await setTheme('light');
+  await page.getByRole('button', { name: '存储', exact: true }).click();
+  await page.getByRole('button', { name: '清理图片', exact: true }).click();
+  await page.getByRole('radiogroup').getByRole('radio').nth(1).check();
+  await page.screenshot({ path: testInfo.outputPath('settings-storage-cleanup-select.png') });
+
+  await setTheme('dark');
+  await page.screenshot({ path: testInfo.outputPath('settings-storage-cleanup-select-dark.png') });
+
+  await setTheme('light');
+  await page.getByRole('button', { name: /清理 28 张/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: '已清理 28 张图片' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('settings-storage-cleanup-done.png') });
+
+  await page.setViewportSize({ width: 480, height: 560 });
+  for (const tab of [
+    { id: 'general', label: '常规' },
+    { id: 'clipboard', label: '剪贴板' },
+    { id: 'storage', label: '存储' },
+  ]) {
+    await page.getByRole('button', { name: tab.label, exact: true }).click();
+    expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    );
+    await page.screenshot({ path: testInfo.outputPath(`settings-narrow-${tab.id}.png`) });
+  }
 });
