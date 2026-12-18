@@ -18,6 +18,7 @@ pub(crate) struct Annotation {
 pub struct AnnotationSource {
     pub original: String,
     pub document: Option<String>,
+    pub synced: bool,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -102,6 +103,7 @@ impl ClipStorage {
         crate::output::dimensions(&content)?;
         Ok(AnnotationSource {
             original: png_data_url(&content),
+            synced: self.shares_clip(id).map_err(|e| e.to_string())?,
             document,
         })
     }
@@ -124,6 +126,7 @@ impl ClipStorage {
             tx.execute("DELETE FROM annotations WHERE clip_id=?1", [id])? != 0
         };
         if changed {
+            tx.execute("DELETE FROM image_qr WHERE clip_id=?1", [id])?;
             tx.execute("DELETE FROM image_text WHERE clip_id=?1", [id])?;
             Self::sync_fts_for_clip_id_with_conn(&tx, id)?;
         }

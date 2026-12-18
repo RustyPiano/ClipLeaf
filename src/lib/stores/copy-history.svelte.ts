@@ -9,6 +9,10 @@ export function copyTime(item: ClipItem) {
   return item.copiedAt ?? item.timestamp;
 }
 
+function compareCopies(a: ClipItem, b: ClipItem) {
+  return copyTime(b) - copyTime(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
 export class CopyHistory {
   items = $state.raw<ClipItem[]>([]);
   loading = $state(true);
@@ -44,7 +48,7 @@ export class CopyHistory {
     this.hasNewer = hasNewer;
     const captures = this.incoming;
     this.incoming = [];
-    return hasNewer ? rows : [...captures.reverse(), ...rows];
+    return hasNewer || !captures.length ? rows : [...captures, ...rows].sort(compareCopies);
   }
 
   async loadMore(direction: Direction) {
@@ -62,9 +66,9 @@ export class CopyHistory {
       const existing = new Set(this.items.map((item) => item.id));
       const rows = page.items.filter((item) => !existing.has(item.id) && !removed.has(item.id));
       if (newer) {
-        const added = this.withCaptures(rows, page.hasNewer);
-        this.items = [...added, ...this.items];
-        return added.length;
+        const previous = this.items.length;
+        this.items = this.withCaptures([...rows, ...this.items], page.hasNewer);
+        return this.items.length - previous;
       }
       this.hasOlder = page.hasOlder;
       this.items = [...this.items, ...rows];
@@ -93,7 +97,7 @@ export class CopyHistory {
   capture(item: ClipItem) {
     this.remove(new Set([item.id]));
     if (this.loading || this.reads.has('newer')) this.incoming.push(item);
-    else if (!this.hasNewer) this.items = [item, ...this.items];
+    else if (!this.hasNewer) this.items = [item, ...this.items].sort(compareCopies);
   }
 
   rememberDeleted(id: string) {
@@ -104,8 +108,6 @@ export class CopyHistory {
     const item = this.deleted;
     if (!item || item.id !== id) return;
     this.deleted = undefined;
-    this.items = [...this.items.filter((row) => row.id !== item.id), item].sort(
-      (a, b) => copyTime(b) - copyTime(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
-    );
+    this.items = [...this.items.filter((row) => row.id !== item.id), item].sort(compareCopies);
   }
 }

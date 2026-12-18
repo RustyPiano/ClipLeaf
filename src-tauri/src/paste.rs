@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::{
     storage::{
         encode_file_paths, join_file_paths, split_file_paths, ClipItem, ContentType, CopyMarker,
+        PreviousCandidate,
     },
     tray::update_tray_menu,
     AppState,
@@ -89,7 +90,6 @@ pub enum TableLayout {
 #[derive(PartialEq, Eq)]
 pub enum ClipAction {
     Template(String),
-    Previous(Option<isize>),
     Single,
     Next(Option<isize>),
     Merge(Option<TableLayout>),
@@ -219,17 +219,34 @@ pub async fn use_clips(
         .ok_or_else(|| "Clipboard changed".into())
 }
 
-async fn use_if_current(
-    app: &AppHandle,
-    state: &AppState,
-    request: UseRequest,
-    expected: Option<u64>,
-) -> Result<Option<UseOutcome>, String> {
-    let _operation = state
-        .clipboard_use_lock
-        .try_lock()
-        .map_err(|_| "A clipboard operation is already running".to_string())?;
-    use_locked(app, state, request, expected).await
+pub(crate) fn select_previous(
+    candidates: &[PreviousCandidate],
+) -> Option<(&str, Option<Vec<String>>)> {
+    let mut usable = candidates.iter().filter_map(|candidate| {
+        let (id, paths) = match candidate {
+            PreviousCandidate::Content(id) => return Some((id.as_str(), None)),
+            PreviousCandidate::Files(id, paths) => (id, paths.clone()),
+            PreviousCandidate::Received { id, root, names } => (
+                id,
+                crate::storage::received::ready_paths(root, id, names).ok()??,
+            ),
+        };
+        if paths.is_empty() {
+            return None;
+        }
+        Some((id.as_str(), Some(effective_file_paths(paths).ok()?)))
+    });
+    let _ = usable.next()?;
+    #[cfg(target_os = "macos")]
+    {
+        usable.find(|(_, paths)| {
+            paths
+                .as_ref()
+                .is_none_or(|paths| paths.iter().all(|path| std::fs::File::open(path).is_ok()))
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    usable.next()
 }
 
 pub fn paste_previous(app: &AppHandle) {
@@ -243,10 +260,7 @@ pub fn paste_previous(app: &AppHandle) {
 
 async fn use_previous(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let Ok(_operation) = state.clipboard_use_lock.try_lock() else {
-        return Ok(());
-    };
-    if state.sequence.active() {
+    if state.sequence.active() || state.clipboard_use_lock.try_lock().is_err() {
         return Ok(());
     }
     let Some(hide) = crate::window::previous_quickbar_focused(app)? else {
@@ -258,22 +272,75 @@ async fn use_previous(app: &AppHandle) -> Result<(), String> {
         crate::window::active_paste_target(app)?
     };
     let storage = state.storage.clone();
-    let id = tauri::async_runtime::spawn_blocking(move || storage.lock().unwrap().previous_id())
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    let Some(id) = id else { return Ok(()) };
+    let sequence = clipboard_sequence();
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        let candidates = storage.lock().unwrap().previous_candidates()?;
+        let selected = select_previous(&candidates).map(|(id, paths)| (id.to_owned(), paths));
+        Ok::<_, rusqlite::Error>(selected.map(|(id, paths)| (candidates, id, paths)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let Some((candidates, id, paths)) = selected else {
+        return Ok(());
+    };
+    let Ok(_operation) = state.clipboard_use_lock.try_lock() else {
+        return Ok(());
+    };
     if state.sequence.active() || crate::window::previous_quickbar_focused(app)? != Some(hide) {
         return Ok(());
     }
-    let request = UseRequest {
-        ids: vec![id],
-        action: ClipAction::Previous(target),
-        mode: "default".into(),
-        plain: state.settings.get().takes_plain_text(),
-        hide,
-    };
-    use_locked(app, &state, request, None).await?;
+    if !hide {
+        check_target(app, PasteSource::Previous, target)?;
+    }
+    let storage = state.storage.clone();
+    let marker = state.last_copied_by_us.clone();
+    let plain = state.settings.get().takes_plain_text();
+    let written = tauri::async_runtime::spawn_blocking(move || {
+        let current = || {
+            storage
+                .lock()
+                .unwrap()
+                .previous_is_current(&candidates)
+                .map_err(|e| e.to_string())
+        };
+        if let Some(paths) = paths {
+            if !current()?
+                || !with_write_clipboard(|cb| {
+                    write_resolved_file_paths(cb, &paths, &marker, sequence)
+                })?
+            {
+                return Ok::<_, String>(None);
+            }
+        } else {
+            let item = storage
+                .lock()
+                .unwrap()
+                .get_by_id(&id)
+                .map_err(|e| e.to_string())?;
+            let Some(item) = item else { return Ok(None) };
+            let prepared = PreparedClip::new(&item)?;
+            if !current()? || clipboard_sequence() != sequence {
+                return Ok(None);
+            }
+            prepared.write(&marker, plain, || Ok(()))?;
+        }
+        Ok(Some(id))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some(id) = written {
+        finish_use(
+            app,
+            &state,
+            true,
+            hide,
+            target,
+            PasteSource::Previous,
+            vec![id],
+        )
+        .await;
+    }
     Ok(())
 }
 
@@ -284,12 +351,16 @@ enum PasteSource {
     Previous,
 }
 
-async fn use_locked(
+async fn use_if_current(
     app: &AppHandle,
     state: &AppState,
     request: UseRequest,
     expected: Option<u64>,
 ) -> Result<Option<UseOutcome>, String> {
+    let _operation = state
+        .clipboard_use_lock
+        .try_lock()
+        .map_err(|_| "A clipboard operation is already running".to_string())?;
     let UseRequest {
         ids,
         mode,
@@ -300,7 +371,6 @@ async fn use_locked(
     let mode = PasteMode::try_from(mode.as_str())?;
     let (source, simulate, foreground) = match action {
         ClipAction::Next(target) => (PasteSource::Sequence, true, target),
-        ClipAction::Previous(target) => (PasteSource::Previous, true, target),
         _ => (
             PasteSource::Regular,
             should_simulate_paste(mode, state.settings.get().auto_paste),
@@ -376,10 +446,7 @@ async fn use_locked(
                         write_file_paths(clipboard, copies, &marker, None)
                     })?;
                 }
-                ClipAction::Single
-                | ClipAction::Merge(_)
-                | ClipAction::Next(_)
-                | ClipAction::Previous(_) => {
+                ClipAction::Single | ClipAction::Merge(_) | ClipAction::Next(_) => {
                     if item.content_type == ContentType::Files {
                         let paths = split_file_paths(
                             std::str::from_utf8(&item.content).map_err(|e| e.to_string())?,
@@ -405,6 +472,20 @@ async fn use_locked(
         return Ok(None);
     };
 
+    Ok(Some(
+        finish_use(app, state, simulate, hide, foreground, source, ids).await,
+    ))
+}
+
+async fn finish_use(
+    app: &AppHandle,
+    state: &AppState,
+    simulate: bool,
+    hide: bool,
+    foreground: Option<isize>,
+    source: PasteSource,
+    ids: Vec<String>,
+) -> UseOutcome {
     let outcome = finish_copy(app, state, simulate, hide, foreground, source).await;
     let storage = state.storage.clone();
     let timestamp = crate::storage::current_timestamp();
@@ -425,7 +506,7 @@ async fn use_locked(
         result => log::warn!("Copied content, but failed to update recent history: {result:?}"),
     }
     update_tray_menu(app);
-    Ok(Some(outcome))
+    outcome
 }
 
 pub(crate) async fn use_fragment(
@@ -841,12 +922,25 @@ fn write_file_paths(
     expected: Option<u64>,
 ) -> Result<bool, String> {
     let paths = effective_file_paths(paths)?;
-    let marker = CopyMarker::from_payload(ContentType::Files, encode_file_paths(&paths).as_bytes());
+    #[cfg(target_os = "macos")]
+    for path in &paths {
+        let _ = std::fs::File::open(path);
+    }
+    write_resolved_file_paths(clipboard, &paths, marker_state, expected)
+}
+
+fn write_resolved_file_paths(
+    clipboard: &mut Clipboard,
+    paths: &[String],
+    marker_state: &Mutex<Option<CopyWrite>>,
+    expected: Option<u64>,
+) -> Result<bool, String> {
+    let marker = CopyMarker::from_payload(ContentType::Files, encode_file_paths(paths).as_bytes());
 
     if expected.is_some() && !download_still_current(expected, clipboard_sequence()) {
         return Ok(false);
     }
-    write_with_marker(marker_state, marker, || write_file_list(clipboard, &paths)).map_err(
+    write_with_marker(marker_state, marker, || write_file_list(clipboard, paths)).map_err(
         |e| {
             format!(
                 "Failed to write the file list ({e}). Check that the files exist and ClipLeaf can access them."
@@ -903,10 +997,6 @@ fn write_file_urls(
     use objc2::ClassType;
     use objc2_app_kit::{NSPasteboardURLReadingFileURLsOnlyKey, NSPasteboardWriting};
     use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
-
-    for path in paths {
-        let _ = std::fs::File::open(path);
-    }
 
     let mut expected = Vec::new();
     let urls: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = paths

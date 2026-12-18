@@ -838,6 +838,31 @@ summary:active {
   }
 }
 
+html.switching-theme *,
+html.switching-theme *::before,
+html.switching-theme *::after {
+  transition: none !important;
+}
+
+html.switching-theme::view-transition-old(root),
+html.switching-theme::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.switching-theme::view-transition-new(root) {
+  animation: reveal-theme 450ms ease-out both;
+}
+
+@keyframes reveal-theme {
+  from {
+    clip-path: circle(0 at var(--theme-origin));
+  }
+  to {
+    clip-path: circle(var(--theme-radius) at var(--theme-origin));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

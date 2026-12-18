@@ -16,9 +16,11 @@ const IMAGE_SIZES: &str = "
     SELECT c.id, c.timestamp, c.is_pinned,
            octet_length(c.content) + coalesce(octet_length(c.thumbnail), 0)
            + coalesce(octet_length(a.document) + octet_length(a.png) + octet_length(a.preview), 0)
-           + coalesce(octet_length(t.body) + octet_length(t.lines), 0) AS bytes
+           + coalesce(octet_length(t.body) + octet_length(t.lines), 0)
+           + coalesce(octet_length(q.body), 0) AS bytes
     FROM clips c
     LEFT JOIN annotations a ON a.clip_id = c.id
+    LEFT JOIN image_qr q ON q.clip_id = c.id
     LEFT JOIN image_text t ON t.clip_id = c.id
     WHERE c.content_type = 'image'";
 
@@ -47,9 +49,8 @@ impl ClipStorage {
     }
 
     pub(super) fn image_bytes(&self) -> Result<u64> {
-        self.register_output_bytes()?;
         self.conn.query_row(
-            &format!("SELECT coalesce(sum(bytes + output_bytes(id)), 0) FROM ({IMAGE_SIZES})"),
+            &format!("SELECT coalesce(sum(bytes), 0) FROM ({IMAGE_SIZES})"),
             [],
             |row| row.get(0),
         )
@@ -251,29 +252,41 @@ mod tests {
             Annotation::decode(annotation_body(document, &image::RgbaImage::new(1, 1))).unwrap();
         db.update_annotation(&id, Some(&annotation)).unwrap();
         seed_image_text(&db, &id);
+        db.conn
+            .execute("INSERT INTO image_qr VALUES(?1,'code',0)", [&id])
+            .unwrap();
         let file = db.write_output(&id, "image.png", b"export").unwrap();
         db.write_output(&id, "image.jpg", b"jpeg").unwrap();
-        let bytes = (b"original".len()
+        let text_id = Uuid::new_v4().to_string();
+        db.insert(&test_item(&text_id, b"text", 2, false, None), 100)
+            .unwrap();
+        db.write_output(&text_id, "text.txt", b"text").unwrap();
+        let image_bytes = (b"original".len()
             + b"thumb".len()
             + document.len()
             + annotation.png.len()
             + annotation.thumbnail.len()
+            + "code".len()
             + "classified".len()
-            + r#"[{"text":"classified","segments":[]}]"#.len()
-            + b"export".len()
-            + b"jpeg".len()) as u64;
+            + r#"[{"text":"classified","segments":[]}]"#.len()) as u64;
+        let bytes = image_bytes + 10;
         let storage = Mutex::new(db);
         let usage = ClipStorage::read(&storage, ClipStorage::usage).unwrap();
-        assert_eq!(usage.image_bytes, bytes);
+        assert_eq!(usage.image_bytes, image_bytes);
+        assert_eq!(usage.export_bytes, 14);
+        assert_eq!(usage.received_bytes, 0);
+        assert!(usage.database_bytes >= image_bytes);
         let options = ClipStorage::read(&storage, |db| db.image_cleanup_options(NOW)).unwrap();
         assert!(options.iter().all(|o| o.images == 1 && o.bytes == bytes));
         let (result, _) = ClipStorage::clean_images(&storage, 0, NOW, &mut Vec::new()).unwrap();
         assert_eq!(result, options[3]);
         let db = storage.into_inner().unwrap();
+        assert!(db.qr_result(&id).unwrap().is_none());
         assert_eq!(image_text_counts(&db, &id), (0, 0));
         assert!(Annotation::load(&db.conn, &id).unwrap().is_none());
         assert!(!file.parent().unwrap().exists());
         assert_eq!(db.usage().unwrap().image_bytes, 0);
+        assert_eq!(db.usage().unwrap().export_bytes, 4);
         let empty = db.image_cleanup_options(NOW).unwrap();
         assert_eq!(empty.len(), 4);
         assert!(empty.iter().all(|o| o.images == 0 && o.bytes == 0));

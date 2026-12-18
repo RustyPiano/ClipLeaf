@@ -26,9 +26,10 @@
   }: { current: Action; original: string; narrow: boolean; close: () => void } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
+  const available = $derived(current.availableOptions ?? current.options?.length ?? 0);
   let option = $derived.by(() => {
     const saved = current.options ? Number(localStorage.getItem('action-option-' + current.id)) : 0;
-    return current.options?.[saved] ? saved : 0;
+    return current.options?.[saved] ? Math.min(saved, available - 1) : 0;
   });
   let table = $state.raw<Content>();
   let image = $state.raw<ImagePreview | null>(null);
@@ -38,11 +39,17 @@
     const size = image.width + ' × ' + image.height;
     if (!image.bytes) return size;
     const changed = image.width !== image.originalWidth || image.height !== image.originalHeight;
+    const before = formatBytes(image.originalBytes).replace('.0 ', ' ');
+    const after = formatBytes(image.bytes).replace('.0 ', ' ');
     return (
-      (image.jpeg ? 'JPEG' : 'PNG') +
-      ' · ' +
-      formatBytes(image.bytes) +
-      (changed ? ' · ' + image.originalWidth + ' × ' + image.originalHeight + ' → ' + size : '')
+      t.originalImage +
+      ' ' +
+      before +
+      (changed ? ' · ' + image.originalWidth + ' × ' + image.originalHeight : '') +
+      ' → ' +
+      after +
+      (changed ? ' · ' + size : '') +
+      (image.jpeg && image.hasTransparency ? ' · ' + t.filledWhite : '')
     );
   });
   let result = $state('');
@@ -119,12 +126,15 @@
     }
   }
 
-  function changeOption(delta: number) {
-    if (!current.options) return;
+  function selectOption(index: number) {
+    if (index === option) return;
     selectionStore.cancelUse();
-    const count = current.options.length;
-    option = (option + delta + count) % count;
+    option = index;
     localStorage.setItem('action-option-' + current.id, String(option));
+  }
+
+  function changeOption(delta: number) {
+    selectOption((option + delta + available) % available);
   }
 
   export function handleKey(event: KeyboardEvent) {
@@ -147,7 +157,10 @@
 
 <div class="flex h-full min-w-0 flex-col text-foreground" data-result={current.id}>
   <header
-    class="flex min-h-11 items-center justify-between border-b px-4 text-xs text-muted-foreground"
+    class="flex min-h-11 items-center justify-between border-b text-xs text-muted-foreground {current.id ===
+    'compress'
+      ? 'shrink-0 flex-wrap gap-y-1 px-3 py-1'
+      : 'px-4'}"
   >
     {#if narrow}<button
         type="button"
@@ -158,7 +171,26 @@
         <ChevronLeft class="h-4 w-4" />
       </button>{/if}
     <span class="mr-auto truncate font-medium">{current.label}</span>
-    {#if current.options && current.options.length > 1}
+    {#if current.id === 'compress' && current.options}
+      <div
+        class="qb-tabs flex shrink-0 gap-0.5 rounded-lg p-0.5"
+        role="group"
+        aria-label={current.label}
+      >
+        {#each current.options as label, index}
+          <button
+            type="button"
+            class="rounded-md px-2 py-1.5 font-medium disabled:pointer-events-none disabled:opacity-40"
+            aria-pressed={index === option}
+            disabled={index >= available}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => selectOption(index)}
+          >
+            {label}
+          </button>
+        {/each}
+      </div>
+    {:else if current.options && current.options.length > 1}
       <span class="inline-flex shrink-0 items-center gap-0.5">
         <button
           type="button"

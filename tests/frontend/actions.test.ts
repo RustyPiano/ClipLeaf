@@ -62,6 +62,9 @@ function detail(text: string): ClipDetail {
     remoteFiles: null,
     imageUrl: null,
     imageText: [],
+    qrText: null,
+    qrUnreadable: false,
+    qrPending: false,
     truncated: false,
     originalText: null,
     removedTracking: [],
@@ -294,8 +297,36 @@ describe('QuickBar actions', () => {
     expect(ids('https://a.co')).toContain('qr');
     expect(ids('https://a.co/' + 'x'.repeat(2000))).not.toContain('qr');
   });
-  test('only recognized images offer the full text after annotation in the configured mode', () => {
+  test('compression uses the output size and takes the second slot only above 1 MB', () => {
     const image = { ...item, contentType: 'image' as const };
+    const data = {
+      ...detail(''),
+      contentType: image.contentType,
+      imageText: [{ text: 'Hello', segments: [] }],
+    };
+    for (const [bytes, count] of [
+      [200 * 1024 - 1, 0],
+      [200 * 1024, 1],
+      [500 * 1024 - 1, 1],
+      [500 * 1024, 2],
+      [1024 * 1024, 3],
+      [1024 * 1024 + 1, 3],
+    ]) {
+      const clip = { ...image, contentBytes: bytes };
+      const compress = content(clip, data).find((action) => action.id === 'compress');
+      if (!count) expect(compress).toBeUndefined();
+      else expect(compress?.availableOptions).toBe(count);
+      expect(featured(clip, data)).toEqual([
+        'annotate',
+        bytes > 1024 * 1024 ? 'compress' : 'imageText',
+      ]);
+    }
+    expect(
+      featured({ ...image, contentBytes: 2 * 1024 * 1024 }, { ...data, imageText: [] })
+    ).toEqual(['annotate', 'compress']);
+  });
+  test('only recognized images offer the full text after annotation in the configured mode', () => {
+    const image = { ...item, contentBytes: 500 * 1024, contentType: 'image' as const };
     const data = { ...detail(''), contentType: image.contentType };
     expect(groups(image, null)).toEqual([
       ['paste', 'copy'],

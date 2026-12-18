@@ -142,7 +142,7 @@ pub fn update_settings_blocking(
             || settings.max_recent_in_tray < old.max_recent_in_tray
             || settings.max_pinned_in_tray < old.max_pinned_in_tray
             || settings.tray_text_length < old.tray_text_length;
-        if let Err(error) = crate::tray::refresh_menu(app, restricted) {
+        if let Err(error) = crate::tray::refresh_menu(app, restricted, None) {
             log::error!("Could not apply tray settings: {error}");
             let message = if settings.locale == "zh-CN" {
                 "设置已保存，但托盘菜单更新失败。请重启 ClipLeaf。"

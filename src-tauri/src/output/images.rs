@@ -25,18 +25,22 @@ pub(crate) fn check_size((width, height): (u32, u32)) -> Result<(), String> {
 pub(super) struct Compressed {
     pub bytes: Vec<u8>,
     pub jpeg: bool,
+    pub has_transparency: bool,
     pub width: u32,
     pub height: u32,
     pub original: (u32, u32),
 }
 
-fn white_background(image: &RgbaImage) -> RgbImage {
-    RgbImage::from_fn(image.width(), image.height(), |x, y| {
+fn white_background(image: &RgbaImage) -> (RgbImage, bool) {
+    let mut has_transparency = false;
+    let rgb = RgbImage::from_fn(image.width(), image.height(), |x, y| {
         let [r, g, b, a] = image.get_pixel(x, y).0;
+        has_transparency |= a < 255;
         let alpha = u16::from(a);
         Rgb([r, g, b]
             .map(|channel| ((u16::from(channel) * alpha + 255 * (255 - alpha) + 127) / 255) as u8))
-    })
+    });
+    (rgb, has_transparency)
 }
 
 pub(super) fn compress(
@@ -50,6 +54,7 @@ pub(super) fn compress(
         return Ok(Compressed {
             bytes: png.into_owned(),
             jpeg: false,
+            has_transparency: false,
             width,
             height,
             original,
@@ -58,7 +63,7 @@ pub(super) fn compress(
     if width.max(height) > u32::from(u16::MAX) {
         return Err(TOO_LARGE.into());
     }
-    let mut image = white_background(
+    let (mut image, has_transparency) = white_background(
         &image::load_from_memory(&png)
             .map_err(|e| e.to_string())?
             .into_rgba8(),
@@ -101,6 +106,7 @@ pub(super) fn compress(
         return Ok(Compressed {
             bytes,
             jpeg: true,
+            has_transparency,
             width,
             height,
             original,
@@ -174,7 +180,7 @@ mod tests {
     fn small_original_is_unchanged_and_transparency_is_white_in_jpeg() {
         let png = encoded(RgbaImage::from_pixel(40, 40, Rgba([255, 0, 0, 0])));
         let original = compress(Cow::Borrowed(&png), png.len(), || Ok(())).unwrap();
-        assert!(!original.jpeg);
+        assert!(!original.jpeg && !original.has_transparency);
         assert_eq!(original.bytes, png);
         let mut pixels = RgbaImage::from_pixel(256, 256, Rgba([255, 0, 0, 0]));
         for y in 0..32 {
@@ -183,10 +189,19 @@ mod tests {
             }
         }
         let file = compress(Cow::Owned(encoded(pixels)), 2048, || Ok(())).unwrap();
-        assert!(file.jpeg);
+        assert!(file.jpeg && file.has_transparency);
         let decoded = image::load_from_memory(&file.bytes).unwrap().into_rgb8();
         let center = decoded.get_pixel(decoded.width() / 2, decoded.height() / 2);
         assert!(center.0.iter().all(|&channel| channel >= 253));
+    }
+
+    #[test]
+    fn one_translucent_pixel_requires_a_white_background() {
+        let mut pixels = RgbaImage::from_pixel(2, 1, Rgba([0, 0, 0, 255]));
+        pixels.put_pixel(1, 0, Rgba([0, 0, 0, 254]));
+        let (rgb, has_transparency) = white_background(&pixels);
+        assert!(has_transparency);
+        assert_eq!(rgb.get_pixel(1, 0).0, [1; 3]);
     }
 
     #[test]
@@ -199,6 +214,7 @@ mod tests {
         }));
         for limit in [200, 500, 1024] {
             let file = compress(Cow::Borrowed(&png), limit * 1024, || Ok(())).unwrap();
+            assert!(!file.has_transparency);
             assert!(file.jpeg && file.bytes.len() <= limit * 1024);
             assert!(file.width <= 1024 && file.height <= 768);
             if limit == 200 {

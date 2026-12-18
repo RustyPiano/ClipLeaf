@@ -42,13 +42,21 @@
 
   let { item, close }: { item: ClipItem; close: () => void } = $props();
   let image = $state.raw<HTMLImageElement>();
-  let saved: AnnotationDocument = { shapes: [], crop: null };
-  let timeline = $state.raw(history(saved));
+  const empty: AnnotationDocument = { shapes: [], crop: null };
+  let saved = $state.raw(empty);
+  let synced = $state(false);
+  let timeline = $state.raw(history(empty));
   let draft = $state.raw<AnnotationDocument>();
   const doc = $derived(draft ?? timeline.current);
   let tool = $state<Tool>('rect');
   let selected = $state(-1);
   let editing = $state<TextShape>();
+  const changed = $derived(
+    timeline.current !== saved &&
+      (timeline.current.shapes.length !== saved.shapes.length ||
+        JSON.stringify(timeline.current) !== JSON.stringify(saved))
+  );
+  const canSave = $derived(changed || (editing && textChanged(editing)));
   let input = $state<HTMLTextAreaElement>();
   let space = $state(false);
   let busy = $state(false);
@@ -97,7 +105,8 @@
     void loadAnnotation(item.id)
       .then((result) => {
         if (disposed) return;
-        saved = result.document ?? saved;
+        synced = result.synced;
+        saved = result.document ?? empty;
         timeline = history(saved);
         image = result.image;
       })
@@ -182,21 +191,18 @@
     timeline = commit(timeline, next);
   }
 
+  function textChanged(text: TextShape) {
+    if (!text.text.trim()) return !!shape;
+    return shape?.type !== 'text' || text.text !== shape.text || text.color !== shape.color;
+  }
+
   function finishText() {
     if (!editing) return;
     const text = { ...editing };
     editing = undefined;
-    const previous = shape;
-    if (!text.text.trim()) {
-      if (previous) change(replace(doc, selected, null));
-      selected = -1;
-    } else if (
-      previous?.type !== 'text' ||
-      text.text !== previous.text ||
-      text.color !== previous.color
-    ) {
-      change(replace(doc, selected, text));
-    }
+    const blank = !text.text.trim();
+    if (textChanged(text)) change(replace(doc, selected, blank ? null : text));
+    if (blank) selected = -1;
   }
 
   function beginText(text: TextShape) {
@@ -246,18 +252,19 @@
     finishText();
     overlay.focus({ preventScroll: true });
     const screen = position(event);
-    const start = toImage(screen, view);
-    const handle = grips.findIndex(
-      (p) => Math.hypot(p.x - start.x, p.y - start.y) * view.scale <= 8
-    );
+    const point = toImage(screen, view);
     if (space) {
       drag = { pointer: event.pointerId, start: screen, handle: -1, pan: view, points: [] };
     } else {
-      if (handle < 0 && !inside(start, area)) {
+      const outside = !inside(point, area);
+      const start = bounded(point, area);
+      const handle = outside
+        ? -1
+        : grips.findIndex((p) => Math.hypot(p.x - start.x, p.y - start.y) * view.scale <= 8);
+      if (outside) {
         selected = -1;
-        return;
-      }
-      if (tool !== 'crop' && handle < 0) selected = hit(start);
+        if (tool === 'text') return;
+      } else if (tool !== 'crop' && handle < 0) selected = hit(start);
       if (tool === 'text' && selected < 0) {
         selected = doc.shapes.length;
         beginText({ type: 'text', at: start, color: ink, text: '' });
@@ -295,6 +302,10 @@
       if ('rect' in next && (!next.rect.width || !next.rect.height)) return;
       draft = replace(base, selected, next);
     } else if (tool === 'pen' || tool === 'arrow') {
+      if (end.x === start.x && end.y === start.y && points.length === 1) {
+        draft = undefined;
+        return;
+      }
       if (tool === 'pen') points.push(end);
       if (tool === 'arrow' && event.shiftKey) end = constrain(start, end, 'arrow');
       draft = replace(base, base.shapes.length, {
@@ -330,7 +341,7 @@
 
   function doubleClick(event: MouseEvent) {
     const p = toImage(position(event), view);
-    const index = hit(p);
+    const index = inside(p, area) ? hit(p) : -1;
     const target = doc.shapes[index];
     if (index < 0) custom = undefined;
     else if (tool !== 'crop' && target.type === 'text') {
@@ -388,7 +399,7 @@
     const revision = selectionStore.beginUse();
     try {
       const current = timeline.current;
-      if (current !== saved) {
+      if (changed) {
         const patch = await saveAnnotation(item.id, image, current);
         saved = current;
         clipboardStore.annotationChanged(item.id, patch);
@@ -425,57 +436,73 @@
   {error}
   ready={!!image}
   onKey={key}
-  onExit={() => void finish()}
+  onExit={close}
+  onSave={() => void finish()}
+  {canSave}
   onUse={(mode) => void finish(mode)}
 >
-  <div class="absolute inset-0" bind:clientWidth={width} bind:clientHeight={height}>
-    {#if image}
-      {@const origin = toScreen(area, view)}
-      <div
-        class="absolute shadow-md"
-        style:left={origin.x + 'px'}
-        style:top={origin.y + 'px'}
-        style:width={area.width * view.scale + 'px'}
-        style:height={area.height * view.scale + 'px'}
-      ></div>
-    {/if}
-    <canvas bind:this={canvas} class="absolute inset-0 size-full" aria-hidden="true"></canvas>
-    <canvas
-      bind:this={overlay}
-      tabindex="-1"
-      class="absolute inset-0 size-full touch-none outline-none"
-      style:cursor={space ? 'grab' : tool === 'text' ? 'text' : 'crosshair'}
-      aria-label={i18n.t.image}
-      onpointerdown={down}
-      onpointermove={move}
-      onpointerup={(e) => {
-        if (e.pointerId === drag?.pointer) endDrag();
-      }}
-      onpointercancel={(e) => {
-        if (e.pointerId === drag?.pointer) endDrag(true);
-      }}
-      ondblclick={doubleClick}
-      onwheel={wheel}
-    ></canvas>
-    {#if editing}
-      {@const point = toScreen(editing.at, view)}
-      <textarea
-        bind:this={input}
-        bind:value={editing.text}
-        aria-label={i18n.t.annotate}
-        rows={editing.text.split('\n').length}
-        wrap="off"
-        spellcheck="false"
-        class="absolute resize-none bg-transparent p-0 outline-dashed"
-        style:left={point.x + 'px'}
-        style:top={point.y + 'px'}
-        style:color={colors[editing.color]}
-        style:font={textFont(font * view.scale)}
-        style:width={Math.max(
-          20,
-          Math.min(width - point.x, measure(editing).width * view.scale + 16)
-        ) + 'px'}></textarea>
-    {/if}
+  <div class="flex h-full flex-col">
+    <div
+      class="relative min-h-0 flex-1 overflow-hidden"
+      bind:clientWidth={width}
+      bind:clientHeight={height}
+    >
+      {#if image}
+        {@const origin = toScreen(area, view)}
+        <div
+          class="absolute shadow-md"
+          style:left={origin.x + 'px'}
+          style:top={origin.y + 'px'}
+          style:width={area.width * view.scale + 'px'}
+          style:height={area.height * view.scale + 'px'}
+        ></div>
+      {/if}
+      <canvas bind:this={canvas} class="absolute inset-0 size-full" aria-hidden="true"></canvas>
+      <canvas
+        bind:this={overlay}
+        tabindex="-1"
+        class="absolute inset-0 size-full touch-none outline-none"
+        style:cursor={space ? 'grab' : tool === 'text' ? 'text' : 'crosshair'}
+        aria-label={i18n.t.image}
+        onpointerdown={down}
+        onpointermove={move}
+        onpointerup={(e) => {
+          if (e.pointerId === drag?.pointer) endDrag();
+        }}
+        onpointercancel={(e) => {
+          if (e.pointerId === drag?.pointer) endDrag(true);
+        }}
+        ondblclick={doubleClick}
+        onwheel={wheel}
+      ></canvas>
+      {#if editing}
+        {@const point = toScreen(editing.at, view)}
+        <textarea
+          bind:this={input}
+          bind:value={editing.text}
+          aria-label={i18n.t.annotate}
+          rows={editing.text.split('\n').length}
+          wrap="off"
+          spellcheck="false"
+          class="absolute resize-none bg-transparent p-0 outline-dashed"
+          style:left={point.x + 'px'}
+          style:top={point.y + 'px'}
+          style:color={colors[editing.color]}
+          style:font={textFont(font * view.scale)}
+          style:width={Math.max(
+            20,
+            Math.min(width - point.x, measure(editing).width * view.scale + 16)
+          ) + 'px'}></textarea>
+      {/if}
+      {#if tool === 'mask' && synced}
+        <p
+          role="status"
+          class="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-full border bg-card px-3 py-1 text-xs whitespace-nowrap text-muted-foreground"
+        >
+          {i18n.t.coverLocal}
+        </p>
+      {/if}
+    </div>
   </div>
   {#snippet tools()}
     <Toolbar

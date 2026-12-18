@@ -12,6 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 #[derive(Debug, PartialEq, Eq)]
 pub struct Term {
     pub words: Vec<String>,
+    pub quoted: bool,
     pub dates: Option<Range<NaiveDate>>,
 }
 
@@ -177,7 +178,11 @@ pub fn parse(input: &str, today: NaiveDate) -> Vec<Term> {
             }
         }
         let words = rest[..count].iter().map(|(word, _)| word.clone()).collect();
-        let term = Term { words, dates };
+        let term = Term {
+            words,
+            dates,
+            quoted: rest[0].1,
+        };
         if !terms.contains(&term) {
             terms.push(term);
         }
@@ -336,21 +341,36 @@ pub enum Field {
     Literal,
 }
 
-pub fn highlight(text: &str, words: &[&str], field: Field) -> (Range<usize>, Ranges) {
+#[derive(Clone, Copy)]
+pub struct Word<'a> {
+    pub text: &'a str,
+    pub pinyin: bool,
+}
+
+impl Term {
+    pub fn matches(&self) -> impl Iterator<Item = Word<'_>> {
+        self.words.iter().map(move |word| Word {
+            text: word,
+            pinyin: !self.quoted && allows_pinyin(word),
+        })
+    }
+}
+
+pub fn highlight(text: &str, words: &[Word<'_>], field: Field) -> (Range<usize>, Ranges) {
     highlight_normalized(text, Some(&normalize(text)), words, field)
 }
 
 pub fn highlight_normalized(
     text: &str,
     indexed: Option<&str>,
-    words: &[&str],
+    words: &[Word<'_>],
     field: Field,
 ) -> (Range<usize>, Ranges) {
     let normalized = indexed.unwrap_or_default();
     let line = match field {
         Field::Literal | Field::Image => "",
         Field::Name => text,
-        Field::Body if words.iter().any(|w| allows_pinyin(w)) => first_line(text),
+        Field::Body if words.iter().any(|w| w.pinyin) => first_line(text),
         Field::Body => "",
     };
     let folded_line;
@@ -368,12 +388,12 @@ pub fn highlight_normalized(
     };
     let mut hits = Vec::new();
     let mut anchor: Option<usize> = None;
-    for &word in words {
+    for &Word { text: word, pinyin } in words {
         let finder = memmem::Finder::new(word);
         let mut from = 0;
         while from < normalized.len() && !word.is_empty() {
             let limit = match (field, anchor) {
-                (Field::Body | Field::Image, Some(at)) => {
+                (Field::Image, Some(at)) => {
                     normalized.len().min(at + EXCERPT_BYTES + word.len() - 1)
                 }
                 _ => normalized.len(),
@@ -387,11 +407,11 @@ pub fn highlight_normalized(
             let start = from + offset;
             let at = *anchor.get_or_insert(start);
             from = start + word.len();
-            if !matches!(field, Field::Body | Field::Image) || from + EXCERPT_BYTES >= at {
+            if field != Field::Image || from + EXCERPT_BYTES >= at {
                 hits.push(start..from);
             }
         }
-        if !prefix.is_empty() && allows_pinyin(word) {
+        if !prefix.is_empty() && pinyin {
             for hit in pinyin_ranges(prefix, word) {
                 anchor.get_or_insert(hit.start);
                 hits.push(hit);
@@ -454,11 +474,16 @@ pub fn highlight_normalized(
         0..text.len()
     };
     let mut ranges: Ranges = Vec::new();
-    let mut cursor = window.start;
+    let bounds = if field == Field::Body {
+        0..text.len()
+    } else {
+        window.clone()
+    };
+    let mut cursor = bounds.start;
     let mut units = 0;
     for hit in hits {
-        let start = hit.start.max(window.start);
-        let end = hit.end.min(window.end);
+        let start = hit.start.max(bounds.start);
+        let end = hit.end.min(bounds.end);
         if end <= cursor || start >= end {
             continue;
         }
@@ -608,6 +633,16 @@ mod tests {
 
     #[test]
     fn highlight_uses_original_utf16_offsets_and_merges_overlaps() {
+        fn highlight(text: &str, words: &[&str], field: Field) -> (Range<usize>, Ranges) {
+            let terms = words
+                .iter()
+                .map(|word| Word {
+                    text: word,
+                    pinyin: allows_pinyin(word),
+                })
+                .collect::<Vec<_>>();
+            super::highlight(text, &terms, field)
+        }
         let text = "𠮷Ａ 中文和文件名";
         let (_, hits) = highlight(text, &["a中", "中文", "wjm"], Field::Body);
         assert_eq!(hits, [(2, 6), (7, 10)]);

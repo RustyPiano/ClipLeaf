@@ -240,6 +240,24 @@ impl ClipStorage {
         )
     }
 
+    pub(super) fn shares_clip(&self, id: &str) -> Result<bool> {
+        let Some(group) = self.sync_group()? else {
+            return Ok(false);
+        };
+        let me = device(&self.conn)?;
+        if !group.members.iter().any(|m| !m.removed && m.device != me) {
+            return Ok(false);
+        }
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clips c JOIN sync_stamps s ON c.sync_key=s.key
+             WHERE c.id=?1 AND c.local_only=0 AND json_extract(s.state,'$.copy') IS NOT NULL
+             AND (json_extract(s.state,'$.copy.value.favoriteOnly')=0 OR
+                  (?2 AND EXISTS(SELECT 1 FROM sync_peers WHERE favorites=1))))",
+            params![id, favorites(&self.conn)?],
+            |row| row.get(0),
+        )
+    }
+
     pub fn captured_stamp(&self, id: &str) -> Result<Option<(String, Stamp)>> {
         Ok(origin(&self.conn, id)?
             .snapshot
@@ -252,6 +270,18 @@ impl ClipStorage {
             WHERE key=?1 AND local_only=0 AND content_type!='files' AND json_extract(state,'$.copy.stamp.device')=?2
             AND json_extract(state,'$.copy.stamp.seq')=?3 AND json_extract(state,'$.copy.value.favoriteOnly')=0",
             params![key,author,seq],|r|r.get(0)).optional()
+    }
+
+    pub(crate) fn copied_item(
+        &self,
+        key: &str,
+        author: &str,
+        seq: i64,
+    ) -> Result<Option<ClipItem>> {
+        let Some(id) = self.copied_id(key, author, seq)? else {
+            return Ok(None);
+        };
+        self.read_item(&id, true)
     }
 
     pub fn matches_history(

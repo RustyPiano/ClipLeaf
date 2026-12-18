@@ -10,10 +10,10 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use rusqlite::{functions::FunctionFlags, params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{ClipStorage, ImageTextLine, ImageTextSegment};
+use super::{image_queue::Image, ImageTextLine, ImageTextSegment};
 use crate::AppState;
 
 #[derive(Debug)]
@@ -29,38 +29,8 @@ impl From<&'static str> for Failure {
     }
 }
 
-pub(crate) struct Queue(pub(crate) Sender<String>);
-
-impl Queue {
-    pub(crate) fn attach(&self, storage: &ClipStorage) -> rusqlite::Result<()> {
-        let sender = self.0.clone();
-        storage.conn.create_scalar_function(
-            "queue_image",
-            1,
-            FunctionFlags::SQLITE_UTF8,
-            move |ctx| Ok(sender.send(ctx.get::<String>(0)?).is_ok()),
-        )?;
-        storage.conn.execute_batch(
-            "CREATE TEMP TRIGGER queue_new_image AFTER INSERT ON clips
-             WHEN NEW.content_type='image' BEGIN SELECT queue_image(NEW.id); END;
-             CREATE TEMP TRIGGER queue_updated_image AFTER UPDATE OF copied_at,content_hash ON clips
-             WHEN NEW.content_type='image' AND (OLD.content_hash IS NOT NEW.content_hash
-                  OR NOT EXISTS (SELECT 1 FROM image_text WHERE clip_id=NEW.id))
-             BEGIN SELECT queue_image(NEW.id); END;
-             CREATE TEMP TRIGGER queue_annotation AFTER INSERT ON annotations
-             BEGIN SELECT queue_image(NEW.clip_id); END;
-             CREATE TEMP TRIGGER queue_original AFTER DELETE ON annotations
-             WHEN EXISTS (SELECT 1 FROM clips WHERE id=OLD.clip_id AND content_type='image')
-             BEGIN SELECT queue_image(OLD.clip_id); END;",
-        )
-    }
-}
-
-pub(crate) fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn start(app: &AppHandle) -> Result<Sender<String>, Box<dyn std::error::Error>> {
     let (sender, receiver) = mpsc::channel();
-    let queue = Queue(sender);
-    queue.attach(&app.state::<AppState>().storage.lock().unwrap())?;
-    app.manage(queue);
     let app = app.clone();
     std::thread::Builder::new()
         .name("image-text".into())
@@ -69,7 +39,7 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 log::error!("Image recognition stopped: {reason}");
             }
         })?;
-    Ok(())
+    Ok(sender)
 }
 
 fn read<T>(
@@ -119,29 +89,8 @@ fn next_image(
     Ok(incoming.recv().ok())
 }
 
-struct Image {
-    hash: Option<String>,
-    item: super::ClipItem,
-}
-
 fn load(db: &Connection, id: &str) -> rusqlite::Result<Option<Image>> {
-    let columns = super::query::CLIP_COLUMNS;
-    db.query_row(
-        &format!(
-            "SELECT {columns},content_hash FROM clips WHERE id=?1 AND content_type='image'
-         AND NOT EXISTS (SELECT 1 FROM image_text WHERE clip_id=?1)"
-        ),
-        [id],
-        |row| {
-            let mut item = ClipStorage::raw_item(row)?;
-            item.annotation = super::annotations::Annotation::load(db, id)?;
-            Ok(Image {
-                hash: row.get("content_hash")?,
-                item,
-            })
-        },
-    )
-    .optional()
+    Image::load(db, id, "image_text")
 }
 
 struct Recognition {
@@ -165,12 +114,6 @@ impl Recognition {
     }
 
     fn save(&self, db: &Connection, id: &str, image: &Image) -> rusqlite::Result<bool> {
-        let unhashed = image
-            .hash
-            .as_deref()
-            .is_none_or(str::is_empty)
-            .then_some(image.item.content.as_slice());
-        let revision = image.item.annotation.as_ref().map(|a| a.revision.as_str());
         let tx = db.unchecked_transaction()?;
         let inserted = tx.execute(
             "INSERT INTO image_text(clip_id,body,lines)
@@ -178,7 +121,14 @@ impl Recognition {
              AND (?5 IS NULL OR content=?5)
              AND (SELECT revision FROM annotations WHERE clip_id=?1) IS ?6
              AND NOT EXISTS (SELECT 1 FROM image_text WHERE clip_id=?1)",
-            params![id, image.hash, self.body, self.lines, unhashed, revision],
+            params![
+                id,
+                image.hash,
+                self.body,
+                self.lines,
+                image.unhashed_content(),
+                image.revision()
+            ],
         )?;
         if inserted == 0 {
             return Ok(false);

@@ -21,7 +21,6 @@
     loading,
     multi,
     copied,
-    imageQrText,
     loadTextOnly,
     imageDimensions = $bindable(),
     onCopy,
@@ -31,14 +30,14 @@
     loading: boolean;
     multi: boolean;
     copied: boolean;
-    imageQrText: string | null;
     loadTextOnly: boolean;
     imageDimensions: { width: number; height: number } | null;
     onCopy: (text: string) => void;
   } = $props();
 
   const t = $derived(i18n.t);
-  const imageUrl = $derived(full?.imageUrl || item.content);
+  const imageUrl = $derived(full?.imageUrl ?? (loading ? undefined : item.content));
+  const imageQrText = $derived(full?.qrText ?? null);
   const imageQrIsUrl = $derived(imageQrText !== null && isSingleUrl(imageQrText));
   let recognized = $state.raw<ImageTextLine[]>();
   onMount(() => clipDetails.watchImageText(item.id, loadTextOnly, (lines) => (recognized = lines)));
@@ -104,6 +103,7 @@
 <svelte:window onpointerdowncapture={clearSelection} />
 
 <div
+  class:invisible={!imageUrl || !imageDimensions}
   class="img-checkerboard flex min-h-24 items-center justify-center overflow-hidden rounded-lg border border-border p-2 [container-type:size]"
   style:height={imageQrText || (!loading && !full) || full?.truncated
     ? 'calc(100% - 4.5rem)'
@@ -163,7 +163,7 @@
     {/if}
   </div>
 </div>
-{#if imageQrText}
+{#if imageQrText && imageDimensions}
   <div
     role="group"
     aria-label={t.qrCodeContent}

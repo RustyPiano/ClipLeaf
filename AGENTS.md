@@ -27,15 +27,15 @@ Use **Bun** (`bun.lock` is the single frontend lockfile). Toolchain: Bun 1.3+, R
 
 ```bash
 bun install            # install frontend deps
-bun tauri dev          # full desktop app (do not open `bun run dev` in a plain browser)
+bun tauri dev --config src-tauri/tauri.preview.conf.json
 bun run build          # frontend bundle -> dist/ (required before `cargo test` / `cargo clippy`)
-bun tauri build        # platform installers under src-tauri/target/release/bundle/
+bun tauri build --config src-tauri/tauri.preview.conf.json
 bun run format         # prettier --write "src/**/*.{ts,svelte}"
 ```
 
 `python3 -B scripts/windows-package.py <branch-or-tag>` prints the GitHub Actions link for that exact remote commit’s Windows MSI and NSIS installers. It waits for an active build or requests one on a miss. Add `--verify` to download and verify both files in memory. Packaging runs independently on Windows build-input pushes to `main`. Artifact retention is 14 days.
 
-Pushes to `3.0` that change app code run `.github/workflows/preview-package.yml`, which builds a macOS DMG and a Windows installer named ClipLeaf Preview. `src-tauri/tauri.preview.conf.json` gives them a separate identifier, so they keep their own data and never upgrade an installed 2.x database.
+Use the preview configuration on `3.0` for both development and packaging. Do not open `bun run dev` in a plain browser. Pushes to `3.0` that change app code run `.github/workflows/preview-package.yml`, which builds a macOS DMG and a Windows installer named ClipLeaf Preview. `src-tauri/tauri.preview.conf.json` gives them a separate identifier, so they keep their own data and never upgrade an installed 2.x database.
 
 `bun run website:build` prerenders `/` (Chinese) and `/en/` (English) and hydrates them in the browser (`docs/adr/0025`), so website components must not touch `window` or `document` at the top level of `<script>`.
 

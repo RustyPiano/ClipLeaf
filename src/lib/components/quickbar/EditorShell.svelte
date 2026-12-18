@@ -16,6 +16,8 @@
     ready,
     error,
     onExit,
+    onSave,
+    canSave,
     onUse,
     onKey,
   }: {
@@ -28,6 +30,8 @@
     ready: boolean;
     error: string;
     onExit: () => void;
+    onSave?: () => void;
+    canSave?: boolean;
     onUse: (mode: PasteMode) => void;
     onKey: (event: KeyboardEvent) => void;
   } = $props();
@@ -38,7 +42,16 @@
     if (busy || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (ready) onKey(event);
     if (event.defaultPrevented) return;
-    if (event.key === 'Escape') {
+    if (
+      onSave &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 's'
+    ) {
+      event.preventDefault();
+      if (ready && canSave && !event.repeat) onSave();
+    } else if (event.key === 'Escape') {
       event.preventDefault();
       if (!event.repeat) onExit();
     } else if (
@@ -85,6 +98,18 @@
       >
         {i18n.t.cancel}
       </button>
+      {#if onSave}
+        <button
+          type="button"
+          disabled={!canSave}
+          class="rounded-md px-2 py-1.5 text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground disabled:opacity-45"
+          title={i18n.t.save + ' · ' + shortcutLabel('CommandOrControl+S')}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={onSave}
+        >
+          {i18n.t.save}
+        </button>
+      {/if}
       {#if !primaryLabel}
         <button
           type="button"

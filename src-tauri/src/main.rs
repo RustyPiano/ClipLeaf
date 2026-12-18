@@ -413,8 +413,7 @@ fn main() {
             tray::update_indicator(app.handle());
             log::info!("System tray initialized");
 
-            #[cfg(any(target_os = "macos", windows))]
-            storage::ocr::start(app.handle())?;
+            storage::image_queue::start(app.handle())?;
 
             if let Err(e) = clipboard::start_monitor(app.handle().clone(), last_copied_by_us) {
                 log::error!("ClipLeaf cannot start: {e}");

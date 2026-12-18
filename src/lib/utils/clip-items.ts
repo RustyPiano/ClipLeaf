@@ -7,7 +7,7 @@ export function wordAt(text: string, offset: number) {
 export function comparePinOrder(a: ClipItem, b: ClipItem) {
   const aOrder = a.pinOrder ?? Number.MAX_SAFE_INTEGER;
   const bOrder = b.pinOrder ?? Number.MAX_SAFE_INTEGER;
-  return aOrder - bOrder || b.timestamp - a.timestamp;
+  return aOrder - bOrder;
 }
 
 interface DisplayItemsOptions {
@@ -227,34 +227,18 @@ export interface TextSegment {
   match: boolean;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-export function firstTextMatch(text: string, query: string) {
-  const needle = query.trim();
-  return needle ? new RegExp(escapeRegExp(needle), 'i').exec(text) : null;
-}
-
 export function highlightSegments(
   text: string,
-  query: string | readonly [number, number][],
-  maxLeadingChars = Infinity
+  ranges: readonly [number, number][],
+  { offset = 0, maxLeadingChars = Infinity }: { offset?: number; maxLeadingChars?: number } = {}
 ): TextSegment[] {
-  let ranges: readonly [number, number][];
-  if (typeof query === 'string') {
-    const needle = query.trim();
-    if (!needle) return [{ text, match: false }];
-    ranges = Array.from(text.matchAll(new RegExp(escapeRegExp(needle), 'gi')), (match) => [
-      match.index,
-      match.index + match[0].length,
-    ]);
-  } else {
-    ranges = query;
-  }
   const segments: TextSegment[] = [];
   let cursor = 0;
-  for (const [start, end] of ranges) {
+  for (const [from, to] of ranges) {
+    if (from >= offset + text.length) break;
+    if (to <= offset) continue;
+    const start = Math.max(0, from - offset);
+    const end = Math.min(text.length, to - offset);
     if (start > cursor) segments.push({ text: text.slice(cursor, start), match: false });
     segments.push({ text: text.slice(start, end), match: true });
     cursor = end;
@@ -263,6 +247,7 @@ export function highlightSegments(
     segments.push({ text: text.slice(cursor), match: false });
   }
   if (!segments.length) return [{ text, match: false }];
+  if (maxLeadingChars === Infinity) return segments;
   const leading = Array.from(segments[0].text);
   if (!segments[0].match && segments.length > 1 && leading.length > maxLeadingChars) {
     segments[0] = {
@@ -362,15 +347,18 @@ export function applyClipboardChanged({
   includeRecent = true,
 }: ApplyClipboardChangedOptions) {
   const recentWithoutIncoming = recentItems.filter((item) => item.id !== incoming.id);
-  const pinnedWithoutIncoming = pinnedItems.filter((item) => item.id !== incoming.id);
 
   if (incoming.isPinned) {
+    const index = pinnedItems.findIndex((item) => item.id === incoming.id);
+    const updated = [...pinnedItems];
+    updated[index < 0 ? updated.length : index] = incoming;
     return {
       recentItems: recentWithoutIncoming,
-      pinnedItems: [...pinnedWithoutIncoming, incoming].sort(comparePinOrder),
+      pinnedItems: updated.sort(comparePinOrder),
     };
   }
 
+  const pinnedWithoutIncoming = pinnedItems.filter((item) => item.id !== incoming.id);
   if (!includeRecent)
     return { recentItems: recentWithoutIncoming, pinnedItems: pinnedWithoutIncoming };
 

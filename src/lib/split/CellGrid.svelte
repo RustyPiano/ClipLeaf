@@ -13,11 +13,13 @@
     numbers,
     render,
     scroller,
+    active,
   }: {
     content: Content;
     numbers?: number[];
     render?: Snippet<[number]>;
     scroller?: HTMLElement;
+    active?: number;
   } = $props();
 
   let tableEl: HTMLSpanElement | undefined = $state();
@@ -103,6 +105,20 @@
           .join(' ')
   );
 
+  export function reveal(index: number) {
+    if (!scroller) return;
+    const row = Math.floor(index / colCount);
+    const col = index % colCount;
+    if (virtualRows && (row < startRow || row >= endRow)) {
+      scroller.scrollTop = offsetTop + row * rowHeight;
+      scrollTop = scroller.scrollTop;
+    }
+    if (virtualCols && (col < startCol || col >= endCol)) {
+      scroller.scrollLeft = offsetLeft + colOffsets[col];
+      scrollLeft = scroller.scrollLeft;
+    }
+  }
+
   function findScrollHost(element: HTMLElement) {
     for (let node = element.parentElement; node; node = node.parentElement) {
       const style = getComputedStyle(node);
@@ -146,14 +162,14 @@
 
 <span
   bind:this={tableEl}
-  role="table"
+  role={numbers || render ? 'presentation' : 'table'}
   class="cells"
   class:single-col={colCount === 1}
   style:--row-height={`${CELL_ROW_HEIGHT_REM}rem`}
   style:--num-gutter={`${gutterPx}px`}
   style:width={colCount === 1 ? `min(${totalWidth}px, 100%)` : `${totalWidth}px`}
-  aria-rowcount={rowCount}
-  aria-colcount={colCount}
+  aria-rowcount={numbers || render ? undefined : rowCount}
+  aria-colcount={numbers || render ? undefined : colCount}
 >
   {#if startRow > 0}
     <span class="spacer" style:height={`${startRow * rowHeight}px`} aria-hidden="true"></span>
@@ -161,10 +177,10 @@
   {#each Array(visibleRowCount) as _, rowOffset (startRow + rowOffset)}
     {@const row = startRow + rowOffset}
     <span
-      role="row"
+      role={render ? 'presentation' : 'row'}
       class="cells-row"
       class:last-row={row === rowCount - 1}
-      aria-rowindex={row + 1}
+      aria-rowindex={render ? undefined : row + 1}
       style:grid-template-columns={templateColumns}
       style:padding-left={startCol > 0 ? `${colOffsets[startCol]}px` : undefined}
     >
@@ -174,8 +190,12 @@
         {@const cell = content.cells[index]}
         {@const raw = content.text.slice(cell.start, cell.end)}
         <span
-          role="cell"
-          aria-colindex={col + 1}
+          class="cell"
+          role={numbers ? 'gridcell' : render ? 'presentation' : 'cell'}
+          id={numbers ? 'split-piece-' + index : undefined}
+          aria-selected={numbers ? !!numbers[index] : undefined}
+          class:current={numbers && active === index}
+          aria-colindex={render ? undefined : col + 1}
           data-start={cell.start}
           data-piece={numbers ? index : undefined}
           class:excluded={numbers && !numbers[index]}
@@ -213,7 +233,7 @@
     box-sizing: border-box;
     height: var(--row-height);
   }
-  [role='cell'] {
+  .cell {
     position: relative;
     display: block;
     box-sizing: border-box;
@@ -226,22 +246,22 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  [role='cell'].last-col {
+  .cell.last-col {
     border-right: 0;
   }
-  .cells-row.last-row [role='cell'] {
+  .cells-row.last-row .cell {
     border-bottom: 0;
     line-height: var(--row-height);
   }
-  [role='cell'][data-piece] {
+  .cell[data-piece] {
     padding-right: var(--num-gutter);
     cursor: pointer;
   }
-  [role='cell'][data-piece]:not(.excluded):hover {
+  .cell[data-piece]:not(.excluded):hover {
     background: var(--qb-hover);
   }
-  [role='cell'][data-piece][data-number]::after,
-  [role='cell'][data-piece].excluded:hover::after {
+  .cell[data-piece][data-number]::after,
+  .cell[data-piece].excluded:hover::after {
     position: absolute;
     right: 6px;
     top: 50%;
@@ -262,16 +282,16 @@
     color: var(--muted-foreground);
     border: 0.5px solid var(--border-kbd);
   }
-  [role='cell'][data-piece][data-number]::after {
+  .cell[data-piece][data-number]::after {
     content: attr(data-number);
   }
-  [role='cell'][data-piece][data-number]:hover::after {
+  .cell[data-piece][data-number]:hover::after {
     content: '×';
     color: var(--foreground);
     background: color-mix(in srgb, var(--foreground) 9%, transparent);
     border-color: color-mix(in srgb, var(--foreground) 15%, transparent);
   }
-  [role='cell'][data-piece].excluded {
+  .cell[data-piece].excluded {
     background-color: color-mix(in srgb, var(--foreground) 4.5%, var(--qb-surface));
     background-image: repeating-linear-gradient(
       -45deg,
@@ -282,7 +302,7 @@
     text-decoration: line-through;
     text-decoration-color: color-mix(in srgb, var(--muted-foreground) 48%, transparent);
   }
-  :global(.dark) [role='cell'][data-piece].excluded {
+  :global(.dark) .cell[data-piece].excluded {
     background-color: color-mix(in srgb, var(--foreground) 6.5%, var(--qb-surface));
     background-image: repeating-linear-gradient(
       -45deg,
@@ -290,13 +310,13 @@
       color-mix(in srgb, var(--foreground) 4%, transparent) 5px 6px
     );
   }
-  [role='cell'][data-piece].excluded:hover {
+  .cell[data-piece].excluded:hover {
     background-color: var(--qb-surface);
     background-image: none;
     color: var(--foreground);
     text-decoration: none;
   }
-  [role='cell'][data-piece].excluded:hover::after {
+  .cell[data-piece].excluded:hover::after {
     content: '+';
     color: var(--foreground);
     background: color-mix(in srgb, var(--foreground) 9%, transparent);

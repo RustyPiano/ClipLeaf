@@ -26,6 +26,8 @@ import {
   transformLines,
 } from './text';
 
+const compressionKb = [200, 500, 1024];
+
 export interface Action {
   id: string;
   label: string;
@@ -37,6 +39,7 @@ export interface Action {
   preview?: () => string | Promise<string | null>;
   compareOriginal?: boolean;
   options?: string[];
+  availableOptions?: number;
   take?: 'paste' | 'copy' | 'default';
   shortcut?: string;
   disabled?: boolean;
@@ -446,21 +449,24 @@ export function contentActions(
   if (item.contentType === 'image') {
     const { recognized, scan } = imageActions(item, imageText);
     if (recognized) actions.push(recognized);
-    actions.push(scan, {
-      id: 'compress',
-      label: name('压缩图片', 'Compress image'),
-      pinyin: 'ya suo tu pian',
-      take: 'default',
-      options: ['200 KB', '500 KB', '1 MB'],
-      imagePreview: (option) =>
-        clipActions.prepareImage([item.id], false, [200, 500, 1024][option]),
-      run: (mode, _, image) =>
-        clipActions.useImage(
-          image!.token,
-          mode,
-          outputName(item, i18n.locale === 'zh-CN', image!.jpeg)
-        ),
-    });
+    actions.push(scan);
+    const availableOptions = compressionKb.filter((kb) => kb * 1024 <= item.contentBytes).length;
+    if (availableOptions)
+      actions.push({
+        id: 'compress',
+        label: name('压缩图片', 'Compress image'),
+        pinyin: 'ya suo tu pian',
+        take: 'default',
+        options: ['200 KB', '500 KB', '1 MB'],
+        availableOptions,
+        imagePreview: (option) => clipActions.prepareImage([item.id], false, compressionKb[option]),
+        run: (mode, _, image) =>
+          clipActions.useImage(
+            image!.token,
+            mode,
+            outputName(item, i18n.locale === 'zh-CN', image!.jpeg)
+          ),
+      });
     if (item.hasAnnotation)
       actions.push({
         id: 'restoreImage',
@@ -526,7 +532,11 @@ export function featuredActions(
       if (!entry) return [];
       return 'children' in entry ? (entry.featured ?? []) : entry;
     });
-  if (full.contentType === 'image') return [editAction(item, host.detail), ...pick('imageText')];
+  if (full.contentType === 'image')
+    return [
+      editAction(item, host.detail),
+      ...pick(item.contentBytes > 1024 * 1024 ? 'compress' : 'imageText'),
+    ];
   if (item.contentType === 'files') return pick('reveal', 'withoutLocation');
   const link = pick('open', 'qr');
   if (link.length) return link;

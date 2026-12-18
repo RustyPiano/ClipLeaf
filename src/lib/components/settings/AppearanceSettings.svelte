@@ -14,6 +14,8 @@
 
   const t = $derived(i18n.t);
 
+  let pointer: PointerEvent | undefined;
+
   const themes = [
     { value: 'light' as const, labelKey: 'themeLight' as const },
     { value: 'dark' as const, labelKey: 'themeDark' as const },
@@ -43,6 +45,7 @@
         {#each themes as theme (theme.value)}
           {@const selected = themeStore.current === theme.value}
           <label
+            onpointerdown={(event) => (pointer = event)}
             class={[
               'group flex cursor-pointer flex-col gap-2 rounded-xl border p-2 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-2',
               selected
@@ -56,7 +59,16 @@
               class="sr-only"
               aria-label={t[theme.labelKey]}
               checked={selected}
-              onchange={() => themeStore.setTheme(theme.value)}
+              onkeydown={() => (pointer = undefined)}
+              onchange={(event) => {
+                const rect = event.currentTarget.labels![0].getBoundingClientRect();
+                themeStore.setTheme(
+                  theme.value,
+                  pointer?.clientX ?? rect.left + rect.width / 2,
+                  pointer?.clientY ?? rect.top + rect.height / 2
+                );
+                pointer = undefined;
+              }}
             />
             <div
               class="relative h-14 w-full overflow-hidden rounded-lg border border-black/10 dark:border-white/10"

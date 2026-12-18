@@ -180,18 +180,27 @@ pub fn prepare_destination_directory(from: &Path, to: &Path) -> Result<(), Strin
         .map_err(|e| format!("Failed to canonicalize source directory: {}", e))?;
     let canonical_to = fs::canonicalize(to)
         .map_err(|e| format!("Failed to canonicalize destination directory: {}", e))?;
-    if canonical_from == canonical_to || canonical_to.starts_with(canonical_from.join("received")) {
+    let nested_in_backup = canonical_to
+        .strip_prefix(&canonical_from)
+        .ok()
+        .and_then(|path| path.iter().next())
+        .and_then(|name| name.to_str())
+        .is_some_and(crate::storage::is_received_backup);
+    if canonical_from == canonical_to
+        || canonical_to.starts_with(canonical_from.join("received"))
+        || nested_in_backup
+    {
         return Err("Source and destination are the same".to_string());
     }
 
-    if let Some(filename) = DATA_FILES
-        .iter()
-        .chain(["clipman.db", "received"].iter())
-        .find(|filename| to.join(filename).exists())
-    {
-        return Err(format!(
-            "Destination already contains ClipLeaf data ({filename}); choose an empty destination"
-        ));
+    for filename in DATA_FILES.into_iter().chain(["clipman.db", "received"]) {
+        match to.join(filename).symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => return Err(format!(
+                "Destination already contains ClipLeaf data ({filename}); choose an empty destination"
+            )),
+        }
     }
 
     let test_file = to.join(format!(".clipleaf_test_{}", uuid::Uuid::new_v4()));
@@ -267,8 +276,13 @@ fn remove_received(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-pub fn remove_data_files(dir: &Path) -> Result<(), String> {
+fn remove_data_files(dir: &Path, delete_backups: bool) -> Result<(), String> {
     let mut failures = Vec::new();
+    if delete_backups {
+        if let Err(e) = crate::storage::delete_backups_in(dir) {
+            failures.push(e.to_string());
+        }
+    }
     if let Err(e) = remove_received(dir) {
         failures.push(e.to_string());
     }
@@ -281,18 +295,20 @@ pub fn remove_data_files(dir: &Path) -> Result<(), String> {
         }
     }
 
-    match fs::remove_dir(dir) {
-        Ok(()) => {}
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
-            ) => {}
-        Err(error) => log::warn!(
-            "Could not remove old directory {}: {}",
-            dir.display(),
-            error
-        ),
+    if delete_backups {
+        match fs::remove_dir(dir) {
+            Ok(()) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
+                ) => {}
+            Err(error) => log::warn!(
+                "Could not remove old directory {}: {}",
+                dir.display(),
+                error
+            ),
+        }
     }
 
     if failures.is_empty() {
@@ -300,6 +316,19 @@ pub fn remove_data_files(dir: &Path) -> Result<(), String> {
     } else {
         Err(failures.join("; "))
     }
+}
+
+fn write_destination(
+    from: &Path,
+    to: &Path,
+    write: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    prepare_destination_directory(from, to)?;
+    write().inspect_err(|_| {
+        if let Err(error) = remove_data_files(to, false) {
+            log::error!("Failed to clean incomplete migration: {error}");
+        }
+    })
 }
 
 pub fn migrate_data_location(
@@ -319,21 +348,16 @@ pub fn migrate_data_location(
     let new_path_buf = std::path::PathBuf::from(&new_path);
     let new_db_path = new_path_buf.join(crate::identity::DATABASE_FILE);
 
-    prepare_destination_directory(&old_path, &new_path_buf)?;
-
-    {
+    write_destination(&old_path, &new_path_buf, || {
         let mut storage = state.storage.lock().unwrap();
         migrate_received(&old_path, &new_path_buf).map_err(|e| e.to_string())?;
         storage
             .backup_to_path(&new_db_path)
             .map_err(|e| format!("Failed to back up database: {}", e))?;
         let mut new_storage = ClipStorage::new(&new_db_path).map_err(|e| e.to_string())?;
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            app.state::<crate::storage::ocr::Queue>()
-                .attach(&new_storage)
-                .map_err(|e| e.to_string())?;
-        }
+        app.state::<crate::storage::image_queue::Queue>()
+            .attach(&new_storage)
+            .map_err(|e| e.to_string())?;
         new_storage.clean_received().map_err(|e| e.to_string())?;
         new_storage.attach_outputs(app.path().app_cache_dir().map_err(|e| e.to_string())?)?;
         new_storage
@@ -349,10 +373,11 @@ pub fn migrate_data_location(
 
         *storage = new_storage;
         state.settings.set(new_settings);
-    }
+        Ok(())
+    })?;
 
     let warning = delete_old
-        .then(|| remove_data_files(&old_path).err())
+        .then(|| remove_data_files(&old_path, true).err())
         .flatten()
         .map(|e| format!("Data migration completed, but failed to remove old data: {e}"));
 
@@ -424,12 +449,70 @@ mod tests {
     }
 
     #[test]
+    fn failed_migration_preserves_destination_files_and_allows_retry() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let source = root.join("source");
+        let dest = root.join("dest");
+        let id = uuid::Uuid::new_v4();
+        let partial = format!("received/{id}.part");
+        fs::create_dir_all(source.join(&partial)).unwrap();
+        fs::write(source.join(&partial).join("chunk"), b"partial").unwrap();
+        fs::create_dir(&dest).unwrap();
+        let backup = dest.join(format!("clipleaf.pre-v4-{id}.db"));
+        fs::write(&backup, b"keep").unwrap();
+        fs::write(dest.join("notes"), b"keep").unwrap();
+        let result = write_destination(&source, &dest, || {
+            migrate_received(&source, &dest).unwrap();
+            for name in DATA_FILES {
+                fs::write(dest.join(name), b"incomplete").unwrap();
+            }
+            Err("settings failed".into())
+        });
+        assert_eq!(result.unwrap_err(), "settings failed");
+        assert_eq!(fs::read(backup).unwrap(), b"keep");
+        assert_eq!(fs::read(dest.join("notes")).unwrap(), b"keep");
+        write_destination(&source, &dest, || {
+            migrate_received(&source, &dest).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert!(write_destination(&source, &dest, || Ok(())).is_err());
+        assert!(dest.join(partial).join("chunk").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deleting_old_location_includes_only_recognized_backups() {
+        let id = uuid::Uuid::new_v4();
+        let root = std::env::temp_dir().join(id.to_string());
+        let received = root.join(format!("clipleaf.db.corrupt-{id}.received"));
+        fs::create_dir_all(&received).unwrap();
+        fs::write(received.join("file"), b"private").unwrap();
+        assert!(prepare_destination_directory(&root, &received).is_err());
+        for name in [
+            format!("clipleaf.pre-v4-{id}.db"),
+            format!("clipleaf.pre-v4-{id}.key"),
+            format!("clipleaf.db.corrupt-{id}-wal"),
+            format!("clipman.db.corrupt-{id}"),
+        ] {
+            fs::write(root.join(name), b"private").unwrap();
+        }
+        fs::write(root.join("clipleaf.pre-v4-personal.key"), b"keep").unwrap();
+        remove_data_files(&root, true).unwrap();
+        assert_eq!(root.read_dir().unwrap().count(), 1);
+        assert_eq!(
+            fs::read(root.join("clipleaf.pre-v4-personal.key")).unwrap(),
+            b"keep"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn remove_data_files_reports_failed_deletions() {
         let test_dir =
             std::env::temp_dir().join(format!("clipleaf_remove_failure_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(test_dir.join("clipleaf.db")).unwrap();
 
-        let error = remove_data_files(&test_dir).unwrap_err();
+        let error = remove_data_files(&test_dir, true).unwrap_err();
 
         assert!(error.contains("clipleaf.db"));
         assert!(test_dir.join("clipleaf.db").is_dir());

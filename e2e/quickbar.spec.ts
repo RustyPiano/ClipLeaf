@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { encode as encodeQrCode } from 'uqr';
 import { checkHtmlTables } from '../tests/frontend/split-html';
 import { clipboardTables } from '../tests/frontend/split-cases';
 import { calls, useTauriMock } from './tauri-mock';
@@ -29,6 +30,8 @@ useTauriMock('main', () => {
   const isLinkText = (text: string) => /^\s*https?:\/\/\S+\s*$/.test(text);
   const decodeContent = (content: string) =>
     new TextDecoder().decode(Uint8Array.from(atob(content), (c) => c.charCodeAt(0)));
+  const searchExample = 'ＡＢＣ 设计评审';
+  const searchPrefix = 'Project notes\n'.repeat(40) + '𠮷 ';
   const examples = [
     'Keep common actions close to the content.\n\nThe list should be easy to scan, with room for text and a consistent visual rhythm.',
     'https://developer.apple.com/design/human-interface-guidelines/',
@@ -61,7 +64,7 @@ useTauriMock('main', () => {
     ...clips[2],
     contentType: 'image',
     content: canvas.toDataURL(),
-    contentBytes: 2048,
+    contentBytes: 750 * 1024,
   };
   clips[4] = {
     ...clips[4],
@@ -204,6 +207,14 @@ useTauriMock('main', () => {
   w.__setPasteFormat = (value: string) => {
     pasteFormat = value;
   };
+  const favorites = () =>
+    clips
+      .filter((item) => item.isPinned)
+      .sort((a, b) => (a.pinOrder ?? Infinity) - (b.pinOrder ?? Infinity));
+  w.tieFavorites = () => {
+    clips[1].pinOrder = clips[2].pinOrder = 1;
+    clips[2].timestamp = clips[1].timestamp + 1;
+  };
   return async (cmd: string, args: any) => {
     if (cmd === 'set_quickbar_keep_open') {
       keepOpen = args.enabled;
@@ -239,12 +250,10 @@ useTauriMock('main', () => {
       };
     if (cmd === 'check_accessibility_permission') return true;
     if (cmd === 'get_app_icon') return args.name === 'Editor' ? appIcon : null;
-    if (cmd === 'get_pinned_clips') return structuredClone(clips.filter((item) => item.isPinned));
+    if (cmd === 'get_pinned_clips') return structuredClone(favorites());
     if (cmd === 'move_pinned' || cmd === 'reorder_pinned') {
       if (w.failMove) throw new Error('Move failed');
-      const pinned = clips
-        .filter((item) => item.isPinned)
-        .sort((a, b) => (a.pinOrder ?? Infinity) - (b.pinOrder ?? Infinity));
+      const pinned = favorites();
       const from = pinned.findIndex((item) => item.id === args.id);
       if (from < 0) throw new Error('Not a favorite');
       const [item] = pinned.splice(from, 1);
@@ -313,6 +322,36 @@ useTauriMock('main', () => {
     }
     if (cmd === 'search_clips') {
       await new Promise((resolve) => setTimeout(resolve, 90));
+      if (args.query === 'needle' || args.query === 'abc "设计"') {
+        const needle = args.query === 'needle';
+        const excerpt = needle ? 'needle' : searchExample;
+        const offset = needle ? 'A wrapped line\n'.repeat(120).length : searchPrefix.length;
+        const title = needle
+          ? [[0, 6]]
+          : [
+              [0, 3],
+              [4, 6],
+            ];
+        const textRanges = title.map(([start, end]) => [start + offset, end + offset]);
+        if (!needle)
+          textRanges.push([offset + searchExample.length + 1, offset + searchExample.length + 4]);
+        return [
+          {
+            ...clips[0],
+            id: needle ? 'needle' : 'mixed-search',
+            content: btoa(String.fromCharCode(...new TextEncoder().encode(excerpt))),
+            contentBytes: 2000,
+            highlights: {
+              title,
+              textRanges,
+              label: [],
+              sourceApp: [],
+              filenames: [],
+              directory: [],
+            },
+          },
+        ];
+      }
       if (args.query === 'review')
         return [
           {
@@ -416,10 +455,14 @@ useTauriMock('main', () => {
         token: ++imageToken,
         url: canvas.toDataURL(),
         bytes: args.targetKb ? (args.targetKb - 1) * 1024 : 0,
+        originalBytes: args.targetKb
+          ? clips.find((item) => item.id === args.ids[0])!.contentBytes
+          : 0,
+        hasTransparency: !!args.targetKb && !!w.transparentImage,
         originalWidth: 80,
         originalHeight: 40,
-        width: args.targetKb ? 40 : args.horizontal ? 160 : 80,
-        height: args.targetKb ? 20 : args.horizontal ? 40 : 80,
+        width: args.targetKb ? (w.transparentImage ? 80 : 40) : args.horizontal ? 160 : 80,
+        height: args.targetKb ? (w.transparentImage ? 40 : 20) : args.horizontal ? 40 : 80,
         jpeg: !!args.targetKb,
       };
       if (w.deferImage === args.targetKb && args.targetKb)
@@ -487,6 +530,7 @@ useTauriMock('main', () => {
       return {
         original: originals.get(args.id) ?? canvas.toDataURL(),
         document: annotations.get(args.id) ?? null,
+        synced: w.syncStatus.devices.length > 0,
       };
     if (cmd === 'save_annotation' || cmd === 'remove_annotation') {
       if (w.failAnnotation) throw new Error('Save failed');
@@ -522,6 +566,8 @@ useTauriMock('main', () => {
       return patch;
     }
     if (cmd === 'get_image_text') return imageText(args.id);
+    if (cmd === 'get_clip' && args.id === 'clip-2' && w.qrPending)
+      return { id: args.id, contentType: 'image', qrPending: true, imageUrl: null };
     if (cmd === 'get_clip' && (args.id === 'clip-2' || args.id === 'clip-9'))
       return {
         id: args.id,
@@ -531,8 +577,12 @@ useTauriMock('main', () => {
         imageUrl:
           composites.get(args.id) ??
           originals.get(args.id) ??
+          w.qrImage ??
           clips.find((entry) => entry.id === args.id)!.content,
         imageText: imageText(args.id),
+        qrPending: false,
+        qrUnreadable: false,
+        qrText: args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null,
       };
     if (cmd === 'get_clip') {
       const item = clips.find((entry) => entry.id === args.id);
@@ -562,11 +612,13 @@ useTauriMock('main', () => {
         text:
           args.id === 'large' && args.forActions
             ? 'long '.repeat(210000) + 'tail'
-            : args.id === 'needle'
-              ? 'A wrapped line\n'.repeat(120) + 'needle at the end'
-              : item
-                ? decodeContent(item.content)
-                : `Detail for ${args.id}`,
+            : args.id === 'mixed-search'
+              ? searchPrefix + searchExample + '\nABC'
+              : args.id === 'needle'
+                ? 'A wrapped line\n'.repeat(120) + 'needle at the end'
+                : item
+                  ? decodeContent(item.content)
+                  : `Detail for ${args.id}`,
         filePaths: [],
         truncated: args.id === 'large' && !args.forActions,
         imageUrl: null,
@@ -1299,6 +1351,56 @@ test('actions restore cleaned text and report only cleaning metadata', async ({ 
     });
 });
 
+test('screenshots cover QR content with the first visible image after recognition', async ({
+  page,
+}, info) => {
+  await page.evaluate(
+    ({ data, size }) => {
+      const w = window as any;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size * 10;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = '#000';
+      data.forEach((row, y) =>
+        row.forEach((dark, x) => {
+          if (dark) context.fillRect(x * 10, y * 10, 10, 10);
+        })
+      );
+      w.qrImage = canvas.toDataURL();
+      w.qrPending = true;
+    },
+    encodeQrCode('https://clipleaf.app/', { ecc: 'M', border: 4 })
+  );
+  const input = page.getByRole('combobox');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await expect
+    .poll(
+      async () => (await calls(page, 'get_clip')).filter((call) => call.args.id === 'clip-2').length
+    )
+    .toBe(1);
+  const image = page.locator('aside .img-checkerboard');
+  await expect(image).toBeHidden();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.qrPending = false;
+    w.emitTestEvent('image-qr-ready', 'clip-2');
+  });
+  await expect(image).toBeVisible();
+  await expect(
+    page.locator('aside [role=group]').filter({ hasText: 'https://clipleaf.app/' })
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath('quickbar-qr-preview.png') });
+  await input.press('ArrowUp');
+  await expect(image).toHaveCount(0);
+  await input.press('ArrowDown');
+  await expect(image).toBeVisible();
+  await expect(page.locator('aside')).toContainText('https://clipleaf.app/');
+  expect(await calls(page, 'decode_qr_code')).toEqual([]);
+});
+
 test('image preview opens decoded QR links', async ({ page }) => {
   const preview = page.locator('aside');
   await page.getByRole('combobox').fill('');
@@ -1497,6 +1599,39 @@ for (const key of ['Enter', 'Control+Enter']) {
   });
 }
 
+test('screenshots cover compression budgets, fallback and white fill', async ({ page }, info) => {
+  await page.evaluate(() => {
+    localStorage.setItem('action-option-compress', '2');
+    (window as any).transparentImage = true;
+  });
+  const input = page.getByRole('combobox');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await input.press('Control+k');
+  await page.locator('#action-compress').click();
+  const result = page.locator('[data-result="compress"]');
+  const small = result.getByRole('button', { name: '200 KB' });
+  const medium = result.getByRole('button', { name: '500 KB' });
+  await expect(result.getByRole('button', { name: '1 MB' })).toBeDisabled();
+  await expect(medium).toHaveAttribute('aria-pressed', 'true');
+  await expect(result.locator('figcaption')).toHaveText(
+    'Original 750 KB → 499 KB · Transparent areas filled with white'
+  );
+  await page.screenshot({ path: info.outputPath('compress-options.png') });
+  await small.click();
+  await expect(result.locator('figcaption')).toContainText('199 KB');
+  await expect(small).toHaveAttribute('aria-pressed', 'true');
+  await input.press('ArrowLeft');
+  await expect(medium).toHaveAttribute('aria-pressed', 'true');
+  await input.press('ArrowRight');
+  await expect(small).toHaveAttribute('aria-pressed', 'true');
+  await medium.click();
+  await expect(result.locator('figcaption')).toContainText('499 KB');
+  expect((await calls(page, 'prepare_image')).map((call) => call.args.targetKb)).toEqual([
+    500, 200, 500, 200, 500,
+  ]);
+});
+
 test('old compression results cannot replace or paste a new choice', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     (window as any).deferImage = 200;
@@ -1509,18 +1644,23 @@ test('old compression results cannot replace or paste a new choice', async ({ pa
   await page.waitForFunction(() => !!(window as any).finishImage);
   await input.press('Enter');
   await input.press('ArrowRight');
-  await expect(page.locator('aside figcaption')).toHaveText('JPEG · 499.0 KB · 80 × 40 → 40 × 20');
+  await expect(page.locator('aside figcaption')).toHaveText(
+    'Original 750 KB · 80 × 40 → 499 KB · 40 × 20'
+  );
   await page.evaluate(() => (window as any).finishImage());
   await expect.poll(async () => (await calls(page, 'discard_image'))[0]?.args.token).toBe(1);
   expect(await calls(page, 'use_image_result')).toEqual([]);
-  await expect(page.locator('aside figcaption')).toContainText('499.0 KB');
+  await expect(page.locator('aside figcaption')).toContainText('499 KB');
   await input.press('Escape');
   await page.setViewportSize({ width: 510, height: 450 });
   await input.press('Control+k');
   await page.getByPlaceholder('Search actions').fill('compress');
   await page.locator('#action-compress').click();
   await expect(page.locator('aside img')).toBeVisible();
-  await expect(page.locator('aside header')).toContainText('500 KB');
+  await expect(page.getByRole('button', { name: '500 KB' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
   await page.screenshot({ path: testInfo.outputPath('compress-narrow.png') });
   await input.press('Enter');
   await expect
@@ -1885,6 +2025,17 @@ test('duplicate file preview paths render both entries and keep the total count'
     ]);
 });
 
+test('screenshots cover normalized multi-word hits across the text preview', async ({
+  page,
+}, info) => {
+  await page.getByRole('combobox').fill('abc "设计"');
+  await expect(page.locator('#clip-item-mixed-search mark')).toHaveText(['ＡＢＣ', '设计']);
+  const marks = page.locator('aside pre mark');
+  await expect(marks).toHaveText(['ＡＢＣ', '设计', 'ABC']);
+  await expect(marks.first()).toBeInViewport();
+  await page.screenshot({ path: info.outputPath('quickbar-search-preview.png') });
+});
+
 test('preview scrolls to a late match and previews joined lines before pasting', async ({
   page,
 }) => {
@@ -2245,6 +2396,30 @@ async function dragFavorite(page: Page, source: number, destination: number) {
   await expect(row).toHaveAttribute('aria-selected', 'true');
 }
 
+for (const method of ['keyboard', 'drag']) {
+  test('tied favorites keep backend order after ' + method + ' and reload', async ({ page }) => {
+    await page.evaluate(() => (window as any).tieFavorites());
+    await openFavorites(page, ['clip-1', 'clip-2']);
+    const rows = page.getByRole('row');
+    await expect(rows.first()).toHaveId('clip-item-clip-1');
+    if (method === 'keyboard') {
+      await rows.last().hover();
+      await expect(rows.last()).toHaveAttribute('aria-selected', 'true');
+      await page.keyboard.press('Meta+Shift+ArrowUp');
+    } else {
+      await dragFavorite(page, 2, 1);
+      await page.mouse.up();
+    }
+    await expect(rows.first()).toHaveId('clip-item-clip-2');
+    await page.evaluate(async () => {
+      const path = '/src/lib/stores/clipboard.svelte.ts';
+      const { clipboardStore } = await import(path);
+      await clipboardStore.loadHistory();
+    });
+    await expect(rows.first()).toHaveId('clip-item-clip-2');
+  });
+}
+
 test('favorites move to first and last without pasting and screenshots cover dragging', async ({
   page,
 }, info) => {
@@ -2259,7 +2434,19 @@ test('favorites move to first and last without pasting and screenshots cover dra
   await expect(rows.first()).toHaveId('clip-item-clip-3');
   await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
   await expect(rows.first().locator('[data-pin-badge]')).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }))
+  );
+  await expect(page.locator('html')).toHaveClass(/dark/);
   await dragFavorite(page, 3, 2);
+  const dragged = page.locator('.clip-row.reordering');
+  await expect(dragged).toHaveCSS('border-top-width', '0px');
+  await expect(dragged).not.toHaveCSS('box-shadow', 'none');
+  await expect(dragged.locator('.clip-hit')).toHaveCSS('outline-style', 'none');
+  await page.screenshot({
+    animations: 'disabled',
+    path: info.outputPath('quickbar-favorites-drag-dark.png'),
+  });
   await page.mouse.up();
   await expect(rows.last()).toHaveId('clip-item-clip-3');
   await expect(rows.last()).toHaveAttribute('aria-selected', 'true');
@@ -2803,7 +2990,7 @@ test.describe('split paste', () => {
       'aria-pressed',
       'true'
     );
-    await expect(editor(page).getByRole('cell')).toHaveText(sample.values);
+    await expect(editor(page).getByRole('gridcell')).toHaveText(sample.values);
   });
 
   test('renumbers after excluding headers, preserves blanks and sends ordered fragments', async ({
@@ -2811,7 +2998,7 @@ test.describe('split paste', () => {
   }) => {
     await selectExample(page, 'ID\tName\n0001\t\n0001\tA\n');
     await open(page);
-    const cells = editor(page).getByRole('cell');
+    const cells = editor(page).getByRole('gridcell');
     await expect(cells.nth(3)).toHaveAttribute('data-number', '4');
     await cells.nth(0).click();
     await cells.nth(1).click();
@@ -2819,6 +3006,7 @@ test.describe('split paste', () => {
     await page.keyboard.press('Control+z');
     await expect(cells.nth(1)).toHaveAttribute('data-number', '1');
     await cells.nth(1).click();
+    await editor(page).getByRole('button', { name: 'Cells', exact: true }).focus();
     await page.keyboard.press('ArrowRight');
     await expect(editor(page).getByRole('button', { name: 'Lines' })).toHaveAttribute(
       'aria-pressed',
@@ -2826,7 +3014,7 @@ test.describe('split paste', () => {
     );
     await page.keyboard.press('ArrowLeft');
     await expect(cells.nth(2)).toHaveAttribute('data-number', '1');
-    await page.keyboard.press('Enter');
+    await editor(page).getByRole('grid').press('Enter');
     await expect
       .poll(() => calls(page, 'start_fragment_sequence'))
       .toEqual([
@@ -2839,7 +3027,7 @@ test.describe('split paste', () => {
     await selectExample(page, 'Alpha\tBravo\nCharlie\tDelta');
     await open(page);
     const region = editor(page);
-    const cells = region.getByRole('cell');
+    const cells = region.getByRole('gridcell');
     const points = await cells.evaluateAll((nodes) =>
       nodes.slice(0, 2).map((node) => {
         const range = document.createRange();
@@ -2856,7 +3044,7 @@ test.describe('split paste', () => {
       'aria-pressed',
       'true'
     );
-    await expect(cells).toHaveCount(4);
+    await expect(region.locator('.cell')).toHaveCount(4);
     await page.keyboard.press('Enter');
     await expect
       .poll(() => calls(page, 'use_draft'))
@@ -2866,7 +3054,7 @@ test.describe('split paste', () => {
   test('a single empty cell has nothing to paste', async ({ page }) => {
     await selectExample(page, 'Alpha\t');
     await open(page);
-    await editor(page).getByRole('cell').first().click();
+    await editor(page).getByRole('gridcell').first().click();
     await expect(
       editor(page).getByRole('button', { name: 'Drag to select text to paste' })
     ).toBeDisabled();
@@ -2944,6 +3132,73 @@ test.describe('split paste', () => {
     });
   }
 
+  test('screenshots cover split keyboard focus and skip in a grid', async ({
+    page,
+    browserName,
+  }, info) => {
+    await selectExample(page, 'First\tSecond\nThird\tFourth');
+    await open(page);
+    const region = editor(page);
+    const grid = region.getByRole('grid');
+    const cells = grid.getByRole('gridcell');
+    const mode = region.getByRole('button', { name: 'Cells', exact: true });
+    await expect(region.getByRole('button', { name: 'Save' })).toHaveCount(0);
+    await mode.press(browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
+    await expect(grid).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await expect(grid).toHaveAttribute(
+      'aria-activedescendant',
+      (await cells.nth(3).getAttribute('id')) as string
+    );
+    await expect(cells.nth(3)).toHaveCSS('outline-style', 'solid');
+    await page.keyboard.press('Space');
+    await expect(cells.nth(3)).toHaveAttribute('aria-selected', 'false');
+    await page.screenshot({ path: info.outputPath('split-grid-focus.png') });
+    await page.keyboard.press('Control+z');
+    await expect(cells.nth(3)).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Space');
+    await expect(cells.first()).toHaveAttribute('aria-selected', 'false');
+    await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
+    await expect(mode).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(region.getByRole('button', { name: 'Lines' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  test('screenshots cover keyboard selection in a text list', async ({
+    page,
+    browserName,
+  }, info) => {
+    await selectExample(page, 'First line\nSecond line\nThird line');
+    await open(page);
+    const region = editor(page);
+    const list = region.getByRole('listbox');
+    const lines = list.getByRole('option');
+    const mode = region.getByRole('button', { name: 'Lines' });
+    await mode.press(browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
+    await expect(list).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Space');
+    await expect(lines.nth(1)).toHaveAttribute('aria-selected', 'false');
+    await expect(lines.nth(1)).toHaveCSS('outline-style', 'solid');
+    await page.screenshot({ path: info.outputPath('split-text-focus.png') });
+    await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
+    await expect(mode).toBeFocused();
+    await page.keyboard.press(browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(async () => (await calls(page, 'start_fragment_sequence'))[0]?.args.fragments)
+      .toEqual(['First line', 'Third line']);
+  });
+
   test('screenshots cover split grid, narrow toolbar and manual selection', async ({
     page,
   }, info) => {
@@ -2957,7 +3212,7 @@ test.describe('split paste', () => {
           window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: value })),
         theme
       );
-      await expect(region.getByRole('cell')).toHaveCount(6);
+      await expect(region.getByRole('gridcell')).toHaveCount(6);
       expect(
         await region.locator('footer').evaluate((el) => el.scrollWidth <= el.clientWidth)
       ).toBe(true);
@@ -2971,7 +3226,7 @@ test.describe('split paste', () => {
       true
     );
     await region
-      .getByRole('cell')
+      .locator('.cell')
       .nth(2)
       .dblclick({ position: { x: 25, y: 24 } });
     await expect(region.locator('[data-number="1"]')).toHaveCount(1);
@@ -3005,8 +3260,8 @@ test.describe('split paste', () => {
     await selectExample(page, names.join('\n'), html);
     await page.getByRole('button', { name: '拆分粘贴', exact: true }).click();
     const region = page.getByRole('region', { name: '拆分粘贴' });
-    const table = region.getByRole('table');
-    const cells = table.getByRole('cell');
+    const table = region.locator('.cells');
+    const cells = table.getByRole('gridcell');
     await expect(cells).toHaveCount(13);
     const metrics = await table.evaluate((el) => {
       const box = el.getBoundingClientRect();
@@ -3052,7 +3307,7 @@ test.describe('split paste', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }))
     );
     await expect(page.locator('html')).toHaveClass(/dark/);
-    const headerCells = region.getByRole('cell');
+    const headerCells = region.getByRole('gridcell');
     await expect(headerCells.nth(7)).toHaveAttribute('title', '已提交登记表\n周五前到前台领取');
     for (let i = 0; i < 4; i++) await headerCells.nth(i).click();
     await expect(headerCells.nth(4)).toHaveAttribute('data-number', '1');
@@ -3077,6 +3332,7 @@ test.describe('split paste', () => {
 
   test('10000 cells virtualize with constant scroll height and working skip/undo', async ({
     page,
+    browserName,
   }) => {
     const rows = Array.from({ length: 5000 }, (_, i) => `R${i + 1}\tV${i + 1}`).join('\n');
     await selectExample(page, rows, null);
@@ -3086,18 +3342,26 @@ test.describe('split paste', () => {
     const initialHeight = await reader.evaluate((el) => el.scrollHeight);
     expect(await region.getByRole('row').count()).toBeLessThan(80);
     await reader.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
-    await expect(region.getByRole('cell', { name: 'R2505' })).toBeVisible();
+    await expect(region.getByRole('gridcell', { name: 'R2505' })).toBeVisible();
     expect(await reader.evaluate((el) => el.scrollHeight)).toBe(initialHeight);
-    await region.getByRole('cell', { name: 'R2505' }).click();
-    await expect(region.getByRole('cell', { name: 'R2505' })).toHaveClass(/excluded/);
+    await region.getByRole('gridcell', { name: 'R2505' }).click();
+    await expect(region.getByRole('gridcell', { name: 'R2505' })).toHaveClass(/excluded/);
     await region.getByRole('button', { name: 'Undo' }).click();
-    await expect(region.getByRole('cell', { name: 'R2505' })).not.toHaveClass(/excluded/);
+    await expect(region.getByRole('gridcell', { name: 'R2505' })).not.toHaveClass(/excluded/);
     await reader.evaluate((el) => (el.scrollTop = el.scrollHeight));
-    await expect(region.getByRole('cell', { name: 'V5000' })).toHaveAttribute(
+    await expect(region.getByRole('gridcell', { name: 'V5000' })).toHaveAttribute(
       'data-number',
       '10000'
     );
     expect(await reader.evaluate((el) => el.scrollHeight)).toBe(initialHeight);
+    await region
+      .getByRole('button', { name: 'Cells', exact: true })
+      .press(browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Space');
+    const next = region.getByRole('gridcell', { name: 'R2506' });
+    await expect(next).toBeInViewport();
+    await expect(next).toHaveAttribute('aria-selected', 'false');
   });
 });
 
@@ -3172,7 +3436,7 @@ test.describe('image annotation', () => {
     expect(actions[1].args).toMatchObject({ id: 'clip-2', mode: 'default' });
   });
 
-  test('text composition, shortcuts, undo, Escape and restore original', async ({ page }) => {
+  test('text composition, shortcuts, undo, save and restore original', async ({ page }) => {
     await page.locator('aside').getByRole('button', { name: 'Annotate' }).click();
     await ready(page);
     await page.keyboard.press('4');
@@ -3192,14 +3456,15 @@ test.describe('image annotation', () => {
     );
     await drag(page, 420, 320, 510, 380);
     await page.keyboard.press('Control+z');
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+s');
     await expect(editor(page)).toHaveCount(0);
     expect((await calls(page, 'save_annotation'))[0].args.document.shapes).toMatchObject([
       { type: 'text', text: '中文\n2' },
     ]);
     await expect(page.locator('#clip-item-clip-2')).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Control+k');
-    await expect(page.locator('#action-compress + #action-restoreImage')).toBeVisible();
+    await expect(page.locator('#action-restoreImage')).toBeVisible();
+    await expect(page.locator('#action-compress')).toHaveCount(0);
     await page.locator('#action-restoreImage').click();
     await expect.poll(() => calls(page, 'remove_annotation')).toHaveLength(1);
     expect(await calls(page, 'get_annotation')).toHaveLength(1);
@@ -3215,7 +3480,7 @@ test.describe('image annotation', () => {
       await ready(page);
       await page.keyboard.press('5');
       await drag(page);
-      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+s');
       await expect(editor(page)).toHaveCount(0);
     };
     await mask();
@@ -3303,7 +3568,7 @@ test.describe('image annotation', () => {
     await page.mouse.click(220, 210);
     await page.keyboard.insertText('Review');
     await page.keyboard.press('Enter');
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+s');
     await expect(editor(page)).toHaveCount(0);
     const image = page.locator('aside .img-checkerboard img');
     await expect
@@ -3325,7 +3590,7 @@ test.describe('image annotation', () => {
     await page.keyboard.press('Control+e');
     await ready(page);
     await drag(page);
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+s');
     await expect(editor(page)).toHaveCount(0);
     await page.keyboard.press('Control+e');
     await ready(page);
@@ -3337,7 +3602,7 @@ test.describe('image annotation', () => {
     await expect(editor(page)).toBeVisible();
     await page.mouse.click(300, 170);
     await page.keyboard.press('Backspace');
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+s');
     await expect(editor(page)).toHaveCount(0);
     expect(await calls(page, 'remove_annotation')).toHaveLength(1);
     expect(await calls(page, 'save_annotation')).toHaveLength(1);
@@ -3350,8 +3615,115 @@ test.describe('image annotation', () => {
     await drag(page);
     await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(editor(page)).toHaveCount(0);
-    expect(await calls(page, 'save_annotation')).toHaveLength(1);
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await drag(page);
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toHaveCount(0);
+    expect(await calls(page, 'save_annotation', 'remove_annotation')).toEqual([]);
     expect(await calls(page, 'paste_clip')).toEqual([]);
+  });
+
+  test('Save requires a change, keeps edits and never takes the clip', async ({ page }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    const save = editor(page).getByRole('button', { name: 'Save', exact: true });
+    const actions = editor(page).locator('footer > div:last-child button');
+    await expect(actions).toHaveText(['Cancel', 'Save', 'Copy', 'Paste']);
+    await page.evaluate(() => {
+      const w = window as any;
+      w.autoPaste = false;
+      w.emitTestEvent('settings-changed');
+    });
+    await expect(actions).toHaveText(['Cancel', 'Save', 'Paste', 'Copy']);
+    await expect(save).toHaveAttribute('title', /^Save · (Ctrl\+|⌘)S$/);
+    await expect(save).toBeDisabled();
+    await page.keyboard.press('Control+s');
+    await drag(page);
+    await expect(save).toBeEnabled();
+    await page.keyboard.press('Control+z');
+    await expect(save).toBeDisabled();
+    await page.keyboard.press('4');
+    await page.mouse.click(250, 200);
+    const input = editor(page).getByRole('textbox');
+    await input.fill('discard');
+    await input.press('Escape');
+    await expect(save).toBeDisabled();
+    await page.mouse.click(250, 200);
+    await input.fill('keep');
+    await input.dispatchEvent('keydown', {
+      key: 's',
+      ctrlKey: true,
+      isComposing: true,
+      bubbles: true,
+    });
+    await expect(input).toBeVisible();
+    await save.click();
+    await expect(editor(page)).toHaveCount(0);
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await expect(save).toBeDisabled();
+    await drag(page);
+    await page.keyboard.press('Escape');
+    await expect(editor(page)).toHaveCount(0);
+    const writes = await calls(page, 'save_annotation', 'remove_annotation', 'paste_clip');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].args.document.shapes).toMatchObject([{ type: 'text', text: 'keep' }]);
+  });
+
+  test('outside drags start on the edge and outside clicks never select or add text', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await drag(page, 3, 100, 190, 185);
+    await page.mouse.click(3, 135);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('4');
+    await page.mouse.click(3, 135);
+    await expect(editor(page).getByRole('textbox')).toHaveCount(0);
+    for (const key of ['2', '3', '5', '6']) {
+      await page.keyboard.press(key);
+      await drag(page, 10, 10, 320, 250);
+    }
+    await page.keyboard.press('Meta+s');
+    await expect(editor(page)).toHaveCount(0);
+    const { crop, shapes } = (await calls(page, 'save_annotation'))[0].args.document;
+    expect(crop).toMatchObject({ x: 0, y: 0 });
+    expect(shapes).toHaveLength(4);
+    expect(shapes[0]).toMatchObject({ type: 'rect', rect: { x: 0 } });
+    expect(shapes[1].points[0]).toEqual({ x: 0, y: 0 });
+    expect(shapes[2].points[0]).toEqual({ x: 0, y: 0 });
+    expect(shapes[3]).toMatchObject({ type: 'mask', rect: { x: 0, y: 0 } });
+  });
+
+  test('screenshots cover the synced cover warning and save controls', async ({ page }, info) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await page.keyboard.press('5');
+    await expect(editor(page).getByRole('button', { name: 'Cover' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(editor(page).getByRole('status')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      const w = window as any;
+      w.syncStatus.devices = [{ ...w.peer, connected: false }];
+    });
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    const warning = editor(page).getByRole('status');
+    await expect(warning).toHaveCount(0);
+    await page.keyboard.press('5');
+    await expect(warning).toContainText('Other computers keep the original image');
+    await drag(page);
+    await page.screenshot({ path: info.outputPath('annotation-cover-sync.png') });
+    await page.keyboard.press('1');
+    await expect(warning).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(editor(page)).toHaveCount(0);
+    expect(await calls(page, 'save_annotation')).toHaveLength(1);
   });
 
   test('screenshots cover light, dark, pink and 520px toolbar', async ({ page }, info) => {

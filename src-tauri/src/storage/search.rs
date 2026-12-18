@@ -10,8 +10,7 @@ use super::{
     ContentType, SearchHighlights,
 };
 use crate::search::{
-    self, allows_pinyin, basename, first_line, highlight, highlight_normalized, matches_pinyin,
-    Field, Term,
+    self, basename, first_line, highlight, highlight_normalized, matches_pinyin, Field, Term, Word,
 };
 
 const SEARCH_LIMIT: usize = 1001;
@@ -128,7 +127,7 @@ impl ClipStorage {
         }
         let phonetic = if terms
             .iter()
-            .any(|t| t.term.words.iter().any(|word| allows_pinyin(word)))
+            .any(|t| t.term.matches().any(|word| word.pinyin))
         {
             "CASE content_type WHEN 'text' THEN substr(content, 1, 800) WHEN 'files' THEN content END"
         } else {
@@ -198,7 +197,7 @@ impl ClipStorage {
                     words.clear();
                     for term in &terms {
                         if !term.date_only(id, item.copied_at.unwrap_or(item.timestamp))? {
-                            words.extend(term.term.words.iter().map(String::as_str));
+                            words.extend(term.term.matches());
                         }
                     }
                     item.apply_highlights(
@@ -228,17 +227,17 @@ fn rank(
         if term.dates.is_some() && indexed.date_only(id, row.get(2)?)? {
             continue;
         }
-        for (word, hits) in term.words.iter().zip(&indexed.literal) {
+        for (word, hits) in term.matches().zip(&indexed.literal) {
             if let Some(in_label) = hits.get(&id) {
                 label_hit |= *in_label;
                 continue;
             }
-            if !need_pinyin || !allows_pinyin(word) {
+            if !need_pinyin || !word.pinyin {
                 return Ok(None);
             }
-            if matches_pinyin(label, word) {
+            if matches_pinyin(label, word.text) {
                 label_hit = true;
-            } else if !body_matches(row, word)? {
+            } else if !body_matches(row, word.text)? {
                 return Ok(None);
             }
             used_pinyin = true;
@@ -251,10 +250,11 @@ fn rank(
             }
             if indexed
                 .term
-                .words
-                .iter()
+                .matches()
                 .zip(&indexed.literal)
-                .any(|(word, hits)| hits.contains_key(&id) && matches_pinyin(label, word))
+                .any(|(word, hits)| {
+                    word.pinyin && hits.contains_key(&id) && matches_pinyin(label, word.text)
+                })
             {
                 label_hit = true;
                 break;
@@ -295,7 +295,7 @@ fn body_matches(row: &Row<'_>, word: &str) -> Result<bool> {
 impl ClipPreviewItem {
     fn apply_highlights(
         &mut self,
-        words: &[&str],
+        words: &[Word<'_>],
         indexed: Option<&str>,
         image_text: Option<&str>,
     ) {
@@ -310,7 +310,18 @@ impl ClipPreviewItem {
         match self.content_type {
             ContentType::Text => {
                 let (window, ranges) = highlight_normalized(&content, indexed, words, Field::Body);
-                marks.title = ranges;
+                if !ranges.is_empty() {
+                    let offset = content[..window.start].encode_utf16().count();
+                    let limit = offset + content[window.clone()].encode_utf16().count();
+                    marks.title = ranges
+                        .iter()
+                        .filter(|&&(start, end)| start < limit && end > offset)
+                        .map(|&(start, end)| {
+                            (start.saturating_sub(offset), end.min(limit) - offset)
+                        })
+                        .collect();
+                    marks.text_ranges = Some(ranges);
+                }
                 self.preview_content = content.as_bytes()[window].to_vec();
             }
             ContentType::Files => {
@@ -453,6 +464,31 @@ mod tests {
     }
 
     #[test]
+    fn quoted_words_do_not_match_or_highlight_pinyin() {
+        let db = memory();
+        for (id, body, label, time) in [
+            ("pinyin", "北京", None, 3),
+            ("tag", "bj 文件", Some("北京"), 1),
+            ("other", "bj 北京 文件", None, 2),
+        ] {
+            let mut item = test_item(id, body.as_bytes(), time, label.is_some(), None);
+            item.label = label.map(str::to_owned);
+            db.insert(&item, 10).unwrap();
+        }
+        assert_eq!(db.search_clip_previews("bj").unwrap().len(), 3);
+        for query in ["\"bj\"", "“bj”", "bj \"bj\""] {
+            assert_eq!(db.search_clip_previews(query).unwrap().len(), 2);
+        }
+        let result = db.search_clip_previews("\"bj\" wj").unwrap();
+        assert_eq!(result[0].id, "other");
+        assert_eq!(
+            result[0].highlights.as_ref().unwrap().title,
+            [(0, 2), (6, 8)]
+        );
+        assert!(result[1].highlights.as_ref().unwrap().label.is_empty());
+    }
+
+    #[test]
     fn earlier_literal_and_pinned_matches_displace_a_full_phonetic_page() {
         let path = temp_db_path("search_full_page");
         let storage = ClipStorage::new(&path).unwrap();
@@ -501,6 +537,17 @@ mod tests {
         let excerpt = std::str::from_utf8(&literal[0].preview_content).unwrap();
         assert!(excerpt.ends_with("ＡＢＣ 中文"));
         assert_eq!(literal[0].highlights.as_ref().unwrap().title, [(128, 134)]);
+        let mixed = storage.search_clip_previews("abc中文 wjm").unwrap();
+        assert_eq!(
+            mixed[0]
+                .highlights
+                .as_ref()
+                .unwrap()
+                .text_ranges
+                .as_deref()
+                .unwrap(),
+            [(1, 5), (4005, 4011)]
+        );
         drop(storage);
         cleanup_db(&path);
     }

@@ -6,6 +6,31 @@ use crate::storage::{
 use crate::sync::wire::Member;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[test]
+fn sharing_requires_a_sync_record_and_another_member() {
+    let mut db = empty();
+    let old = copy(&db, "old", 1);
+    assert!(!db.shares_clip(&old).unwrap());
+    let mut group = roster(2);
+    join(&mut db, 0, &group);
+    assert!(!db.shares_clip(&old).unwrap());
+    let recent = copy(&db, "recent", 2);
+    assert!(db.shares_clip(&recent).unwrap());
+    let mut private = test_item("private", b"local", 3, false, None);
+    private.local_only = Some(true);
+    db.insert(&private, 100).unwrap();
+    assert!(!db.shares_clip("private").unwrap());
+    pin(&db, &old, true);
+    db.set_sync_favorites(true).unwrap();
+    db.save_peer_have("1", &Have::new(), false).unwrap();
+    assert!(!db.shares_clip(&old).unwrap());
+    db.save_peer_have("1", &Have::new(), true).unwrap();
+    assert!(db.shares_clip(&old).unwrap());
+    group.members[1].removed = true;
+    db.merge_group(&group).unwrap();
+    assert!(!db.shares_clip(&recent).unwrap());
+}
+
 fn roster(n: usize) -> Group {
     Group {
         relay: "relay".into(),
@@ -345,7 +370,8 @@ fn local_annotation_and_use_do_not_publish_edits_or_change_the_copy_stamp() {
     let body = crate::storage::test_support::annotation_body("{}", &image::RgbaImage::new(1, 1));
     let annotation = crate::storage::annotations::Annotation::decode(body).unwrap();
     a.update_annotation("image", Some(&annotation)).unwrap();
-    a.touch_timestamps(&[item.id], 2.).unwrap();
+    a.touch_timestamps(std::slice::from_ref(&item.id), 2.)
+        .unwrap();
     assert_eq!(record(&a, "image"), before);
     assert_eq!(
         a.sync_payload(&before.key, &before.hash, true).unwrap(),
@@ -355,6 +381,22 @@ fn local_annotation_and_use_do_not_publish_edits_or_change_the_copy_stamp() {
     let received = b.get_by_id(&only(&b)).unwrap().unwrap();
     assert!(received.annotation.is_none());
     assert_eq!(received.content, original);
+    b.update_annotation(&received.id, Some(&annotation))
+        .unwrap();
+    item.timestamp = 3.;
+    item.copied_at = Some(3.);
+    a.insert(&item, 100).unwrap();
+    transfer(&a, &b);
+    let stamp = record(&a, "image").copy.unwrap().stamp;
+    let live = b
+        .copied_item(&before.key, &stamp.device, stamp.seq)
+        .unwrap()
+        .unwrap();
+    assert_eq!(live.id, received.id);
+    assert!(live.annotation.is_none());
+    assert_eq!(crate::output::image_bytes(&live), original);
+    let local = b.get_by_id(&received.id).unwrap().unwrap();
+    assert_eq!(crate::output::image_bytes(&local), annotation.png);
 }
 
 #[test]
@@ -513,6 +555,13 @@ fn privacy_is_per_field_and_old_favorites_are_checked() {
     let mut private = test_item("private", b"hidden", 2, true, Some(2));
     private.local_only = Some(true);
     a.insert(&private, 100).unwrap();
+    let [restored, peer] = devices::<2>();
+    assert_eq!(
+        restored.import_pinned(a.export_pinned().unwrap()).unwrap(),
+        (2, 0)
+    );
+    transfer(&restored, &peer);
+    assert!(ids(&peer).is_empty());
     join(&mut a, 0, &roster(2));
     assert_eq!(a.set_sync_favorites(true).unwrap(), 2);
     assert!(a
@@ -1101,7 +1150,7 @@ fn remote_files_never_become_paths_even_after_leave_or_undo() {
     assert_eq!(ids(&c).len(), 2);
     pin(&b, &id, true);
     b.create_pinned_text("available", None).unwrap();
-    assert_eq!(b.previous_id().unwrap(), None);
+    assert!(crate::paste::select_previous(&b.previous_candidates().unwrap()).is_none());
     let export = temp_db_path("skip-remote");
     assert_eq!(b.export_pinned_to(&export).unwrap(), (1, 1));
     std::fs::remove_file(export).unwrap();
