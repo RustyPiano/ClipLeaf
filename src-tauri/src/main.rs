@@ -523,6 +523,8 @@ fn main() {
             restart_app,
             complete_onboarding,
             get_storage_usage,
+            commands::image_cleanup_options,
+            commands::clean_images,
             count_expired_clips,
             list_old_backups,
             delete_old_backups,
