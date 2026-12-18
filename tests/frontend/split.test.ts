@@ -3,10 +3,11 @@ import {
   addSelection,
   splitContent,
   splitModes,
+  tableContent,
   trimmed,
   type Content,
 } from '../../src/lib/split/model';
-import { displayParts } from '../../src/lib/split/display';
+import { columnWidths, displayParts, numberGutterPx } from '../../src/lib/split/display';
 import { clipboardTables } from './split-cases';
 
 function values({ text, cells }: Content) {
@@ -86,4 +87,20 @@ test('a single-column table offers cells once', () => {
     ],
   };
   expect([...splitModes(content).modes.keys()]).toEqual(['cells', 'manual']);
+});
+
+test('column widths adapt within bounds and keep single columns compact', () => {
+  const names = tableContent(['王小明', '李思雨', '欧阳修文'], 1);
+  const [single] = columnWidths(names, true);
+  expect(single).toBeGreaterThanOrEqual(168);
+  expect(single).toBeLessThanOrEqual(220);
+
+  const wide = splitContent('ID\tLong column\n1\t' + '很长的备注内容'.repeat(20));
+  const [idWidth, noteWidth] = columnWidths(wide, true);
+  expect(idWidth).toBeLessThan(noteWidth);
+  expect(idWidth).toBeGreaterThanOrEqual(92);
+  expect(noteWidth).toBe(240);
+  expect(numberGutterPx(50)).toBe(34);
+  expect(numberGutterPx(200)).toBe(42);
+  expect(numberGutterPx(10000)).toBe(50);
 });

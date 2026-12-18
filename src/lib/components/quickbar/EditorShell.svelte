@@ -69,37 +69,48 @@
       {error}
     </div>{/if}
   <footer
-    class="flex shrink-0 items-center border-t text-xs whitespace-nowrap"
+    class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t text-xs whitespace-nowrap"
     inert={busy || !ready}
   >
-    {@render tools()}
-    {#if !primaryLabel}
+    <div class="flex min-w-0 items-center">
+      {@render tools()}
+    </div>
+    <div class="ml-auto flex shrink-0 items-center gap-1">
       <button
         type="button"
-        class="ml-auto rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent"
-        title={alternate + ' · ' + shortcutLabel('CommandOrControl+Enter')}
+        class="rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        title={i18n.t.cancel + ' · Esc'}
         onmousedown={(e) => e.preventDefault()}
-        onclick={() => onUse('opposite')}
+        onclick={onExit}
       >
-        {alternate}
+        {i18n.t.cancel}
       </button>
-    {/if}
-    <button
-      type="button"
-      {disabled}
-      class="{primaryLabel
-        ? 'ml-auto'
-        : 'ml-1'} disabled:opacity-55 flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90"
-      title={primary + ' · ' + shortcutLabel('Enter')}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={() => onUse('default')}
-    >
-      {primary}{#if !disabled}<CornerDownLeft
-          size={12}
-          class="opacity-65"
-          aria-hidden="true"
-        />{/if}
-    </button>
+      {#if !primaryLabel}
+        <button
+          type="button"
+          class="rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          title={alternate + ' · ' + shortcutLabel('CommandOrControl+Enter')}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => onUse('opposite')}
+        >
+          {alternate}
+        </button>
+      {/if}
+      <button
+        type="button"
+        {disabled}
+        class="disabled:opacity-55 flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90"
+        title={primary + ' · ' + shortcutLabel('Enter')}
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => onUse('default')}
+      >
+        {primary}{#if !disabled}<CornerDownLeft
+            size={12}
+            class="opacity-65"
+            aria-hidden="true"
+          />{/if}
+      </button>
+    </div>
   </footer>
 </section>
 

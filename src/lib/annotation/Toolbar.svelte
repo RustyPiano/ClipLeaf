@@ -128,10 +128,13 @@
   }
   @media (max-width: 620px) {
     button {
-      width: 30px;
+      width: 28px;
+    }
+    .swatch {
+      width: 22px;
     }
     .divider {
-      margin: 0 5px;
+      margin: 0 4px;
     }
   }
 </style>

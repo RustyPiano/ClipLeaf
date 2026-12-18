@@ -225,7 +225,7 @@ useTauriMock('main', () => {
         capturePaused: w.paused ?? false,
         ignoredApps: [],
         pasteFormat,
-        locale: 'en',
+        locale: w.locale ?? 'en',
         onboardingCompleted: true,
         globalShortcut: 'CommandOrControl+Shift+V',
       };
@@ -1909,7 +1909,7 @@ test('context menu opens the selected link in a narrow preview and restores the 
   await menu.getByRole('menuitem', { name: 'More actions' }).click();
   await page.locator('#action-qr button').click();
   await expect(page.locator('aside svg[role=img]')).toBeVisible();
-  await page.getByRole('button', { name: 'Back to list' }).click();
+  await page.locator('aside').getByRole('button', { name: 'Back to list' }).click();
   await expect(page.locator('aside')).toHaveCount(0);
   await expect(page.locator('[data-active=true]')).toHaveId('clip-item-clip-1');
   await page.keyboard.press('Shift+F10');
@@ -2807,6 +2807,128 @@ test.describe('split paste', () => {
     await expect(region.locator('[data-number="1"]')).toHaveCount(1);
     await page.screenshot({ path: info.outputPath('split-selected.png') });
   });
+
+  test('single-column Chinese roster is compact and cancels with the mouse', async ({
+    page,
+  }, info) => {
+    const names = [
+      '王小明',
+      '李思雨',
+      '陈致远',
+      '周嘉宁',
+      '赵子轩',
+      '孙若溪',
+      '吴浩然',
+      '郑语桐',
+      '冯景行',
+      '林知夏',
+      '欧阳修文',
+      '黄书瑶',
+      '徐明哲',
+    ];
+    const html = '<table>' + names.map((name) => `<tr><td>${name}</td></tr>`).join('') + '</table>';
+    await page.evaluate(() => {
+      const w = window as any;
+      w.locale = 'zh-CN';
+      w.emitTestEvent('settings-changed');
+    });
+    await selectExample(page, names.join('\n'), html);
+    await page.getByRole('button', { name: '拆分', exact: true }).click();
+    const region = page.getByRole('region', { name: '拆分粘贴' });
+    const table = region.getByRole('table');
+    const cells = table.getByRole('cell');
+    await expect(cells).toHaveCount(13);
+    const metrics = await table.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const scroller = el.closest('.reader')!;
+      const rows = [...el.querySelectorAll('[role="row"]')].map((r) => r.getBoundingClientRect());
+      return {
+        tableWidth: box.width,
+        scrollerWidth: scroller.clientWidth,
+        scrollerHeight: scroller.clientHeight,
+        allVisible: rows.every((r) => r.bottom <= scroller.getBoundingClientRect().bottom + 1),
+        rowHeights: rows.map((r) => Math.round(r.height)),
+      };
+    });
+    expect(metrics.tableWidth).toBeLessThan(metrics.scrollerWidth * 0.45);
+    expect(metrics.allVisible).toBe(true);
+    expect(new Set(metrics.rowHeights)).toEqual(new Set([32]));
+    await expect(region.getByRole('button', { name: '撤销' })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('split-single-column-zh-light.png') });
+
+    await region.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(region).toHaveCount(0);
+  });
+
+  test('skipping a header row, undo, and the narrow split footer', async ({ page }, info) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.locale = 'zh-CN';
+      w.emitTestEvent('settings-changed');
+    });
+    const region = page.getByRole('region', { name: '拆分粘贴' });
+    const multiTable = [
+      '学号\t姓名\t学院\t备注',
+      '20260001\t王小明\t计算机学院\t"已提交登记表\n周五前到前台领取"',
+      '20260002\t李思雨\t设计学院\t待确认材料',
+      '20260003\t陈致远\t电子工程系\t',
+      '20260004\t欧阳修文\t数学科学学院\t已核验',
+      '20260005\t林知夏\t人文学院\t"需补充照片\n两寸白底"',
+    ].join('\n');
+    await selectExample(page, multiTable);
+    await expect(page.locator('aside')).toContainText('20260001');
+    await page.getByRole('button', { name: '拆分', exact: true }).click();
+    await page.evaluate(() =>
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }))
+    );
+    await expect(page.locator('html')).toHaveClass(/dark/);
+    const headerCells = region.getByRole('cell');
+    await expect(headerCells.nth(7)).toHaveAttribute('title', '已提交登记表\n周五前到前台领取');
+    for (let i = 0; i < 4; i++) await headerCells.nth(i).click();
+    await expect(headerCells.nth(4)).toHaveAttribute('data-number', '1');
+    const undoBtn = region.getByRole('button', { name: '撤销' });
+    await expect(undoBtn).toBeVisible();
+    await page.screenshot({ path: info.outputPath('split-table-skipped-header-dark.png') });
+
+    await undoBtn.click();
+    await expect(headerCells.nth(3)).toHaveAttribute('data-number', '1');
+    await headerCells.nth(3).click();
+
+    await page.setViewportSize({ width: 390, height: 480 });
+    await page.evaluate(() =>
+      window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'light' }))
+    );
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
+    expect(await region.locator('footer').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    );
+    await page.screenshot({ path: info.outputPath('split-narrow-390.png') });
+  });
+
+  test('10000 cells virtualize with constant scroll height and working skip/undo', async ({
+    page,
+  }) => {
+    const rows = Array.from({ length: 5000 }, (_, i) => `R${i + 1}\tV${i + 1}`).join('\n');
+    await selectExample(page, rows, null);
+    await open(page);
+    const region = editor(page);
+    const reader = region.locator('.reader');
+    const initialHeight = await reader.evaluate((el) => el.scrollHeight);
+    expect(await region.getByRole('row').count()).toBeLessThan(80);
+    await reader.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+    await expect(region.getByRole('cell', { name: 'R2505' })).toBeVisible();
+    expect(await reader.evaluate((el) => el.scrollHeight)).toBe(initialHeight);
+    await region.getByRole('cell', { name: 'R2505' }).click();
+    await expect(region.getByRole('cell', { name: 'R2505' })).toHaveClass(/excluded/);
+    await region.getByRole('button', { name: 'Undo' }).click();
+    await expect(region.getByRole('cell', { name: 'R2505' })).not.toHaveClass(/excluded/);
+    await reader.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(region.getByRole('cell', { name: 'V5000' })).toHaveAttribute(
+      'data-number',
+      '10000'
+    );
+    expect(await reader.evaluate((el) => el.scrollHeight)).toBe(initialHeight);
+  });
 });
 
 for (const layout of ['row', 'column']) {
@@ -3048,6 +3170,17 @@ test.describe('image annotation', () => {
     await expect(editor(page)).toHaveCount(0);
     expect(await calls(page, 'remove_annotation')).toHaveLength(1);
     expect(await calls(page, 'save_annotation')).toHaveLength(1);
+  });
+
+  test('cancel button exits annotation like Escape without duplicating undo', async ({ page }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await expect(editor(page).getByRole('button', { name: 'Undo' })).toHaveCount(1);
+    await drag(page);
+    await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(editor(page)).toHaveCount(0);
+    expect(await calls(page, 'save_annotation')).toHaveLength(1);
+    expect(await calls(page, 'paste_clip')).toEqual([]);
   });
 
   test('screenshots cover light, dark, pink and 520px toolbar', async ({ page }, info) => {
@@ -3537,3 +3670,84 @@ for (const entry of ['preview', 'actions', 'menu']) {
       });
   });
 }
+
+test('mouse controls cover preview more actions, clickable footer hints, and multi-select actions', async ({
+  page,
+}, info) => {
+  const footer = page.locator('.qb-footer');
+  const previewMore = page.locator('aside header').getByRole('button', { name: 'More actions' });
+  await expect(previewMore).toHaveAttribute('title', /More actions · (Ctrl\+K|⌘K)/);
+  await previewMore.hover();
+  await page.screenshot({ path: info.outputPath('preview-more-actions.png') });
+
+  const footerMore = footer.getByRole('button', { name: /More actions/ });
+  await footerMore.hover();
+  await page.screenshot({ path: info.outputPath('footer-hint-hover.png') });
+
+  await footer.getByRole('button', { name: /Copy/ }).click();
+  await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
+  expect((await calls(page, 'paste_clip'))[0].args).toMatchObject({
+    id: 'clip-0',
+    mode: 'opposite',
+  });
+
+  await previewMore.click();
+  await expect(page.getByRole('combobox', { name: 'More actions' })).toBeVisible();
+  await expect(footer.getByRole('button', { name: /Select/ })).toHaveCount(0);
+  await expect(footer).toContainText('Select');
+  await footer.getByRole('button', { name: /Back to list/ }).click();
+  await expect(page.locator('#action-results')).toHaveCount(0);
+
+  await page.getByRole('combobox').fill('many');
+  await expect(footer.getByRole('button', { name: /Select/ })).toHaveCount(0);
+  await footer.getByRole('button', { name: /Clear search/ }).click();
+  await expect(page.getByRole('combobox')).toHaveValue('');
+
+  await footerMore.click();
+  await page.getByRole('combobox', { name: 'More actions' }).fill('Uppercase');
+  await footer.getByRole('button', { name: /Copy/ }).click();
+  await expect.poll(() => calls(page, 'use_draft')).toHaveLength(1);
+  expect((await calls(page, 'use_draft'))[0].args.mode).toBe('opposite');
+  await expect(page.locator('#action-results')).toHaveCount(0);
+
+  await page.locator('#clip-item-clip-0').hover();
+  await page
+    .locator('#clip-item-clip-0')
+    .getByRole('button', { name: 'Select / deselect' })
+    .click();
+  await page
+    .locator('#clip-item-clip-1')
+    .getByRole('button', { name: 'Select / deselect' })
+    .click();
+  await page.locator('.qb-filter-bar').getByRole('button', { name: 'More actions' }).click();
+  await expect(page.locator('#action-row')).toBeVisible();
+  await expect(page.locator('#action-column')).toBeVisible();
+  await footer.getByRole('button', { name: /Back to list/ }).click();
+  await footer.getByRole('button', { name: /Cancel/ }).click();
+  await expect(page.locator('.qb-filter-bar')).not.toContainText('selected');
+
+  await page.locator('#clip-item-clip-2').hover();
+  await page
+    .locator('#clip-item-clip-2')
+    .getByRole('button', { name: 'Select / deselect' })
+    .click();
+  await page
+    .locator('#clip-item-clip-9')
+    .getByRole('button', { name: 'Select / deselect' })
+    .click();
+  await footer.getByRole('button', { name: /More actions/ }).click();
+  await expect(page.locator('#action-stitch')).toBeVisible();
+  await expect(page.locator('aside header')).toContainText('Vertical');
+  await page.locator('aside header').getByRole('button', { name: 'Next option' }).click();
+  await expect(page.locator('aside header')).toContainText('Horizontal');
+  await footer.getByRole('button', { name: /Back to list/ }).click();
+  await footer.getByRole('button', { name: /Cancel/ }).click();
+
+  await showTemplate(page, '{{Name}}');
+  await footer.getByRole('button', { name: /Paste/ }).first().click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible();
+  await footer.getByRole('button', { name: /Paste as is/ }).click();
+  await expect
+    .poll(() => calls(page, 'paste_clip').then((list) => list.at(-1)?.args))
+    .toEqual({ id: 'template', plain: true, mode: 'default' });
+});

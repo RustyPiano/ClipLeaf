@@ -30,7 +30,7 @@
     if (clipboardStore.editingClipId === id) clipboardStore.editingClipId = null;
   }
 
-  function cancelEditContent() {
+  export function cancelEditContent() {
     finishEdit(itemId);
     document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
   }
@@ -49,7 +49,7 @@
     }
   }
 
-  async function saveContent() {
+  export async function saveContent() {
     if (savingContent || !contentDraft.trim()) return;
     savingContent = true;
     const targetId = itemId;

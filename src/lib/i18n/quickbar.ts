@@ -26,6 +26,8 @@ const zh = {
   previewShortcut: '显示或隐藏预览',
   shortcutProblem: '{shortcut} 不可用',
   restart: '重启以完成更新',
+  previousOption: '上一个选项',
+  nextOption: '下一个选项',
 };
 const en: typeof zh = {
   keepOpen: 'Keep open',
@@ -55,5 +57,7 @@ const en: typeof zh = {
   previewShortcut: 'Show or hide preview',
   shortcutProblem: '{shortcut} unavailable',
   restart: 'Restart to finish update',
+  previousOption: 'Previous option',
+  nextOption: 'Next option',
 };
 export const quickbarLabels = { 'zh-CN': zh, en };
