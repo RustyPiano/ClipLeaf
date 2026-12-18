@@ -75,7 +75,10 @@
 <section
   bind:this={panel}
   in:scale|global={{ start: 0.98, duration: prefersReducedMotion.current ? 0 : 140 }}
-  out:scale|global={{ start: 0.98, duration: prefersReducedMotion.current ? 0 : 100 }}
+  out:scale|global={{
+    start: 0.98,
+    duration: clipboardStore.quickbarOpen && !prefersReducedMotion.current ? 100 : 0,
+  }}
   aria-label={label}
   class="quickbar-panel fixed inset-0 z-40 flex flex-col overflow-hidden rounded-xl"
   aria-busy={busy}
@@ -89,7 +92,7 @@
     >
       {error}
     </div>{/if}
-  <Toast inline />
+  {#if clipboardStore.quickbarOpen}<Toast inline />{/if}
   <footer
     class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t text-xs whitespace-nowrap"
     inert={busy || !ready}

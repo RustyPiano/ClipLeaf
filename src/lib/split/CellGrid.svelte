@@ -167,7 +167,7 @@
   class:single-col={colCount === 1}
   style:--row-height={`${CELL_ROW_HEIGHT_REM}rem`}
   style:--num-gutter={`${gutterPx}px`}
-  style:width={colCount === 1 ? `min(${totalWidth}px, 100%)` : `${totalWidth}px`}
+  style:width={`${totalWidth}px`}
   aria-rowcount={numbers || render ? undefined : rowCount}
   aria-colcount={numbers || render ? undefined : colCount}
 >
@@ -224,6 +224,10 @@
     background: var(--qb-surface);
     color: var(--foreground);
     font-size: 13px;
+  }
+  .single-col {
+    box-sizing: border-box;
+    max-width: 100%;
   }
   .spacer {
     display: block;

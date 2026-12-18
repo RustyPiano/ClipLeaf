@@ -535,7 +535,11 @@
       {/if}
     </header>
 
-    <div bind:this={body} class="min-h-0 flex-1 overflow-auto p-4" aria-busy={loading}>
+    <div
+      bind:this={body}
+      class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-4"
+      aria-busy={loading}
+    >
       {#if editingContent}
         <ClipEditor
           itemId={item.id}

@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { encode as encodeQrCode } from 'uqr';
 import { checkHtmlTables } from '../tests/frontend/split-html';
 import { clipboardTables } from '../tests/frontend/split-cases';
-import { calls, useTauriMock } from './tauri-mock';
+import { calls, expectFixedWindow, expectInternalScroll, useTauriMock } from './tauri-mock';
 
 useTauriMock('main', () => {
   const w = window as any;
@@ -540,6 +540,7 @@ useTauriMock('main', () => {
         synced: w.syncStatus.devices.length > 0,
       };
     if (cmd === 'save_annotation' || cmd === 'remove_annotation') {
+      if (w.holdAnnotation) await new Promise<void>((resolve) => (w.finishAnnotation = resolve));
       if (w.failAnnotation) throw new Error('Save failed');
       const clip = clips.find((entry) => entry.id === args.id)!;
       const hasAnnotation = cmd === 'save_annotation';
@@ -674,6 +675,30 @@ test.beforeEach(async ({ page }) => {
 async function editRowLabel(page: Page, row: Locator) {
   await row.locator('.clip-hit').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit label' }).click();
+}
+
+async function hideWithoutAnimation(page: Page) {
+  await page.evaluate(async () => {
+    for (const animation of document.getAnimations()) animation.pause();
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args);
+      animation.pause();
+      return animation;
+    };
+    window.dispatchEvent(new Event('blur'));
+    await Promise.resolve();
+    (window as any).emitTestEvent('quickbar-hidden');
+  });
+}
+
+async function expectListOnReopen(page: Page) {
+  const overlays = page.locator('section.quickbar-panel, [role=menu], [data-result], .reordering');
+  expect(await overlays.count()).toBe(0);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  expect(await overlays.count()).toBe(0);
+  await expect(page.getByRole('row').first()).toBeVisible();
+  await expect(page.getByRole('combobox')).toBeFocused();
 }
 
 async function pressCenter(page: Page, target: Locator) {
@@ -1438,6 +1463,36 @@ test('color formats omit icons and align with the other menu labels', async ({ p
       await labels.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).offsetLeft))
     ).size
   ).toBe(1);
+});
+
+test('hiding QuickBar removes the menu without animation frames', async ({ page }) => {
+  await page.keyboard.press('Control+k');
+  await expect(page.getByPlaceholder('Search actions')).toBeFocused();
+  await hideWithoutAnimation(page);
+  await expectListOnReopen(page);
+});
+
+test('a toast that expires while hidden leaves no exit on reopen', async ({ page }) => {
+  await page.clock.install();
+  await page.keyboard.press('Control+p');
+  const toast = page.locator('.qb-toast-pill');
+  await expect(toast).toHaveText('Added to Favorites');
+  await hideWithoutAnimation(page);
+  await page.clock.fastForward(2100);
+  expect(await toast.count()).toBe(0);
+  await expectListOnReopen(page);
+  expect(await toast.count()).toBe(0);
+});
+
+test('hiding QuickBar removes a narrow result without animation frames', async ({ page }) => {
+  await page.setViewportSize({ width: 510, height: 450 });
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder('Search actions').fill('upper');
+  await page.locator('#action-upper').click();
+  await expect(page.locator('[data-result="upper"]')).toBeVisible();
+  await hideWithoutAnimation(page);
+  await expectListOnReopen(page);
+  await expect(page.locator('aside')).toHaveCount(0);
 });
 
 test('menu fades inert, restores focus and reopens without stale search or duplicate panels', async ({
@@ -2323,6 +2378,17 @@ test('screenshots cover normalized multi-word hits across the text preview', asy
   await page.screenshot({ path: info.outputPath('quickbar-search-preview.png') });
 });
 
+test('wheel scrolling stays inside the list and preview without moving QuickBar', async ({
+  page,
+}) => {
+  await expectFixedWindow(page);
+  const panel = page.locator('div.quickbar-panel');
+  await expectInternalScroll(panel, page.locator('#clipboard-results'));
+  await page.getByRole('combobox').fill('needle');
+  await expect(page.locator('aside pre')).toContainText('needle at the end');
+  await expectInternalScroll(panel, page.locator('aside [aria-busy]'));
+});
+
 test('preview scrolls to a late match and previews joined lines before pasting', async ({
   page,
 }) => {
@@ -2682,6 +2748,15 @@ async function dragFavorite(page: Page, source: number, destination: number) {
   await expect(row).toHaveClass(/reordering/);
   await expect(row).toHaveAttribute('aria-selected', 'true');
 }
+
+test('hiding QuickBar cancels a reorder without animation frames', async ({ page }) => {
+  await openFavorites(page);
+  await dragFavorite(page, 1, 3);
+  await hideWithoutAnimation(page);
+  await page.mouse.up();
+  await expectListOnReopen(page);
+  expect(await calls(page, 'move_pinned')).toHaveLength(0);
+});
 
 for (const method of ['keyboard', 'drag']) {
   test('tied favorites keep backend order after ' + method + ' and reload', async ({ page }) => {
@@ -3255,6 +3330,13 @@ test.describe('split paste', () => {
     expect(requests).toBe(0);
   });
 
+  test('hiding QuickBar removes the split editor without animation frames', async ({ page }) => {
+    await selectExample(page, 'A\nB');
+    await open(page);
+    await hideWithoutAnimation(page);
+    await expectListOnReopen(page);
+  });
+
   test('reduced motion skips editor transitions and returns focus to search', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await selectExample(page, 'A\nB');
@@ -3517,6 +3599,9 @@ test.describe('split paste', () => {
       );
       await expect(region.getByRole('gridcell')).toHaveCount(6);
       expect(
+        await region.locator('.reader').evaluate((el) => el.scrollWidth - el.clientWidth)
+      ).toBe(0);
+      expect(
         await region.locator('footer').evaluate((el) => el.scrollWidth <= el.clientWidth)
       ).toBe(true);
       await page.screenshot({ path: info.outputPath('split-' + theme + '.png') });
@@ -3634,6 +3719,10 @@ test.describe('split paste', () => {
       true
     );
     await page.screenshot({ path: info.outputPath('split-narrow-390.png') });
+    const reader = region.locator('.reader');
+    await reader.hover();
+    await page.mouse.wheel(160, 0);
+    await expect.poll(() => reader.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
   });
 
   test('10000 cells virtualize with constant scroll height and working skip/undo', async ({
@@ -3681,6 +3770,15 @@ for (const layout of ['row', 'column']) {
     const table = page.getByRole('table');
     await expect(table.getByRole('row')).toHaveCount(layout === 'row' ? 1 : 2);
     await expect(table.getByRole('cell')).toHaveText([/Keep common/, /developer.apple.com/]);
+    if (layout === 'column') {
+      const overflow = await table.evaluate((el) => {
+        const parent = el.parentElement!;
+        const style = getComputedStyle(parent);
+        const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+        return Math.round(el.getBoundingClientRect().width) + padding - parent.clientWidth;
+      });
+      expect(overflow).toBeLessThanOrEqual(0);
+    }
     await input.press('Control+Enter');
     await expect
       .poll(() => calls(page, 'paste_clips'))
@@ -3724,6 +3822,42 @@ test.describe('image annotation', () => {
       await expect(editor(page)).toHaveCount(0);
       expect((await calls(page, 'save_annotation'))[0].args.document.shapes).toHaveLength(1);
     });
+  });
+
+  test('hiding QuickBar saves and removes the editor without animation frames', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await page.keyboard.press('3');
+    await drag(page);
+    await page.evaluate(() => ((window as any).holdAnnotation = true));
+    await hideWithoutAnimation(page);
+    await expect(editor(page)).toHaveAttribute('aria-busy', 'true');
+    await page.evaluate(() => (window as any).finishAnnotation());
+    await expect(page.locator('#clip-item-clip-2 [title="Annotated"]')).toHaveCount(1);
+    const writes = await calls(page, 'save_annotation');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].args.document.shapes).toMatchObject([{ type: 'pen' }]);
+    await expectListOnReopen(page);
+  });
+
+  test('hiding QuickBar interrupts an editor exit started by blur', async ({ page }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await hideWithoutAnimation(page);
+    await expectListOnReopen(page);
+  });
+
+  test('failed hidden save keeps the drawing and error on reopen', async ({ page }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    await drag(page);
+    await page.evaluate(() => ((window as any).failAnnotation = true));
+    await hideWithoutAnimation(page);
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+    await expect(editor(page).getByRole('alert')).toContainText('Could not save');
+    await expect(editor(page).getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
   });
 
   test('rectangle saves before Enter takes the image', async ({ page }) => {
@@ -4226,11 +4360,9 @@ test.describe('image annotation', () => {
             requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
           )
       );
-      expect(
-        await editor(page)
-          .locator('footer')
-          .evaluate((el) => el.scrollWidth <= el.clientWidth)
-      ).toBe(true);
+      for (const area of [editor(page), editor(page).locator('footer')]) {
+        expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      }
       expect(
         await icons.evaluateAll((nodes) =>
           nodes.every((node) => {

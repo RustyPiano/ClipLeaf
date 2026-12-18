@@ -224,7 +224,7 @@
     {/if}
   </header>
   <div
-    class="min-h-0 flex-1 overflow-auto p-4 text-[13px] leading-relaxed [overflow-wrap:anywhere] select-text"
+    class="min-h-0 flex-1 overflow-auto overscroll-contain p-4 text-[13px] leading-relaxed [overflow-wrap:anywhere] select-text"
     aria-busy={pending}
   >
     {#if errorMessage}<p role="status">{errorMessage}</p>

@@ -66,7 +66,7 @@
 <svelte:window onfocus={checkAccessibility} />
 
 <section
-  class="absolute inset-0 z-40 flex flex-col overflow-y-auto rounded-xl bg-card text-card-foreground"
+  class="absolute inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain rounded-xl bg-card text-card-foreground"
   aria-labelledby="onboarding-title"
 >
   <div class="m-auto w-full max-w-md px-8 py-8">
