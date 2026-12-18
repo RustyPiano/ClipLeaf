@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Undo2 } from 'lucide-svelte';
   import EditorShell from '$lib/components/quickbar/EditorShell.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { i18n } from '$lib/i18n';
   import { wordAt } from '$lib/utils/clip-items';
+  import { shortcutLabel } from '$lib/utils/shortcut';
   import { userError } from '$lib/utils/user-error';
   import type { ClipDetail, PasteMode } from '$lib/types';
   import CellGrid from './CellGrid.svelte';
@@ -37,7 +39,7 @@
           manual: 'Select',
         }
   );
-  let body: HTMLDivElement;
+  let body = $state<HTMLDivElement>();
   let content = $state.raw<Content>();
   let modes = $state.raw(new Map<Mode, Span[]>());
   let mode = $state<Mode>('manual');
@@ -46,6 +48,7 @@
   const excluded = new Map<Mode, Set<number>>();
   let revision = $state(0);
   const history: (() => void)[] = [];
+  let historySize = $state(0);
   const choices = $derived([...modes.keys()]);
   const spans = $derived(mode === 'manual' ? manual : (modes.get(mode) ?? []));
   const parts = $derived(content && mode !== 'cells' ? displayParts(content, spans) : []);
@@ -84,9 +87,19 @@
       .catch((reason) => (error = userError(reason, 'loadContentFailed')));
   });
 
+  function pushHistory(revert: () => void) {
+    history.push(revert);
+    historySize = history.length;
+  }
+
+  function undo() {
+    history.pop()?.();
+    historySize = history.length;
+  }
+
   function changeManual(next: Span[]) {
     const previous = manual;
-    history.push(() => {
+    pushHistory(() => {
       manual = previous;
       mode = 'manual';
     });
@@ -107,14 +120,14 @@
       revision++;
       mode = current;
     }
-    history.push(flip);
+    pushHistory(flip);
     flip();
   }
 
   function key(event: KeyboardEvent) {
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
       event.preventDefault();
-      history.pop()?.();
+      undo();
     } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       mode =
@@ -128,7 +141,7 @@
   let down: MouseEvent | undefined;
   let firstClick: (() => void) | undefined;
   function begin(event: MouseEvent) {
-    if (event.button !== 0 || !body.contains(event.target as Node)) return;
+    if (event.button !== 0 || !body?.contains(event.target as Node)) return;
     down = event;
     if (event.detail === 1) firstClick = undefined;
   }
@@ -136,7 +149,7 @@
   function finish(event: MouseEvent) {
     const start = down;
     down = undefined;
-    if (!start || !content || clipActions.isUsing) return;
+    if (!start || !body || !content || clipActions.isUsing) return;
     const selection = window.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     const drag = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) >= 3;
@@ -151,7 +164,7 @@
         const word = wordAt(content.text, offset);
         if (word?.isWordLike) span = { start: word.index, end: word.index + word.segment.length };
       }
-      if (firstClick && history.at(-1) === firstClick) history.pop()?.();
+      if (firstClick && history.at(-1) === firstClick) undo();
     } else if (!drag && start.target instanceof Element) {
       const piece = start.target.closest<HTMLElement>('[data-piece]');
       if (piece) {
@@ -177,16 +190,14 @@
 <svelte:window onmousedown={begin} onmouseup={finish} />
 {#snippet pieces(index: number)}
   {#each parts[index] as part}
-    <span
-      data-start={part.start}
-      data-piece={part.index}
-      class:marked={part.index !== undefined && !!numbers[part.index]}
-      class:excluded={part.index !== undefined && !numbers[part.index]}
-    >
-      {content!.text.slice(
-        part.start,
-        part.end
-      )}{#if part.last && part.index !== undefined && numbers[part.index]}<span
+    <span data-start={part.start} data-piece={part.index}>
+      <span
+        class:marked={part.index !== undefined && !!numbers[part.index]}
+        class:excluded={part.index !== undefined && !numbers[part.index]}
+      >
+        {content!.text.slice(part.start, part.end)}
+      </span>{#if part.last && part.index !== undefined && numbers[part.index]}<span
+          class="piece-num"
           data-number={numbers[part.index]}
         ></span>{/if}
     </span>
@@ -204,25 +215,40 @@
   onUse={use}
 >
   {#snippet tools()}
-    <div class="qb-tabs flex gap-0.5 rounded-lg p-0.5">
-      {#each choices as choice}
+    <div class="flex min-w-0 items-center gap-1.5">
+      <div class="qb-tabs flex gap-0.5 rounded-lg p-0.5">
+        {#each choices as choice}
+          <button
+            type="button"
+            aria-pressed={mode === choice}
+            class="mode-btn rounded-md px-2.5 py-1.5 font-medium"
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => (mode = choice)}
+          >
+            {labels[choice]}
+          </button>
+        {/each}
+      </div>
+      {#if historySize > 0}
         <button
           type="button"
-          aria-pressed={mode === choice}
-          class="rounded-md px-2.5 py-1.5 font-medium"
+          class="split-undo inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          title={t.undo + ' · ' + shortcutLabel('CommandOrControl+Z')}
           onmousedown={(e) => e.preventDefault()}
-          onclick={() => (mode = choice)}
+          onclick={undo}
         >
-          {labels[choice]}
+          <Undo2 size={14} aria-hidden="true" />
+          <span>{t.undo}</span>
         </button>
-      {/each}
+      {/if}
     </div>
   {/snippet}
   <div bind:this={body} class="reader h-full cursor-text overflow-auto select-text">
     {#if content?.columns}
-      <div class="p-5 text-[15px] leading-7">
+      <div class="sheet-wrap" class:single={content.columns === 1}>
         <CellGrid
           {content}
+          scroller={body}
           numbers={mode === 'cells' ? numbers : undefined}
           render={mode === 'cells' ? undefined : pieces}
         />
@@ -237,6 +263,19 @@
   .reader {
     background: var(--qb-surface);
     color: var(--foreground);
+    overflow-anchor: none;
+  }
+  .sheet-wrap {
+    min-width: 100%;
+    width: max-content;
+    box-sizing: border-box;
+    padding: 1.25rem 1.5rem;
+  }
+  .sheet-wrap.single {
+    width: 100%;
+  }
+  .sheet-wrap > :global(.cells) {
+    margin-inline: auto;
   }
   .prose {
     margin: auto;
@@ -247,44 +286,73 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  .prose [data-piece] {
+    cursor: pointer;
+    transition:
+      opacity 80ms ease-out,
+      background-color 80ms ease-out;
+  }
   .marked {
     color: var(--mark-fg);
     background: var(--mark-bg);
     box-shadow: 0 0 0 2px var(--mark-bg);
-    border-radius: 2px;
+    border-radius: 3px;
+  }
+  .prose .marked:hover {
+    background: color-mix(in srgb, var(--mark-bg) 72%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--mark-bg) 72%, transparent);
   }
   .excluded {
-    opacity: 0.4;
+    opacity: 0.42;
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
   }
-  .reader :global([data-number])::after {
+  .prose .excluded:hover {
+    opacity: 0.85;
+    text-decoration: none;
+  }
+  .piece-num {
+    display: inline;
+  }
+  .piece-num::after {
     content: attr(data-number);
-    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: 1px;
+    margin-left: 5px;
     pointer-events: none;
     user-select: none;
-    background: var(--toast-bg);
-    color: var(--toast-fg);
-    font: 500 10px/15px system-ui;
-    min-width: 15px;
-    padding-inline: 3px;
-    border-radius: 99px;
-    text-align: center;
+    min-width: 17px;
+    height: 16px;
+    padding-inline: 4px;
+    border-radius: 4px;
+    font: 500 10px/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    box-shadow: 0 0 0 1px var(--qb-surface);
+    background: var(--bg-kbd);
+    color: var(--muted-foreground);
+    border: 0.5px solid var(--border-kbd);
   }
-  .reader :global([role='cell'][data-number])::after {
-    top: 4px;
-    right: 4px;
-  }
-  .marked [data-number] {
-    position: relative;
-  }
-  .marked [data-number]::after {
-    bottom: calc(100% - 1px);
-    right: -0.45rem;
+  .prose .piece-num::after {
+    min-width: 18px;
+    height: 17px;
+    font-size: 11px;
   }
   @media (max-width: 620px) {
-    button {
+    .sheet-wrap {
+      padding: 0.75rem;
+    }
+    .prose {
+      width: min(88%, 41rem);
+      padding: 1.5rem 0;
+    }
+    .mode-btn {
       padding-inline: 5px;
+      font-size: 11px;
+    }
+    .split-undo {
+      padding-inline: 6px;
       font-size: 11px;
     }
   }

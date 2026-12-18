@@ -522,6 +522,51 @@
     }
   }
 
+  function handleEscape() {
+    if (
+      preview?.clearImageSelection() ||
+      clipDetails.cancelActive(previewTransfer?.id ?? selectedItem?.id)
+    )
+      return;
+    hover.disarm();
+    selectionStore.cancelUse();
+    if (narrow && narrowOpen) togglePreview();
+    else if (clipboardStore.newFavoriteOpen) {
+      clipboardStore.resetNewFavoriteDraft();
+      focusSearch();
+    } else if (multiCount) {
+      selectionStore.clearSelection();
+    } else if (history) {
+      clipboardStore.leaveCopyHistory();
+    } else if (clipboardStore.searchQuery.trim() || clipboardStore.hasFilter) {
+      void clipboardStore.clearSearch({ resetFilter: true });
+      focusSearch();
+    } else {
+      void clipboardStore.hideQuickbar();
+    }
+  }
+
+  function submitActiveEdit() {
+    if (labelEditorVisible || clipboardStore.newFavoriteOpen) {
+      quickbar.querySelector<HTMLFormElement>('form[data-row-editor]')?.requestSubmit();
+    } else if (showPreview && selectedItem?.id === clipboardStore.editingClipId) {
+      preview?.saveEditContent();
+    }
+  }
+
+  function cancelActiveEdit() {
+    if (labelEditorVisible && clipboardStore.editingLabelId) {
+      delete clipboardStore.labelDrafts[clipboardStore.editingLabelId];
+      clipboardStore.editingLabelId = null;
+      focusSearch();
+    } else if (clipboardStore.newFavoriteOpen) {
+      clipboardStore.resetNewFavoriteDraft();
+      focusSearch();
+    } else if (showPreview && selectedItem?.id === clipboardStore.editingClipId) {
+      preview?.cancelEditContent();
+    }
+  }
+
   function handleKey(event: KeyboardEvent) {
     if (editorOpen || clipActions.dragging) return;
     if (form) return templateEditor?.handleKey(event);
@@ -619,22 +664,7 @@
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      hover.disarm();
-      selectionStore.cancelUse();
-      if (narrow && narrowOpen) togglePreview();
-      else if (clipboardStore.newFavoriteOpen) {
-        clipboardStore.resetNewFavoriteDraft();
-        focusSearch();
-      } else if (multiCount) {
-        selectionStore.clearSelection();
-      } else if (history) {
-        clipboardStore.leaveCopyHistory();
-      } else if (clipboardStore.searchQuery.trim() || clipboardStore.hasFilter) {
-        void clipboardStore.clearSearch({ resetFilter: true });
-        focusSearch();
-      } else {
-        void clipboardStore.hideQuickbar();
-      }
+      handleEscape();
       return;
     }
     const input = target.id === SEARCH_INPUT_ID;
@@ -880,6 +910,7 @@
           {mergeLabel}
           {openNewPinned}
           onLearn={tips.learn}
+          onMoreActions={openActions}
           onFilter={(filter) => {
             clipboardStore.setFilter(filter);
             list?.scrollToTop();
@@ -956,6 +987,7 @@
             item={selectedItem}
             onFilterSource={host.filter}
             onDetail={host.detail}
+            onMoreActions={openActions}
           />
         {/if}
       </aside>
@@ -976,7 +1008,7 @@
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   <footer
     class="qb-footer relative flex flex-none items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-muted-foreground"
-    inert={onboardingOpen || !!form}
+    inert={onboardingOpen}
   >
     <QuickBarHints
       {pasteTarget}
@@ -991,9 +1023,31 @@
       counts={{ selected: multiCount, skippedImages }}
       stitchLabel={stitching ? mergeLabel : undefined}
       backToList={narrow && showPreview}
+      onEnter={() => {
+        if (actionTarget) actionList?.trigger('default');
+        else if (editing) submitActiveEdit();
+        else void useSelection('default');
+      }}
+      onOpposite={() => {
+        if (actionTarget) actionList?.trigger('opposite');
+        else if (editing) submitActiveEdit();
+        else void useSelection('opposite');
+      }}
+      onAlternate={() => {
+        if (form) templateEditor?.submit(false, true);
+        else void useSelection('default', true);
+      }}
+      onMoreActions={openActions}
+      onEscape={() => {
+        if (form) {
+          if (!clipActions.isUsing) closeTemplate();
+        } else if (actionTarget) closeActions();
+        else if (editing) cancelActiveEdit();
+        else handleEscape();
+      }}
     />
 
-    <div class="flex flex-none items-center gap-1">
+    <div class="flex flex-none items-center gap-1" inert={!!form}>
       {#if clipboardStore.update?.latestVersion}
         <button
           type="button"

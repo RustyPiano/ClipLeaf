@@ -337,6 +337,10 @@
     return current;
   }
 
+  export function trigger(mode: PasteMode = 'default') {
+    if (current) void execute(current, mode);
+  }
+
   export function handleKey(event: KeyboardEvent) {
     if (composing || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
@@ -489,8 +493,30 @@
         >
           <span class="truncate">{current.label}</span>
           {#if current.options && current.options.length > 1}
-            <span class="shrink-0">
-              ← {current.imagePreview ? value : option + 1 + ' / ' + current.options.length} →
+            <span class="inline-flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                class="rounded px-1 text-muted-foreground hover:bg-[var(--qb-hover)] hover:text-foreground"
+                aria-label={labels.previousOption}
+                title={labels.previousOption + ' · ←'}
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => changeOption(-1)}
+              >
+                ←
+              </button>
+              <span>
+                {current.imagePreview ? value : option + 1 + ' / ' + current.options.length}
+              </span>
+              <button
+                type="button"
+                class="rounded px-1 text-muted-foreground hover:bg-[var(--qb-hover)] hover:text-foreground"
+                aria-label={labels.nextOption}
+                title={labels.nextOption + ' · →'}
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => changeOption(1)}
+              >
+                →
+              </button>
             </span>
           {/if}
         </header>
@@ -542,6 +568,7 @@
             <button
               type="button"
               class="mr-auto text-muted-foreground hover:text-foreground"
+              title={alternate + ' · ' + shortcutLabel('CommandOrControl+Enter')}
               disabled={pending || !!errorMessage || clipActions.isUsing}
               onmousedown={(e) => e.preventDefault()}
               onclick={() => execute(current, 'opposite')}

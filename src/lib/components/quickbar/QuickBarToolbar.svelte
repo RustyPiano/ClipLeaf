@@ -13,12 +13,14 @@
     openNewPinned,
     onFilter,
     onLearn,
+    onMoreActions,
   }: {
     displayItems: ClipItem[];
     mergeLabel: string;
     openNewPinned: () => void;
     onFilter: (filter: ClipFilter) => void;
     onLearn: (key: 'sequence') => void;
+    onMoreActions: () => void;
   } = $props();
 
   const t = $derived(i18n.t);
@@ -72,6 +74,16 @@
           {t.sequence}
         </button>
       {/if}
+      <button
+        type="button"
+        class="rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45"
+        disabled={clipboardStore.interactionPending || clipActions.isUsing}
+        title={t.moreActions + ' · ' + shortcutLabel('CommandOrControl+K')}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={onMoreActions}
+      >
+        {t.moreActions}
+      </button>
       <button
         type="button"
         class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"

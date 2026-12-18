@@ -40,6 +40,7 @@
     HardDrive,
     Loader2,
     MapPinOff,
+    MoreHorizontal,
     Pencil,
     Star,
     Trash2,
@@ -52,6 +53,7 @@
   let {
     item,
     onDetail,
+    onMoreActions,
     onFilterSource,
     multiCount,
     mergeCount,
@@ -66,6 +68,7 @@
   }: {
     item: ClipItem | undefined;
     onDetail: ActionHost['detail'];
+    onMoreActions: () => void;
     onFilterSource: (app: string) => void;
     multiCount: number;
     mergeCount: number;
@@ -92,6 +95,7 @@
   let body: HTMLDivElement | undefined = $state();
   let imageDimensions = $state<{ width: number; height: number } | null>(null);
   let imagePreview = $state<ImagePreview>();
+  let clipEditor = $state<ClipEditor>();
   let savingContent = $state(false);
   let copied = $state<string | number | null>(null);
   let showQrCode = $state(false);
@@ -433,6 +437,14 @@
     if (await clipActions.copyToClipboard(item)) markCopied(id, 'item');
   }
 
+  export function saveEditContent() {
+    void clipEditor?.saveContent();
+  }
+
+  export function cancelEditContent() {
+    clipEditor?.cancelEditContent();
+  }
+
   export function clearImageSelection() {
     return imagePreview?.clearSelection();
   }
@@ -507,45 +519,58 @@
           />
         {/if}
       </div>
-      {#if !multi && !editingContent}
+      {#if !editingContent}
         <div class="flex flex-none items-center gap-0.5">
-          <button
-            type="button"
-            class="preview-icon-btn {item.isPinned ? 'is-pinned animate-pin-pop' : ''}"
-            title={item.isPinned ? t.unpin : t.pin}
-            aria-label={item.isPinned ? t.unpin : t.pin}
-            aria-pressed={item.isPinned}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => void clipboardStore.togglePin(item.id, false)}
-          >
-            <Star class="h-3.5 w-3.5 {item.isPinned ? 'fill-current' : ''}" />
-          </button>
-          {#if item.contentType === 'text' || item.contentType === 'image'}
-            {@const action = editAction(item, onDetail)}
-            {@const disabled = item.contentType === 'text' && !canEdit}
+          {#if !multi}
             <button
               type="button"
-              class="preview-icon-btn"
-              title={disabled
-                ? t.cannotEditTruncated
-                : action.label + ' · ' + shortcutLabel(action.shortcut!)}
-              aria-label={action.label}
-              {disabled}
+              class="preview-icon-btn {item.isPinned ? 'is-pinned animate-pin-pop' : ''}"
+              title={item.isPinned ? t.unpin : t.pin}
+              aria-label={item.isPinned ? t.unpin : t.pin}
+              aria-pressed={item.isPinned}
               onmousedown={(event) => event.preventDefault()}
-              onclick={() => action.run('default', '')}
+              onclick={() => void clipboardStore.togglePin(item.id, false)}
             >
-              <Pencil class="h-3.5 w-3.5" />
+              <Star class="h-3.5 w-3.5 {item.isPinned ? 'fill-current' : ''}" />
+            </button>
+            {#if item.contentType === 'text' || item.contentType === 'image'}
+              {@const action = editAction(item, onDetail)}
+              {@const disabled = item.contentType === 'text' && !canEdit}
+              <button
+                type="button"
+                class="preview-icon-btn"
+                title={disabled
+                  ? t.cannotEditTruncated
+                  : action.label + ' · ' + shortcutLabel(action.shortcut!)}
+                aria-label={action.label}
+                {disabled}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => action.run('default', '')}
+              >
+                <Pencil class="h-3.5 w-3.5" />
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="preview-icon-btn is-danger"
+              title={t.delete}
+              aria-label={t.delete}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => void clipboardStore.deleteItem(item.id)}
+            >
+              <Trash2 class="h-3.5 w-3.5" />
             </button>
           {/if}
           <button
             type="button"
-            class="preview-icon-btn is-danger"
-            title={t.delete}
-            aria-label={t.delete}
+            class="preview-icon-btn"
+            title={t.moreActions + ' · ' + shortcutLabel('CommandOrControl+K')}
+            aria-label={t.moreActions}
+            disabled={clipActions.isUsing}
             onmousedown={(event) => event.preventDefault()}
-            onclick={() => void clipboardStore.deleteItem(item.id)}
+            onclick={onMoreActions}
           >
-            <Trash2 class="h-3.5 w-3.5" />
+            <MoreHorizontal class="h-3.5 w-3.5" />
           </button>
         </div>
       {/if}
@@ -554,6 +579,7 @@
     <div bind:this={body} class="min-h-0 flex-1 overflow-auto p-4" aria-busy={loading}>
       {#if editingContent}
         <ClipEditor
+          bind:this={clipEditor}
           itemId={item.id}
           suggested={activeTip === 'edit'}
           bind:savingContent

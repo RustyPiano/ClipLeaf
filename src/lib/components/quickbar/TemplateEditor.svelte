@@ -16,7 +16,7 @@
 
   onMount(() => inputs[0].focus({ preventScroll: true }));
 
-  function submit(opposite = false, literal = false) {
+  export function submit(opposite = false, literal = false) {
     const mode = opposite ? (form.mode === 'default' ? 'opposite' : 'default') : form.mode;
     void clipActions.useTemplate(
       form.item,
@@ -70,12 +70,35 @@
   <footer
     class="flex flex-none items-center justify-between gap-2 border-t border-border px-3 py-2"
   >
-    <Button variant="ghost" size="sm" onclick={close} disabled={clipActions.isUsing}>
+    <Button
+      variant="ghost"
+      size="sm"
+      title={t.cancel + ' · Esc'}
+      onclick={close}
+      disabled={clipActions.isUsing}
+    >
       {t.cancel}
     </Button>
-    <Button size="sm" class="h-7 gap-1.5" onclick={() => submit()} disabled={clipActions.isUsing}>
-      {paste ? t.paste : t.copy}
-      <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
-    </Button>
+    <div class="flex items-center gap-1">
+      <Button
+        variant="ghost"
+        size="sm"
+        title={(paste ? t.copy : t.paste) + ' · ' + shortcutLabel('CommandOrControl+Enter')}
+        onclick={() => submit(true)}
+        disabled={clipActions.isUsing}
+      >
+        {paste ? t.copy : t.paste}
+      </Button>
+      <Button
+        size="sm"
+        class="h-7 gap-1.5"
+        title={(paste ? t.paste : t.copy) + ' · ' + shortcutLabel('Enter')}
+        onclick={() => submit()}
+        disabled={clipActions.isUsing}
+      >
+        {paste ? t.paste : t.copy}
+        <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
+      </Button>
+    </div>
   </footer>
 </div>
