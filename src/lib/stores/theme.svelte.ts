@@ -23,10 +23,12 @@ function createThemeStore() {
       return theme;
     },
     setTheme(newTheme: Theme, x: number, y: number) {
-      const apply = () =>
+      const apply = () => {
         flushSync(() => {
           theme = newTheme;
         });
+        localStorage.setItem('theme', newTheme);
+      };
       if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
         apply();
         return;
