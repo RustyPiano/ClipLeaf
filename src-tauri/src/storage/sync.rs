@@ -1375,23 +1375,15 @@ impl ClipStorage {
     }
 
     pub fn sync_reader(&self) -> Result<Option<Self>> {
-        let Some(path) = self.conn.path().filter(|path| !path.is_empty()) else {
-            return Ok(None);
-        };
-        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        conn.execute_batch("BEGIN")?;
-        Ok(Some(Self {
-            metadata: Default::default(),
-            conn,
-            data_dir: self.data_dir.clone(),
-            output_root: None,
-            deleted: self
+        let mut reader = self.read_snapshot()?;
+        if let Some(reader) = &mut reader {
+            reader.deleted = self
                 .deleted
                 .as_ref()
                 .filter(|d| d.origin.as_ref().is_some_and(Origin::remote))
-                .cloned(),
-            paired: self.paired,
-        }))
+                .cloned();
+        }
+        Ok(reader)
     }
 
     pub fn export_changes(
