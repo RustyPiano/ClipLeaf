@@ -30,7 +30,7 @@
 
 ### 规则库
 
-- 规则文件是 `website/public/rules/tracking-rules-v1.json`。应用编译时通过 `include_str!` 内置一份，官网把同一文件发布在 `https://clipleaf.app/rules/tracking-rules-v1.json`。
+- 规则文件是 `src-tauri/rules/tracking-rules-v1.json`。应用编译时通过 `include_str!` 内置一份。官网代码不在本仓库，构建时从本仓库 `main` 下载同一文件，发布在 `https://clipleaf.app/rules/tracking-rules-v1.json`。`main` 上的规则文件变化后，`website-rules.yml` 等 GitHub 原始文件地址返回新内容，再通过 `VERCEL_DEPLOY_HOOK` 请求重建官网。
 - `sites` 按顺序匹配，第一条同时匹配域名和路径的规则生效。以斜杠结尾的路径匹配该目录，其余路径匹配完整端点。有 `keep` 的规则只保留列出的参数；否则去掉 `remove` 和 `globalParams` 中的参数。以 `*` 结尾的参数名按前缀匹配，参数名不区分大小写。`pathCut` 从第一个以指定前缀开头的路径段起截断路径（如亚马逊的 `/ref=`）。`shareTexts` 是只用于手动操作的分享话术正则。
 - 每条规则都必须带 `examples`（输入和期望输出）。加载时逐条执行，并核对客户端内置的 YouTube 评论、时间和多视频链接样例，任何一条不符就拒绝整个文件。`cargo test` 因此会校验内置规则。修改规则后要提高 `version`，已安装的应用才会接受新文件。
 - “自动检查更新”打开时，每天的更新检查之后下载规则文件（20 秒超时，最大 1 MiB）。只有版本号比当前更高且所有示例通过时才接受：下载时边读边检查大小。先写入应用缓存目录的临时文件，再改名替换，然后替换内存中的规则。启动时如果缓存文件的版本高于内置版本就使用缓存文件。下载复用更新器安装的 rustls 加密实现，还没安装时本轮跳过，第二天再试。

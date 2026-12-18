@@ -48,11 +48,7 @@
 - macOS 可用 `brew install --cask rustypiano/tap/clipleaf` 安装。v2.10.1 的 Homebrew [自动推送再次返回 403](https://github.com/RustyPiano/ClipLeaf/actions/runs/49058684016/job/150905099759)，已[手动同步版本和两份 DMG 的 SHA-256](https://github.com/RustyPiano/homebrew-tap/commit/1f4f8349dab71707b679794ca4444eb6e620087a)。下次发布前仍需核查 `HOMEBREW_TAP_TOKEN` 的写权限。[WinGet 首次提交](https://github.com/microsoft/winget-pkgs/pull/495870) 使用 Windows x64 MSI，等待审核。
 - [v2.10.1 发布构建](https://github.com/RustyPiano/ClipLeaf/actions/runs/49058064331)及[公开下载验证](https://github.com/RustyPiano/ClipLeaf/actions/runs/49058684016/job/150904859151)已通过。已核对 17 个附件的 SHA-256、更新清单的 11 个平台条目、7 份更新包签名和两份 macOS 安装包内的应用签名。
 - 从 ClipMan 升级到 ClipLeaf 时，数据迁移和 macOS 辅助功能重新授权见 [ADR 0023](../adr/0023-clipleaf-rename.md)。
-- **产品页**：[clipleaf.app](https://clipleaf.app) 使用本仓库 `website/`，Vercel 项目 `clipleaf-page` 跟随 `main` 部署。构建时读取最新公开更新清单生成下载链接，并预渲染中文 `/` 和英文 `/en/` 两个页面，附带 hreflang、JSON-LD、`sitemap.xml` 和 `llms.txt`（ADR 0025）。首屏演示会自动演示一次复制，访客在页面上复制的文字会进入演示面板；滑过后右下角有跟随浮窗。
-- 产品页使用本地字体。中英文标题共用 15.5 KB 的字体文件，正文和等宽字体各用一个可变字重文件。网页演示中的粘贴和定位文件标为模拟操作。
-- 官网[中文演示](https://clipleaf.app/#demo)和[英文演示](https://clipleaf.app/en/#demo)默认展示 35.5 秒宣传片，可切换到 56.1 秒完整演示，两片均有独立封面和可选字幕。宣传片沿用 `/demo/clipleaf-{zh,en}.mp4`，完整演示在 `/demo/clipleaf-full-{zh,en}.mp4`。
-- `bun run promo:render --film` 默认生成中文横版，加 `--lang zh,en --format 16x9,9x16,3x4` 生成六版宣传片。竖版单独编排了聊天、搜索、文档和主题镜头。`bun run promo:render` 生成六版完整演示。
-- 中英文 README 的动图和[科技爱好者周刊](https://github.com/ruanyf/weekly/issues/14258)、[Reddit](https://www.reddit.com/r/macapps/comments/1y9u1dz/comment/19tlu38l2g5hg/) 的链接指向官网演示区。[小众软件](https://meta.appinn.net/t/topic/97712)直接嵌入中文 MP4。[HelloGitHub](https://hellogithub.com/user/Q7uYKLHZe3DhGSo/repo) 投稿使用中文演示链接，公开状态未确认。
+- 官网和宣传片在单独的私有仓库维护，Vercel 项目 `clipleaf-page` 从那里部署。官网构建时从本仓库 `main` 下载去跟踪规则，规则变化时 `website-rules.yml` 请求重建（ADR 0027）。发布说明放在 `.github/release-notes/`。
 
 ## 待办
 

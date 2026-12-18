@@ -10,7 +10,7 @@ use url::Url;
 use crate::AppState;
 
 const RULES_URL: &str = "https://clipleaf.app/rules/tracking-rules-v1.json";
-const BUNDLED_RULES: &str = include_str!("../../website/public/rules/tracking-rules-v1.json");
+const BUNDLED_RULES: &str = include_str!("../rules/tracking-rules-v1.json");
 const CACHE_FILE: &str = "tracking-rules-v1.json";
 const MAX_RULES_BYTES: usize = 1024 * 1024;
 

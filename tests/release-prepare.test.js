@@ -63,7 +63,8 @@ function fixture(version = '1.2.3') {
   for (const file of ['README.md', 'README_ZH.md']) {
     writeFileSync(join(repository, file), `ClipLeaf_${version}_aarch64.dmg\n`);
   }
-  writeFileSync(join(repository, 'release_notes_1.2.4.md'), '## 修复\n\n- 保存富文本。\n');
+  mkdirSync(join(repository, '.github/release-notes'), { recursive: true });
+  writeFileSync(join(repository, '.github/release-notes/1.2.4.md'), '## 修复\n\n- 保存富文本。\n');
   succeeds(repository, ['git', 'init', '-b', 'main']);
   succeeds(repository, ['git', 'config', 'user.name', 'Release Test']);
   succeeds(repository, ['git', 'config', 'user.email', 'release-test@example.invalid']);
@@ -114,7 +115,7 @@ test('valid same-version reruns preserve notes and manifest consistency', () => 
   const firstDiff = succeeds(repository, ['git', 'diff']);
   succeeds(repository, ['bash', 'scripts/release.sh', '1.2.4']);
   expect(succeeds(repository, ['git', 'diff'])).toBe(firstDiff);
-  expect(readFileSync(join(repository, 'release_notes_1.2.4.md'), 'utf8')).toBe(
+  expect(readFileSync(join(repository, '.github/release-notes/1.2.4.md'), 'utf8')).toBe(
     '## 修复\n\n- 保存富文本。\n'
   );
   succeeds(repository, ['bash', 'scripts/check-versions.sh', 'v1.2.4']);
