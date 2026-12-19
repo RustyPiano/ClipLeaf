@@ -10,7 +10,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
   import { settingsText } from '$lib/i18n/settings';
-  import { isLinux, isMac } from '$lib/utils/platform';
+  import { isLinux, isMac, isWindows } from '$lib/utils/platform';
   import { X } from 'lucide-svelte';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { quickbarLabels } from '$lib/i18n/quickbar';
@@ -272,6 +272,17 @@
             <p class="text-xs text-destructive" role="alert">{t.shortcutModifierRequired}</p>
           {/if}
         </div>
+        {#if field === 'globalShortcut' && isWindows}
+          <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+            <div class="min-w-0 space-y-0.5">
+              <span class="block text-sm font-medium leading-snug text-foreground">
+                {t.winVOpensQuickbar}
+              </span>
+              <p class="text-xs leading-snug text-muted-foreground">{t.winVOpensQuickbarDesc}</p>
+            </div>
+            <Switch id="win-v-opens-quickbar" bind:checked={settings.winVOpensQuickbar} />
+          </label>
+        {/if}
       {/each}
     </Card>
   </section>

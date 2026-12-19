@@ -103,10 +103,14 @@ unsafe extern "system" fn record_external_foreground_window(
     _thread_id: u32,
     _time: u32,
 ) {
-    if hwnd.is_invalid() || super::is_taskbar_window(hwnd) {
+    if hwnd.is_invalid() {
         return;
     }
     let id = hwnd.0 as isize;
+    super::input::foreground_window_changed(id);
+    if super::is_taskbar_window(hwnd) {
+        return;
+    }
     super::LAST_EXTERNAL_FOREGROUND.store(id, std::sync::atomic::Ordering::Relaxed);
     if let Some(app) = APP.get() {
         record(app, id);

@@ -12,8 +12,12 @@ const QUICKBAR_MAX_HEIGHT: f64 = 600.0;
 pub const QUICKBAR_HIDDEN_EVENT: &str = "quickbar-hidden";
 const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 
+#[cfg(windows)]
+mod input;
 #[cfg(any(windows, target_os = "macos"))]
 mod target;
+#[cfg(windows)]
+mod win_focus;
 
 static WINDOW_PINNED: AtomicBool = AtomicBool::new(false);
 static TEMPORARY_HOLD: AtomicBool = AtomicBool::new(false);
@@ -71,6 +75,10 @@ pub(crate) fn with_quickbar_open<T>(
         if hide {
             hide_quickbar_window(&window, HideReason::Use).map(|_| ())
         } else {
+            #[cfg(windows)]
+            if input::session_active() && !input::focus_taken() {
+                return Ok(());
+            }
             focus_quickbar(&window)
         }
     });
@@ -135,6 +143,18 @@ pub fn setup_windows(app: &AppHandle) -> Result<(), String> {
     register_quickbar_events(&quickbar);
     register_settings_events(&get_window(app, SETTINGS_WINDOW_LABEL)?);
 
+    #[cfg(windows)]
+    if let Err(error) = input::install(
+        app,
+        webview_hwnd(&quickbar)?.0 as isize,
+        app.state::<crate::AppState>()
+            .settings
+            .get()
+            .win_v_opens_quickbar,
+    ) {
+        log::error!("Failed to install QuickBar Windows input hooks: {error}");
+    }
+
     #[cfg(target_os = "macos")]
     target::watch(app);
     #[cfg(windows)]
@@ -167,13 +187,26 @@ pub fn toggle_quickbar_with_panel(
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
     let visible = quickbar.is_visible().map_err(to_string)?;
     let focused = quickbar.is_focused().map_err(to_string)?;
-    if visible && focused {
+    let no_focus_open = {
+        #[cfg(windows)]
+        {
+            visible && !focused && !window_pinned() && input::session_active()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    };
+    if visible && (focused || no_focus_open) {
         if window_pinned() || *panel_store.lock().unwrap() == panel {
             return hide_quickbar_and_restore(app, foreground_store);
         }
         *panel_store.lock().unwrap() = panel;
         return app
-            .emit("quickbar-opened", serde_json::json!({ "panel": panel }))
+            .emit(
+                "quickbar-opened",
+                serde_json::json!({ "panel": panel, "unfocused": no_focus_open }),
+            )
             .map_err(to_string);
     }
     show_quickbar_with_panel(app, foreground_store, panel_store, panel)
@@ -200,6 +233,25 @@ pub fn show_quickbar_with_panel(
     panel_store: &QuickBarPanelStore,
     panel: QuickBarPanel,
 ) -> Result<(), String> {
+    show_quickbar_internal(app, foreground_store, panel_store, panel, false)
+}
+
+pub fn show_quickbar_focused(
+    app: &AppHandle,
+    foreground_store: &ForegroundWindowStore,
+    panel_store: &QuickBarPanelStore,
+    panel: QuickBarPanel,
+) -> Result<(), String> {
+    show_quickbar_internal(app, foreground_store, panel_store, panel, true)
+}
+
+fn show_quickbar_internal(
+    app: &AppHandle,
+    foreground_store: &ForegroundWindowStore,
+    panel_store: &QuickBarPanelStore,
+    panel: QuickBarPanel,
+    force_focus: bool,
+) -> Result<(), String> {
     app.state::<crate::AppState>().sequence.cancel();
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
@@ -215,14 +267,50 @@ pub fn show_quickbar_with_panel(
     if quickbar.is_minimized().map_err(to_string)? {
         quickbar.unminimize().map_err(to_string)?;
     }
-    quickbar.show().map_err(to_string)?;
-    focus_quickbar(&quickbar)?;
+    let opened_unfocused = {
+        #[cfg(windows)]
+        {
+            let panel_hwnd = webview_hwnd(&quickbar)?.0 as isize;
+            let foreground = win_focus::foreground();
+            let target = *foreground_store.lock().unwrap();
+            let onboarding_completed = app
+                .state::<crate::AppState>()
+                .settings
+                .get()
+                .onboarding_completed;
+            let no_focus = !force_focus
+                && onboarding_completed
+                && input::available()
+                && target == Some(foreground)
+                && win_focus::can_open_without_focus(foreground, panel_hwnd);
+            if no_focus {
+                win_focus::show_no_activate(panel_hwnd)?;
+                input::begin_session(foreground);
+            } else {
+                input::direct_show();
+                win_focus::no_activate(panel_hwnd, false)?;
+                quickbar.show().map_err(to_string)?;
+                focus_quickbar(&quickbar)?;
+            }
+            no_focus
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = force_focus;
+            quickbar.show().map_err(to_string)?;
+            focus_quickbar(&quickbar)?;
+            false
+        }
+    };
     if geometry_changed {
         invalidate_panel_shadow(&quickbar);
     }
     *panel_store.lock().unwrap() = panel;
-    app.emit("quickbar-opened", serde_json::json!({ "panel": panel }))
-        .map_err(to_string)
+    app.emit(
+        "quickbar-opened",
+        serde_json::json!({ "panel": panel, "unfocused": opened_unfocused }),
+    )
+    .map_err(to_string)
 }
 
 pub fn hide_quickbar_and_restore(
@@ -323,7 +411,13 @@ fn register_quickbar_events(window: &WebviewWindow) {
                 log::error!("Failed to hide QuickBar on close: {}", e);
             }
         }
+        #[cfg(windows)]
+        tauri::WindowEvent::Focused(true) => input::mark_focus_taken(),
         tauri::WindowEvent::Focused(false) if !TEMPORARY_HOLD.load(Ordering::SeqCst) => {
+            #[cfg(windows)]
+            if input::session_active() && !input::focus_taken() {
+                return;
+            }
             if let Err(e) = hide_quickbar_window(&window_for_event, HideReason::Blur) {
                 log::error!("Failed to hide QuickBar on blur: {}", e);
             }
@@ -362,6 +456,15 @@ fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bo
     }
     if reason == HideReason::Blur {
         *QUICKBAR_BLURRED_AT.lock().unwrap() = Some(Instant::now());
+    }
+    #[cfg(windows)]
+    {
+        input::end_session(reason == HideReason::Use);
+        if let Ok(hwnd) = webview_hwnd(window) {
+            if let Err(error) = win_focus::no_activate(hwnd.0 as isize, false) {
+                log::warn!("Failed to clear QuickBar activation style: {error}");
+            }
+        }
     }
     window.hide().map_err(to_string)?;
     WINDOW_PINNED.store(false, Ordering::SeqCst);
@@ -625,10 +728,17 @@ pub fn previous_quickbar_focused(app: &AppHandle) -> Result<Option<bool>, String
     {
         return Ok(None);
     }
-    get_window(app, QUICKBAR_WINDOW_LABEL)?
-        .is_focused()
-        .map(Some)
-        .map_err(to_string)
+    let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
+    let focused = quickbar.is_focused().map_err(to_string)?;
+    #[cfg(windows)]
+    if !focused
+        && !window_pinned()
+        && input::session_active()
+        && quickbar.is_visible().map_err(to_string)?
+    {
+        return Ok(Some(true));
+    }
+    Ok(Some(focused))
 }
 
 pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
@@ -780,9 +890,83 @@ fn focus_quickbar(window: &WebviewWindow) -> Result<(), String> {
     window.set_focus().map_err(to_string)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn focus_quickbar(window: &WebviewWindow) -> Result<(), String> {
+    let panel = webview_hwnd(window)?.0 as isize;
+    win_focus::no_activate(panel, false)?;
+    win_focus::activate(panel)?;
+    window.set_focus().map_err(to_string)?;
+    input::mark_focus_taken();
+    Ok(())
+}
+
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 fn focus_quickbar(window: &WebviewWindow) -> Result<(), String> {
     window.set_focus().map_err(to_string)
+}
+
+#[cfg(windows)]
+pub(crate) fn activate_quickbar_for_input(
+    app: &AppHandle,
+    focus_search: bool,
+) -> Result<(), String> {
+    let window = get_window(app, QUICKBAR_WINDOW_LABEL)?;
+    focus_quickbar(&window)?;
+    if focus_search {
+        window
+            .emit("quickbar-focus-search", ())
+            .map_err(to_string)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn hide_quickbar_from_input(app: &AppHandle) -> Result<(), String> {
+    let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
+    if !quickbar.is_visible().map_err(to_string)? {
+        return Ok(());
+    }
+    hide_quickbar_window(&quickbar, HideReason::Blur).map(|_| ())
+}
+
+#[cfg(windows)]
+pub(crate) fn target_kept_focus(foreground: Option<isize>) -> bool {
+    input::take_last_hidden_kept(foreground)
+}
+
+pub fn set_win_v_opens_quickbar(enabled: bool) {
+    #[cfg(windows)]
+    input::set_win_v_enabled(enabled);
+    #[cfg(not(windows))]
+    let _ = enabled;
+}
+
+#[tauri::command]
+pub async fn request_quickbar_focus(app: AppHandle) -> Result<(), String> {
+    let app_for_action = app.clone();
+    run_action_on_main_thread(&app, "request_quickbar_focus", move || {
+        #[cfg(windows)]
+        {
+            if !input::session_active() || input::focus_taken() {
+                return Ok(());
+            }
+            activate_quickbar_for_input(&app_for_action, false)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = &app_for_action;
+            Ok(())
+        }
+    })
+}
+
+#[tauri::command]
+pub fn set_quickbar_search_focus(focused: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    input::search_focus(focused);
+    #[cfg(not(windows))]
+    let _ = focused;
+    Ok(())
 }
 
 fn focus_settings_window(window: &WebviewWindow) -> Result<(), String> {

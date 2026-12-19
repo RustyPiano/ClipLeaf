@@ -65,6 +65,8 @@ const zh = {
 
   autostart: '开机自启动',
   openClipLeaf: '打开 ClipLeaf',
+  winVOpensQuickbar: '用 Win+V 打开',
+  winVOpensQuickbarDesc: '代替系统剪贴板历史，关闭后恢复',
   shortcutUnset: '未设置',
   recordingHint: '按下快捷键',
   quickbarConflict: 'ClipLeaf 里已用于“{action}”，请换一个组合',
@@ -426,6 +428,8 @@ const en: Translations = {
 
   autostart: 'Launch at startup',
   openClipLeaf: 'Open ClipLeaf',
+  winVOpensQuickbar: 'Open with Win+V',
+  winVOpensQuickbarDesc: 'Replaces Windows clipboard history. Turn off to restore it.',
   shortcutUnset: 'Not set',
   recordingHint: 'Press shortcut',
   quickbarConflict: 'ClipLeaf already uses this for “{action}”. Choose another.',

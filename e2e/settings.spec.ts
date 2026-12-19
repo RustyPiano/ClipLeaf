@@ -30,6 +30,7 @@ useTauriMock('settings', () => {
     onboardingCompleted: true,
     autoCheckUpdates: true,
     trayClickOpensQuickbar: false,
+    winVOpensQuickbar: false,
     cleanTrackingLinks: false,
     trackingExcludedDomains: [],
   };
@@ -1687,4 +1688,44 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
       await page.keyboard.press('Escape');
     }
   }
+});
+
+for (const [platform, visible] of [
+  ['Windows NT 10.0', true],
+  ['Mac', false],
+  ['Linux', false],
+] as const) {
+  test(`Win+V switch visibility on ${platform}`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => value });
+    }, platform);
+    await page.goto('/');
+    const toggle = page.locator('#win-v-opens-quickbar');
+    if (visible) {
+      await expect(page.getByText('Open with Win+V', { exact: true })).toBeVisible();
+      await expect(
+        page.getByText('Replaces Windows clipboard history. Turn off to restore it.', {
+          exact: true,
+        })
+      ).toBeVisible();
+      await expect(toggle).not.toBeChecked();
+      await toggle.check();
+      await expect
+        .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.winVOpensQuickbar)
+        .toBe(true);
+    } else {
+      await expect(page.getByText('Open with Win+V', { exact: true })).toHaveCount(0);
+      await expect(toggle).toHaveCount(0);
+    }
+  });
+}
+
+test('Win+V switch uses Chinese labels on Windows', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Windows NT 10.0' });
+    (window as any).settings.locale = 'zh-CN';
+  });
+  await page.goto('/');
+  await expect(page.getByText('用 Win+V 打开', { exact: true })).toBeVisible();
+  await expect(page.getByText('代替系统剪贴板历史，关闭后恢复', { exact: true })).toBeVisible();
 });

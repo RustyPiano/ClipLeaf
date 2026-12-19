@@ -91,6 +91,7 @@ pub struct Settings {
     pub onboarding_completed: bool,
     pub auto_check_updates: bool,
     pub tray_click_opens_quickbar: bool,
+    pub win_v_opens_quickbar: bool,
     pub clean_tracking_links: bool,
     pub tracking_excluded_domains: Vec<String>,
 }
@@ -122,6 +123,7 @@ impl Default for Settings {
             onboarding_completed: true,
             auto_check_updates: true,
             tray_click_opens_quickbar: false,
+            win_v_opens_quickbar: false,
             clean_tracking_links: false,
             tracking_excluded_domains: Vec::new(),
         }
@@ -514,6 +516,34 @@ mod tests {
         }))
         .unwrap();
         assert_eq!("original", missing_key.paste_format);
+    }
+
+    #[test]
+    fn win_v_setting_defaults_off_and_round_trips() {
+        assert!(!Settings::default().win_v_opens_quickbar);
+        let legacy = serde_json::from_value::<Settings>(serde_json::json!({
+            "globalShortcut": "CommandOrControl+Shift+V"
+        }))
+        .unwrap();
+        assert!(!legacy.win_v_opens_quickbar);
+        let enabled = Settings {
+            win_v_opens_quickbar: true,
+            ..Settings::default()
+        };
+        assert!(
+            enabled
+                .clone()
+                .validate_and_normalize()
+                .unwrap()
+                .win_v_opens_quickbar
+        );
+        assert!(enabled.normalize_for_load().win_v_opens_quickbar);
+        let json = serde_json::to_value(Settings {
+            win_v_opens_quickbar: true,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert_eq!(json["winVOpensQuickbar"].as_bool(), Some(true));
     }
 
     #[test]
