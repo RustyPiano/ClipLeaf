@@ -186,7 +186,7 @@ impl KeyState {
     }
 
     fn is_typeable(key: u16) -> bool {
-        matches!(key, VK_SPACE.0 | VK_BACK.0 | VK_TAB.0 | VK_OEM_102.0)
+        [VK_SPACE.0, VK_BACK.0, VK_TAB.0, VK_OEM_102.0].contains(&key)
             || (VK_0.0..=VK_9.0).contains(&key)
             || (VK_A.0..=VK_Z.0).contains(&key)
             || (0x60..=0x6f).contains(&key)
@@ -257,17 +257,12 @@ impl KeyState {
         if repeated && !swallowed_before {
             return Outcome::pass();
         }
-        if repeated {
-            if context.window_focused && !matches!(key, VK_UP.0 | VK_DOWN.0 | VK_BACK.0) {
+        if repeated && ![VK_UP.0, VK_DOWN.0, VK_BACK.0].contains(&key) {
+            if context.window_focused {
                 self.swallowed[index] = false;
                 return Outcome::pass();
             }
-            if !context.window_focused && !matches!(key, VK_UP.0 | VK_DOWN.0 | VK_BACK.0) {
-                return Outcome {
-                    swallow: true,
-                    action: RouteAction::None,
-                };
-            }
+            return Outcome::swallow(RouteAction::None);
         }
         let outcome = self.route(key, scan, extended, context, repeated);
         let block = if context.window_focused && repeated {
