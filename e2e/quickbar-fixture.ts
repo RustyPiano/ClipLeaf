@@ -26,6 +26,7 @@ export function useQuickbarMock() {
       isLink: false,
       imageWidth: null as number | null,
       imageHeight: null as number | null,
+      hasQr: false,
     }));
     const isLinkText = (text: string) => /^\s*https?:\/\/\S+\s*$/.test(text);
     const decodeContent = (content: string) =>
@@ -76,6 +77,7 @@ export function useQuickbarMock() {
     };
     clips[3].hasHtml = true;
     clips[9] = { ...clips[2], id: 'clip-9', timestamp: clips[9].timestamp };
+    clips[2].hasQr = true;
     const agenda = document.createElement('canvas');
     agenda.width = 800;
     agenda.height = 520;
@@ -545,6 +547,7 @@ export function useQuickbarMock() {
           isLink: isLinkText(args.content),
           imageWidth: null,
           imageHeight: null,
+          hasQr: false,
         };
         clips.unshift(created);
         return structuredClone(created);

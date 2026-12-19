@@ -160,7 +160,7 @@
 <div
   class:invisible={!imageUrl || !imageDimensions}
   class="bg-muted flex min-h-24 items-center justify-center overflow-hidden rounded-lg border border-border p-2 [container-type:size]"
-  style:height={imageQrText || (!loading && !full) || full?.truncated
+  style:height={imageQrText || (item.hasQr && !full) || (!loading && !full) || full?.truncated
     ? 'calc(100% - 4.5rem)'
     : '100%'}
 >

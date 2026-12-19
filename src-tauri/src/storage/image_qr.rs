@@ -212,6 +212,12 @@ mod tests {
         assert_eq!(queued.into_iter().collect::<Vec<_>>(), ["newer", "older"]);
         let storage = Mutex::new(db);
         ClipStorage::decode_qr(&storage, "newer").unwrap();
+        let has_qr = |id| {
+            let item = storage.lock().unwrap().get_preview_by_id(id).unwrap();
+            item.unwrap().has_qr
+        };
+        assert!(has_qr("newer"));
+        assert!(!has_qr("older"));
         let remaining = backlog(&storage.lock().unwrap().conn, "image_qr").unwrap();
         assert_eq!(remaining.into_iter().collect::<Vec<_>>(), ["older"]);
     }
