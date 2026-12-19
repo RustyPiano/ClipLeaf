@@ -512,18 +512,13 @@ unsafe extern "system" fn on_keyboard(code: i32, message: WPARAM, data: LPARAM) 
     MODS.store(modifiers, SeqCst);
     CAPS.store(caps, SeqCst);
     let active_id = ACTIVE_ID.load(SeqCst);
-    match outcome.action {
-        RouteAction::Timeout => {
-            if active_id != 0 {
-                let _ = send_signal(active_id, Signal::Timeout);
-            }
-        }
-        RouteAction::Dismiss => {
-            if active_id != 0 {
-                let _ = send_signal(active_id, Signal::Dismiss);
-            }
-        }
-        _ => {}
+    let closing = match outcome.action {
+        RouteAction::Timeout => Some(Signal::Timeout),
+        RouteAction::Dismiss => Some(Signal::Dismiss),
+        _ => None,
+    };
+    if let Some(signal) = closing.filter(|_| active_id != 0) {
+        let _ = send_signal(active_id, signal);
     }
     let mut swallow = outcome.swallow;
     if swallow {
