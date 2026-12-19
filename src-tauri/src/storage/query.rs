@@ -81,7 +81,7 @@ impl ClipStorage {
             let items = stmt.query_map(params![limit, source_app], Self::preview_from_row)?;
             items.collect::<Result<Vec<_>>>()?
         };
-        self.fill_preview_dimensions(&mut items)?;
+        self.fill_image_details(&mut items)?;
         Ok(items)
     }
 
@@ -115,7 +115,7 @@ impl ClipStorage {
             )?;
             items.collect::<Result<Vec<_>>>()?
         };
-        self.fill_preview_dimensions(&mut items)?;
+        self.fill_image_details(&mut items)?;
         Ok(items)
     }
 
@@ -143,7 +143,7 @@ impl ClipStorage {
             let items = stmt.query_map([limit], Self::preview_from_row)?;
             items.collect::<Result<Vec<_>>>()?
         };
-        self.fill_preview_dimensions(&mut items)?;
+        self.fill_image_details(&mut items)?;
         Ok(items)
     }
 
@@ -171,7 +171,7 @@ impl ClipStorage {
                         stmt.query_map(params![time, boundary, limit + 1], Self::preview_from_row)?;
                     rows.collect::<Result<Vec<_>>>()?
                 };
-                self.fill_preview_dimensions(&mut previews)?;
+                self.fill_image_details(&mut previews)?;
                 let more = previews.len() > limit;
                 previews.truncate(limit);
                 let mut items = previews
@@ -490,7 +490,7 @@ impl ClipStorage {
             stmt.query_row([id], Self::preview_from_row).optional()?
         };
         if let Some(item) = item.as_mut() {
-            self.fill_preview_dimensions(std::slice::from_mut(item))?;
+            self.fill_image_details(std::slice::from_mut(item))?;
         }
         Ok(item)
     }
@@ -560,6 +560,7 @@ impl ClipStorage {
             highlights: None,
             image_width: None,
             image_height: None,
+            has_qr: false,
         })
     }
 
@@ -575,18 +576,22 @@ impl ClipStorage {
         Ok(crate::output::dimensions_from_reader(BufReader::new(blob)).ok())
     }
 
-    pub(super) fn fill_preview_dimensions(&self, items: &mut [ClipPreviewItem]) -> Result<()> {
+    pub(super) fn fill_image_details(&self, items: &mut [ClipPreviewItem]) -> Result<()> {
         for item in items
             .iter_mut()
             .filter(|item| item.content_type == ContentType::Image)
         {
-            let (clip_rowid, annotation_rowid): (i64, Option<i64>) = self.conn.query_row(
-                "SELECT clips.rowid, annotations.rowid FROM clips
+            let (clip_rowid, annotation_rowid, has_qr): (i64, Option<i64>, bool) =
+                self.conn.query_row(
+                    "SELECT clips.rowid, annotations.rowid,
+                 EXISTS(SELECT 1 FROM image_qr WHERE clip_id = clips.id AND body IS NOT NULL)
+                 FROM clips
                  LEFT JOIN annotations ON annotations.clip_id = clips.id
                  WHERE clips.id = ?1",
-                [&item.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
+                    [&item.id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+            item.has_qr = has_qr;
             let dimensions = match annotation_rowid {
                 Some(rowid) => self.blob_dimensions("annotations", "png", rowid)?,
                 None => self.blob_dimensions("clips", "content", clip_rowid)?,

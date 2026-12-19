@@ -211,7 +211,7 @@ impl ClipStorage {
                 })
                 .collect::<Result<Vec<_>>>()?
         };
-        self.fill_preview_dimensions(&mut items)?;
+        self.fill_image_details(&mut items)?;
         Ok(items)
     }
 }
