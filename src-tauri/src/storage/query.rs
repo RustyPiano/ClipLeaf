@@ -1,4 +1,5 @@
 use rusqlite::{params, OptionalExtension, Result, Row};
+use std::io::BufReader;
 
 use super::{
     join_file_paths, png_data_url, split_file_paths, string_to_rusqlite_error, ClipFilter,
@@ -67,18 +68,21 @@ impl ClipStorage {
         filter: ClipFilter,
         source_app: Option<&str>,
     ) -> Result<Vec<ClipPreviewItem>> {
-        let columns = preview_columns(TEXT_HEAD_PREVIEW);
-        let filter_sql = filter.sql_clause();
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {columns}
-             FROM clip_outputs
-             WHERE is_pinned = 0 AND ({filter_sql}) AND (?2 IS NULL OR source_app = ?2)
-             ORDER BY timestamp DESC, id DESC
-             LIMIT ?1"
-        ))?;
-
-        let items = stmt.query_map(params![limit, source_app], Self::preview_from_row)?;
-        items.collect()
+        let mut items = {
+            let columns = preview_columns(TEXT_HEAD_PREVIEW);
+            let filter_sql = filter.sql_clause();
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {columns}
+                 FROM clip_outputs
+                 WHERE is_pinned = 0 AND ({filter_sql}) AND (?2 IS NULL OR source_app = ?2)
+                 ORDER BY timestamp DESC, id DESC
+                 LIMIT ?1"
+            ))?;
+            let items = stmt.query_map(params![limit, source_app], Self::preview_from_row)?;
+            items.collect::<Result<Vec<_>>>()?
+        };
+        self.fill_preview_dimensions(&mut items)?;
+        Ok(items)
     }
 
     pub fn get_recent_clip_previews_page(
@@ -92,24 +96,27 @@ impl ClipStorage {
             return self.get_recent_clip_previews_filtered(limit, filter, source_app);
         };
 
-        let columns = preview_columns(TEXT_HEAD_PREVIEW);
-        let filter_sql = filter.sql_clause();
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {columns}
-             FROM clip_outputs
-             WHERE is_pinned = 0
-               AND ({filter_sql})
-               AND (?4 IS NULL OR source_app = ?4)
-               AND (timestamp < ?1 OR (timestamp = ?1 AND id < ?2))
-             ORDER BY timestamp DESC, id DESC
-             LIMIT ?3"
-        ))?;
-
-        let items = stmt.query_map(
-            params![before_timestamp, before_id, limit, source_app],
-            Self::preview_from_row,
-        )?;
-        items.collect()
+        let mut items = {
+            let columns = preview_columns(TEXT_HEAD_PREVIEW);
+            let filter_sql = filter.sql_clause();
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {columns}
+                 FROM clip_outputs
+                 WHERE is_pinned = 0
+                   AND ({filter_sql})
+                   AND (?4 IS NULL OR source_app = ?4)
+                   AND (timestamp < ?1 OR (timestamp = ?1 AND id < ?2))
+                 ORDER BY timestamp DESC, id DESC
+                 LIMIT ?3"
+            ))?;
+            let items = stmt.query_map(
+                params![before_timestamp, before_id, limit, source_app],
+                Self::preview_from_row,
+            )?;
+            items.collect::<Result<Vec<_>>>()?
+        };
+        self.fill_preview_dimensions(&mut items)?;
+        Ok(items)
     }
 
     pub fn get_labeled_favorites(&self, limit: usize) -> Result<Vec<(String, String)>> {
@@ -124,17 +131,20 @@ impl ClipStorage {
     }
 
     pub fn get_pinned_clip_previews(&self, limit: i64) -> Result<Vec<ClipPreviewItem>> {
-        let columns = preview_columns(TEXT_HEAD_PREVIEW);
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {columns}
-             FROM clip_outputs
-             WHERE is_pinned = 1
-             ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC
-             LIMIT ?1"
-        ))?;
-
-        let items = stmt.query_map([limit], Self::preview_from_row)?;
-        items.collect()
+        let mut items = {
+            let columns = preview_columns(TEXT_HEAD_PREVIEW);
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {columns}
+                 FROM clip_outputs
+                 WHERE is_pinned = 1
+                 ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC
+                 LIMIT ?1"
+            ))?;
+            let items = stmt.query_map([limit], Self::preview_from_row)?;
+            items.collect::<Result<Vec<_>>>()?
+        };
+        self.fill_preview_dimensions(&mut items)?;
+        Ok(items)
     }
 
     pub fn get_copy_history(
@@ -150,18 +160,23 @@ impl ClipStorage {
         let page =
             |time: f64, boundary: &str, newer: bool| -> Result<(Vec<FrontendClipItem>, bool)> {
                 let (op, order) = if newer { (">", "ASC") } else { ("<", "DESC") };
-                let mut stmt = self.conn.prepare(&format!(
-                    "SELECT {columns} FROM clip_outputs
-                     WHERE COALESCE(copied_at, timestamp) {op}= ?1
-                       AND (COALESCE(copied_at, timestamp), id) {op} (?1, ?2)
-                     ORDER BY COALESCE(copied_at, timestamp) {order}, id {order} LIMIT ?3"
-                ))?;
-                let mut items = stmt
-                    .query_map(params![time, boundary, limit + 1], Self::preview_from_row)?
-                    .map(|item| item.map(FrontendClipItem::from_preview))
-                    .collect::<Result<Vec<_>>>()?;
-                let more = items.len() > limit;
-                items.truncate(limit);
+                let mut previews = {
+                    let mut stmt = self.conn.prepare(&format!(
+                        "SELECT {columns} FROM clip_outputs
+                         WHERE COALESCE(copied_at, timestamp) {op}= ?1
+                           AND (COALESCE(copied_at, timestamp), id) {op} (?1, ?2)
+                         ORDER BY COALESCE(copied_at, timestamp) {order}, id {order} LIMIT ?3"
+                    ))?;
+                    stmt.query_map(params![time, boundary, limit + 1], Self::preview_from_row)?
+                        .collect::<Result<Vec<_>>>()?
+                };
+                self.fill_preview_dimensions(&mut previews)?;
+                let more = previews.len() > limit;
+                previews.truncate(limit);
+                let mut items = previews
+                    .into_iter()
+                    .map(FrontendClipItem::from_preview)
+                    .collect::<Vec<_>>();
                 if newer {
                     items.reverse();
                 }
@@ -316,16 +331,14 @@ impl ClipStorage {
                     return Err("Image exceeds the 16 MiB preview limit".into());
                 }
                 let qr = self.qr_result(id).map_err(|e| e.to_string())?;
-                let qr_pending = qr.is_none() && self.scanning_qr.as_deref() == Some(id);
-                let image_url = if qr_pending {
-                    None
-                } else {
-                    let image = self
-                        .get_by_id(id)
-                        .map_err(|e| e.to_string())?
-                        .ok_or("Clip not found")?;
-                    Some(png_data_url(crate::output::image_bytes(&image)))
-                };
+                let qr_pending = qr.is_none();
+                let image = self
+                    .get_by_id(id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("Clip not found")?;
+                let bytes = crate::output::image_bytes(&image);
+                let dimensions = crate::output::dimensions(bytes).ok();
+                let image_url = Some(png_data_url(bytes));
                 FrontendClipDetail {
                     id: id.into(),
                     content_type,
@@ -347,6 +360,8 @@ impl ClipStorage {
                     report_params: Vec::new(),
                     cleaned_text: None,
                     has_photos: false,
+                    image_width: dimensions.map(|size| size.0),
+                    image_height: dimensions.map(|size| size.1),
                 }
             }
             ContentType::Files => {
@@ -396,6 +411,8 @@ impl ClipStorage {
                     report_params: Vec::new(),
                     cleaned_text: None,
                     has_photos,
+                    image_width: None,
+                    image_height: None,
                 }
             }
             ContentType::Text => {
@@ -426,6 +443,8 @@ impl ClipStorage {
                     report_params: Vec::new(),
                     cleaned_text: None,
                     has_photos: false,
+                    image_width: None,
+                    image_height: None,
                 }
             }
         };
@@ -460,14 +479,19 @@ impl ClipStorage {
     }
 
     pub fn get_preview_by_id(&self, id: &str) -> Result<Option<ClipPreviewItem>> {
-        let columns = preview_columns(TEXT_HEAD_PREVIEW);
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {columns}
-             FROM clip_outputs
-             WHERE id = ?1"
-        ))?;
-
-        stmt.query_row([id], Self::preview_from_row).optional()
+        let mut item = {
+            let columns = preview_columns(TEXT_HEAD_PREVIEW);
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {columns}
+                 FROM clip_outputs
+                 WHERE id = ?1"
+            ))?;
+            stmt.query_row([id], Self::preview_from_row).optional()?
+        };
+        if let Some(item) = item.as_mut() {
+            self.fill_preview_dimensions(std::slice::from_mut(item))?;
+        }
+        Ok(item)
     }
 
     pub fn app_icon(&self, name: &str) -> Result<Option<String>> {
@@ -533,7 +557,45 @@ impl ClipStorage {
             source_url: row.get(14)?,
             source_device: row.get(15)?,
             highlights: None,
+            image_width: None,
+            image_height: None,
         })
+    }
+
+    fn blob_dimensions(
+        &self,
+        table: &'static str,
+        column: &'static str,
+        rowid: i64,
+    ) -> Result<Option<(u32, u32)>> {
+        let blob = self
+            .conn
+            .blob_open(rusqlite::MAIN_DB, table, column, rowid, true)?;
+        Ok(crate::output::dimensions_from_reader(BufReader::new(blob)).ok())
+    }
+
+    pub(super) fn fill_preview_dimensions(&self, items: &mut [ClipPreviewItem]) -> Result<()> {
+        for item in items
+            .iter_mut()
+            .filter(|item| item.content_type == ContentType::Image)
+        {
+            let (clip_rowid, annotation_rowid): (i64, Option<i64>) = self.conn.query_row(
+                "SELECT clips.rowid, annotations.rowid FROM clips
+                 LEFT JOIN annotations ON annotations.clip_id = clips.id
+                 WHERE clips.id = ?1",
+                [&item.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let dimensions = match annotation_rowid {
+                Some(rowid) => self.blob_dimensions("annotations", "png", rowid)?,
+                None => self.blob_dimensions("clips", "content", clip_rowid)?,
+            };
+            if let Some((width, height)) = dimensions {
+                item.image_width = Some(width);
+                item.image_height = Some(height);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -904,6 +966,50 @@ mod tests {
 
         drop(storage);
         cleanup_db(&db_path);
+    }
+
+    #[test]
+    fn preview_dimensions_come_from_original_or_annotated_blob_headers() {
+        let storage = memory();
+        let original = image::DynamicImage::new_rgb8(40, 20);
+        let bytes = crate::clipboard::encode_png(&original).unwrap();
+        let mut item = test_item("dimensions", &bytes, 1, false, None);
+        item.content_type = ContentType::Image;
+        item.label = Some("dims".into());
+        storage.insert(&item, 10).unwrap();
+        let check = |width: u32, height: u32| {
+            let single = storage.get_preview_by_id("dimensions").unwrap().unwrap();
+            assert_eq!(
+                (single.image_width, single.image_height),
+                (Some(width), Some(height))
+            );
+            let recent = storage.get_recent_clip_previews(10).unwrap();
+            let listed = recent.iter().find(|item| item.id == "dimensions").unwrap();
+            assert_eq!(
+                (listed.image_width, listed.image_height),
+                (Some(width), Some(height))
+            );
+            let found = storage.search_clip_previews("dims").unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(
+                (found[0].image_width, found[0].image_height),
+                (Some(width), Some(height))
+            );
+            let history = storage.get_copy_history("dimensions", 1, None).unwrap();
+            assert_eq!(
+                (history.items[0].image_width, history.items[0].image_height),
+                (Some(width), Some(height))
+            );
+        };
+        check(40, 20);
+        let pixels = image::RgbaImage::new(30, 10);
+        let annotation =
+            crate::storage::annotations::Annotation::decode(annotation_body("{}", &pixels))
+                .unwrap();
+        storage
+            .update_annotation("dimensions", Some(&annotation))
+            .unwrap();
+        check(30, 10);
     }
 
     #[test]

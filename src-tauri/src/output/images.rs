@@ -1,12 +1,19 @@
 use crate::storage::ClipItem;
 use image::{codecs::jpeg::JpegEncoder, imageops, ImageReader, Rgb, RgbImage, Rgba, RgbaImage};
-use std::{borrow::Cow, io::Cursor};
+use std::{
+    borrow::Cow,
+    io::{BufRead, Cursor, Seek},
+};
 
 const MAX_PIXELS: u64 = 32_000_000;
 const TOO_LARGE: &str = "Image exceeds pixel limit";
 
 pub(crate) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
-    let size = ImageReader::new(Cursor::new(bytes))
+    dimensions_from_reader(Cursor::new(bytes))
+}
+
+pub(crate) fn dimensions_from_reader<R: BufRead + Seek>(reader: R) -> Result<(u32, u32), String> {
+    let size = ImageReader::new(reader)
         .with_guessed_format()
         .map_err(|e| e.to_string())?
         .into_dimensions()

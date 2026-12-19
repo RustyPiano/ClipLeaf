@@ -7,6 +7,7 @@ export type { ClipDetail } from './bindings/ClipDetail';
 export type { ClipItem } from './bindings/ClipItem';
 export type { ImageCleanup } from './bindings/ImageCleanup';
 export type { ImagePreview } from './bindings/ImagePreview';
+export type { ImageQrState } from './bindings/ImageQrState';
 export type { ImageTextLine } from './bindings/ImageTextLine';
 export type { ImageTextSegment } from './bindings/ImageTextSegment';
 export type { CopyHistoryCursor } from './bindings/CopyHistoryCursor';

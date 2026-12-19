@@ -15,7 +15,6 @@ impl ClipStorage {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.execute_batch("BEGIN")?;
         Ok(Some(Self {
-            scanning_qr: None,
             metadata: Default::default(),
             conn,
             data_dir: self.data_dir.clone(),

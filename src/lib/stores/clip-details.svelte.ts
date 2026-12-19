@@ -10,6 +10,7 @@ import { previewLabels } from '$lib/i18n/preview';
 import type {
   ClipDetail,
   ClipItem,
+  ImageQrState,
   ImageTextLine,
   RemoteFileStatus,
   RemoteFilesProgress,
@@ -34,7 +35,9 @@ class ClipDetails {
   private errors = new SvelteMap<string, string>();
   private transfers = new SvelteMap<string, Transfer>();
   private missingFiles = new SvelteMap<string, ReadonlySet<number>>();
-  private qrWaiters = new Map<string, () => void>();
+  private qrStates = new SvelteMap<string, ImageQrState>();
+  private qrVersion = 0;
+  private qrLatest = new Map<string, number>();
   private pendingDetails = new Map<string, Promise<ClipDetail | null>>();
   private fullClipCache = new Map<string, ClipDetail>();
   private imageDetailCache = new Map<string, ClipDetail>();
@@ -227,21 +230,40 @@ class ClipDetails {
 
   clearImageCache() {
     this.imageDetailCache.clear();
+    this.qrStates.clear();
   }
 
-  qrReady(id: string) {
-    this.qrWaiters.get(id)?.();
+  qrResult(id: string) {
+    return this.qrStates.get(id);
   }
 
-  private async readDetail(id: string) {
-    for (;;) {
-      let notify!: () => void;
-      const ready = new Promise<void>((resolve) => (notify = resolve));
-      this.qrWaiters.set(id, notify);
-      const detail = await invoke<ClipDetail | null>('get_clip', { id });
-      if (!detail?.qrPending) return detail;
-      await ready;
-      if (this.qrWaiters.get(id) !== notify) return null;
+  async qrReady(id: string) {
+    if (
+      !this.pendingDetails.has(id) &&
+      !this.imageDetailCache.has(id) &&
+      !this.fullClipCache.has(id)
+    )
+      return;
+    const version = ++this.qrVersion;
+    this.qrLatest.set(id, version);
+    try {
+      const result = await invoke<ImageQrState | null>('get_image_qr', { id });
+      if (!result || this.qrLatest.get(id) !== version) return;
+      const previous = this.qrStates.get(id);
+      if (result.qrPending && previous && !previous.qrPending) return;
+      this.qrStates.set(id, result);
+      for (const cache of [this.imageDetailCache, this.fullClipCache]) {
+        const cached = cache.get(id);
+        if (!cached || (result.qrPending && !cached.qrPending)) continue;
+        cache.set(id, {
+          ...cached,
+          qrText: result.qrText,
+          qrUnreadable: result.qrUnreadable,
+          qrPending: result.qrPending,
+        });
+      }
+    } catch (error) {
+      if (this.qrLatest.get(id) === version) toastStore.add(userError(error), 'error');
     }
   }
 
@@ -251,16 +273,28 @@ class ClipDetails {
 
     const pending = this.pendingDetails.get(id);
     if (pending) return pending;
-    const request: Promise<ClipDetail | null> = this.readDetail(id)
+    const request: Promise<ClipDetail | null> = invoke<ClipDetail | null>('get_clip', { id })
       .then((full) => {
         if (!full || this.pendingDetails.get(id) !== request) return null;
-        const image = full.contentType === 'image';
-        if (image ? !full.imageUrl : full.text.length > MAX_CACHEABLE_CONTENT_LENGTH) return full;
+        const qr =
+          full.contentType === 'image' && full.qrPending ? this.qrStates.get(id) : undefined;
+        if (full.contentType === 'image' && !full.qrPending) this.qrStates.delete(id);
+        const resolved = qr
+          ? {
+              ...full,
+              qrText: qr.qrText,
+              qrUnreadable: qr.qrUnreadable,
+              qrPending: qr.qrPending,
+            }
+          : full;
+        const image = resolved.contentType === 'image';
+        if (image ? !resolved.imageUrl : resolved.text.length > MAX_CACHEABLE_CONTENT_LENGTH)
+          return resolved;
         const cache = image ? this.imageDetailCache : this.fullClipCache;
         const limit = image ? IMAGE_DETAIL_CACHE_LIMIT : FULL_CLIP_CACHE_LIMIT;
-        cache.set(id, full);
+        cache.set(id, resolved);
         if (cache.size > limit) cache.delete(cache.keys().next().value!);
-        return full;
+        return resolved;
       })
       .catch((error) => {
         if (this.pendingDetails.get(id) === request) toastStore.add(userError(error), 'error');
@@ -269,7 +303,6 @@ class ClipDetails {
       .finally(() => {
         if (this.pendingDetails.get(id) === request) {
           this.pendingDetails.delete(id);
-          this.qrWaiters.delete(id);
         }
       });
     this.pendingDetails.set(id, request);
@@ -339,8 +372,8 @@ class ClipDetails {
   }
 
   invalidate(id: string) {
-    this.qrReady(id);
-    this.qrWaiters.delete(id);
+    this.qrLatest.delete(id);
+    this.qrStates.delete(id);
     this.pendingDetails.delete(id);
     this.fullClipCache.delete(id);
   }
@@ -361,8 +394,8 @@ class ClipDetails {
     }
     for (const id of this.remote.keys())
       if (!keepActive || !this.transfers.has(id)) this.remote.delete(id);
-    for (const resolve of this.qrWaiters.values()) resolve();
-    this.qrWaiters.clear();
+    this.qrLatest.clear();
+    this.qrStates.clear();
     this.pendingDetails.clear();
     this.fullClipCache.clear();
     this.clearImageCache();

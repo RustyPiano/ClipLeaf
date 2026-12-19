@@ -57,7 +57,6 @@ impl ClipStorage {
             );
         }
         let storage = Self {
-            scanning_qr: None,
             metadata: Default::default(),
             conn,
             data_dir,

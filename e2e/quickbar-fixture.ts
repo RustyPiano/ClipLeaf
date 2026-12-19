@@ -24,6 +24,8 @@ export function useQuickbarMock() {
       contentBytes: 20,
       fileCount: 0,
       isLink: false,
+      imageWidth: null as number | null,
+      imageHeight: null as number | null,
     }));
     const isLinkText = (text: string) => /^\s*https?:\/\/\S+\s*$/.test(text);
     const decodeContent = (content: string) =>
@@ -63,6 +65,8 @@ export function useQuickbarMock() {
       contentType: 'image',
       content: canvas.toDataURL(),
       contentBytes: 750 * 1024,
+      imageWidth: 80,
+      imageHeight: 40,
     };
     clips[4] = {
       ...clips[4],
@@ -104,6 +108,8 @@ export function useQuickbarMock() {
       }
     );
     clips[9].content = agenda.toDataURL();
+    clips[9].imageWidth = 800;
+    clips[9].imageHeight = 520;
     const annotations = new Map<string, string>();
     const imageText = (id: string) =>
       id === 'clip-9' && !w.recognizing && !annotations.has(id) ? agendaLines : [];
@@ -264,6 +270,10 @@ export function useQuickbarMock() {
     const appIcon = canvas.toDataURL();
     const composites = new Map<string, string>();
     const originals = new Map([['clip-9', clips[9].content]]);
+    const imageSizes = new Map([
+      ['clip-2', { width: 80, height: 40 }],
+      ['clip-9', { width: 800, height: 520 }],
+    ]);
     w.annotationImage = (width: number, height: number, contrast = false) => {
       const source = document.createElement('canvas');
       source.width = width;
@@ -297,6 +307,7 @@ export function useQuickbarMock() {
         ctx.fillRect(220, 120, 300, 180);
       }
       originals.set('clip-2', source.toDataURL());
+      imageSizes.set('clip-2', { width, height });
     };
     let pasteFormat = 'original';
     w.__setPasteFormat = (value: string) => {
@@ -532,6 +543,8 @@ export function useQuickbarMock() {
           contentBytes: args.content.length,
           fileCount: 0,
           isLink: isLinkText(args.content),
+          imageWidth: null,
+          imageHeight: null,
         };
         clips.unshift(created);
         return structuredClone(created);
@@ -663,13 +676,23 @@ export function useQuickbarMock() {
           content: thumb.toDataURL(),
           contentBytes: atob(full.split(',')[1]).length,
           hasAnnotation,
+          imageWidth: source.width,
+          imageHeight: source.height,
         };
         Object.assign(clip, patch);
+        imageSizes.set(args.id, { width: source.width, height: source.height });
         return patch;
       }
       if (cmd === 'get_image_text') return imageText(args.id);
-      if (cmd === 'get_clip' && args.id === 'clip-2' && w.qrPending)
-        return { id: args.id, contentType: 'image', qrPending: true, imageUrl: null };
+      if (cmd === 'get_image_qr') {
+        if (args.id === 'clip-2' && w.qrPending)
+          return { qrText: null, qrUnreadable: false, qrPending: true };
+        return {
+          qrText: args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null,
+          qrUnreadable: false,
+          qrPending: false,
+        };
+      }
       if (cmd === 'get_clip' && (args.id === 'clip-2' || args.id === 'clip-9'))
         return {
           id: args.id,
@@ -681,11 +704,15 @@ export function useQuickbarMock() {
             originals.get(args.id) ??
             w.qrImage ??
             clips.find((entry) => entry.id === args.id)!.content,
+          imageWidth: imageSizes.get(args.id)?.width,
+          imageHeight: imageSizes.get(args.id)?.height,
           imageText: imageText(args.id),
-          qrPending: false,
+          qrPending: args.id === 'clip-2' && !!w.qrPending,
           qrUnreadable: false,
           qrText:
-            args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null,
+            args.id === 'clip-2' && !annotations.has(args.id) && !w.qrPending
+              ? 'https://clipleaf.app/'
+              : null,
         };
       if (cmd === 'get_clip') {
         const item = clips.find((entry) => entry.id === args.id);

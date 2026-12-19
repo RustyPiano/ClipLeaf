@@ -187,7 +187,7 @@ class ClipboardStore {
   }
 
   async initialize() {
-    await listen<string>('image-qr-ready', ({ payload }) => clipDetails.qrReady(payload));
+    await listen<string>('image-qr-ready', ({ payload }) => void clipDetails.qrReady(payload));
     await listen<string>('image-text-ready', ({ payload }) => this.imageTextReady(payload));
     await listen<{ changed: number; removed: string[] } | null>('clips-used', ({ payload }) => {
       if (!payload && this.keepOpen) {

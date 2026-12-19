@@ -117,45 +117,78 @@ describe('clipboard store races', () => {
     selectionStore.resetSelection();
   });
 
-  test('QR notification before the pending response releases one shared image detail', async () => {
+  test('image detail loads immediately and QR updates without reading the image again', async () => {
     const id = 'new-qr';
-    const image = {
+    const pending = {
       id,
       contentType: 'image',
       imageUrl: 'data:image/png;base64,eA==',
-      qrText: 'code',
-      qrPending: false,
+      imageText: [],
+      qrText: null,
+      qrUnreadable: false,
+      qrPending: true,
     };
-    let reads = 0;
-    installTauriInvoke((cmd) => {
-      expect(cmd).toBe('get_clip');
-      return ++reads === 1 ? { id, qrPending: true } : image;
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    installTauriInvoke((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === 'get_clip') return pending;
+      if (cmd === 'get_image_qr')
+        return { qrText: 'code', qrUnreadable: false, qrPending: false };
+      return null;
     });
     const preview = clipDetails.fetchFullClip(id);
     const menu = clipDetails.fetchFullClip(id);
-    clipDetails.qrReady(id);
-    expect(await preview).toEqual(image);
-    expect(await menu).toEqual(image);
-    expect(await clipDetails.fetchFullClip(id)).toEqual(image);
-    expect(reads).toBe(2);
+    expect(await preview).toEqual(pending);
+    expect(await menu).toEqual(pending);
+    await clipDetails.qrReady(id);
+    expect(clipDetails.qrResult(id)).toEqual({
+      qrText: 'code',
+      qrUnreadable: false,
+      qrPending: false,
+    });
+    expect(clipDetails.getCachedFullClip(id)).toEqual({
+      ...pending,
+      qrText: 'code',
+      qrPending: false,
+    });
+    expect(calls).toEqual([
+      { cmd: 'get_clip', args: { id } },
+      { cmd: 'get_image_qr', args: { id } },
+    ]);
   });
 
-  test('an invalidated QR request cannot consume the next notification for the same image', async () => {
+  test('an invalidated QR request cannot overwrite the next image state', async () => {
     const id = 'edited-qr';
     let reads = 0;
+    let finishQr!: (value: unknown) => void;
     installTauriInvoke(() =>
       ++reads <= 2
-        ? { id, qrPending: true }
-        : { id, contentType: 'image', imageUrl: 'new', qrText: null }
+        ? {
+            id,
+            contentType: 'image',
+            imageUrl: `image-${reads}`,
+            qrText: null,
+            qrUnreadable: false,
+            qrPending: true,
+          }
+        : { id, contentType: 'image', imageUrl: 'new', qrPending: true }
     );
-    const stale = clipDetails.fetchFullClip(id);
+    const stale = await clipDetails.fetchFullClip(id);
+    expect(stale?.imageUrl).toBe('image-1');
+    const qrInvoke = (window as any).__TAURI_INTERNALS__.invoke;
+    (window as any).__TAURI_INTERNALS__.invoke = (cmd: string, args: Record<string, unknown>) =>
+      cmd === 'get_image_qr'
+        ? new Promise((resolve) => (finishQr = resolve))
+        : qrInvoke(cmd, args);
+    const pendingQr = clipDetails.qrReady(id);
     clipDetails.remove(id);
-    const current = clipDetails.fetchFullClip(id);
-    expect(await stale).toBeNull();
+    const current = await clipDetails.fetchFullClip(id);
+    expect(current?.imageUrl).toBe('image-2');
     expect(reads).toBe(2);
-    clipDetails.qrReady(id);
-    expect((await current)?.imageUrl).toBe('new');
-    expect(reads).toBe(3);
+    finishQr({ qrText: 'stale', qrUnreadable: false, qrPending: false });
+    await pendingQr;
+    expect(clipDetails.qrResult(id)).toBeUndefined();
+    expect(clipDetails.getCachedFullClip(id)?.qrText).toBeNull();
   });
 
   test('image recognition overtakes an old detail response without reading the image again', async () => {

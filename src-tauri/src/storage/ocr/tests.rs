@@ -16,10 +16,10 @@ fn new_images_precede_backfill_in_reverse_copy_order() {
     storage.insert(&image("older", 1), 100).unwrap();
     storage.insert(&image("newer", 2), 100).unwrap();
     let (sender, receiver) = mpsc::channel();
-    crate::storage::image_queue::Queue(vec![sender])
+    crate::storage::image_queue::Queue::text(sender)
         .attach(&storage)
         .unwrap();
-    let mut old = backlog(&storage.conn).unwrap();
+    let mut old = backlog(&storage.conn, "image_text").unwrap();
     storage.insert(&image("incoming", 0), 100).unwrap();
     for expected in ["incoming", "newer", "older"] {
         let actual = next_image(&receiver, &mut old, Duration::ZERO, || Ok(true)).unwrap();
@@ -53,7 +53,7 @@ fn deleted_or_replaced_images_reject_results_and_empty_results_finish() {
         Err(Failure::Decode)
     ));
     assert!(result.save(&storage.conn, "first", &current).unwrap());
-    assert!(backlog(&storage.conn).unwrap().is_empty());
+    assert!(backlog(&storage.conn, "image_text").unwrap().is_empty());
     assert!(load(&storage.conn, "first").unwrap().is_none());
 }
 

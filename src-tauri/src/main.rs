@@ -33,12 +33,13 @@ use commands::{
     copy_plain_text, copy_to_system_clipboard, count_expired_clips, create_pinned_clip,
     decode_qr_code, delete_clip, delete_old_backups, disable_global_shortcut,
     enable_global_shortcut, export_favorites, get_app_icon, get_clip, get_current_data_path,
-    get_diagnostics, get_image_text, get_pinned_clips, get_recent_clips, get_settings,
-    get_storage_usage, get_update_status, hide_quickbar, import_favorites, install_update,
-    list_old_backups, migrate_data_location, move_pinned, open_accessibility_settings, open_folder,
-    open_log_folder, open_settings_window, open_url, paste_clip, paste_clips, reorder_pinned,
-    restart_app, reveal_in_folder, search_clips, set_clip_label, set_quickbar_panel, show_quickbar,
-    toggle_pin, undo_delete_clip, update_clip_content, update_settings,
+    get_diagnostics, get_image_qr, get_image_text, get_pinned_clips, get_recent_clips,
+    get_settings, get_storage_usage, get_update_status, hide_quickbar, import_favorites,
+    install_update, list_old_backups, migrate_data_location, move_pinned,
+    open_accessibility_settings, open_folder, open_log_folder, open_settings_window, open_url,
+    paste_clip, paste_clips, reorder_pinned, restart_app, reveal_in_folder, search_clips,
+    set_clip_label, set_quickbar_panel, show_quickbar, toggle_pin, undo_delete_clip,
+    update_clip_content, update_settings,
 };
 use paste::CopyWrite;
 use settings::SettingsManager;
@@ -477,6 +478,7 @@ fn main() {
             get_app_icon,
             get_clip,
             get_image_text,
+            get_image_qr,
             commands::get_annotation,
             commands::save_annotation,
             commands::remove_annotation,

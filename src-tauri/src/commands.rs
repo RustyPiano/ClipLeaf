@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::links::LinkRules;
 use crate::settings::Settings;
 use crate::storage::annotations::{Annotation, AnnotationSource, AnnotationUpdate};
+use crate::storage::image_queue::QrPriority;
 use crate::storage::{
     current_timestamp, ClipFilter, ClipStorage, ContentType, FrontendClipDetail, FrontendClipItem,
     ImageCleanup, StorageUsage,
@@ -171,19 +172,16 @@ pub async fn get_clip_html(
 #[tauri::command]
 pub async fn get_clip(
     state: State<'_, AppState>,
+    qr_priority: State<'_, QrPriority>,
     id: String,
     for_actions: Option<bool>,
 ) -> Result<Option<FrontendClipDetail>, String> {
     let rules = state.link_rules.lock().unwrap().clone();
     let settings = state.settings.get();
     let shared = state.storage.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut storage = shared.lock().unwrap();
-        if storage.needs_qr(&id)? {
-            drop(storage);
-            ClipStorage::scan_qr(&shared, &id, false)?;
-            storage = shared.lock().unwrap();
-        }
+    let requested_id = id.clone();
+    let detail = tauri::async_runtime::spawn_blocking(move || {
+        let storage = shared.lock().unwrap();
         let mut detail = storage.get_detail(&id)?;
         if let Some(detail) = detail.as_mut() {
             if for_actions == Some(true) && (detail.truncated || detail.original_text.is_some()) {
@@ -211,7 +209,11 @@ pub async fn get_clip(
         Ok(detail)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if detail.as_ref().is_some_and(|detail| detail.qr_pending) {
+        qr_priority.request(&requested_id);
+    }
+    Ok(detail)
 }
 
 fn describe_detail_actions(
@@ -247,6 +249,23 @@ pub async fn decode_qr_code(
     let settings = state.settings.get();
     let rules = state.link_rules.lock().unwrap().clone();
     Ok(clean_qr(content, &settings, &rules))
+}
+
+#[tauri::command]
+pub async fn get_image_qr(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<crate::storage::ImageQrState>, String> {
+    let mut result = with_storage(state.storage.clone(), move |storage| {
+        storage.image_qr_state(&id)
+    })
+    .await?;
+    if let Some(result) = result.as_mut() {
+        let settings = state.settings.get();
+        let rules = state.link_rules.lock().unwrap().clone();
+        result.qr_text = clean_qr(result.qr_text.take(), &settings, &rules);
+    }
+    Ok(result)
 }
 
 fn clean_qr(content: Option<String>, settings: &Settings, rules: &LinkRules) -> Option<String> {

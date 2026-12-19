@@ -6,15 +6,14 @@ mod platform;
 #[path = "windows.rs"]
 mod platform;
 
-use std::collections::VecDeque;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{image_queue::Image, ImageTextLine, ImageTextSegment};
-use crate::AppState;
+use super::image_queue::{backlog, next_image, read, Image};
+use super::{ImageTextLine, ImageTextSegment};
 
 #[derive(Debug)]
 enum Failure {
@@ -40,53 +39,6 @@ pub(crate) fn start(app: &AppHandle) -> Result<Sender<String>, Box<dyn std::erro
             }
         })?;
     Ok(sender)
-}
-
-fn read<T>(
-    state: &AppState,
-    query: impl FnOnce(&Connection) -> rusqlite::Result<T>,
-) -> rusqlite::Result<T> {
-    let _migration = state.settings_write_lock.lock().unwrap();
-    let path = {
-        let storage = state.storage.lock().unwrap();
-        storage
-            .conn
-            .path()
-            .ok_or_else(|| super::string_to_rusqlite_error("Missing database path".into()))?
-            .to_owned()
-    };
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    query(&db)
-}
-
-fn backlog(db: &Connection) -> rusqlite::Result<VecDeque<String>> {
-    let mut stmt = db.prepare(
-        "SELECT id FROM clips WHERE content_type='image'
-         AND NOT EXISTS (SELECT 1 FROM image_text WHERE clip_id=clips.id)
-         ORDER BY COALESCE(copied_at,timestamp) DESC,id DESC",
-    )?;
-    let rows = stmt.query_map([], |row| row.get(0))?;
-    rows.collect()
-}
-
-fn next_image(
-    incoming: &Receiver<String>,
-    old: &mut VecDeque<String>,
-    delay: Duration,
-    mut idle: impl FnMut() -> tauri::Result<bool>,
-) -> tauri::Result<Option<String>> {
-    while !old.is_empty() {
-        match incoming.recv_timeout(delay) {
-            Ok(id) => return Ok(Some(id)),
-            Err(RecvTimeoutError::Disconnected) => return Ok(None),
-            Err(RecvTimeoutError::Timeout) => {
-                if idle()? {
-                    return Ok(old.pop_front());
-                }
-            }
-        }
-    }
-    Ok(incoming.recv().ok())
 }
 
 fn load(db: &Connection, id: &str) -> rusqlite::Result<Option<Image>> {
@@ -150,7 +102,7 @@ impl Recognition {
 fn run(app: &AppHandle, incoming: Receiver<String>) -> Result<(), Box<dyn std::error::Error>> {
     platform::background()?;
     let state = app.state::<AppState>();
-    let mut old = read(&state, backlog)?;
+    let mut old = read(&state, |db| backlog(db, "image_text"))?;
     let bar = app
         .get_webview_window(crate::window::QUICKBAR_WINDOW_LABEL)
         .ok_or("QuickBar unavailable")?;
