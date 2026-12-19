@@ -14,9 +14,9 @@ ClipLeaf is a local-first desktop clipboard manager (macOS / Windows / Linux) in
 
 | Doc | Role | Update Rule |
 | --- | --- | --- |
-| [`docs/dev/STATUS.md`](docs/dev/STATUS.md) | Current state, TODOs, known issues | **Read first every session.** Update whenever code or release/CI state changes; keep ≤ 100 lines and delete stale items. |
+| [`docs/dev/STATUS.md`](docs/dev/STATUS.md) | Current state, TODOs, known issues | **Read first every session.** Update when a feature lands, a known issue changes, or release/CI state changes; keep ≤ 100 lines and delete stale items. |
 | `AGENTS.md` | Commands, enforced conventions, non-inferable gotchas | Update when tooling or core conventions change. Do not duplicate ADR rationales here. |
-| `docs/adr/` | Architectural & platform design decisions (0001–0036) | Read the relevant ADR before modifying capture, paste/focus, tray clicks, SQLite schema, macOS windowing, settings, release flows, or app identity/naming; update or replace ADRs when decisions change. |
+| `docs/adr/` | Architectural & platform design decisions (0001–0037) | Read the relevant ADR before modifying capture, paste/focus, tray clicks, SQLite schema, macOS windowing, settings, release flows, or app identity/naming; update or replace ADRs when decisions change; visual polish that keeps a decision intact needs no ADR edit. |
 | `README.md` / `README_ZH.md` | User-facing feature & install docs | Update at release time when user-visible features change. |
 
 If a doc contradicts the code, the code is truth — fix or delete the stale doc in the same session.
@@ -37,7 +37,9 @@ bun run format         # prettier --write "src/**/*.{ts,svelte}"
 
 Use the preview configuration on `3.0` for both development and packaging. Do not open `bun run dev` in a plain browser. Pushes to `3.0` that change app code run `.github/workflows/preview-package.yml`, which builds a macOS DMG and a Windows installer named ClipLeaf Preview. `src-tauri/tauri.preview.conf.json` gives them a separate identifier, so they keep their own data and never upgrade an installed 2.x database.
 
-### CI Quality Gates (keep all green before finishing a change)
+### Quality Gates
+
+CI runs this full set on every push; a change is finished when its CI run passes.
 
 ```bash
 cd src-tauri && cargo fmt --check
@@ -53,7 +55,14 @@ python3 -B -m unittest discover -s scripts -p 'test_verify_release.py' -v
 ```
 
 - `bun run test:ui` runs Chromium + WebKit against compiled Svelte with a synthetic IPC mock (`e2e/`). First-time browser setup: `bunx playwright install chromium webkit`.
-- After UI changes, run `bun run test:ui -g "screenshots cover"` and open the `quickbar-{wide,dark,narrow,pink}.png` files under `test-results/quickbar-Tab-reaches-*-{chromium,webkit}/` to check layout before finishing.
+While working, run locally only what the change touches:
+
+- The affected spec files in Chromium: `bunx playwright test e2e/<spec> --project=chromium`. QuickBar specs are split by feature (`e2e/quickbar-*.spec.ts` share `e2e/quickbar-fixture.ts`); read only the ones you need.
+- `bun run lint`, `bun run check` and `bun run test:types`; add `bun test tests/` when `src/lib` logic changes.
+- Leave WebKit, the full `bun run test:ui` and Rust compilation (`cargo clippy`, `cargo test`) to CI. Write ts-rs bindings by hand when IPC types change; the CI bindings check catches drift.
+- After QuickBar layout changes, run `bunx playwright test e2e/quickbar.spec.ts -g "Tab reaches controls" --project=chromium` and open `quickbar-{wide,dark,narrow,pink}.png` under `test-results/quickbar-Tab-reaches-*-chromium/`.
+- Add tests only for new behavior or for a regression the existing suite misses.
+
 - `test_verify_release.py` needs `minisign` (pass `MINISIGN=/path/to/minisign` if not in `PATH`; verification artifacts live in ignored `src-tauri/target/release-verification/`).
 - Optional native macOS QA smoke: build an isolated bundle with `bun tauri build --bundles app --config '{"productName":"ClipLeaf QA","identifier":"app.clipleaf.nativeqa","bundle":{"createUpdaterArtifacts":false}}'`, grant Accessibility to terminal + `ClipLeaf QA.app`, then run `python3 scripts/native-qa/run.py "$PWD/src-tauri/target/release/bundle/macos/ClipLeaf QA.app"` (`--storage-only` skips auto-paste).
 - Optional search benchmark: `cd src-tauri && cargo test --release search_latency_baseline -- --ignored --nocapture`.
