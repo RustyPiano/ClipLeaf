@@ -2042,18 +2042,17 @@ fn joining_and_favorites_resume_after_restart() {
     drop(db);
     let mut db = ClipStorage::new(&path).unwrap();
     db.check_sync_machine("1", "app").unwrap();
-    assert_eq!(db.sync_session().unwrap(), (true, true, None));
+    assert_eq!(db.sync_session().unwrap(), (true, true));
     assert!(db.seen("0").unwrap().is_some());
     db.adopt_have(&Have::new()).unwrap();
     db.finish_sync_favorites().unwrap();
-    assert_eq!(db.sync_session().unwrap(), (false, false, None));
+    assert_eq!(db.sync_session().unwrap(), (false, false));
     let mut group = roster(2);
     group.members[0].removed = true;
     db.merge_group(&group).unwrap();
-    let until = db.sync_session().unwrap().2.unwrap();
-    assert!((2591990.0..=2592000.0).contains(&(until - current_timestamp())));
+    assert_eq!(db.sync_session().unwrap(), (false, false));
     db.merge_group(&group).unwrap();
-    assert_eq!(db.sync_session().unwrap().2, Some(until));
+    assert_eq!(db.sync_session().unwrap(), (false, false));
     drop(db);
     cleanup_db(&path);
 }

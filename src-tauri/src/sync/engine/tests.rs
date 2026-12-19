@@ -300,9 +300,61 @@ async fn pair_both_directions_favorite_choices_and_leave() {
         let (reply, rx) = oneshot::channel();
         b.commands.send(Command::Leave(reply)).unwrap();
         rx.await.unwrap().unwrap();
-        until(|| a.db.lock().unwrap().sync_session().unwrap().2.is_some()).await;
+        until(|| {
+            a.db.lock().unwrap().sync_group().unwrap().is_some_and(|g| {
+                g.members
+                    .iter()
+                    .any(|m| m.device == b.identity.device && m.removed)
+            })
+        })
+        .await;
         assert!(!b.db.lock().unwrap().is_paired());
         assert_eq!((a.count(), b.count()), (2, 2));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn removing_last_online_peer_notifies_and_stops_network() {
+    timeout(Duration::from_secs(10), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.group(&group, false);
+        b.group(&group, false);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        a.start();
+        b.start();
+        a.ready(1).await;
+        b.ready(1).await;
+        let (reply, rx) = oneshot::channel();
+        a.commands
+            .send(Command::Remove(b.identity.device.clone(), reply))
+            .unwrap();
+        rx.await.unwrap().unwrap();
+        until(|| !b.db.lock().unwrap().is_paired()).await;
+        assert!(a.inspect(|e| e.network.is_none()).await);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn startup_without_other_members_does_not_start_network() {
+    timeout(Duration::from_secs(5), async {
+        let mut a = Node::new("A").await;
+        let b = Node::new("B").await;
+        let mut group = roster(&[&a, &b]);
+        group.members[1].removed = true;
+        group.members[1].changed = 2;
+        a.group(&group, false);
+        a.start();
+        assert!(
+            a.inspect(|e| e.network.is_none() && e.local.is_some())
+                .await
+        );
     })
     .await
     .unwrap();

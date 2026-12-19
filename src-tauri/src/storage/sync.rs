@@ -56,7 +56,7 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_sync_deleted_key ON sync_deleted(json_extract(state,'$.key'));
         CREATE TABLE IF NOT EXISTS sync_seen(device TEXT PRIMARY KEY, time REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_session(singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-            baseline INTEGER NOT NULL DEFAULT 0, importing INTEGER NOT NULL DEFAULT 0, reject_until REAL);
+            baseline INTEGER NOT NULL DEFAULT 0, importing INTEGER NOT NULL DEFAULT 0);
         CREATE TEMP TABLE IF NOT EXISTS sync_dirty(key TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sync_pending(id TEXT PRIMARY KEY,position INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_peers(device TEXT PRIMARY KEY,received TEXT NOT NULL,favorites INTEGER NOT NULL);
@@ -186,13 +186,11 @@ impl ClipStorage {
         rows.collect()
     }
 
-    pub fn sync_session(&self) -> Result<(bool, bool, Option<f64>)> {
+    pub fn sync_session(&self) -> Result<(bool, bool)> {
         self.conn
-            .query_row(
-                "SELECT baseline,importing,reject_until FROM sync_session",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .query_row("SELECT baseline,importing FROM sync_session", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()
             .map(Option::unwrap_or_default)
     }
@@ -461,10 +459,10 @@ impl ClipStorage {
             "INSERT OR IGNORE INTO sync_session(singleton,baseline) VALUES(1,?1)",
             [joining],
         )?;
-        if merged.members.iter().any(|m| !m.removed && m.device != me) {
-            tx.execute("UPDATE sync_session SET reject_until=NULL", [])?;
-        } else if merged.members.iter().any(|m| m.removed) {
-            tx.execute("UPDATE sync_session SET reject_until=coalesce(reject_until,unixepoch()+2592000),importing=0,baseline=0",[])?;
+        if !merged.members.iter().any(|m| !m.removed && m.device != me)
+            && merged.members.iter().any(|m| m.removed)
+        {
+            tx.execute("UPDATE sync_session SET importing=0,baseline=0", [])?;
             tx.execute("UPDATE sync_identity SET clipboard=NULL,favorites=NULL", [])?;
             tx.execute("DELETE FROM sync_pending", [])?;
         }

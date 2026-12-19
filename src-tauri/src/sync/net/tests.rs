@@ -50,7 +50,10 @@ async fn node(endpoint: Endpoint, addr: EndpointAddr) -> (Network, Events) {
         handler,
         running: Some(running),
     };
-    network.update_members(&[member]).await.unwrap();
+    network
+        .update_members(&[member], &BTreeMap::new())
+        .await
+        .unwrap();
     (network, Events(rx))
 }
 
@@ -116,7 +119,10 @@ async fn simultaneous_dials_restart_and_revocation() {
     let mut removed = member(b_addr.id);
     removed.removed = true;
     first
-        .update_members(&[removed, member(SecretKey::generate().public())])
+        .update_members(
+            &[removed, member(SecretKey::generate().public())],
+            &BTreeMap::new(),
+        )
         .await
         .unwrap();
     assert!(matches!(event(&mut left).await, Event::Disconnected(p, _) if p == new_b));
@@ -129,7 +135,10 @@ async fn simultaneous_dials_restart_and_revocation() {
     let (b, _) = loopback(b_key, ALPN).await;
     let (mut second, mut right) = node(b, a_addr.clone()).await;
     assert!(matches!(event(&mut right).await, Event::Removed(id) if id == a_addr.id.to_string()));
-    second.update_members(&[member(a_addr.id)]).await.unwrap();
+    second
+        .update_members(&[member(a_addr.id)], &BTreeMap::new())
+        .await
+        .unwrap();
     assert!(matches!(event(&mut right).await, Event::Removed(id) if id == a_addr.id.to_string()));
     second.stop().await.unwrap();
     let (stranger, _) = loopback(SecretKey::generate(), ALPN).await;
@@ -145,7 +154,7 @@ async fn simultaneous_dials_restart_and_revocation() {
         matches!(rejected, ConnectionError::ApplicationClosed(close) if close.error_code.into_inner() == 1)
     );
     stranger.close().await;
-    first.update_members(&[]).await.unwrap();
+    first.update_members(&[], &BTreeMap::new()).await.unwrap();
     assert!(first.running.is_none());
 }
 
@@ -201,7 +210,7 @@ async fn only_explicit_removal_suspends_dialing_until_members_update() {
 }
 
 #[tokio::test]
-async fn removing_last_peer_keeps_rejection_endpoint() {
+async fn removing_last_peer_rejects_then_stops_network() {
     let (a, a_addr) = loopback(SecretKey::generate(), ALPN).await;
     let (b, b_addr) = loopback(SecretKey::generate(), ALPN).await;
     let mut removed = member(b_addr.id);
@@ -209,8 +218,11 @@ async fn removing_last_peer_keeps_rejection_endpoint() {
     let ((mut first, mut left), (second, mut right)) =
         tokio::join!(node(a, b_addr), node(b, a_addr.clone()));
     let (_, peer_a) = tokio::join!(connected(&mut left), connected(&mut right));
-    first.update_members(&[removed]).await.unwrap();
-    assert!(first.running.is_some());
+    first
+        .update_members(&[removed], &BTreeMap::new())
+        .await
+        .unwrap();
+    assert!(first.running.is_none());
     assert!(
         matches!(event(&mut right).await, Event::Disconnected(peer, Error::Removed) if peer == peer_a)
     );
@@ -375,10 +387,44 @@ async fn short_connections_preserve_backoff() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn stale_peer_retry_caps_at_ten_minutes_and_manual_retry_is_immediate() {
+    let mut slot = Slot::new();
+    slot.last_seen = Some(current_timestamp() - 86401.0);
+    for seconds in [1, 2, 5, 15, 30, 60, 120, 300, 600] {
+        let start = Instant::now();
+        slot.failed();
+        assert_eq!(slot.due - start, Duration::from_secs(seconds));
+        advance(Duration::from_millis(10)).await;
+    }
+    let start = Instant::now();
+    slot.failed();
+    assert_eq!(slot.due - start, Duration::from_secs(600));
+    slot.retry_now();
+    assert_eq!(slot.due, Instant::now());
+    let mut recent = Slot::new();
+    recent.last_seen = Some(current_timestamp() - 3600.0);
+    for _ in 0..8 {
+        recent.failed();
+    }
+    assert_eq!(recent.due - Instant::now(), Duration::from_secs(30));
+    let mut unknown = Slot::new();
+    for _ in 0..8 {
+        unknown.failed();
+    }
+    assert_eq!(unknown.due - Instant::now(), Duration::from_secs(30));
+}
+
+#[tokio::test(start_paused = true)]
 async fn no_members_and_wake_threshold() {
-    let (network, _) = Network::start(&[9; 32], "https://localhost/", &[], handler)
-        .await
-        .unwrap();
+    let (network, _) = Network::start(
+        &[9; 32],
+        "https://localhost/",
+        &[],
+        &BTreeMap::new(),
+        handler,
+    )
+    .await
+    .unwrap();
     assert!(network.running.is_none());
     let wall = SystemTime::UNIX_EPOCH;
     let last = (wall, Instant::now());

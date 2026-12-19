@@ -155,7 +155,6 @@ pub struct Engine {
     options: SyncOptions,
     clipboard: Option<Arc<()>>,
     installs: JoinSet<Result<Install, String>>,
-    reject_until: Option<f64>,
     signal: Arc<Notify>,
     requests: mpsc::UnboundedSender<Request>,
     waiting: Vec<Request>,
@@ -226,7 +225,6 @@ impl Engine {
                 options: SyncOptions::default(),
                 clipboard: None,
                 installs: JoinSet::new(),
-                reject_until: None,
                 signal: Arc::default(),
                 requests,
                 waiting: vec![],
@@ -258,6 +256,22 @@ impl Engine {
         f: impl FnOnce(&mut ClipStorage) -> rusqlite::Result<T>,
     ) -> Result<T, String> {
         f(&mut self.db.lock().unwrap()).map_err(error)
+    }
+
+    fn seen(&self) -> Result<BTreeMap<String, f64>, String> {
+        let mut seen = BTreeMap::new();
+        if let Some(group) = &self.group {
+            for member in group
+                .members
+                .iter()
+                .filter(|m| !m.removed && m.device != self.me)
+            {
+                if let Some(time) = self.store(|db| db.seen(&member.device))? {
+                    seen.insert(member.device.clone(), time);
+                }
+            }
+        }
+        Ok(seen)
     }
 
     fn status(&self) -> Result<SyncStatus, String> {
@@ -314,7 +328,7 @@ impl Engine {
     fn reload(&mut self) -> Result<(), String> {
         let db = self.db.lock().unwrap();
         self.group = db.sync_group().map_err(error)?;
-        (self.baseline, self.importing, self.reject_until) = db.sync_session().map_err(error)?;
+        (self.baseline, self.importing) = db.sync_session().map_err(error)?;
         let options = db.sync_options().map_err(error)?;
         self.favorites = options.favorites == Some(true);
         if options.clipboard == Some(true) {
@@ -365,25 +379,27 @@ impl Engine {
     }
 
     async fn connect(&mut self) -> Result<(), String> {
-        let Some(group) = &self.group else {
+        let Some(group) = self.group.clone() else {
             self.disconnect();
             return Ok(());
         };
+        let seen = self.seen()?;
         if !group
             .members
             .iter()
             .any(|m| !m.removed && m.device != self.me)
-            && self
-                .reject_until
-                .is_none_or(|end| end <= current_timestamp())
         {
-            self.reject_until = None;
+            let result = if let Some(network) = &mut self.network {
+                network.update_members(&group.members, &seen).await
+            } else {
+                Ok(())
+            };
             self.disconnect();
-            return Ok(());
+            return result.map_err(net_error);
         }
         if let Some(network) = &mut self.network {
             network
-                .update_members(&group.members)
+                .update_members(&group.members, &seen)
                 .await
                 .map_err(net_error)?;
         } else {
@@ -394,16 +410,17 @@ impl Engine {
             if let Some((endpoint, addresses)) = self.local.take() {
                 let (mut network, events) = Network::local(endpoint, addresses, handler);
                 network
-                    .update_members(&group.members)
+                    .update_members(&group.members, &seen)
                     .await
                     .map_err(net_error)?;
                 self.network = Some(network);
                 self.events = Some(events);
                 return Ok(());
             }
-            let (network, events) = Network::start(&key, &group.relay, &group.members, handler)
-                .await
-                .map_err(net_error)?;
+            let (network, events) =
+                Network::start(&key, &group.relay, &group.members, &seen, handler)
+                    .await
+                    .map_err(net_error)?;
             self.network = Some(network);
             self.events = Some(events);
         }
@@ -547,7 +564,6 @@ impl Engine {
             let mut db = self.db.lock().unwrap();
             db.leave_group().map_err(error)?;
             self.group = None;
-            self.reject_until = None;
             let key = db.sync_secret(&hardware, &self.identifier).map_err(error)?;
             self.me = iroh::SecretKey::from_bytes(&key).public().to_string();
             db.save_device_id(&self.me).map_err(error)?;
@@ -1182,10 +1198,6 @@ impl Engine {
                     self.forward_at = None;
                     let keys = std::mem::take(&mut self.forward).into_iter().collect::<Vec<_>>();
                     self.broadcast(&keys, false)?;
-                }
-                if self.reject_until.is_some_and(|end| end <= current_timestamp()) {
-                    self.reject_until = None;
-                    self.disconnect();
                 }
                 if self.network.is_none() {
                     self.connect().await?;

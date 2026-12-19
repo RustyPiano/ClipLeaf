@@ -66,7 +66,6 @@
 ## 已知问题 / 注意事项
 
 - `3.0` 分支的 README 和 AGENTS.md 开发命令带预览配置，合并到 `main` 发布前改回默认配置。
-- 移除最后一台电脑后，电脑同步仍保留 30 天拒绝旧设备连接的服务，与“没有配对设备时不启动网络服务”不一致，待定。
 - 2026-12 上旬的预览包建的 `sync_peers` 表缺 `favorites` 列，不做迁移。装过这些包的电脑同步连不上时，删除预览版数据目录后重新配对。
 - 打开 QuickBar 会短暂激活 ClipLeaf，导致 Finder 文件重命名等失焦即退出的临时编辑框中断（详见 `docs/adr/0014-quickbar-macos-window.md`）。
 - Linux 纯 Wayland（无 XWayland）下剪贴板监听无法启动。
