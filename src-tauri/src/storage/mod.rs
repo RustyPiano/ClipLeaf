@@ -131,6 +131,8 @@ pub struct ClipPreviewItem {
     pub file_count: usize,
     pub is_link: bool,
     pub highlights: Option<SearchHighlights>,
+    pub image_width: Option<u32>,
+    pub image_height: Option<u32>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, ts_rs::TS)]
@@ -198,6 +200,12 @@ pub struct FrontendClipItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub highlights: Option<SearchHighlights>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_height: Option<u32>,
 }
 
 impl FrontendClipItem {
@@ -236,6 +244,8 @@ impl FrontendClipItem {
             has_annotation: item.has_annotation.then_some(true),
             local_files: item.local_files.then_some(true),
             highlights: item.highlights,
+            image_width: item.image_width,
+            image_height: item.image_height,
         }
     }
 }
@@ -284,6 +294,21 @@ pub struct FrontendClipDetail {
     pub report_params: Vec<String>,
     pub cleaned_text: Option<String>,
     pub has_photos: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_height: Option<u32>,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImageQrState {
+    pub qr_text: Option<String>,
+    pub qr_unreadable: bool,
+    pub qr_pending: bool,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -354,7 +379,6 @@ pub(crate) struct DeletedClip {
 }
 
 pub struct ClipStorage {
-    scanning_qr: Option<String>,
     metadata: std::cell::RefCell<Option<sync::metadata::Worker>>,
     pub(crate) deleted: Option<DeletedClip>,
     paired: bool,

@@ -1,5 +1,4 @@
 <script module lang="ts">
-  const dimensions = new WeakMap<ClipItem | ClipDetail, { width: number; height: number }>();
   const displayed = new WeakSet<ClipItem>();
 </script>
 
@@ -9,6 +8,7 @@
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { toastStore } from '$lib/stores/toast.svelte';
   import {
     imageSelection,
     imageTextBands,
@@ -18,6 +18,7 @@
   } from '$lib/utils/image-text';
   import { i18n } from '$lib/i18n';
   import { isSingleUrl } from '$lib/utils/clip-items';
+  import { userError } from '$lib/utils/user-error';
   import { Check, Copy, ExternalLink, QrCode } from 'lucide-svelte';
 
   let {
@@ -39,17 +40,48 @@
   } = $props();
 
   const t = $derived(i18n.t);
-  const imageUrl = $derived(full?.imageUrl ?? (loading ? undefined : item.content));
-  const source = $derived(full?.imageUrl ? full : item);
+  function backendSize(value: ClipItem | ClipDetail | null | undefined) {
+    return value?.imageWidth && value?.imageHeight
+      ? { width: value.imageWidth, height: value.imageHeight }
+      : null;
+  }
+  const knownSize = $derived(backendSize(full) ?? backendSize(item));
+  const thumbnailUrl = $derived(item.content || null);
+  const fullUrl = $derived(full?.imageUrl ?? null);
+  let decoded = $state.raw<{ id: string; url: string }>();
+  const imageUrl = $derived.by(() => {
+    if (fullUrl && decoded?.id === item.id && decoded.url === fullUrl) return fullUrl;
+    return thumbnailUrl;
+  });
   let loaded = $state.raw<{ url: string; width: number; height: number; reveal: boolean }>();
   const imageDimensions = $derived.by(() => {
     if (!imageUrl) return null;
-    if (loaded?.url === imageUrl) return loaded;
-    return dimensions.get(source) ?? null;
+    if (knownSize) return knownSize;
+    if (loaded?.url === imageUrl) return { width: loaded.width, height: loaded.height };
+    return null;
+  });
+  $effect(() => {
+    const url = full?.imageUrl;
+    const id = item.id;
+    if (!url || url === item.content) return;
+    let cancelled = false;
+    const image = new Image();
+    image.src = url;
+    void image
+      .decode()
+      .then(() => {
+        if (!cancelled) decoded = { id, url };
+      })
+      .catch((error) => {
+        if (!cancelled) toastStore.add(userError(error), 'error');
+      });
+    return () => {
+      cancelled = true;
+    };
   });
 
   export function size() {
-    return imageDimensions;
+    return knownSize ?? (imageUrl === fullUrl ? imageDimensions : null);
   }
 
   const imageQrText = $derived(full?.qrText ?? null);
@@ -91,6 +123,14 @@
     selection = null;
     drag = null;
     return active;
+  }
+
+  function handleLoad(event: Event) {
+    const img = event.currentTarget as HTMLImageElement;
+    if (!imageUrl || !img.naturalWidth || !img.naturalHeight) return;
+    const first = !displayed.has(item);
+    if (first) displayed.add(item);
+    loaded = { url: imageUrl, width: img.naturalWidth, height: img.naturalHeight, reveal: first };
   }
 
   function start(event: PointerEvent, anchor: number) {
@@ -137,16 +177,7 @@
       alt={layout.text || item.label || t.image}
       draggable="false"
       class="block h-auto w-full"
-      onload={(event) => {
-        const img = event.currentTarget as HTMLImageElement;
-        if (!imageUrl || !img.naturalWidth || !img.naturalHeight) return;
-        if (!dimensions.has(source)) {
-          const size = { width: img.naturalWidth, height: img.naturalHeight };
-          dimensions.set(source, size);
-          loaded = { url: imageUrl, ...size, reveal: !displayed.has(item) };
-        }
-        displayed.add(item);
-      }}
+      onload={handleLoad}
     />
     {#if imageDimensions}
       <div
@@ -187,7 +218,7 @@
   <div
     role="group"
     aria-label={t.qrCodeContent}
-    class="mt-2 flex items-center gap-2 rounded-lg border border-border py-1 pr-1 pl-2.5"
+    class="qb-fade-enter mt-2 flex items-center gap-2 rounded-lg border border-border py-1 pr-1 pl-2.5"
   >
     <QrCode class="h-3.5 w-3.5 flex-none text-muted-foreground" aria-hidden="true" />
     <span

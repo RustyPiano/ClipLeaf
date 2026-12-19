@@ -176,39 +176,43 @@ impl ClipStorage {
         let columns = preview_columns(
             "CASE WHEN ?2 THEN content ELSE substr(content, 1, 4 * (200 + 512)) END",
         );
-        let mut preview = self.conn.prepare(&format!(
-            "SELECT {columns},
-                    CASE WHEN ?2 AND (content_type='text' OR ({IMAGE_TEXT} AND content_type='image')) THEN
-                      (SELECT search_text FROM clips_fts WHERE rowid = clips.clip_rowid AND clip_id = clips.id)
-                    END,
-                    CASE WHEN {IMAGE_TEXT} AND ?2 AND content_type = 'image' THEN
-                      (SELECT body FROM image_text WHERE clip_id = clips.id)
-                    END
-             FROM clip_outputs clips WHERE clip_rowid = ?1"
-        ))?;
-        let mut words = Vec::new();
-        ids.into_iter()
-            .map(|id| {
-                let literal = terms
-                    .iter()
-                    .any(|t| t.literal.iter().any(|hits| hits.contains_key(&id)));
-                preview.query_row(params![id, literal], |row| {
-                    let mut item = Self::preview_from_row(row)?;
-                    words.clear();
-                    for term in &terms {
-                        if !term.date_only(id, item.copied_at.unwrap_or(item.timestamp))? {
-                            words.extend(term.term.matches());
+        let mut items = {
+            let mut preview = self.conn.prepare(&format!(
+                "SELECT {columns},
+                        CASE WHEN ?2 AND (content_type='text' OR ({IMAGE_TEXT} AND content_type='image')) THEN
+                          (SELECT search_text FROM clips_fts WHERE rowid = clips.clip_rowid AND clip_id = clips.id)
+                        END,
+                        CASE WHEN {IMAGE_TEXT} AND ?2 AND content_type = 'image' THEN
+                          (SELECT body FROM image_text WHERE clip_id = clips.id)
+                        END
+                 FROM clip_outputs clips WHERE clip_rowid = ?1"
+            ))?;
+            let mut words = Vec::new();
+            ids.into_iter()
+                .map(|id| {
+                    let literal = terms
+                        .iter()
+                        .any(|t| t.literal.iter().any(|hits| hits.contains_key(&id)));
+                    preview.query_row(params![id, literal], |row| {
+                        let mut item = Self::preview_from_row(row)?;
+                        words.clear();
+                        for term in &terms {
+                            if !term.date_only(id, item.copied_at.unwrap_or(item.timestamp))? {
+                                words.extend(term.term.matches());
+                            }
                         }
-                    }
-                    item.apply_highlights(
-                        &words,
-                        row.get_ref(18)?.as_str_or_null()?,
-                        row.get_ref(19)?.as_str_or_null()?,
-                    );
-                    Ok(item)
+                        item.apply_highlights(
+                            &words,
+                            row.get_ref(18)?.as_str_or_null()?,
+                            row.get_ref(19)?.as_str_or_null()?,
+                        );
+                        Ok(item)
+                    })
                 })
-            })
-            .collect()
+                .collect::<Result<Vec<_>>>()?
+        };
+        self.fill_preview_dimensions(&mut items)?;
+        Ok(items)
     }
 }
 

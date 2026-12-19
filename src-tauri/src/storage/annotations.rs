@@ -28,6 +28,12 @@ pub struct AnnotationUpdate {
     pub content: String,
     pub content_bytes: usize,
     pub has_annotation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_height: Option<u32>,
 }
 
 impl Annotation {
@@ -159,6 +165,8 @@ impl ClipStorage {
             content: png_data_url(&thumbnail),
             content_bytes: preview.content_bytes,
             has_annotation: preview.has_annotation,
+            image_width: preview.image_width,
+            image_height: preview.image_height,
         })
     }
 

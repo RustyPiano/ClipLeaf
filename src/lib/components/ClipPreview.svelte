@@ -246,7 +246,17 @@
     };
   });
 
-  const full = $derived(detail?.id === item?.id ? detail : null);
+  const full = $derived.by(() => {
+    if (!detail || detail.id !== item?.id) return null;
+    const qr = clipDetails.qrResult(detail.id);
+    if (!qr || (!detail.qrPending && qr.qrPending)) return detail;
+    return {
+      ...detail,
+      qrText: qr.qrText,
+      qrUnreadable: qr.qrUnreadable,
+      qrPending: qr.qrPending,
+    };
+  });
   const text = $derived(
     full?.text ??
       (item?.contentType === 'text'

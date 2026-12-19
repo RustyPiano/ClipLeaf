@@ -24,18 +24,31 @@ impl ClipStorage {
             .optional()
     }
 
-    pub(crate) fn needs_qr(&self, id: &str) -> Result<bool, String> {
-        if self.scanning_qr.as_deref() == Some(id) {
-            return Ok(false);
-        }
-        self.conn
+    pub(crate) fn image_qr_state(&self, id: &str) -> Result<Option<super::ImageQrState>, String> {
+        let exists: bool = self
+            .conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM clip_outputs WHERE id=?1 AND content_type='image' AND output_size<=?2
-             AND NOT EXISTS (SELECT 1 FROM image_qr WHERE clip_id=?1))",
-                params![id, super::query::IMAGE_LIMIT],
+                "SELECT EXISTS(SELECT 1 FROM clips WHERE id=?1 AND content_type='image')",
+                [id],
                 |row| row.get(0),
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        if !exists {
+            return Ok(None);
+        }
+        let qr = self.qr_result(id).map_err(|e| e.to_string())?;
+        Ok(Some(match qr {
+            None => super::ImageQrState {
+                qr_text: None,
+                qr_unreadable: false,
+                qr_pending: true,
+            },
+            Some(result) => super::ImageQrState {
+                qr_text: result.body,
+                qr_unreadable: result.unreadable,
+                qr_pending: false,
+            },
+        }))
     }
 
     pub(crate) fn scan_qr(
@@ -50,12 +63,8 @@ impl ClipStorage {
         else {
             return Ok(false);
         };
-        if background {
-            storage.lock().unwrap().scanning_qr = Some(id.to_owned());
-        }
         let result = output::png(&image.item).and_then(|png| qr::decode(&png));
         let mut db = storage.lock().unwrap();
-        db.scanning_qr = None;
         let (body, unreadable) = match result {
             Ok(text) => (text, false),
             Err(e) if e == qr::UNREADABLE => (None, true),
@@ -78,8 +87,12 @@ impl ClipStorage {
                 ],
             )
             .map_err(|e| e.to_string())?;
-        if saved == 0 && !background {
-            return Err("Image changed".into());
+        if saved == 0 {
+            return if background {
+                Ok(false)
+            } else {
+                Err("Image changed".into())
+            };
         }
         Ok(true)
     }
@@ -110,21 +123,24 @@ impl ClipStorage {
 mod tests {
     use super::*;
     use crate::storage::{
-        annotations::Annotation, image_queue::Queue, test_support::*, ContentType,
+        annotations::Annotation,
+        image_queue::{backlog, QrMessage, Queue},
+        test_support::*,
+        ContentType,
     };
 
     #[test]
     fn captures_and_edits_queue_the_composite_and_cache_even_negative_results() {
         let db = memory();
         let (sender, receiver) = std::sync::mpsc::channel();
-        Queue(vec![sender]).attach(&db).unwrap();
+        Queue::qr(sender).attach(&db).unwrap();
         let id = "image";
         let mut item = test_item(id, &qr::tests::qr_png("original", false), 1, false, None);
         item.content_type = ContentType::Image;
         db.insert(&item, 10).unwrap();
         let storage = Mutex::new(db);
         let process = || {
-            assert_eq!(receiver.try_recv().unwrap(), id);
+            assert_eq!(receiver.try_recv().unwrap(), QrMessage::New(id.into()));
             assert!(ClipStorage::scan_qr(&storage, id, true).unwrap());
             assert!(!ClipStorage::scan_qr(&storage, id, true).unwrap());
             storage.lock().unwrap().get_detail(id).unwrap().unwrap()
@@ -152,12 +168,10 @@ mod tests {
         item.content_type = ContentType::Image;
         db.insert(&item, 10).unwrap();
         let storage = Mutex::new(db);
-        assert!(storage.lock().unwrap().needs_qr("old").unwrap());
         assert_eq!(
             ClipStorage::decode_qr(&storage, "old").unwrap().as_deref(),
             Some("link")
         );
-        assert!(!storage.lock().unwrap().needs_qr("old").unwrap());
         storage
             .lock()
             .unwrap()
@@ -177,5 +191,29 @@ mod tests {
                 .unwrap()
                 .qr_unreadable
         );
+    }
+
+    #[test]
+    fn unscanned_image_detail_is_immediate_and_old_images_enter_backlog() {
+        let db = memory();
+        let png = qr::tests::qr_png("link", false);
+        let dimensions = image::load_from_memory(&png).unwrap();
+        let expected = (Some(dimensions.width()), Some(dimensions.height()));
+        for (id, time) in [("older", 1), ("newer", 2)] {
+            let mut item = test_item(id, &png, time, false, None);
+            item.content_type = ContentType::Image;
+            db.insert(&item, 10).unwrap();
+        }
+        let detail = db.get_detail("newer").unwrap().unwrap();
+        assert!(detail.image_url.is_some());
+        assert!(detail.qr_text.is_none());
+        assert!(detail.qr_pending);
+        assert_eq!((detail.image_width, detail.image_height), expected);
+        let queued = backlog(&db.conn, "image_qr").unwrap();
+        assert_eq!(queued.into_iter().collect::<Vec<_>>(), ["newer", "older"]);
+        let storage = Mutex::new(db);
+        ClipStorage::decode_qr(&storage, "newer").unwrap();
+        let remaining = backlog(&storage.lock().unwrap().conn, "image_qr").unwrap();
+        assert_eq!(remaining.into_iter().collect::<Vec<_>>(), ["older"]);
     }
 }

@@ -663,17 +663,21 @@ test('screenshots cover QR content with the first visible image after recognitio
     )
     .toBe(1);
   const image = page.locator('aside .img-checkerboard');
-  await expect(image).toBeHidden();
+  const img = image.locator('img');
+  await expect(image).toBeVisible();
+  const full = await page.evaluate(() => (window as any).qrImage);
+  await expect.poll(() => img.getAttribute('src')).toBe(full);
+  const src = await img.getAttribute('src');
   await page.evaluate(() => {
     const w = window as any;
     w.qrPending = false;
     w.emitTestEvent('image-qr-ready', 'clip-2');
   });
   await expect(image).toBeVisible();
-  await expect(
-    page.locator('aside [role=group]').filter({ hasText: 'https://clipleaf.app/' })
-  ).toBeVisible();
-  await expect(image).toHaveCSS('animation-duration', '0.1s');
+  const qr = page.locator('aside [role=group]').filter({ hasText: 'https://clipleaf.app/' });
+  await expect(qr).toBeVisible();
+  await expect(qr).toHaveCSS('animation-duration', '0.12s');
+  expect(await img.getAttribute('src')).toBe(src);
   await page.screenshot({
     path: info.outputPath('quickbar-qr-preview.png'),
     animations: 'disabled',
@@ -685,6 +689,35 @@ test('screenshots cover QR content with the first visible image after recognitio
   await expect(image).toHaveCSS('animation-name', 'none');
   await expect(page.locator('aside')).toContainText('https://clipleaf.app/');
   expect(await calls(page, 'decode_qr_code')).toEqual([]);
+});
+
+test('image preview shows the thumbnail before the QR result and keeps the image', async ({
+  page,
+}) => {
+  await page.evaluate(() => ((window as any).qrPending = true));
+  const input = page.getByRole('combobox');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  const image = page.locator('aside .img-checkerboard');
+  const img = image.locator('img');
+  await expect(image).toBeVisible();
+  const src = await img.getAttribute('src');
+  await expect
+    .poll(
+      async () => (await calls(page, 'get_clip')).filter((call) => call.args.id === 'clip-2').length
+    )
+    .toBe(1);
+  const qr = page.locator('aside').getByRole('group', { name: 'QR code in this image' });
+  await expect(qr).toHaveCount(0);
+  expect(await img.getAttribute('src')).toBe(src);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.qrPending = false;
+    w.emitTestEvent('image-qr-ready', 'clip-2');
+  });
+  await expect(qr).toBeVisible();
+  await expect(qr).toContainText('https://clipleaf.app/');
+  expect(await img.getAttribute('src')).toBe(src);
 });
 
 test('image preview opens decoded QR links', async ({ page }) => {

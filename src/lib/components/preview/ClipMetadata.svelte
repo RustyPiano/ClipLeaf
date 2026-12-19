@@ -87,7 +87,7 @@
   const details = $derived.by(() => {
     const facts: { label: string; value: string }[] = [];
     if (item.contentType === 'image') {
-      if (full?.imageUrl && imageDimensions)
+      if (imageDimensions)
         facts.push({
           label: t.infoDimensions,
           value: `${imageDimensions.width} × ${imageDimensions.height}`,

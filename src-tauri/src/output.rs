@@ -1,5 +1,5 @@
 mod images;
-pub(crate) use images::{check_size, dimensions};
+pub(crate) use images::{check_size, dimensions, dimensions_from_reader};
 
 use std::{
     borrow::Cow,
@@ -423,7 +423,7 @@ mod tests {
         #[cfg(any(target_os = "macos", windows))]
         let queue = {
             let (sender, receiver) = std::sync::mpsc::channel();
-            crate::storage::image_queue::Queue(vec![sender])
+            crate::storage::image_queue::Queue::text(sender)
                 .attach(&db)
                 .unwrap();
             receiver
