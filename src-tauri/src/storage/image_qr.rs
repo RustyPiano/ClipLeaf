@@ -64,7 +64,7 @@ impl ClipStorage {
             return Ok(false);
         };
         let result = output::png(&image.item).and_then(|png| qr::decode(&png));
-        let mut db = storage.lock().unwrap();
+        let db = storage.lock().unwrap();
         let (body, unreadable) = match result {
             Ok(text) => (text, false),
             Err(e) if e == qr::UNREADABLE => (None, true),

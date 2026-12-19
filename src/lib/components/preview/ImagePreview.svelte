@@ -177,6 +177,9 @@
       alt={layout.text || item.label || t.image}
       draggable="false"
       class="block h-auto w-full"
+      style:aspect-ratio={imageDimensions
+        ? `${imageDimensions.width} / ${imageDimensions.height}`
+        : undefined}
       onload={handleLoad}
     />
     {#if imageDimensions}

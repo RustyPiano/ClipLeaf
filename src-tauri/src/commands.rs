@@ -180,7 +180,7 @@ pub async fn get_clip(
     let settings = state.settings.get();
     let shared = state.storage.clone();
     let requested_id = id.clone();
-    let detail = tauri::async_runtime::spawn_blocking(move || {
+    let detail = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
         let storage = shared.lock().unwrap();
         let mut detail = storage.get_detail(&id)?;
         if let Some(detail) = detail.as_mut() {

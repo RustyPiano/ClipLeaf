@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::image_queue::{backlog, next_image, read, Image};
 use super::{ImageTextLine, ImageTextSegment};
+use crate::AppState;
 
 #[derive(Debug)]
 enum Failure {
