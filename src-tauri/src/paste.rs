@@ -1288,6 +1288,16 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
 #[cfg(target_os = "windows")]
 async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
     crate::window::check_recorded_target(app, foreground)?;
+    if crate::window::target_kept_focus(foreground) {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while crate::window::external_foreground() != foreground {
+            if Instant::now() >= deadline {
+                return Err("Timed out waiting for paste target".into());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        return send_paste_shortcut(Key::Control);
+    }
     crate::window::restore_recorded_foreground_window(foreground)?;
     if crate::window::window_pinned() {
         let deadline = Instant::now() + Duration::from_millis(500);

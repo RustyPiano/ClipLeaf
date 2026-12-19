@@ -5,7 +5,11 @@
   import { i18n } from '$lib/i18n';
   import { Loader2, Search, X } from 'lucide-svelte';
   import { listen } from '@tauri-apps/api/event';
+  import { invoke } from '@tauri-apps/api/core';
   import { SEARCH_INPUT_ID } from '$lib/constants';
+  import { isWindows } from '$lib/utils/platform';
+  import { userError } from '$lib/utils/user-error';
+  import { toastStore } from '$lib/stores/toast.svelte';
   import { selectionStore, type QuickBarPanel } from '$lib/stores/selection.svelte';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import ClipTag, { clipTag } from './quickbar/ClipTag.svelte';
@@ -82,6 +86,16 @@
     document.getElementById(SEARCH_INPUT_ID)?.focus();
   }
 
+  function reportSearchFocus() {
+    if (!isWindows) return;
+    queueMicrotask(() => {
+      const focused = document.hasFocus() && document.activeElement?.id === SEARCH_INPUT_ID;
+      void invoke('set_quickbar_search_focus', { focused }).catch((error) =>
+        toastStore.add(userError(error), 'error')
+      );
+    });
+  }
+
   onMount(() => {
     const unlisteners: (() => void)[] = [];
     let disposed = false;
@@ -96,10 +110,22 @@
       }),
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
+    if (isWindows) {
+      window.addEventListener('focus', reportSearchFocus);
+      window.addEventListener('blur', reportSearchFocus);
+      document.addEventListener('focusin', reportSearchFocus);
+      document.addEventListener('focusout', reportSearchFocus);
+    }
     return () => {
       disposed = true;
       clearTimeout(debounceTimer);
       unlisteners.forEach((stop) => stop());
+      if (isWindows) {
+        window.removeEventListener('focus', reportSearchFocus);
+        window.removeEventListener('blur', reportSearchFocus);
+        document.removeEventListener('focusin', reportSearchFocus);
+        document.removeEventListener('focusout', reportSearchFocus);
+      }
     };
   });
 </script>

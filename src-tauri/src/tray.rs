@@ -281,11 +281,21 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
     match event_id {
         "open_quickbar" | "clear_non_pinned" => {
             let state = app.state::<AppState>();
-            if let Err(e) = crate::window::show_quickbar(
-                app,
-                &state.quickbar_foreground_window,
-                &state.quickbar_panel,
-            ) {
+            let shown = if event_id == "clear_non_pinned" {
+                crate::window::show_quickbar_focused(
+                    app,
+                    &state.quickbar_foreground_window,
+                    &state.quickbar_panel,
+                    crate::window::QuickBarPanel::Recent,
+                )
+            } else {
+                crate::window::show_quickbar(
+                    app,
+                    &state.quickbar_foreground_window,
+                    &state.quickbar_panel,
+                )
+            };
+            if let Err(e) = shown {
                 log::error!("Failed to show QuickBar from tray: {}", e);
             } else if event_id == "clear_non_pinned" {
                 if let Err(e) = app.emit_to(

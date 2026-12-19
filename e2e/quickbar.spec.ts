@@ -1738,3 +1738,21 @@ test('closing the preview does not dismiss a newly opened context menu', async (
   await page.getByRole('menuitem', { name: 'Edit content' }).click();
   await expect(page.locator('aside textarea')).toBeFocused();
 });
+
+test('backend key events move selection, take the item and close QuickBar', async ({ page }) => {
+  const input = page.getByRole('combobox');
+  await expect(page.locator('#clip-item-clip-0')).toHaveAttribute('data-active', 'true');
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-key', { key: 'ArrowDown' }));
+  await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-1');
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-key', { key: 'ArrowUp' }));
+  await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-0');
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-key', { key: 'ArrowDown' }));
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-key', { key: 'Enter' }));
+  await expect
+    .poll(() => calls(page, 'paste_clip'))
+    .toEqual([{ cmd: 'paste_clip', args: { id: 'clip-1', mode: 'default', plain: false } }]);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  await expect(page.getByRole('row').first()).toBeVisible();
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-key', { key: 'Escape' }));
+  await expect.poll(() => calls(page, 'hide_quickbar')).toHaveLength(1);
+});

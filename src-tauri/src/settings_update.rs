@@ -161,6 +161,10 @@ pub fn update_settings_blocking(
         }
     }
 
+    if old.win_v_opens_quickbar != settings.win_v_opens_quickbar {
+        crate::window::set_win_v_opens_quickbar(settings.win_v_opens_quickbar);
+    }
+
     let warning = if old.max_history_items != settings.max_history_items
         || old.history_retention_days != settings.history_retention_days
     {

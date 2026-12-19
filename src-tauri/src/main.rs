@@ -269,7 +269,10 @@ fn main() {
     let context = tauri::generate_context!();
     let identity_migration = identity::migrate_legacy_identity(&context.config().identifier);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
+    builder
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             log::info!("Second app instance launch detected; showing QuickBar");
             let app_for_main = app.clone();
@@ -514,6 +517,8 @@ fn main() {
             window::sequence_pointer_inside,
             window::set_quickbar_keep_open,
             window::quickbar_target_name,
+            window::request_quickbar_focus,
+            window::set_quickbar_search_focus,
             paste_clip,
             paste_clips,
             set_clip_label,

@@ -26,6 +26,7 @@
   import { i18n } from '$lib/i18n';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { shortcutLabel } from '$lib/utils/shortcut';
+  import { isWindows } from '$lib/utils/platform';
   import {
     selectionActions,
     contentActions,
@@ -153,13 +154,41 @@
     document.getElementById(target)?.focus({ preventScroll: true });
   }
 
+  function requestQuickbarFocus() {
+    if (!isWindows || document.hasFocus()) return;
+    void invoke('request_quickbar_focus').catch((error) => toastStore.add(userError(error), 'error'));
+  }
+
+  type BackendKeyEvent = {
+    key: string;
+    ctrlKey?: boolean;
+    altKey?: boolean;
+    shiftKey?: boolean;
+    repeat?: boolean;
+  };
+
+  function handleBackendKey(payload: BackendKeyEvent) {
+    const target = document.getElementById(SEARCH_INPUT_ID) ?? document.body;
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: payload.key,
+        ctrlKey: payload.ctrlKey ?? false,
+        altKey: payload.altKey ?? false,
+        shiftKey: payload.shiftKey ?? false,
+        repeat: payload.repeat ?? false,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+  }
+
   function openSettings(tab?: string) {
     invoke('open_settings_window', { tab }).catch((error) =>
       toastStore.add(userError(error), 'error')
     );
   }
 
-  function resetPanel(panel: QuickBarPanel) {
+  function resetPanel(panel: QuickBarPanel, unfocused = false) {
     clipActions.form = null;
     clipboardStore.leaveCopyHistory();
     result = null;
@@ -172,7 +201,8 @@
     gearMenu = undefined;
     if (panel === 'recent') clipboardStore.resetRecentPagination();
     list?.scrollToTop();
-    focusSearch();
+    if (unfocused) (document.activeElement as HTMLElement | null)?.blur();
+    else focusSearch();
   }
 
   const labels = $derived(quickbarLabels[i18n.locale]);
@@ -204,6 +234,18 @@
   const quickbarOpen = $derived(clipboardStore.quickbarOpen);
   let targetRevision = $state(0);
   let pasteTarget = $state<string | null>(null);
+
+  $effect(() => {
+    if (
+      form ||
+      annotation ||
+      splitting ||
+      confirmStore.open ||
+      phoneLink.dialog ||
+      newsOpen
+    )
+      requestQuickbarFocus();
+  });
 
   $effect(() => {
     if (!clipboardStore.keepOpen || !clipboardStore.autoPaste) {
@@ -560,6 +602,7 @@
     keyboard = false
   ) {
     if (clipboardStore.interactionPending || editing || clipActions.isUsing) return;
+    requestQuickbarFocus();
     const item = displayItems[index];
     if (!item) return;
     gearMenu = undefined;
@@ -572,12 +615,14 @@
   }
 
   function editLabel() {
+    requestQuickbarFocus();
     narrowOpen = false;
     list?.revealSelection();
     clipboardStore.startLabelEdit(selectedItem);
   }
 
   async function showDetail(action: 'edit' | 'split', full?: ClipDetail) {
+    requestQuickbarFocus();
     const id = selectedItem?.id;
     if (
       (action === 'edit' && selectedItem?.contentType === 'image') ||
@@ -688,6 +733,7 @@
   }
 
   function openNewPinned() {
+    requestQuickbarFocus();
     gearMenu = undefined;
     if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
     resetPanel('pinned');
@@ -928,7 +974,7 @@
         if (fileItem?.sourceDevice) fileRefresh++;
       }),
       listen('shortcut-failed', () => void checkShortcuts(true)),
-      listen<{ panel?: QuickBarPanel }>('quickbar-opened', (event) => {
+      listen<{ panel?: QuickBarPanel; unfocused?: boolean }>('quickbar-opened', (event) => {
         if (!quickbarOpen) finishHiddenAnimations();
         clipboardStore.leaveCopyHistory();
         clipActions.form = null;
@@ -945,6 +991,7 @@
           });
         }
         const panel = event.payload?.panel === 'pinned' ? 'pinned' : 'recent';
+        const unfocused = event.payload?.unfocused === true;
         if (selectionStore.panel !== panel) selectionStore.cancelUse();
         if (clipboardStore.editingClipId && (narrow || previewEnabled)) {
           const targetId = clipboardStore.editingClipId;
@@ -966,11 +1013,12 @@
           gearMenu = undefined;
           return;
         }
-        resetPanel(panel);
+        resetPanel(panel, unfocused);
       }),
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-focus-search', focusSearch),
+      listen<BackendKeyEvent>('quickbar-key', ({ payload }) => handleBackendKey(payload)),
       listen('quickbar-target-changed', () => targetRevision++, { target: 'main' }),
       listen('quickbar-hidden', () => {
         clipboardStore.quickbarOpen = false;
@@ -1014,6 +1062,11 @@
   onkeydowncapture={handleKey}
   onresize={() => (viewportWidth = window.innerWidth)}
   onpointermove={hover.pointerMove}
+  onpointerdowncapture={(event) => {
+    const target = event.target as Element | null;
+    if (target?.closest('input, textarea, select, [contenteditable], dialog'))
+      requestQuickbarFocus();
+  }}
   onpointerdown={handleWindowPointerDown}
   onfocus={() => {
     fileRefresh++;
@@ -1321,6 +1374,7 @@
           aria-expanded={actionsOpen}
           aria-haspopup="menu"
           onclick={(event) => {
+            requestQuickbarFocus();
             if (result) closeResult();
             hover.disarm();
             gearMenu = actionsOpen ? undefined : { keyboard: event.detail === 0 };
