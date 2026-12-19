@@ -167,8 +167,9 @@ impl ClipStorage {
                            AND (COALESCE(copied_at, timestamp), id) {op} (?1, ?2)
                          ORDER BY COALESCE(copied_at, timestamp) {order}, id {order} LIMIT ?3"
                     ))?;
-                    stmt.query_map(params![time, boundary, limit + 1], Self::preview_from_row)?
-                        .collect::<Result<Vec<_>>>()?
+                    let rows =
+                        stmt.query_map(params![time, boundary, limit + 1], Self::preview_from_row)?;
+                    rows.collect::<Result<Vec<_>>>()?
                 };
                 self.fill_preview_dimensions(&mut previews)?;
                 let more = previews.len() > limit;
