@@ -1215,6 +1215,41 @@ test.describe('Devices', () => {
     ]);
     await expect(page.getByRole('switch')).toHaveCount(0);
   });
+
+  test('offline computers last online over thirty days ago show a stale hint', async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      const now = Date.now() / 1000;
+      Object.assign(w.syncStatus, {
+        devices: [
+          {
+            ...w.peer,
+            id: 'old',
+            name: 'Old PC',
+            connected: false,
+            lastSeen: now - 31 * 86400,
+          },
+          {
+            ...w.peer,
+            id: 'recent',
+            name: 'Recent PC',
+            connected: false,
+            lastSeen: now - 29 * 86400,
+          },
+        ],
+        receiveToClipboard: true,
+        syncFavorites: false,
+      });
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    });
+    const hint = 'This computer may no longer be in use, or may have removed this one.';
+    await expect(page.getByText('Old PC', { exact: true }).locator('..')).toContainText(hint);
+    await expect(page.getByText('Recent PC', { exact: true }).locator('..')).not.toContainText(
+      hint
+    );
+  });
 });
 
 test('screenshots cover the devices page with a phone and the QR code', async ({ page }, info) => {

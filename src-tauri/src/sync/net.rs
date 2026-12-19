@@ -17,6 +17,8 @@ use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{interval, sleep_until, timeout, Instant};
 use uuid::Uuid;
 
+use crate::storage::current_timestamp;
+
 use super::frame::{self, MAX_FRAME};
 use super::wire::{FetchRequest, Member, Message};
 
@@ -27,6 +29,8 @@ pub use streams::{Reader, Writer};
 pub(super) const ALPN: &[u8] = b"clipleaf/sync/1";
 pub(super) const HANDSHAKE: Duration = Duration::from_secs(8);
 const RETRY: [u64; 5] = [1, 2, 5, 15, 30];
+const STALE_RETRY: [u64; 9] = [1, 2, 5, 15, 30, 60, 120, 300, 600];
+const STALE_AFTER: f64 = 86400.0;
 const STABLE: Duration = Duration::from_secs(30);
 const MAX_ADDRESSES: usize = 256;
 const REMOVED: u32 = 2;
@@ -216,6 +220,7 @@ pub(super) struct Link {
 struct Members {
     active: BTreeSet<EndpointId>,
     removed: BTreeSet<EndpointId>,
+    seen: BTreeMap<EndpointId, f64>,
 }
 
 enum Command {
@@ -274,6 +279,7 @@ impl Network {
         key: &[u8; 32],
         relay: &str,
         members: &[Member],
+        seen: &BTreeMap<String, f64>,
         handler: F,
     ) -> Result<(Self, Events), Error>
     where
@@ -290,11 +296,15 @@ impl Network {
             events,
             running: None,
         };
-        network.update_members(members).await?;
+        network.update_members(members, seen).await?;
         Ok((network, Events(rx)))
     }
 
-    pub async fn update_members(&mut self, members: &[Member]) -> Result<(), Error> {
+    pub async fn update_members(
+        &mut self,
+        members: &[Member],
+        seen: &BTreeMap<String, f64>,
+    ) -> Result<(), Error> {
         let mut ids = Members::default();
         let local = self.secret.public();
         for member in members {
@@ -309,12 +319,15 @@ impl Network {
                 ids.removed.insert(id);
             } else if id != local {
                 ids.active.insert(id);
+                if let Some(time) = seen.get(&member.device) {
+                    ids.seen.insert(id, *time);
+                }
             }
         }
         if !ids.active.is_disjoint(&ids.removed) {
             return Err(Error::InvalidDevice);
         }
-        if ids.active.is_empty() && ids.removed.is_empty() {
+        if ids.active.is_empty() {
             if let Some(running) = &self.running {
                 running.update(ids).await?;
             }
@@ -408,7 +421,12 @@ impl Network {
         if let Some(mut running) = self.running.take() {
             drop(running.commands);
             let result = running.task.join_next().await;
-            running.endpoint.close().await;
+            if tokio::time::timeout(Duration::from_secs(2), running.endpoint.close())
+                .await
+                .is_err()
+            {
+                log::warn!("Timed out closing sync endpoint");
+            }
             result
                 .ok_or(Error::Disconnected)?
                 .map_err(|e| Error::Endpoint(e.to_string()))?;
@@ -437,6 +455,7 @@ struct Slot {
     dial: Option<AbortHandle>,
     pending: Option<(Instant, Candidate)>,
     active: Option<Active>,
+    last_seen: Option<f64>,
 }
 
 impl Slot {
@@ -448,6 +467,7 @@ impl Slot {
             dial: None,
             pending: None,
             active: None,
+            last_seen: None,
         }
     }
 
@@ -459,6 +479,7 @@ impl Slot {
     }
 
     fn closed(&mut self, since: Instant) {
+        self.last_seen = Some(current_timestamp());
         if since.elapsed() >= STABLE {
             self.retry = 0;
         }
@@ -466,8 +487,17 @@ impl Slot {
     }
 
     fn failed(&mut self) {
-        self.due = Instant::now() + Duration::from_secs(RETRY[self.retry]);
-        self.retry = (self.retry + 1).min(RETRY.len() - 1);
+        let stale = self
+            .last_seen
+            .is_some_and(|seen| current_timestamp() - seen > STALE_AFTER);
+        let table: &[u64] = if stale { &STALE_RETRY } else { &RETRY };
+        self.due = Instant::now() + Duration::from_secs(table[self.retry.min(table.len() - 1)]);
+        let cap = if stale {
+            STALE_RETRY.len() - 1
+        } else {
+            RETRY.len() - 1
+        };
+        self.retry = (self.retry + 1).min(cap);
     }
 }
 
@@ -672,19 +702,30 @@ impl Manager {
     }
 
     fn set_members(&mut self, ids: Members) {
-        self.removed = ids.removed;
+        let Members {
+            active,
+            removed,
+            seen,
+        } = ids;
+        self.removed = removed;
         let departed: Vec<_> = self
             .slots
             .keys()
-            .filter(|id| !ids.active.contains(*id))
+            .filter(|id| !active.contains(*id))
             .copied()
             .collect();
         for id in departed {
             self.disconnect(id, Error::Disconnected);
             self.slots.remove(&id);
         }
-        for id in ids.active {
-            self.slots.entry(id).or_insert_with(Slot::new);
+        for id in active {
+            let slot = self.slots.entry(id).or_insert_with(Slot::new);
+            if let Some(time) = seen.get(&id) {
+                slot.last_seen = Some(slot.last_seen.map_or(*time, |old| old.max(*time)));
+            }
+            if slot.dial.is_none() && slot.active.is_none() {
+                slot.due = Instant::now();
+            }
         }
     }
 
@@ -927,6 +968,7 @@ impl Manager {
         let Some(slot) = self.slots.get_mut(&id) else {
             return;
         };
+        slot.last_seen = Some(current_timestamp());
         slot.retry_now();
         slot.pending = None;
         let lifetime = Arc::new(());

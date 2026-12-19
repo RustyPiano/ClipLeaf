@@ -23,6 +23,12 @@
   const labels = $derived(deviceText[i18n.locale]);
   const remote = $derived('id' in device ? device : null);
   const title = $derived(i18n.format(labels.menu, { name: device.name }));
+  const stale = $derived(
+    remote !== null &&
+      !remote.connected &&
+      remote.lastSeen !== null &&
+      remote.lastSeen < getNow() / 1000 - 2592000
+  );
   let open = $state(false);
   let openUpward = $state(false);
   let toggle: HTMLButtonElement;
@@ -77,6 +83,9 @@
         <span class="truncate">{lastSeen(remote.lastSeen)}</span>
       {/if}
     </p>
+    {#if stale}
+      <p class="text-xs leading-snug text-muted-foreground">{labels.stale}</p>
+    {/if}
   </div>
   <div class="relative shrink-0">
     <button
