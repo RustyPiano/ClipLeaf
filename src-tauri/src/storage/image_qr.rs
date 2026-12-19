@@ -196,11 +196,10 @@ mod tests {
     #[test]
     fn unscanned_image_detail_is_immediate_and_old_images_enter_backlog() {
         let db = memory();
-        let png = qr::tests::qr_png("link", false);
-        let dimensions = image::load_from_memory(&png).unwrap();
+        let dimensions = image::load_from_memory(&qr::tests::qr_png("newer", false)).unwrap();
         let expected = (Some(dimensions.width()), Some(dimensions.height()));
         for (id, time) in [("older", 1), ("newer", 2)] {
-            let mut item = test_item(id, &png, time, false, None);
+            let mut item = test_item(id, &qr::tests::qr_png(id, false), time, false, None);
             item.content_type = ContentType::Image;
             db.insert(&item, 10).unwrap();
         }
