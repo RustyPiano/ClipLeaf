@@ -78,8 +78,8 @@ jobs:
               board.clearContents;
               const count = board.changeCount;
               delay(1);
-              const image = $.NSData.dataWithContentsOfFile("src-tauri/icons/icon.png");
-              if (!board.setDataForType(image, "public.png") || board.changeCount !== count) {
+              const image = $.NSData.dataWithContentsOfFile("src-tauri/icons/128x128@2x.png");
+              if (image.isNil() || !board.setDataForType(image, "public.png") || board.changeCount !== count) {
                 throw new Error("Could not write the image after clearing");
               }
             '
