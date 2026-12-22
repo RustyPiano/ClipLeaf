@@ -267,7 +267,7 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   await expect(
     page.locator('aside footer').getByRole('button', { name: 'Annotate' })
   ).toBeVisible();
-  await expect(page.locator('aside .img-checkerboard img')).toBeVisible();
+  await expect(page.locator('aside .img-checkerboard img:visible')).toBeVisible();
   await page.screenshot({
     animations: 'disabled',
     path: testInfo.outputPath('quickbar-image-preview.png'),
@@ -342,10 +342,10 @@ for (const alpha of ['opaque', 'transparent']) {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     const frame = page.locator('aside .img-checkerboard');
-    await expect(frame.locator('img')).toBeVisible();
+    await expect(frame.locator('img:visible')).toBeVisible();
     await expect(frame).toHaveCSS('background-image', /linear-gradient/);
     await expect(frame.locator('..')).toHaveCSS('background-image', 'none');
-    expect(await frame.boundingBox()).toEqual(await frame.locator('img').boundingBox());
+    expect(await frame.boundingBox()).toEqual(await frame.locator('img:visible').boundingBox());
     expect((await frame.locator('..').boundingBox())!.width).toBeGreaterThan(
       (await frame.boundingBox())!.width
     );
@@ -383,7 +383,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
     await expect(button).toHaveText('');
     await expect(button.locator('svg')).toHaveCSS('width', '16px');
   }
-  await expect(page.locator('aside .img-checkerboard img')).toBeVisible();
+  await expect(page.locator('aside .img-checkerboard img:visible')).toBeVisible();
   await page.screenshot({
     path: info.outputPath('quickbar-multi-wide.png'),
     animations: 'disabled',
@@ -586,7 +586,7 @@ test('reduced motion skips image, result, menu and indicator animations', async 
   const filters = page.locator('.qb-filters');
   await filters.getByText('Images').click();
   const frame = page.locator('aside .img-checkerboard');
-  await expect(frame.locator('img')).toBeVisible();
+  await expect(frame.locator('img:visible')).toBeVisible();
   await expect(frame).toHaveCSS('animation-name', 'none');
   expect(
     await filters.evaluate((el) => getComputedStyle(el, '::before').transitionProperty)
@@ -663,10 +663,18 @@ test('screenshots cover QR content with the first visible image after recognitio
     )
     .toBe(1);
   const image = page.locator('aside .img-checkerboard');
-  const img = image.locator('img');
+  const img = image.locator('img:visible');
   await expect(image).toBeVisible();
-  const full = await page.evaluate(() => (window as any).qrImage);
-  await expect.poll(() => img.getAttribute('src')).toBe(full);
+  await expect(img).toHaveAttribute('src', /\/clip\/image\/clip-2\?v=original$/);
+  expect(
+    await img.evaluate((el: HTMLImageElement) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = el.naturalWidth;
+      canvas.height = el.naturalHeight;
+      canvas.getContext('2d')!.drawImage(el, 0, 0);
+      return canvas.toDataURL() === (window as any).qrImage;
+    })
+  ).toBe(true);
   const src = await img.getAttribute('src');
   await page.evaluate(() => {
     const w = window as any;
@@ -694,14 +702,22 @@ test('screenshots cover QR content with the first visible image after recognitio
 test('image preview shows the thumbnail before the QR result and keeps the image', async ({
   page,
 }) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  let requests = 0;
+  await page.route('**/clip/image/clip-2?*', async (route) => {
+    requests++;
+    await pending;
+    await route.fallback();
+  });
   await page.evaluate(() => ((window as any).qrPending = true));
   const input = page.getByRole('combobox');
   await input.press('ArrowDown');
   await input.press('ArrowDown');
   const image = page.locator('aside .img-checkerboard');
-  const img = image.locator('img');
+  const img = image.locator('img:visible');
   await expect(image).toBeVisible();
-  const src = await img.getAttribute('src');
+  await expect(img).toHaveAttribute('src', /\/thumb\/clip-2\?v=original$/);
   await expect
     .poll(
       async () => (await calls(page, 'get_clip')).filter((call) => call.args.id === 'clip-2').length
@@ -709,7 +725,11 @@ test('image preview shows the thumbnail before the QR result and keeps the image
     .toBe(1);
   const qr = page.locator('aside').getByRole('group', { name: 'QR code in this image' });
   await expect(qr).toHaveCount(0);
-  expect(await img.getAttribute('src')).toBe(src);
+  await expect.poll(() => requests).toBe(1);
+  await expect(img).toHaveAttribute('src', /\/thumb\/clip-2\?v=original$/);
+  release();
+  await expect(img).toHaveAttribute('src', /\/image\/clip-2\?v=original$/);
+  const src = await img.getAttribute('src');
   await page.evaluate(() => {
     const w = window as any;
     w.qrPending = false;
@@ -718,6 +738,7 @@ test('image preview shows the thumbnail before the QR result and keeps the image
   await expect(qr).toBeVisible();
   await expect(qr).toContainText('https://clipleaf.app/');
   expect(await img.getAttribute('src')).toBe(src);
+  expect(requests).toBe(1);
 });
 
 test('image preview opens decoded QR links', async ({ page }) => {
@@ -1006,6 +1027,12 @@ test('normal images auto-load original preview while huge images require manual 
   await expect
     .poll(async () => (await calls(page, 'get_clip')).some((call) => call.args.id === 'clip-2'))
     .toBe(true);
+  const image = page.locator('aside .img-checkerboard img:visible');
+  await expect(image).toHaveAttribute('src', /\/image\/clip-2\?v=original$/);
+  await page.getByRole('combobox').fill('review');
+  await expect(image).toHaveAttribute('src', /\/thumb\/clip-9\?v=original$/);
+  await page.getByRole('button', { name: 'Expand preview' }).click();
+  await expect(image).toHaveAttribute('src', /\/image\/clip-9\?v=original$/);
 });
 
 test('multi-selection is distinct from keyboard focus and exposes image skipping', async ({
@@ -1089,7 +1116,7 @@ test('opening a link requests the stored record by id, including a partial previ
       {
         ...store.recentItems[0],
         id: 'partial',
-        content: btoa('https://example.org/short'),
+        content: 'https://example.org/short',
         contentBytes: 300000,
         isLink: true,
       },
@@ -1302,7 +1329,7 @@ test('duplicate file preview paths render both entries and keep the total count'
     (window as any).emitTestEvent('clipboard-changed', {
       id: 'duplicate-files',
       contentType: 'files',
-      content: btoa(JSON.stringify(['/qa/report.pdf', '/qa/report.pdf'])),
+      content: JSON.stringify(['/qa/report.pdf', '/qa/report.pdf']),
       timestamp: Date.now() / 1000,
       isPinned: false,
       pinOrder: null,
@@ -1337,7 +1364,9 @@ test('screenshots cover normalized multi-word hits across the text preview', asy
   await page.screenshot({ path: info.outputPath('quickbar-search-preview.png') });
 });
 
-test('preview keeps excerpt offsets while loading and ignores late highlights', async ({ page }) => {
+test('preview keeps excerpt offsets while loading and ignores late highlights', async ({
+  page,
+}) => {
   await page.evaluate(() => {
     const w = window as any;
     const invoke = w.__TAURI_INTERNALS__.invoke;

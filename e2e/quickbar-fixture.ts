@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { useTauriMock } from './tauri-mock';
 
@@ -11,7 +12,7 @@ export function useQuickbarMock() {
     const clips = Array.from({ length: 1001 }, (_, index) => ({
       id: `clip-${index}`,
       contentType: 'text',
-      content: btoa(`Clipboard entry ${index}`),
+      content: `Clipboard entry ${index}`,
       timestamp: Math.floor(Date.now() / 1000) - index * 60,
       copiedAt: null as number | null,
       sourceUrl: null as string | null,
@@ -24,13 +25,12 @@ export function useQuickbarMock() {
       contentBytes: 20,
       fileCount: 0,
       isLink: false,
+      imageVersion: undefined as string | undefined,
       imageWidth: null as number | null,
       imageHeight: null as number | null,
       hasQr: false,
     }));
     const isLinkText = (text: string) => /^\s*https?:\/\/\S+\s*$/.test(text);
-    const decodeContent = (content: string) =>
-      new TextDecoder().decode(Uint8Array.from(atob(content), (c) => c.charCodeAt(0)));
     const searchExample = 'ＡＢＣ 设计评审';
     const searchPrefix = 'Project notes\n'.repeat(40) + '𠮷 ';
     const examples = [
@@ -45,7 +45,7 @@ export function useQuickbarMock() {
     ];
     examples.forEach((text, index) => {
       if (text) {
-        clips[index].content = btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+        clips[index].content = text;
         clips[index].isLink = isLinkText(text);
       }
     });
@@ -64,7 +64,8 @@ export function useQuickbarMock() {
     clips[2] = {
       ...clips[2],
       contentType: 'image',
-      content: canvas.toDataURL(),
+      content: '',
+      imageVersion: 'original',
       contentBytes: 750 * 1024,
       imageWidth: 80,
       imageHeight: 40,
@@ -72,7 +73,7 @@ export function useQuickbarMock() {
     clips[4] = {
       ...clips[4],
       contentType: 'files',
-      content: btoa(JSON.stringify(['/tmp/report.pdf', '/tmp/budget.xlsx'])),
+      content: JSON.stringify(['/tmp/report.pdf', '/tmp/budget.xlsx']),
       fileCount: 2,
     };
     clips[3].hasHtml = true;
@@ -109,7 +110,6 @@ export function useQuickbarMock() {
         return { text, segments };
       }
     );
-    clips[9].content = agenda.toDataURL();
     clips[9].imageWidth = 800;
     clips[9].imageHeight = 520;
     const annotations = new Map<string, string>();
@@ -119,13 +119,13 @@ export function useQuickbarMock() {
     clips[7] = {
       ...clips[7],
       contentType: 'files',
-      content: btoa(JSON.stringify(['/tmp/report.pdf', '/tmp/budget.xlsx'])),
+      content: JSON.stringify(['/tmp/report.pdf', '/tmp/budget.xlsx']),
       fileCount: 3,
     };
     clips[8] = {
       ...clips[8],
       contentType: 'files',
-      content: btoa(JSON.stringify(['C:\\Users\\me\\report.docx'])),
+      content: JSON.stringify(['C:\\Users\\me\\report.docx']),
       fileCount: 1,
     };
     clips[22].copiedAt = clips[500].timestamp - 0.375;
@@ -198,7 +198,7 @@ export function useQuickbarMock() {
             ...clips[0],
             ...example,
             contentType: 'text',
-            content: btoa(String.fromCharCode(...bytes)),
+            content: text,
             contentBytes: bytes.length,
             timestamp: now + 3 - index,
             sourceApp: 'Google Chrome',
@@ -219,7 +219,7 @@ export function useQuickbarMock() {
       clips.unshift({
         ...clips[0],
         id: 'template',
-        content: btoa(String.fromCharCode(...bytes)),
+        content: text,
         contentBytes: bytes.length,
         isPinned: true,
         pinOrder: 1,
@@ -233,7 +233,7 @@ export function useQuickbarMock() {
         ...clips[0],
         id: 'split-example',
         timestamp: clips[1].timestamp,
-        content: btoa(String.fromCharCode(...bytes)),
+        content: text,
         contentBytes: bytes.length,
         hasHtml: html !== null,
       };
@@ -245,7 +245,7 @@ export function useQuickbarMock() {
         ...clips[0],
         id: 'folder',
         contentType: 'files',
-        content: btoa(JSON.stringify(['/Users/me/Projects'])),
+        content: JSON.stringify(['/Users/me/Projects']),
         fileCount: 1,
       };
       w.emitTestEvent('clips-used', null);
@@ -260,7 +260,7 @@ export function useQuickbarMock() {
           id,
           contentType: 'files',
           sourceDevice: w.peer.name,
-          content: btoa(JSON.stringify(remoteFiles.map((file) => file.name))),
+          content: JSON.stringify(remoteFiles.map((file) => file.name)),
           fileCount: 2,
           contentBytes: 2048,
           isLink: false,
@@ -271,7 +271,14 @@ export function useQuickbarMock() {
     let deleted: { index: number; item: (typeof clips)[number] } | undefined;
     const appIcon = canvas.toDataURL();
     const composites = new Map<string, string>();
-    const originals = new Map([['clip-9', clips[9].content]]);
+    const originals = new Map([['clip-9', agenda.toDataURL()]]);
+    const thumbnails = new Map<string, string>();
+    let revision = 0;
+    w.readImage = (kind: string, id: string) => {
+      if (kind === 'thumb')
+        return thumbnails.get(id) ?? (id === 'clip-9' ? originals.get(id) : appIcon);
+      return composites.get(id) ?? originals.get(id) ?? w.qrImage ?? appIcon;
+    };
     const imageSizes = new Map([
       ['clip-2', { width: 80, height: 40 }],
       ['clip-9', { width: 800, height: 520 }],
@@ -476,7 +483,7 @@ export function useQuickbarMock() {
             {
               ...clips[0],
               id: needle ? 'needle' : 'mixed-search',
-              content: btoa(String.fromCharCode(...new TextEncoder().encode(excerpt))),
+              content: excerpt,
               contentBytes: 2000,
               highlights: {
                 title,
@@ -512,7 +519,7 @@ export function useQuickbarMock() {
                 ...clips[0],
                 id: args.query,
                 contentBytes: args.query === 'large' ? 2_000_000 : 100,
-                content: btoa(String.fromCharCode(...new TextEncoder().encode(args.query))),
+                content: args.query,
               },
             ];
       }
@@ -539,7 +546,7 @@ export function useQuickbarMock() {
       if (cmd === 'update_clip_content') {
         const item = clips.find((entry) => entry.id === args.id);
         if (item) {
-          item.content = btoa(String.fromCharCode(...new TextEncoder().encode(args.content)));
+          item.content = args.content;
           item.contentBytes = args.content.length;
           item.hasHtml = false;
           item.isLink = isLinkText(args.content);
@@ -550,7 +557,7 @@ export function useQuickbarMock() {
         const created = {
           id: 'created-pinned',
           contentType: 'text',
-          content: btoa(String.fromCharCode(...new TextEncoder().encode(args.content))),
+          content: args.content,
           timestamp: Math.floor(Date.now() / 1000) + 10,
           isPinned: true,
           copiedAt: Math.floor(Date.now() / 1000) + 10,
@@ -563,6 +570,7 @@ export function useQuickbarMock() {
           contentBytes: args.content.length,
           fileCount: 0,
           isLink: isLinkText(args.content),
+          imageVersion: undefined,
           imageWidth: null,
           imageHeight: null,
           hasQr: false,
@@ -609,7 +617,7 @@ export function useQuickbarMock() {
         return args.ids.flatMap((id: string) => {
           const item = clips.find((entry) => entry.id === id)!;
           if (item.contentType === 'image') return [];
-          const value = decodeContent(item.content);
+          const value = item.content;
           return [item.contentType === 'files' ? JSON.parse(value).join('\n') : value];
         });
       }
@@ -620,7 +628,7 @@ export function useQuickbarMock() {
         return items
           .filter((item: (typeof clips)[number]) => item.contentType !== 'image')
           .map((item: (typeof clips)[number]) => {
-            const value = decodeContent(item.content);
+            const value = item.content;
             if (item.contentType !== 'files') return value;
             return w.remote[item.id]?.ready
               ? remoteFiles.map((file) => '/received/' + item.id + '/' + file.name).join('\n')
@@ -652,7 +660,7 @@ export function useQuickbarMock() {
           text,
           filePaths: [],
           truncated: false,
-          imageUrl: null,
+          imageVersion: null,
           originalText: text + '&utm_source=feed&spm_id_from=333',
           removedTracking: ['utm_source', 'spm_id_from'],
           reportSites: ['example.com'],
@@ -693,8 +701,9 @@ export function useQuickbarMock() {
         thumb.width = Math.round(source.width * scale);
         thumb.height = Math.round(source.height * scale);
         thumb.getContext('2d')!.drawImage(source, 0, 0, thumb.width, thumb.height);
+        thumbnails.set(args.id, thumb.toDataURL());
         const patch = {
-          content: thumb.toDataURL(),
+          imageVersion: hasAnnotation ? `annotation-${++revision}` : 'original',
           contentBytes: atob(full.split(',')[1]).length,
           hasAnnotation,
           imageWidth: source.width,
@@ -709,7 +718,8 @@ export function useQuickbarMock() {
         if (args.id === 'clip-2' && w.qrPending)
           return { qrText: null, qrUnreadable: false, qrPending: true };
         return {
-          qrText: args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null,
+          qrText:
+            args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null,
           qrUnreadable: false,
           qrPending: false,
         };
@@ -720,11 +730,7 @@ export function useQuickbarMock() {
           contentType: 'image',
           text: '',
           filePaths: [],
-          imageUrl:
-            composites.get(args.id) ??
-            originals.get(args.id) ??
-            w.qrImage ??
-            clips.find((entry) => entry.id === args.id)!.content,
+          imageVersion: clips.find((entry) => entry.id === args.id)!.imageVersion,
           imageWidth: imageSizes.get(args.id)?.width,
           imageHeight: imageSizes.get(args.id)?.height,
           imageText: imageText(args.id),
@@ -743,7 +749,7 @@ export function useQuickbarMock() {
             ? remote.ready
               ? remoteFiles.map((file) => '/received/' + item.id + '/' + file.name)
               : []
-            : JSON.parse(decodeContent(item.content));
+            : JSON.parse(item.content);
           return {
             id: args.id,
             contentType: 'files',
@@ -753,7 +759,7 @@ export function useQuickbarMock() {
             text: filePaths.join('\n'),
             filePaths,
             truncated: false,
-            imageUrl: null,
+            imageVersion: null,
           };
         }
         return {
@@ -768,11 +774,11 @@ export function useQuickbarMock() {
                 : args.id === 'needle'
                   ? 'A wrapped line\n'.repeat(120) + 'needle at the end'
                   : item
-                    ? decodeContent(item.content)
+                    ? item.content
                     : `Detail for ${args.id}`,
           filePaths: [],
           truncated: args.id === 'large' && !args.forActions,
-          imageUrl: null,
+          imageVersion: null,
           ...extraDetails[args.id],
         };
       }
@@ -812,6 +818,18 @@ export function useQuickbarMock() {
   });
 
   test.beforeEach(async ({ page }) => {
+    await page.route('**/clip/**', async (route) => {
+      const [, , kind, id] = new URL(route.request().url()).pathname.split('/');
+      const data = await page.evaluate(
+        ([kind, id]) => (window as any).readImage(kind, id),
+        [kind, id]
+      );
+      await route.fulfill({
+        contentType: 'image/png',
+        headers: { 'Cache-Control': 'no-store' },
+        body: Buffer.from(data.split(',')[1], 'base64'),
+      });
+    });
     await page.goto('/');
     await expect(page.getByRole('row').first()).toBeVisible();
   });

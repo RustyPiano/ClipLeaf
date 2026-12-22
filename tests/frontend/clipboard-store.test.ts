@@ -33,7 +33,7 @@ const { i18n } = await import('../../src/lib/i18n');
 function clip(overrides: Partial<ClipItem>): ClipItem {
   return {
     id: 'clip',
-    content: 'aGVsbG8=',
+    content: 'hello',
     contentType: 'text',
     timestamp: 1,
     isPinned: false,
@@ -122,7 +122,7 @@ describe('clipboard store races', () => {
     const pending = {
       id,
       contentType: 'image',
-      imageUrl: 'data:image/png;base64,eA==',
+      imageVersion: 'version-1',
       imageText: [],
       qrText: null,
       qrUnreadable: false,
@@ -132,8 +132,7 @@ describe('clipboard store races', () => {
     installTauriInvoke((cmd, args) => {
       calls.push({ cmd, args });
       if (cmd === 'get_clip') return pending;
-      if (cmd === 'get_image_qr')
-        return { qrText: 'code', qrUnreadable: false, qrPending: false };
+      if (cmd === 'get_image_qr') return { qrText: 'code', qrUnreadable: false, qrPending: false };
       return null;
     });
     const preview = clipDetails.fetchFullClip(id);
@@ -166,24 +165,22 @@ describe('clipboard store races', () => {
         ? {
             id,
             contentType: 'image',
-            imageUrl: `image-${reads}`,
+            imageVersion: `image-${reads}`,
             qrText: null,
             qrUnreadable: false,
             qrPending: true,
           }
-        : { id, contentType: 'image', imageUrl: 'new', qrPending: true }
+        : { id, contentType: 'image', imageVersion: 'new', qrPending: true }
     );
     const stale = await clipDetails.fetchFullClip(id);
-    expect(stale?.imageUrl).toBe('image-1');
+    expect(stale?.imageVersion).toBe('image-1');
     const qrInvoke = (window as any).__TAURI_INTERNALS__.invoke;
     (window as any).__TAURI_INTERNALS__.invoke = (cmd: string, args: Record<string, unknown>) =>
-      cmd === 'get_image_qr'
-        ? new Promise((resolve) => (finishQr = resolve))
-        : qrInvoke(cmd, args);
+      cmd === 'get_image_qr' ? new Promise((resolve) => (finishQr = resolve)) : qrInvoke(cmd, args);
     const pendingQr = clipDetails.qrReady(id);
     clipDetails.remove(id);
     const current = await clipDetails.fetchFullClip(id);
-    expect(current?.imageUrl).toBe('image-2');
+    expect(current?.imageVersion).toBe('image-2');
     expect(reads).toBe(2);
     finishQr({ qrText: 'stale', qrUnreadable: false, qrPending: false });
     await pendingQr;
@@ -208,7 +205,7 @@ describe('clipboard store races', () => {
     const stop = clipDetails.watchImageText(id, false, received);
     await clipDetails.imageTextReady('unrelated');
     const ready = clipDetails.imageTextReady(id);
-    finish({ id, contentType: 'image', imageUrl: 'data:image/png;base64,eA==', imageText: [] });
+    finish({ id, contentType: 'image', imageVersion: 'version-1', imageText: [] });
     await Promise.all([pending, ready]);
     expect(await result).toEqual(lines);
     stop();
@@ -240,7 +237,7 @@ describe('clipboard store races', () => {
     installTauriInvoke((cmd, args) => {
       if (cmd === 'get_clip') {
         getClipCalls += 1;
-        return { id: String(args?.id), contentType: 'text', text: 'full', imageUrl: null };
+        return { id: String(args?.id), contentType: 'text', text: 'full', imageVersion: null };
       }
       if (cmd === 'delete_clip') return null;
       if (cmd === 'get_recent_clips' || cmd === 'get_pinned_clips') return [];
@@ -1153,7 +1150,7 @@ describe('clipboard store races', () => {
       id: 'deleted-while-loading',
       contentType: 'text',
       text: 'private text',
-      imageUrl: null,
+      imageVersion: null,
     });
     expect(await detail).toBe(null);
     expect(await menu).toBe(null);
@@ -1167,14 +1164,14 @@ describe('clipboard store races', () => {
             id: String(args?.id),
             contentType: 'image',
             text: '',
-            imageUrl: 'data:image/png;base64,eA==',
+            imageVersion: 'version-1',
             truncated: false,
           }
         : {
             id: String(args?.id),
             contentType: 'text',
             text: 'x'.repeat(args?.id === 'large' ? 256 * 1024 + 1 : 10),
-            imageUrl: null,
+            imageVersion: null,
             truncated: false,
           }
     );
@@ -1184,12 +1181,10 @@ describe('clipboard store races', () => {
     await clipDetails.fetchFullClip('large');
     expect(clipDetails.getCachedFullClip('large')).toBeUndefined();
     for (let i = 0; i < 5; i++) {
-      expect((await clipDetails.fetchFullClip(`image-${i}`))?.imageUrl).toBe(
-        'data:image/png;base64,eA=='
-      );
+      expect((await clipDetails.fetchFullClip(`image-${i}`))?.imageVersion).toBe('version-1');
     }
     expect(clipDetails.getCachedFullClip('image-0')).toBeUndefined();
-    expect(clipDetails.getCachedFullClip('image-4')?.imageUrl).toBe('data:image/png;base64,eA==');
+    expect(clipDetails.getCachedFullClip('image-4')?.imageVersion).toBe('version-1');
   });
 
   test('a burst during history and search refreshes is coalesced without losing the last update', async () => {

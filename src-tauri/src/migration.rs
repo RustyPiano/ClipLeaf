@@ -364,6 +364,7 @@ pub fn migrate_data_location(
             .verify_sync_identity(&app.config().identifier)
             .map_err(|e| e.to_string())?;
 
+        let reader = new_storage.open_image_reader().map_err(|e| e.to_string())?;
         let mut new_settings = state.settings.get();
         new_settings.custom_data_path = Some(new_path.clone());
         state
@@ -371,6 +372,8 @@ pub fn migrate_data_location(
             .save(app, &new_settings)
             .map_err(|e| format!("Failed to save settings: {}", e))?;
 
+        let images = app.state::<crate::storage::clip_images::ImageReader>();
+        images.replace(reader);
         *storage = new_storage;
         state.settings.set(new_settings);
         Ok(())

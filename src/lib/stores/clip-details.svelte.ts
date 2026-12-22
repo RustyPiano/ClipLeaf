@@ -288,7 +288,7 @@ class ClipDetails {
             }
           : full;
         const image = resolved.contentType === 'image';
-        if (image ? !resolved.imageUrl : resolved.text.length > MAX_CACHEABLE_CONTENT_LENGTH)
+        if (image ? !resolved.imageVersion : resolved.text.length > MAX_CACHEABLE_CONTENT_LENGTH)
           return resolved;
         const cache = image ? this.imageDetailCache : this.fullClipCache;
         const limit = image ? IMAGE_DETAIL_CACHE_LIMIT : FULL_CLIP_CACHE_LIMIT;
@@ -376,6 +376,7 @@ class ClipDetails {
     this.qrStates.delete(id);
     this.pendingDetails.delete(id);
     this.fullClipCache.delete(id);
+    this.imageDetailCache.delete(id);
   }
 
   remove(id: string) {
@@ -383,7 +384,6 @@ class ClipDetails {
     this.remote.delete(id);
     this.errors.delete(id);
     this.invalidate(id);
-    this.imageDetailCache.delete(id);
     this.missingFiles.delete(id);
   }
 

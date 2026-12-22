@@ -22,7 +22,7 @@ AnnotationDocument 只含 shapes 和 crop。坐标以原图左上角为原点，
 
 `save_annotation` 用 `clip-id` 请求头指定记录。正文开头是三个 4 字节大端无符号整数，依次表示 JSON 字节数、宽和高，随后是 UTF-8 JSON 和 `getImageData` 读取的 RGBA 像素。Chromium 可能等到空闲时才执行 `toBlob`，因此由 Rust 在后台校验长度、尺寸和 JSON，编码 PNG 并生成缩略图。画布上限为 3200 万像素。
 
-无图形且无裁剪时以及选择“恢复原图”时直接调用 `remove_annotation`。两个写入命令都返回缩略图 data URL、输出字节数和标注状态。列表用 `ClipItem.hasAnnotation` 标记有标注的图片。识别和文件缓存规则见 [ADR 0031](0031-image-text.md) 和 [ADR 0032](0032-image-output.md)。
+无图形且无裁剪时以及选择“恢复原图”时直接调用 `remove_annotation`。两个写入命令都返回[图片版本](0039-clip-images.md)、输出尺寸、字节数和标注状态。列表用 `ClipItem.hasAnnotation` 标记有标注的图片。识别和文件缓存规则见 [ADR 0031](0031-image-text.md) 和 [ADR 0032](0032-image-output.md)。
 
 点击“取消”或按 Esc 时，内容未变就返回列表，有未保存的改动就询问“放弃修改？”。焦点在“继续编辑”上，Esc 也可继续编辑。确认框打开时暂停编辑器快捷键。选择“放弃”只保留上次保存的标注。输入文字或拖动时，Esc 先取消当前输入或拖动。
 

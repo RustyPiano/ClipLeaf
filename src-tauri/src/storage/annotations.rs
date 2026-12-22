@@ -25,7 +25,7 @@ pub struct AnnotationSource {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AnnotationUpdate {
-    pub content: String,
+    pub image_version: String,
     pub content_bytes: usize,
     pub has_annotation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,10 +120,10 @@ impl ClipStorage {
         annotation: Option<&Annotation>,
     ) -> rusqlite::Result<AnnotationUpdate> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.query_row(
-            "SELECT 1 FROM clips WHERE id=?1 AND content_type='image'",
+        let has_thumbnail: bool = tx.query_row(
+            "SELECT coalesce(length(thumbnail),0)>0 FROM clips WHERE id=?1 AND content_type='image'",
             [id],
-            |_| Ok(()),
+            |row| row.get(0),
         )?;
         let changed = if let Some(annotation) = annotation {
             annotation.write(&tx, id)?;
@@ -139,30 +139,26 @@ impl ClipStorage {
         let preview = self
             .get_preview_by_id(id)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-        let thumbnail = match preview.thumbnail {
-            Some(bytes) if !bytes.is_empty() => bytes,
-            _ => {
-                let item = self
-                    .get_by_id(id)?
-                    .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-                let png = crate::output::png(&item).map_err(string_to_rusqlite_error)?;
-                let image = image::load_from_memory(&png)
-                    .map_err(|e| string_to_rusqlite_error(e.to_string()))?;
-                let bytes = image_thumbnail(&image, &png).map_err(string_to_rusqlite_error)?;
-                tx.execute(
-                    "UPDATE clips SET thumbnail=?2 WHERE id=?1",
-                    params![id, bytes],
-                )?;
-                bytes
-            }
-        };
+        if annotation.is_none() && !has_thumbnail {
+            let item = self
+                .get_by_id(id)?
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            let png = crate::output::png(&item).map_err(string_to_rusqlite_error)?;
+            let image = image::load_from_memory(&png)
+                .map_err(|e| string_to_rusqlite_error(e.to_string()))?;
+            let bytes = image_thumbnail(&image, &png).map_err(string_to_rusqlite_error)?;
+            tx.execute(
+                "UPDATE clips SET thumbnail=?2 WHERE id=?1",
+                params![id, bytes],
+            )?;
+        }
         if changed {
             self.remove_image_outputs(id)
                 .map_err(io_to_rusqlite_error)?;
         }
         tx.commit()?;
         Ok(AnnotationUpdate {
-            content: png_data_url(&thumbnail),
+            image_version: preview.image_version.unwrap(),
             content_bytes: preview.content_bytes,
             has_annotation: preview.has_annotation,
             image_width: preview.image_width,
@@ -232,8 +228,11 @@ mod tests {
             crate::output::png(&before).unwrap()
         );
         assert_eq!(
-            db.get_preview_by_id("image").unwrap().unwrap().thumbnail,
-            preview.thumbnail
+            db.get_preview_by_id("image")
+                .unwrap()
+                .unwrap()
+                .image_version,
+            preview.image_version
         );
         db.clear_non_pinned().unwrap();
         assert!(Annotation::load(&db.conn, "image").unwrap().is_none());

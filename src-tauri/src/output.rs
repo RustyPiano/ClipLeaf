@@ -329,11 +329,6 @@ mod tests {
         assert_eq!(image.pixels().any(|p| p.0 == PRIVATE), visible);
     }
 
-    fn check_url(url: &str, visible: bool) {
-        let encoded = url.strip_prefix("data:image/png;base64,").unwrap();
-        check_color(&BASE64.decode(encoded.as_bytes()).unwrap(), visible);
-    }
-
     fn check_outputs(storage: &Mutex<ClipStorage>, id: &str, visible: bool) {
         let item = source(storage, id).unwrap();
         let png = png(&item).unwrap();
@@ -372,15 +367,16 @@ mod tests {
             assert_eq!(stitched.pixels().any(|p| p.0 == PRIVATE), visible);
         }
         let detail = db.get_detail(id).unwrap().unwrap();
-        check_url(&detail.image_url.unwrap(), visible);
+        check_color(&db.output_thumbnail(id).unwrap().unwrap(), visible);
         let preview =
             FrontendClipItem::from_preview(db.get_pinned_clip_previews(-1).unwrap().remove(0));
         assert_eq!(preview.has_annotation.unwrap_or(false), !visible);
         assert_eq!(preview.content_bytes, png.len());
-        check_url(&preview.content, visible);
-        check_url(
-            &db.get_copy_history(id, 1, None).unwrap().items[0].content,
-            visible,
+        assert!(preview.content.is_empty());
+        assert_eq!(detail.image_version, preview.image_version);
+        assert_eq!(
+            db.get_copy_history(id, 1, None).unwrap().items[0].image_version,
+            preview.image_version
         );
         let favorite = db.export_pinned().unwrap().items.remove(0);
         check_color(
@@ -449,7 +445,10 @@ mod tests {
                 update.content_bytes,
                 edit.map_or(bytes.len(), |a| a.png.len())
             );
-            check_url(&update.content, visible);
+            assert_eq!(
+                Some(update.image_version),
+                db.get_detail(&id).unwrap().unwrap().image_version
+            );
             let source = db.annotation_source(&id).unwrap();
             assert_eq!(source.original, png_data_url(&bytes));
             assert_eq!(source.document.as_deref(), edit.map(|_| document));

@@ -43,7 +43,7 @@ use commands::{
 };
 use paste::CopyWrite;
 use settings::SettingsManager;
-use storage::ClipStorage;
+use storage::{clip_images, ClipStorage};
 use tray::{build_tray_menu, TrayIconCache, TRAY_ID};
 
 use std::path::{Path, PathBuf};
@@ -147,6 +147,8 @@ fn resolve_storage(
         .map_err(|e| e.to_string())?;
     storage.clean_received().map_err(|e| e.to_string())?;
     storage.attach_outputs(app.path().app_cache_dir().map_err(|e| e.to_string())?)?;
+    let reader = storage.open_image_reader().map_err(|e| e.to_string())?;
+    app.manage(clip_images::ImageReader::from(reader));
     Ok(storage)
 }
 
@@ -290,6 +292,14 @@ fn main() {
                 log::error!("Failed to schedule QuickBar for second-instance launch: {e}");
             }
         }))
+        .register_asynchronous_uri_scheme_protocol("clip", |context, request, responder| {
+            let app = context.app_handle().clone();
+            let label = context.webview_label().to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                let reader = app.try_state::<clip_images::ImageReader>();
+                responder.respond(clip_images::serve(reader.as_deref(), &label, &request));
+            });
+        })
         .plugin(diagnostics::log_plugin())
         .manage(updates::UpdateState::default())
         .manage(phone::Service::default())

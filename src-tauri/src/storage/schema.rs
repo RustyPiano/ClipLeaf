@@ -5,6 +5,20 @@ use std::path::Path;
 use super::maintenance::backup_connection;
 use super::{io_to_rusqlite_error, string_to_rusqlite_error, ClipStorage};
 
+pub(super) fn create_output_view(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TEMP VIEW IF NOT EXISTS clip_outputs AS
+             SELECT clips.rowid AS clip_rowid, clips.*, a.clip_id IS NOT NULL AS annotated,
+                    CASE WHEN clips.content_type='image' THEN
+                      coalesce(a.revision, substr(nullif(clips.content_hash,''),1,24), printf('row-%d',clips.rowid))
+                    END AS image_version,
+                    coalesce(a.png,clips.content) AS output_image,
+                    coalesce(a.preview,clips.thumbnail) AS output_thumbnail,
+                    coalesce(length(a.png),length(clips.content)) AS output_size
+             FROM clips LEFT JOIN annotations a ON a.clip_id=clips.id;",
+    )
+}
+
 impl ClipStorage {
     fn schema_version(conn: &Connection) -> Result<i64> {
         let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
@@ -157,11 +171,6 @@ impl ClipStorage {
              WHEN OLD.content_type='image' BEGIN
                 DELETE FROM annotations WHERE clip_id=OLD.id;
              END;
-             CREATE TEMP VIEW IF NOT EXISTS clip_outputs AS
-             SELECT clips.rowid AS clip_rowid, clips.*, a.clip_id IS NOT NULL AS annotated,
-                    coalesce(a.preview,clips.thumbnail) AS output_thumbnail,
-                    coalesce(length(a.png),length(clips.content)) AS output_size
-             FROM clips LEFT JOIN annotations a ON a.clip_id=clips.id;
              CREATE TABLE IF NOT EXISTS image_qr(
                 clip_id TEXT PRIMARY KEY, body TEXT, unreadable INTEGER NOT NULL
              );
@@ -177,6 +186,7 @@ impl ClipStorage {
                 DELETE FROM image_text WHERE clip_id=OLD.id;
              END;",
         )?;
+        create_output_view(conn)?;
         conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS discarded_files(id TEXT PRIMARY KEY);
             CREATE TEMP TRIGGER IF NOT EXISTS discard_files AFTER DELETE ON clips WHEN OLD.remote_files IS NOT NULL
             BEGIN INSERT OR IGNORE INTO discarded_files VALUES(OLD.id); END;")?;

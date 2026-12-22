@@ -181,7 +181,7 @@ test('a nonmatching capture removes an evicted link from the filtered view', asy
     w.emitTestEvent('clipboard-changed', {
       ...link,
       id: 'new',
-      content: btoa('text'),
+      content: 'text',
       isLink: false,
     });
   });

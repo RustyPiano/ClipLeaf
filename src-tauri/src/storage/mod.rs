@@ -1,4 +1,5 @@
 pub(crate) mod annotations;
+pub(crate) mod clip_images;
 mod favorites;
 mod fts;
 mod image_cleanup;
@@ -116,7 +117,7 @@ pub struct ClipPreviewItem {
     pub has_annotation: bool,
     pub id: String,
     pub preview_content: Vec<u8>,
-    pub thumbnail: Option<Vec<u8>>,
+    pub image_version: Option<String>,
     pub content_type: ContentType,
     pub timestamp: f64,
     pub copied_at: Option<f64>,
@@ -179,6 +180,9 @@ pub struct CopyHistoryPage {
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename = "ClipItem")]
 pub struct FrontendClipItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_version: Option<String>,
     pub id: String,
     pub content: String,
     pub content_type: ContentType,
@@ -214,26 +218,17 @@ pub struct FrontendClipItem {
     pub has_qr: Option<bool>,
 }
 
+fn preview_text(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes)
+        .unwrap_or_else(|error| std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap())
+}
+
 impl FrontendClipItem {
     pub fn from_preview(item: ClipPreviewItem) -> Self {
-        use data_encoding::BASE64;
-
-        let content = match item.content_type {
-            ContentType::Image => item
-                .thumbnail
-                .as_deref()
-                .map(png_data_url)
-                .unwrap_or_default(),
-            ContentType::Text | ContentType::Files => {
-                let length = std::str::from_utf8(&item.preview_content)
-                    .map_or_else(|error| error.valid_up_to(), |_| item.preview_content.len());
-                BASE64.encode(&item.preview_content[..length])
-            }
-        };
-
         Self {
+            image_version: item.image_version,
             id: item.id,
-            content,
+            content: preview_text(&item.preview_content).to_owned(),
             content_type: item.content_type,
             timestamp: item.timestamp,
             copied_at: item.copied_at,
@@ -289,7 +284,7 @@ pub struct FrontendClipDetail {
     pub text: String,
     pub file_paths: Vec<String>,
     pub remote_files: Option<Vec<received::RemoteFileInfo>>,
-    pub image_url: Option<String>,
+    pub image_version: Option<String>,
     pub image_text: Vec<ImageTextLine>,
     pub qr_text: Option<String>,
     pub qr_unreadable: bool,
@@ -503,11 +498,7 @@ mod tests {
         storage.insert(&item, 100).unwrap();
         let preview =
             FrontendClipItem::from_preview(storage.get_preview_by_id("unicode").unwrap().unwrap());
-        let bytes = data_encoding::BASE64
-            .decode(preview.content.as_bytes())
-            .unwrap();
-        assert!(std::str::from_utf8(&bytes).is_ok());
-        assert_eq!(bytes.len(), 4095);
+        assert_eq!(preview.content, "中".repeat(1365));
         assert_eq!(preview.content_bytes, 6000);
         drop(storage);
         cleanup_db(&db_path);

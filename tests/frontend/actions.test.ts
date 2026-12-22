@@ -61,7 +61,7 @@ function detail(text: string): ClipDetail {
     text,
     filePaths: [],
     remoteFiles: null,
-    imageUrl: null,
+    imageVersion: null,
     imageText: [],
     qrText: null,
     qrUnreadable: false,
@@ -405,7 +405,7 @@ describe('QuickBar actions', () => {
     expect(outputName({ ...text, label: 'a.TXT' }, false)).toBe('a.txt');
     expect(outputName({ ...image, label: '中'.repeat(100) }, false)).toBe('中'.repeat(83) + '.png');
     expect(actionGroups(image, null, host)[2].some((a) => 'preview' in a)).toBe(false);
-    const files = { ...item, contentType: 'files' as const, content: btoa('["/a/b.pdf"]') };
+    const files = { ...item, contentType: 'files' as const, content: '["/a/b.pdf"]' };
     expect(groups(files, null).flat()).not.toContain('copyFile');
   });
   test('multi-selection offers stitching only for two or more images alone', () => {

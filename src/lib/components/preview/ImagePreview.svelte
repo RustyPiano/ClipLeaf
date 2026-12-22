@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { clipImageUrl } from '$lib/utils/clip-image';
   import { onMount } from 'svelte';
   import type { ClipItem, ClipDetail, ImageTextLine } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -48,42 +49,23 @@
       : null;
   }
   const knownSize = $derived(backendSize(full) ?? backendSize(item));
-  const thumbnailUrl = $derived(item.content || null);
-  const fullUrl = $derived(full?.imageUrl ?? null);
-  let decoded = $state.raw<{ id: string; url: string }>();
-  const imageUrl = $derived.by(() => {
-    if (fullUrl && decoded?.id === item.id && decoded.url === fullUrl) return fullUrl;
-    return thumbnailUrl;
-  });
+  const thumbnailUrl = $derived(
+    item.imageVersion && clipImageUrl('thumb', item.id, item.imageVersion)
+  );
   let loaded = $state.raw<{ url: string; width: number; height: number; reveal: boolean }>();
-  const imageDimensions = $derived.by(() => {
-    if (!imageUrl) return null;
-    if (knownSize) return knownSize;
-    if (loaded?.url === imageUrl) return { width: loaded.width, height: loaded.height };
-    return null;
-  });
-  $effect(() => {
-    const url = full?.imageUrl;
-    const id = item.id;
-    if (!url || url === item.content) return;
-    let cancelled = false;
-    const image = new Image();
-    image.src = url;
-    void image
-      .decode()
-      .then(() => {
-        if (!cancelled) decoded = { id, url };
-      })
-      .catch((error) => {
-        if (!cancelled) toastStore.add(userError(error), 'error');
-      });
-    return () => {
-      cancelled = true;
-    };
+  const showingFull = $derived(loaded && loaded.url !== thumbnailUrl);
+  const imageDimensions = $derived(knownSize ?? loaded);
+  const sources = $derived.by(() => {
+    if (loaded && showingFull) return [loaded.url];
+    const urls = thumbnailUrl ? [thumbnailUrl] : [];
+    if (full?.imageVersion && full.imageVersion === item.imageVersion) {
+      urls.push(clipImageUrl('image', item.id, full.imageVersion));
+    }
+    return urls;
   });
 
   export function size() {
-    return knownSize ?? (imageUrl === fullUrl ? imageDimensions : null);
+    return knownSize ?? (showingFull ? imageDimensions : null);
   }
 
   const imageQrText = $derived(full?.qrText ?? null);
@@ -125,12 +107,19 @@
     return active;
   }
 
-  function handleLoad(event: Event) {
+  async function handleLoad(event: Event) {
     const img = event.currentTarget as HTMLImageElement;
-    if (!imageUrl || !img.naturalWidth || !img.naturalHeight) return;
+    try {
+      await img.decode();
+    } catch (error) {
+      if (img.isConnected) toastStore.add(userError(error), 'error');
+      return;
+    }
+    if (!img.isConnected || !img.naturalWidth || !img.naturalHeight) return;
+    if (showingFull) return;
     const first = !displayed.has(item);
-    if (first) displayed.add(item);
-    loaded = { url: imageUrl, width: img.naturalWidth, height: img.naturalHeight, reveal: first };
+    displayed.add(item);
+    loaded = { url: img.src, width: img.naturalWidth, height: img.naturalHeight, reveal: first };
   }
 
   function start(event: PointerEvent, anchor: number) {
@@ -158,7 +147,7 @@
 <svelte:window onpointerdowncapture={clearSelection} />
 
 <div
-  class:invisible={!imageUrl || !imageDimensions}
+  class:invisible={!loaded}
   class="bg-muted flex min-h-24 items-center justify-center overflow-hidden rounded-lg border border-border p-2 [container-type:size]"
   style:height={imageQrText || (item.hasQr && !full) || (!loading && !full) || full?.truncated
     ? 'calc(100% - 4.5rem)'
@@ -167,22 +156,24 @@
   <div
     bind:this={frame}
     class="img-checkerboard relative min-w-0 max-w-full overflow-hidden rounded select-none"
-    class:reveal={loaded?.reveal && loaded.url === imageUrl}
+    class:reveal={loaded?.reveal}
     style:width={imageDimensions
       ? `min(${imageDimensions.width}px, ${(100 * imageDimensions.width) / imageDimensions.height}cqh)`
       : undefined}
   >
-    <img
-      src={imageUrl}
-      alt={layout.text || item.label || t.image}
-      draggable="false"
-      class="block h-auto w-full"
-      style:aspect-ratio={imageDimensions
-        ? `${imageDimensions.width} / ${imageDimensions.height}`
-        : undefined}
-      onload={handleLoad}
-    />
-    {#if imageDimensions}
+    {#each sources as url (url)}
+      <img
+        src={url}
+        alt={layout.text || item.label || t.image}
+        draggable="false"
+        class={loaded?.url === url ? 'block h-auto w-full' : 'hidden'}
+        style:aspect-ratio={imageDimensions
+          ? `${imageDimensions.width} / ${imageDimensions.height}`
+          : undefined}
+        onload={handleLoad}
+      />
+    {/each}
+    {#if loaded && imageDimensions}
       <div
         aria-hidden="true"
         class="absolute inset-0"

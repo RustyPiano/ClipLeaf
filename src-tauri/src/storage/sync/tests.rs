@@ -926,12 +926,8 @@ fn payload_must_match_and_is_not_acknowledged_before_commit() {
         .apply_record(&image, Some(Payload::Image(vec![0])), &Settings::default())
         .is_err());
     transfer(&a, &b);
-    let thumb = b
-        .get_recent_clip_previews(1)
-        .unwrap()
-        .remove(0)
-        .thumbnail
-        .unwrap();
+    let preview = b.get_recent_clip_previews(1).unwrap().remove(0);
+    let thumb = b.output_thumbnail(&preview.id).unwrap().unwrap();
     assert_eq!(image::load_from_memory(&thumb).unwrap().width(), 256);
 }
 

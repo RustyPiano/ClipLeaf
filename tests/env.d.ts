@@ -6,7 +6,3 @@ declare module 'bun:test' {
   export function afterEach(fn: Hook): void;
   export function expect(value: unknown): any;
 }
-
-declare const Buffer: {
-  from(data: string, encoding: string): { toString(encoding: string): string };
-};

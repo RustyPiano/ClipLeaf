@@ -2,4 +2,4 @@
 import type { ContentType } from "./ContentType";
 import type { SearchHighlights } from "./SearchHighlights";
 
-export type ClipItem = { id: string, content: string, contentType: ContentType, timestamp: number, copiedAt: number | null, sourceUrl: string | null, sourceDevice: string | null, isPinned: boolean, pinOrder: number | null, label: string | null, sourceApp: string | null, hasHtml: boolean, contentBytes: number, fileCount: number, isLink: boolean, hasAnnotation?: boolean, localFiles?: boolean, highlights?: SearchHighlights, imageWidth?: number, imageHeight?: number, hasQr?: boolean, };
+export type ClipItem = { imageVersion?: string, id: string, content: string, contentType: ContentType, timestamp: number, copiedAt: number | null, sourceUrl: string | null, sourceDevice: string | null, isPinned: boolean, pinOrder: number | null, label: string | null, sourceApp: string | null, hasHtml: boolean, contentBytes: number, fileCount: number, isLink: boolean, hasAnnotation?: boolean, localFiles?: boolean, highlights?: SearchHighlights, imageWidth?: number, imageHeight?: number, hasQr?: boolean, };

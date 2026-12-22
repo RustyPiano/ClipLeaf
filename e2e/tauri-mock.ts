@@ -59,6 +59,8 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
   };
   const handleCommand = createHandler();
   w.__TAURI_INTERNALS__ = {
+    convertFileSrc: (path: string, protocol = 'asset') =>
+      `${location.origin}/${protocol}/${encodeURIComponent(path)}`,
     metadata: { currentWindow: { label }, currentWebview: { label } },
     transformCallback: (callback: (event: unknown) => void) => {
       callbacks.set(++nextId, callback);

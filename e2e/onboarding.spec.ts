@@ -38,7 +38,7 @@ useTauriMock('main', () => {
       w.emitTestEvent('clipboard-changed', {
         id: 'example',
         contentType: 'text',
-        content: btoa('sample'),
+        content: 'sample',
         timestamp: Date.now() / 1000,
         isPinned: false,
         pinOrder: null,

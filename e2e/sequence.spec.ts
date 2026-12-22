@@ -9,7 +9,7 @@ useTauriMock('sequence', () => {
         locale: 'en',
         completed: 0,
         total: 3,
-        next: { contentType: 'text', content: btoa('First field') },
+        next: { contentType: 'text', content: 'First field' },
       };
     return null;
   };
@@ -37,7 +37,7 @@ test('sequence shows the next item, progress and paste key without focusable con
       next: {
         contentType: 'files',
         fileCount: 2,
-        content: btoa('["/work/test.pdf","/work/brief.txt"]'),
+        content: '["/work/test.pdf","/work/brief.txt"]',
       },
     })
   );
@@ -51,7 +51,13 @@ test('sequence shows the next item, progress and paste key without focusable con
       locale: 'zh-CN',
       completed: 2,
       total: 3,
-      next: { contentType: 'image', content: 'private-image', label: 'private-label' },
+      next: {
+        contentType: 'image',
+        id: 'private-image',
+        imageVersion: 'original',
+        content: '',
+        label: 'private-label',
+      },
     });
   });
   await expect(panel).toContainText('图片');
@@ -110,7 +116,7 @@ test('pointer dimming keeps the panel in place, and a label retains its link pre
         contentType: 'text',
         label: '项目主页',
         isLink: true,
-        content: btoa('https://clipleaf.app/' + 'a'.repeat(150)),
+        content: 'https://clipleaf.app/' + 'a'.repeat(150),
       },
     });
     (window as any).pointerInside = true;

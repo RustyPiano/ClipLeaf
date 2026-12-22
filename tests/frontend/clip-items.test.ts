@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   applyClipboardChanged,
   comparePinOrder,
-  decodeClipText,
+  clipText,
   decodeFilePaths,
   describeClip,
-  encodeClipTextPreview,
+  clipTextPreview,
   fileBasename,
   fileDirname,
   formatBytes,
@@ -21,14 +21,10 @@ import {
 } from '../../src/lib/utils/clip-items';
 import type { ClipItem } from '../../src/lib/types';
 
-function encodeText(text: string) {
-  return Buffer.from(text, 'utf8').toString('base64');
-}
-
 function clip(overrides: Partial<ClipItem>): ClipItem {
   return {
     id: 'clip-1',
-    content: encodeText('hello'),
+    content: 'hello',
     contentType: 'text',
     timestamp: 100,
     isPinned: false,
@@ -47,10 +43,8 @@ function clip(overrides: Partial<ClipItem>): ClipItem {
 }
 
 describe('clip item helpers', () => {
-  test('decodes base64 text content', () => {
-    expect(decodeClipText(clip({ content: encodeText('ClipLeaf 文本') }), '[empty]')).toBe(
-      'ClipLeaf 文本'
-    );
+  test('reads UTF-8 text content', () => {
+    expect(clipText(clip({ content: 'ClipLeaf 文本' }), '[empty]')).toBe('ClipLeaf 文本');
   });
 
   test('incrementally inserts a new recent item at the top', () => {
@@ -168,7 +162,7 @@ test('file previews decode JSON without splitting newlines inside one filename',
   const paths = ['/tmp/one\ntwo.txt', '/tmp/quoted"name.txt'];
   const item = {
     contentType: 'files',
-    content: Buffer.from(JSON.stringify(paths), 'utf8').toString('base64'),
+    content: JSON.stringify(paths),
   } as ClipItem;
   expect(decodeFilePaths(item)).toEqual(paths);
 });
@@ -291,9 +285,9 @@ describe('row display helpers', () => {
       text: 'short ',
       match: false,
     });
-    const urlItem = clip({ content: encodeText('…/tail-of-a-long-link'), isLink: true });
-    const textItem = clip({ content: encodeText('plain note') });
-    const imgItem = clip({ contentType: 'image', content: 'data:image/png;base64,AA==' });
+    const urlItem = clip({ content: '…/tail-of-a-long-link', isLink: true });
+    const textItem = clip({ content: 'plain note' });
+    const imgItem = clip({ contentType: 'image', content: '', imageVersion: 'photo' });
     expect(matchesClipFilter(urlItem, 'link')).toBe(true);
     expect(describeClip(urlItem, '').kind).toBe('link');
     expect(matchesClipFilter(textItem, 'link')).toBe(false);
@@ -302,10 +296,10 @@ describe('row display helpers', () => {
     expect(formatBytes(2048)).toBe('2.0 KB');
   });
 
-  test('encodeClipTextPreview truncates on UTF-8 character boundaries without replacement chars', () => {
+  test('clipTextPreview truncates on UTF-8 character boundaries without replacement chars', () => {
     const text = 'a' + '中'.repeat(2000);
-    const encoded = encodeClipTextPreview(text);
-    const decoded = decodeClipText(clip({ content: encoded }), '');
+    const encoded = clipTextPreview(text);
+    const decoded = clipText(clip({ content: encoded }), '');
     expect(decoded.includes('\uFFFD')).toBe(false);
     const byteLength = new TextEncoder().encode(decoded).length;
     expect(byteLength).toBeLessThanOrEqual(4096);

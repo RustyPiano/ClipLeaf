@@ -30,7 +30,7 @@ pub(super) fn preview_columns(text_preview: &str) -> String {
        WHEN content_type='files' THEN CAST((SELECT json_group_array(substr(value, 1, 4096))
          FROM json_each(CAST(content AS TEXT)) WHERE key < 2) AS BLOB)
        ELSE x'' END AS preview_content,
-     output_thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app,
+     image_version, content_type, timestamp, is_pinned, pin_order, label, source_app,
      (html IS NOT NULL) AS has_html, output_size AS content_bytes,
      CASE WHEN content_type='files' THEN json_array_length(CAST(content AS TEXT)) ELSE 0 END AS file_count,
      CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url, source_device, annotated,
@@ -296,7 +296,8 @@ impl ClipStorage {
                 "SELECT content_type, output_size, CASE
                    WHEN content_type='image' THEN x''
                    WHEN content_type='files' THEN content
-                   ELSE substr(content,1,?2) END, substr(original_text,1,?2), copied_at, source_url, source_device, remote_files IS NOT NULL
+                   ELSE substr(content,1,?2) END, substr(original_text,1,?2), copied_at, source_url,
+                   source_device, remote_files IS NOT NULL, image_version
                  FROM clip_outputs WHERE id=?1",
                 params![id, MAX_TEXT_DETAIL_BYTES],
                 |row| {
@@ -307,7 +308,9 @@ impl ClipStorage {
                         row.get::<_, Option<String>>(3)?,
                         row.get::<_, Option<f64>>(4)?,
                         row.get::<_, Option<String>>(5)?,
-                        row.get::<_, Option<String>>(6)?, row.get::<_, bool>(7)?,
+                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, bool>(7)?,
+                        row.get::<_, Option<String>>(8)?,
                     ))
                 },
             )
@@ -322,6 +325,7 @@ impl ClipStorage {
             source_url,
             source_device,
             remote,
+            image_version,
         )) = result
         else {
             return Ok(None);
@@ -333,13 +337,7 @@ impl ClipStorage {
                 }
                 let qr = self.qr_result(id).map_err(|e| e.to_string())?;
                 let qr_pending = qr.is_none();
-                let image = self
-                    .get_by_id(id)
-                    .map_err(|e| e.to_string())?
-                    .ok_or("Clip not found")?;
-                let bytes = crate::output::image_bytes(&image);
-                let dimensions = crate::output::dimensions(bytes).ok();
-                let image_url = Some(png_data_url(bytes));
+                let (dimensions, _) = self.image_details(id).map_err(|e| e.to_string())?;
                 FrontendClipDetail {
                     id: id.into(),
                     content_type,
@@ -349,7 +347,7 @@ impl ClipStorage {
                     text: String::new(),
                     file_paths: Vec::new(),
                     remote_files: None,
-                    image_url,
+                    image_version,
                     image_text: self.get_image_text(id)?,
                     qr_pending,
                     qr_unreadable: qr.as_ref().is_some_and(|result| result.unreadable),
@@ -401,7 +399,7 @@ impl ClipStorage {
                     truncated: file_paths.len() < total,
                     file_paths,
                     remote_files,
-                    image_url: None,
+                    image_version: None,
                     image_text: Vec::new(),
                     qr_text: None,
                     qr_unreadable: false,
@@ -432,7 +430,7 @@ impl ClipStorage {
                     text: String::from_utf8_lossy(&bytes[..end]).into_owned(),
                     file_paths: Vec::new(),
                     remote_files: None,
-                    image_url: None,
+                    image_version: None,
                     image_text: Vec::new(),
                     qr_text: None,
                     qr_unreadable: false,
@@ -543,7 +541,7 @@ impl ClipStorage {
             local_files: row.get(17)?,
             id: row.get(0)?,
             preview_content: row.get(1)?,
-            thumbnail: row.get(2)?,
+            image_version: row.get(2)?,
             content_type: row.get(3)?,
             timestamp: row.get(4)?,
             is_pinned: row.get::<_, i32>(5)? != 0,
@@ -576,26 +574,42 @@ impl ClipStorage {
         Ok(crate::output::dimensions_from_reader(BufReader::new(blob)).ok())
     }
 
+    pub(crate) fn output_thumbnail(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        self.conn
+            .query_row(
+                "SELECT output_thumbnail FROM clip_outputs WHERE id=?1 AND content_type='image'",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    fn image_details(&self, id: &str) -> Result<(Option<(u32, u32)>, bool)> {
+        let (clip_rowid, annotation_rowid, has_qr): (i64, Option<i64>, bool) =
+            self.conn.query_row(
+                "SELECT clips.rowid, annotations.rowid,
+                 EXISTS(SELECT 1 FROM image_qr WHERE clip_id = clips.id AND body IS NOT NULL)
+                 FROM clips
+                 LEFT JOIN annotations ON annotations.clip_id = clips.id
+                 WHERE clips.id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+        let dimensions = match annotation_rowid {
+            Some(rowid) => self.blob_dimensions("annotations", "png", rowid)?,
+            None => self.blob_dimensions("clips", "content", clip_rowid)?,
+        };
+        Ok((dimensions, has_qr))
+    }
+
     pub(super) fn fill_image_details(&self, items: &mut [ClipPreviewItem]) -> Result<()> {
         for item in items
             .iter_mut()
             .filter(|item| item.content_type == ContentType::Image)
         {
-            let (clip_rowid, annotation_rowid, has_qr): (i64, Option<i64>, bool) =
-                self.conn.query_row(
-                    "SELECT clips.rowid, annotations.rowid,
-                 EXISTS(SELECT 1 FROM image_qr WHERE clip_id = clips.id AND body IS NOT NULL)
-                 FROM clips
-                 LEFT JOIN annotations ON annotations.clip_id = clips.id
-                 WHERE clips.id = ?1",
-                    [&item.id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )?;
+            let (dimensions, has_qr) = self.image_details(&item.id)?;
             item.has_qr = has_qr;
-            let dimensions = match annotation_rowid {
-                Some(rowid) => self.blob_dimensions("annotations", "png", rowid)?,
-                None => self.blob_dimensions("clips", "content", clip_rowid)?,
-            };
             if let Some((width, height)) = dimensions {
                 item.image_width = Some(width);
                 item.image_height = Some(height);
@@ -968,7 +982,11 @@ mod tests {
         assert_eq!(4096, text_preview.preview_content.len());
         assert_eq!(&long_text[..4096], text_preview.preview_content.as_slice());
         assert!(image_preview.preview_content.is_empty());
-        assert_eq!(Some(b"thumbnail".to_vec()), image_preview.thumbnail);
+        assert!(image_preview.image_version.is_some());
+        assert_eq!(
+            Some(b"thumbnail".to_vec()),
+            storage.output_thumbnail("image").unwrap()
+        );
 
         drop(storage);
         cleanup_db(&db_path);
@@ -1229,7 +1247,7 @@ mod tests {
             .get_detail("image")
             .unwrap()
             .unwrap()
-            .image_url
+            .image_version
             .is_some());
         storage
             .conn

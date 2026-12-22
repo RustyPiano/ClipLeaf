@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clipImageUrl } from '$lib/utils/clip-image';
   import { onDestroy, untrack } from 'svelte';
   import type { Action } from '$lib/actions';
   import { actionIcons } from './quickbar/action-icons';
@@ -416,26 +417,29 @@
             {/if}
           {:else}
             <span class="flex min-w-0 items-center gap-2">
-              {#if item.content}
-                <span class="relative flex shrink-0">
-                  <img
-                    src={item.content}
-                    draggable="false"
-                    alt={item.label || t.image}
-                    class="{item.label
-                      ? 'h-4'
-                      : 'h-7'} w-auto max-w-[120px] rounded border border-border object-cover"
-                    loading="lazy"
-                  />
-                  {#if item.hasAnnotation}
-                    <span
-                      class="absolute -right-1 -bottom-0.5 rounded-full bg-primary p-0.5 text-primary-foreground"
-                      title={t.annotated}
-                    >
-                      <Pencil size={10} />
-                    </span>
-                  {/if}
-                </span>
+              {#if item.imageVersion}
+                {#key item.imageVersion}
+                  <span class="relative flex shrink-0">
+                    <img
+                      src={clipImageUrl('thumb', item.id, item.imageVersion)}
+                      onerror={(event) => event.currentTarget.setAttribute('hidden', '')}
+                      draggable="false"
+                      alt={item.label || t.image}
+                      class="{item.label
+                        ? 'h-4'
+                        : 'h-7'} w-auto max-w-[120px] rounded border border-border object-cover"
+                      loading="lazy"
+                    />
+                    {#if item.hasAnnotation}
+                      <span
+                        class="absolute -right-1 -bottom-0.5 rounded-full bg-primary p-0.5 text-primary-foreground"
+                        title={t.annotated}
+                      >
+                        <Pencil size={10} />
+                      </span>
+                    {/if}
+                  </span>
+                {/key}
               {/if}
               {#if marks?.imageExcerpt}
                 <span

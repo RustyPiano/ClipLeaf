@@ -45,8 +45,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost http://tauri.localhost; img-src 'self' data: asset: blob: https://asset.localhost",
-      "devCsp": "default-src 'self'; connect-src ipc: http://ipc.localhost ws: http://tauri.localhost; img-src 'self' data: asset: blob: https://asset.localhost",
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost http://tauri.localhost; img-src 'self' data: clip: http://clip.localhost",
+      "devCsp": "default-src 'self'; connect-src ipc: http://ipc.localhost ws: http://tauri.localhost; img-src 'self' data: clip: http://clip.localhost",
       "capabilities": [
         "default"
       ]

@@ -124,6 +124,10 @@ test.describe('image annotation', () => {
       { type: 'text', text: '中文\n2' },
     ]);
     await expect(page.locator('#clip-item-clip-2')).toHaveAttribute('aria-selected', 'true');
+    const thumbnail = page.locator('#clip-item-clip-2 img[src*="/thumb/"]');
+    const preview = page.locator('aside .img-checkerboard img:visible');
+    await expect(thumbnail).toHaveAttribute('src', /clip-2\?v=annotation-1$/);
+    await expect(preview).toHaveAttribute('src', /\/image\/clip-2\?v=annotation-1$/);
     await page.keyboard.press('Control+k');
     await expect(page.locator('#action-restoreImage')).toBeVisible();
     await expect(page.locator('#action-compress')).toHaveCount(0);
@@ -131,6 +135,8 @@ test.describe('image annotation', () => {
     await expect.poll(() => calls(page, 'remove_annotation')).toHaveLength(1);
     expect(await calls(page, 'get_annotation')).toHaveLength(1);
     await expect(page.locator('#clip-item-clip-2 [title="Annotated"]')).toHaveCount(0);
+    await expect(thumbnail).toHaveAttribute('src', /clip-2\?v=original$/);
+    await expect(preview).toHaveAttribute('src', /\/image\/clip-2\?v=original$/);
     expect(await calls(page, 'paste_clip')).toEqual([]);
   });
 
@@ -190,11 +196,12 @@ test.describe('image annotation', () => {
     expect(shapes[0]).toMatchObject({ type: 'mask', color: 'black' });
     const result = await page.evaluate(
       async ({ crop, rect }) => {
-        const { imageUrl } = await (window as any).__TAURI_INTERNALS__.invoke('get_clip', {
+        const api = (window as any).__TAURI_INTERNALS__;
+        const { imageVersion } = await api.invoke('get_clip', {
           id: 'clip-2',
         });
         const image = new Image();
-        image.src = imageUrl;
+        image.src = `${api.convertFileSrc('image', 'clip')}/clip-2?v=${imageVersion}`;
         await image.decode();
         const canvas = document.createElement('canvas');
         canvas.width = image.width;
@@ -232,7 +239,7 @@ test.describe('image annotation', () => {
     await page.keyboard.press('Enter');
     await page.keyboard.press('Control+s');
     await expect(editor(page)).toHaveCount(0);
-    const image = page.locator('aside .img-checkerboard img');
+    const image = page.locator('aside .img-checkerboard img:visible');
     await expect
       .poll(() => image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight]))
       .toEqual([3840, 2160]);

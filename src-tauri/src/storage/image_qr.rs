@@ -204,7 +204,7 @@ mod tests {
             db.insert(&item, 10).unwrap();
         }
         let detail = db.get_detail("newer").unwrap().unwrap();
-        assert!(detail.image_url.is_some());
+        assert!(detail.image_version.is_some());
         assert!(detail.qr_text.is_none());
         assert!(detail.qr_pending);
         assert_eq!((detail.image_width, detail.image_height), expected);

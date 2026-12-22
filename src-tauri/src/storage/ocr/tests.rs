@@ -93,12 +93,7 @@ fn recognition_tracks_the_current_composite_even_when_the_original_hash_is_uncha
     db.update_annotation(id, None).unwrap();
     assert!(!save(&second));
     assert!(db.search_clip_previews("caption").unwrap().is_empty());
-    assert!(db
-        .get_preview_by_id(id)
-        .unwrap()
-        .unwrap()
-        .thumbnail
-        .is_some());
+    assert!(db.output_thumbnail(id).unwrap().is_some());
     assert!(save(&load_current()));
 }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clipImageUrl } from '$lib/utils/clip-image';
   import { getAbortSignal, onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -14,9 +15,15 @@
   let avoiding = $state(false);
   const t = $derived(i18n.t);
   const next = $derived(progress?.next);
+  const clip = $derived(next && showContent ? describeClip(next, t.emptyContent) : null);
+  let failedThumbnail = $state<string>();
+  const thumbnail = $derived(
+    clip && next?.contentType === 'image' && next.imageVersion
+      ? clipImageUrl('thumb', next.id, next.imageVersion)
+      : null
+  );
   const active = $derived(next || progress?.fragment != null);
   const visible = $derived(progress !== null);
-  const clip = $derived(next && showContent ? describeClip(next, t.emptyContent) : null);
   const label = $derived(showContent ? next?.label?.trim() : '');
   const summary = $derived.by(() => {
     if (progress?.fragment != null) {
@@ -58,6 +65,7 @@
   function update(value: PasteProgress | null) {
     if (value) i18n.setLocale(value.locale);
     showContent = localStorage.getItem('preview-enabled') !== 'false';
+    failedThumbnail = undefined;
     progress = value;
   }
 
@@ -101,8 +109,14 @@
         </div>
         {#key progress.completed}
           <div class="item flex min-w-0 flex-1 items-center gap-2.5">
-            {#if clip && next?.contentType === 'image' && next.content}
-              <img src={next.content} class="h-8 max-w-16 rounded border object-contain" alt="" />
+            {#if thumbnail && thumbnail !== failedThumbnail}
+              <img
+                src={thumbnail}
+                onerror={(event) =>
+                  (failedThumbnail = event.currentTarget.getAttribute('src') ?? undefined)}
+                class="h-8 max-w-16 rounded border object-contain"
+                alt=""
+              />
             {:else if clip}
               <span
                 aria-hidden="true"

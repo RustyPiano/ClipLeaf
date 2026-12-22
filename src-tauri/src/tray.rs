@@ -73,11 +73,25 @@ impl TrayIconCache {
         }
     }
 
-    pub fn get_or_create(&self, id: &str, content: &[u8]) -> Option<tauri::image::Image<'static>> {
-        if let Some(icon) = self.cache.lock().unwrap().get(id) {
-            return Some(icon.clone());
+    fn for_item(
+        &self,
+        item: &ClipPreviewItem,
+        storage: &Mutex<crate::storage::ClipStorage>,
+    ) -> rusqlite::Result<Option<tauri::image::Image<'static>>> {
+        if item.content_type != ContentType::Image {
+            return Ok(None);
+        }
+        if let Some(icon) = self.cache.lock().unwrap().get(&item.id) {
+            return Ok(Some(icon.clone()));
         }
 
+        let bytes = storage.lock().unwrap().output_thumbnail(&item.id)?;
+        Ok(bytes
+            .as_deref()
+            .and_then(|data| self.create(&item.id, data)))
+    }
+
+    fn create(&self, id: &str, content: &[u8]) -> Option<tauri::image::Image<'static>> {
         let img = image::load_from_memory(content)
             .map_err(|e| log::warn!("Failed to decode image for clip {}: {}", id, e))
             .ok()?;
@@ -146,7 +160,7 @@ pub fn truncate_content(
 fn add_clip_menu_item(
     app: &AppHandle,
     item: &ClipPreviewItem,
-    icon_cache: &TrayIconCache,
+    icon: Option<tauri::image::Image<'static>>,
     max_len: usize,
     i18n: &TrayI18n,
 ) -> Result<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>, tauri::Error> {
@@ -158,11 +172,6 @@ fn add_clip_menu_item(
         Some(label) => truncate_content(label.as_bytes(), &ContentType::Text, max_len, i18n),
         None => truncate_content(&item.preview_content, &item.content_type, max_len, i18n),
     };
-
-    let icon = matches!(item.content_type, ContentType::Image)
-        .then_some(item.thumbnail.as_deref())
-        .flatten()
-        .and_then(|content| icon_cache.get_or_create(&item.id, content));
 
     Ok(match icon {
         Some(icon) => Box::new(
@@ -251,7 +260,8 @@ pub fn build_tray_menu(
         menu_builder = menu_builder.item(&header);
 
         for item in items {
-            let menu_item = add_clip_menu_item(app, item, &state.icon_cache, max_len, &i18n)?;
+            let icon = state.icon_cache.for_item(item, &state.storage)?;
+            let menu_item = add_clip_menu_item(app, item, icon, max_len, &i18n)?;
             menu_builder = menu_builder.item(&*menu_item);
         }
 
@@ -535,15 +545,15 @@ mod tests {
         let cache = TrayIconCache::new();
         let original = crate::qr::tests::qr_png("original", false);
         let masked = crate::clipboard::encode_png(&image::DynamicImage::new_rgba8(2, 2)).unwrap();
-        let before = cache.get_or_create("image", &original).unwrap();
-        cache.get_or_create("other", &original).unwrap();
+        let before = cache.create("image", &original).unwrap();
+        cache.create("other", &original).unwrap();
         cache.invalidate("image");
-        let after = cache.get_or_create("image", &masked).unwrap();
+        let after = cache.create("image", &masked).unwrap();
         assert_ne!(before.rgba(), after.rgba());
         assert!(cache.cache.lock().unwrap().contains("other"));
         cache.invalidate("image");
         assert_eq!(
-            cache.get_or_create("image", &original).unwrap().rgba(),
+            cache.create("image", &original).unwrap().rgba(),
             before.rgba()
         );
     }

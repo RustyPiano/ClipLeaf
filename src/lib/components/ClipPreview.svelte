@@ -26,7 +26,7 @@
   import { previewLabels } from '$lib/i18n/preview';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import {
-    decodeClipText,
+    clipText,
     decodeFilePaths,
     highlightSegments,
     isSingleUrl,
@@ -213,14 +213,18 @@
     const type = itemType;
     const bytes = itemBytes;
     void itemTimestamp;
+    let cached = id ? (clipDetails.getCachedFullClip(id) ?? null) : null;
     if (type === 'image') {
-      void item?.content;
+      const version = item?.imageVersion;
       void clipboardStore.imageRevision;
+      if (id && cached && cached.imageVersion !== version) {
+        clipDetails.invalidate(id);
+        cached = null;
+      }
     }
     void ready;
     detailRequest = undefined;
     copied = null;
-    const cached = id ? (clipDetails.getCachedFullClip(id) ?? null) : null;
     detail = cached;
     loading = false;
     if (body) body.scrollTop = 0;
@@ -318,7 +322,7 @@
   );
   const text = $derived(
     showExcerpt && item
-      ? decodeClipText(item, t.emptyContent)
+      ? clipText(item, t.emptyContent)
       : (full?.text ?? (item ? decodeFilePaths(item).join('\n') : ''))
   );
   const matches = $derived(
@@ -437,7 +441,7 @@
       text: nextContent,
       filePaths: [],
       remoteFiles: null,
-      imageUrl: null,
+      imageVersion: null,
       imageText: [],
       qrText: null,
       qrUnreadable: false,
@@ -611,7 +615,7 @@
           {onLearn}
         />
       {:else if item.contentType === 'image'}
-        {#key item.id + ':' + clipboardStore.imageRevision}
+        {#key item.id + ':' + item.imageVersion}
           <ImagePreview
             bind:this={imagePreview}
             loadTextOnly={itemBytes > AUTO_LOAD_IMAGE_BYTES}

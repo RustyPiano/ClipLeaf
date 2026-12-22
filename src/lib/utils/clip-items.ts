@@ -48,27 +48,14 @@ function mergeItemsById(items: readonly ClipItem[]) {
   return [...merged.values()];
 }
 
-export function decodeClipText(item: ClipItem, emptyContent: string) {
+export function clipText(item: ClipItem, emptyContent: string) {
   if (item.contentType !== 'text') return '';
-  if (!item.content) return emptyContent;
-  return decodeBase64Text(item.content);
+  return item.content || emptyContent;
 }
 
-export function encodeClipTextPreview(text: string): string {
-  const encoded = new TextEncoder().encode(text);
-  let bytes = encoded;
-  if (encoded.length > 4096) {
-    let end = 4096;
-    while (end > 0 && (encoded[end] & 0xc0) === 0x80) {
-      end -= 1;
-    }
-    bytes = encoded.subarray(0, end);
-  }
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
+export function clipTextPreview(text: string): string {
+  const { read } = new TextEncoder().encodeInto(text, new Uint8Array(4096));
+  return text.slice(0, read);
 }
 
 export function isSingleUrl(text: string): boolean {
@@ -312,11 +299,11 @@ export function looksLikeDirectory(path: string): boolean {
 
 export function decodeFilePaths(item: ClipItem): string[] {
   if (item.contentType !== 'files') return [];
-  return JSON.parse(decodeBase64Text(item.content)) as string[];
+  return JSON.parse(item.content) as string[];
 }
 
 export function describeClip(item: ClipItem, emptyContent: string) {
-  const text = decodeClipText(item, emptyContent);
+  const text = clipText(item, emptyContent);
   const paths = decodeFilePaths(item);
   const color = item.contentType === 'text' && !item.isLink ? parseColorValue(text) : null;
   let kind: 'text' | 'link' | 'code' | 'image' | 'files' | 'file' | 'folder' = item.contentType;
@@ -327,10 +314,6 @@ export function describeClip(item: ClipItem, emptyContent: string) {
     else if (looksLikeCode(text)) kind = 'code';
   }
   return { text, paths, color, kind };
-}
-
-function decodeBase64Text(content: string) {
-  return new TextDecoder().decode(Uint8Array.from(atob(content), (char) => char.charCodeAt(0)));
 }
 
 interface ApplyClipboardChangedOptions {

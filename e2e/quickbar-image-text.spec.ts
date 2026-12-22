@@ -96,7 +96,9 @@ test.describe('image text', () => {
     await expect
       .poll(async () => (await calls(page, 'get_clip')).some((c) => c.args.id === 'clip-9'))
       .toBe(true);
-    const image = await preview.locator('img').elementHandle();
+    const full = preview.locator('img[src*="/image/clip-9"]');
+    await expect(full).toBeVisible();
+    const image = await full.elementHandle();
     await expect(preview.locator('span')).toHaveCount(0);
     await page.evaluate(() => {
       const w = window as any;

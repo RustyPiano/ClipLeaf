@@ -22,7 +22,7 @@ import type {
 import {
   applyClipboardChanged,
   comparePinOrder,
-  encodeClipTextPreview,
+  clipTextPreview,
   getPinnedDisplayItems,
   getRecentDisplayItems,
   matchesClipFilter,
@@ -735,8 +735,9 @@ class ClipboardStore {
   annotationChanged(id: string, patch: AnnotationUpdate) {
     this.imageRevision++;
     clipDetails.remove(id);
-    this.patchItem(id, { ...patch, highlights: undefined });
-    if (this.searchQuery.trim()) void this.imageTextReady(id);
+    this.patchItem(id, { ...patch, highlights: undefined, hasQr: undefined });
+    if (this.historyRead) void this.loadHistory({ showLoading: false });
+    if (this.searchQuery.trim()) void this.search(this.searchQuery, { silent: true });
   }
 
   async setClipLabel(id: string, label: string) {
@@ -754,9 +755,9 @@ class ClipboardStore {
 
   async updateClipContent(id: string, content: string) {
     await invoke('update_clip_content', { id, content });
-    const encoded = encodeClipTextPreview(content);
+    const preview = clipTextPreview(content);
     const contentBytes = new TextEncoder().encode(content).length;
-    this.patchItem(id, { content: encoded, hasHtml: false, contentBytes });
+    this.patchItem(id, { content: preview, hasHtml: false, contentBytes });
     clipDetails.invalidate(id);
     toastStore.add(i18n.t.contentSavedToast, 'success');
     await this.reloadFromBackend();
