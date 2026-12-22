@@ -342,8 +342,7 @@ for (const alpha of ['opaque', 'transparent']) {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     const frame = page.locator('aside .img-checkerboard');
-    await expect(frame.locator('img')).toHaveAttribute('src', /clip\/image\//);
-    await expect(frame.locator('img:visible')).toBeVisible();
+    await expect(frame.locator('img:visible')).toHaveAttribute('src', /clip\/image\//);
     await expect(frame).toHaveCSS('background-image', /linear-gradient/);
     await expect(frame.locator('..')).toHaveCSS('background-image', 'none');
     expect(await frame.boundingBox()).toEqual(await frame.locator('img:visible').boundingBox());
