@@ -47,9 +47,12 @@ jobs:
           bun install --frozen-lockfile
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            src-tauri
-            phone/page
+          workspaces: src-tauri
+          shared-key: rust-linux
+          save-if: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: phone/page
       - name: Build WASM
         working-directory: phone/page
         run: |

@@ -35,6 +35,9 @@ jobs:
             bundles: nsis
             output: nsis/*-setup.exe
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v4
         with:

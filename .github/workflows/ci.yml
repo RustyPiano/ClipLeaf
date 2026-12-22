@@ -68,7 +68,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, webkit]
+        include:
+          - browser: chromium
+            shard: 1/1
+          - browser: webkit
+            shard: 1/2
+          - browser: webkit
+            shard: 2/2
     steps:
       - uses: actions/checkout@v4
 
@@ -84,7 +90,7 @@ jobs:
         run: bunx playwright install --with-deps ${{ matrix.browser }}
 
       - name: browser interaction tests
-        run: bun run test:ui --project=${{ matrix.browser }}
+        run: bun run test:ui --project=${{ matrix.browser }} --shard=${{ matrix.shard }}
 
   rust:
     runs-on: macos-latest
@@ -154,6 +160,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: rust-linux
 
       - name: cargo clippy
         working-directory: src-tauri
