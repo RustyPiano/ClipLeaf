@@ -155,7 +155,7 @@ impl ClipStorage {
         tx.commit()?;
         let start = removed.len();
         removed.extend(batch);
-        self.discard_files()?;
+        self.discard_files();
         self.reclaim_space();
         for id in &removed[start..] {
             bytes = bytes

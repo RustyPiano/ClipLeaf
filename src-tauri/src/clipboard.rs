@@ -84,30 +84,84 @@ enum ClipboardSnapshot {
     Image(ImageData<'static>),
 }
 
-fn read_clipboard_snapshot(clipboard: &mut Clipboard) -> Option<ClipboardSnapshot> {
-    if let Ok(paths) = clipboard.get().file_list() {
+fn clipboard_error_kind(error: &arboard::Error) -> &'static str {
+    match error {
+        arboard::Error::ContentNotAvailable => "ContentNotAvailable",
+        arboard::Error::ClipboardOccupied => "ClipboardOccupied",
+        arboard::Error::ClipboardNotSupported => "ClipboardNotSupported",
+        arboard::Error::ConversionFailure => "ConversionFailure",
+        _ => "Unknown",
+    }
+}
+
+fn clipboard_format<T>(
+    result: Result<T, arboard::Error>,
+    failure: &mut Option<arboard::Error>,
+) -> Result<Option<T>, arboard::Error> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(arboard::Error::ClipboardOccupied) => Err(arboard::Error::ClipboardOccupied),
+        Err(error) => {
+            log::error!("Clipboard read: {}", clipboard_error_kind(&error));
+            *failure = Some(error);
+            Ok(None)
+        }
+    }
+}
+
+fn read_snapshot_once(
+    clipboard: &mut Clipboard,
+) -> Result<Option<ClipboardSnapshot>, arboard::Error> {
+    let mut failure = None;
+    if let Some(paths) = clipboard_format(clipboard.get().file_list(), &mut failure)? {
         let paths: Vec<String> = paths
             .into_iter()
             .map(|path| path.to_string_lossy().into_owned())
             .filter(|path| !path.is_empty())
             .collect();
         if !paths.is_empty() {
-            return Some(ClipboardSnapshot::Files(paths));
+            return Ok(Some(ClipboardSnapshot::Files(paths)));
         }
     }
 
-    if let Ok(text) = clipboard.get_text() {
+    if let Some(text) = clipboard_format(clipboard.get_text(), &mut failure)? {
         if !text.is_empty() {
-            let html = clipboard.get().html().ok().filter(|html| !html.is_empty());
-            return Some(ClipboardSnapshot::Text { text, html });
+            let html = clipboard_format(clipboard.get().html(), &mut failure)?
+                .filter(|html| !html.is_empty());
+            return Ok(Some(ClipboardSnapshot::Text { text, html }));
         }
     }
 
-    if let Ok(image) = clipboard.get_image() {
-        return Some(ClipboardSnapshot::Image(image));
+    if let Some(image) = clipboard_format(clipboard.get_image(), &mut failure)? {
+        return Ok(Some(ClipboardSnapshot::Image(image)));
     }
 
-    None
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
+}
+
+fn read_clipboard_snapshot(
+    clipboard: &mut Clipboard,
+) -> Result<Option<ClipboardSnapshot>, &'static str> {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_millis(200);
+    loop {
+        match read_snapshot_once(clipboard) {
+            Err(arboard::Error::ClipboardOccupied) => {
+                if Instant::now() + Duration::from_millis(10) >= deadline {
+                    log::error!("Clipboard read: ClipboardOccupied");
+                    return Err("ClipboardOccupied");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(clipboard_error_kind(&error)),
+            Ok(snapshot) => return Ok(snapshot),
+        }
+    }
 }
 
 pub(crate) fn current_in_history(state: &AppState, empty_only: bool) -> Result<bool, String> {
@@ -143,8 +197,8 @@ pub(crate) fn current_in_history(state: &AppState, empty_only: bool) -> Result<b
     if empty || empty_only {
         return Ok(empty);
     }
-    let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
-    let Some(snapshot) = read_clipboard_snapshot(&mut clipboard) else {
+    let mut clipboard = Clipboard::new().map_err(|e| clipboard_error_kind(&e))?;
+    let Some(snapshot) = read_clipboard_snapshot(&mut clipboard)? else {
         return Ok(false);
     };
     let marker = match snapshot {
@@ -268,12 +322,12 @@ impl ClipboardHandler for Handler {
         let mut clipboard = match Clipboard::new() {
             Ok(cb) => cb,
             Err(e) => {
-                log::error!("Failed to create clipboard instance in handler: {}", e);
+                log::error!("Clipboard creation: {}", clipboard_error_kind(&e));
                 return CallbackResult::Next;
             }
         };
 
-        let Some(snapshot) = read_clipboard_snapshot(&mut clipboard) else {
+        let Ok(Some(snapshot)) = read_clipboard_snapshot(&mut clipboard) else {
             return CallbackResult::Next;
         };
         if sequence != crate::paste::clipboard_sequence() {
@@ -1872,6 +1926,27 @@ mod tests {
         assert!(app_name_matches_ignore_list("1password", &ignored));
         assert!(!app_name_matches_ignore_list("Notes", &ignored));
         assert!(!app_name_matches_ignore_list("Safari", &[]));
+    }
+
+    #[test]
+    fn occupied_clipboard_stops_format_fallback() {
+        use arboard::Error::*;
+
+        let mut failure = None;
+        assert!(
+            clipboard_format::<()>(Err(ContentNotAvailable), &mut failure)
+                .unwrap()
+                .is_none()
+        );
+        assert!(failure.is_none());
+        assert!(matches!(
+            clipboard_format::<()>(Err(ClipboardOccupied), &mut failure),
+            Err(ClipboardOccupied)
+        ));
+        assert!(clipboard_format::<()>(Err(ConversionFailure), &mut failure)
+            .unwrap()
+            .is_none());
+        assert!(matches!(failure, Some(ConversionFailure)));
     }
 
     #[test]

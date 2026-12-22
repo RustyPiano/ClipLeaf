@@ -222,7 +222,7 @@ impl ClipStorage {
         if self.paired {
             let mut stmt = self.conn.prepare(
                 "SELECT id FROM clips WHERE is_pinned=1 AND (local_only IS NULL
-                    OR (local_only=0 AND label IS NOT NULL AND sync_key IS NULL))",
+                    OR (local_only=0 AND sync_key IS NULL AND (label IS NOT NULL OR content_type='files')))",
             )?;
             let ids = stmt
                 .query_map([], |r| r.get::<_, String>(0))?
@@ -579,12 +579,21 @@ pub(super) fn private_label(label: Option<&str>) -> bool {
 }
 
 pub(super) fn eligible(db: &Connection, id: &str) -> Result<bool> {
-    let (local, secret): (Option<bool>, bool) = db.query_row(
-        "SELECT local_only,label FROM clips WHERE id=?1",
+    let (local, restricted): (Option<bool>, bool) = db.query_row(
+        "SELECT local_only,label,
+            CASE WHEN content_type='files' AND remote_files IS NULL AND local_only IS NOT 1 THEN content END
+         FROM clips WHERE id=?1",
         [id],
-        |r| Ok((r.get(0)?, private_label(r.get_ref(1)?.as_str_or_null()?))),
+        |r| {
+            let restricted = private_label(r.get_ref(1)?.as_str_or_null()?)
+                || match r.get_ref(2)?.as_blob_or_null()? {
+                    Some(bytes) => !metadata::syncable(bytes)?,
+                    None => false,
+                };
+            Ok((r.get(0)?, restricted))
+        },
     )?;
-    if secret && local != Some(true) {
+    if restricted && local != Some(true) {
         db.execute("UPDATE clips SET local_only=1 WHERE id=?1", [id])?;
         return Ok(false);
     }
@@ -667,16 +676,16 @@ fn safe(value: Option<String>) -> Option<String> {
     value.filter(|v| crate::secrets::detect_secret(v).is_none())
 }
 
+fn valid_filename(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0'])
+}
+
 fn filenames(files: &[RemoteFile]) -> Result<Vec<u8>> {
     let names = files
         .iter()
         .map(|file| file.name.as_str())
         .collect::<Vec<_>>();
-    if names.is_empty()
-        || names
-            .iter()
-            .any(|s| matches!(*s, "" | "." | "..") || s.contains(['/', '\\', '\0']))
-    {
+    if names.is_empty() || names.iter().any(|name| !valid_filename(name)) {
         return Err(error("Invalid remote file name"));
     }
     Ok(json(&names)?.into_bytes())
@@ -1570,7 +1579,8 @@ impl ClipStorage {
             mark_dirty(&self.conn, key)?;
         }
         self.deleted = None;
-        self.discard_files()
+        self.discard_files();
+        Ok(())
     }
 
     pub(crate) fn source_paths(
@@ -2221,7 +2231,7 @@ impl ClipStorage {
         }
         store_received(&tx, &have)?;
         tx.commit()?;
-        self.discard_files()?;
+        self.discard_files();
         Ok(ApplyResult { change, trimmed })
     }
 }

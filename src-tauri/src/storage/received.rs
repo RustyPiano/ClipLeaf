@@ -103,7 +103,7 @@ pub(crate) fn remove_later(paths: Vec<PathBuf>) {
         for path in paths {
             if let Err(e) = fs::remove_dir_all(&path) {
                 if e.kind() != io::ErrorKind::NotFound {
-                    log::error!("Remove received files: {e}");
+                    log::error!("Remove received files: {:?}", e.kind());
                 }
             }
         }
@@ -171,6 +171,16 @@ impl ClipStorage {
             .stamp
             .as_ref()
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        if self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM discarded_files JOIN clips USING(id) WHERE id=?1)",
+            [&target.id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            let mut removed = Vec::new();
+            let result = self.discard_received_id(&target.id, &mut removed);
+            remove_later(removed);
+            result?;
+        }
         let changed=self.conn.execute(
             "UPDATE clips SET download=?1 WHERE id=?2 AND sync_key=?3 AND EXISTS(
             SELECT 1 FROM sync_stamps WHERE key=?3 AND json_extract(state,'$.copy.stamp.time')=?4
@@ -183,8 +193,16 @@ impl ClipStorage {
         Ok(())
     }
 
-    pub fn discard_files(&self) -> Result<()> {
-        self.discard_outputs()?;
+    pub(super) fn discard_files(&self) {
+        if self.discard_outputs().is_err() {
+            log::error!("Could not clean exported files");
+        }
+        if self.discard_received().is_err() {
+            log::error!("Could not read pending file cleanup");
+        }
+    }
+
+    fn discard_received(&self) -> Result<()> {
         let keep = self
             .deleted
             .as_ref()
@@ -192,20 +210,27 @@ impl ClipStorage {
             .map(|item| item.item.id.as_str());
         let mut stmt = self
             .conn
-            .prepare("DELETE FROM discarded_files WHERE id IS NOT ?1 RETURNING id")?;
+            .prepare("SELECT id FROM discarded_files WHERE id IS NOT ?1")?;
         let ids = stmt
             .query_map([keep], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>>>()?;
-        if ids.is_empty() || self.data_dir.as_os_str().is_empty() {
-            return Ok(());
-        }
-        let root = self.data_dir.join("received");
-        if !directory(&root).map_err(io_to_rusqlite_error)? {
-            return Ok(());
-        }
         let mut removed = vec![];
-        for id in ids.into_iter().filter(|id| valid_id(id)) {
-            for name in [format!("{id}.part"), id] {
+        for id in ids {
+            if self.discard_received_id(&id, &mut removed).is_err() {
+                log::error!("Could not discard received files, will retry");
+            }
+        }
+        remove_later(removed);
+        Ok(())
+    }
+
+    fn discard_received_id(&self, id: &str, removed: &mut Vec<PathBuf>) -> Result<()> {
+        let root = self.data_dir.join("received");
+        if valid_id(id)
+            && !self.data_dir.as_os_str().is_empty()
+            && directory(&root).map_err(io_to_rusqlite_error)?
+        {
+            for name in [format!("{id}.part"), id.to_owned()] {
                 let dest = root.join(format!("{}.discard", uuid::Uuid::new_v4()));
                 match fs::rename(root.join(name), &dest) {
                     Ok(()) => removed.push(dest),
@@ -214,7 +239,8 @@ impl ClipStorage {
                 }
             }
         }
-        remove_later(removed);
+        self.conn
+            .execute("DELETE FROM discarded_files WHERE id=?1", [id])?;
         Ok(())
     }
 
@@ -243,5 +269,35 @@ impl ClipStorage {
         }
         remove_later(removed);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::storage::test_support::{memory, test_item};
+
+    #[test]
+    fn committed_capture_keeps_only_failed_cleanup_for_retry() {
+        let db = memory();
+        db.conn
+            .execute_batch(
+                "INSERT INTO discarded_files VALUES ('blocked'), ('other');
+                 CREATE TEMP TRIGGER block_cleanup BEFORE DELETE ON discarded_files
+                 WHEN OLD.id='blocked' BEGIN SELECT RAISE(ABORT, 'busy'); END;",
+            )
+            .unwrap();
+        db.insert(&test_item("new", b"text", 1, false, None), 10)
+            .unwrap();
+        let pending = || {
+            db.conn
+                .query_row("SELECT group_concat(id) FROM discarded_files", [], |row| {
+                    row.get::<_, Option<String>>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(pending().as_deref(), Some("blocked"));
+        db.conn.execute_batch("DROP TRIGGER block_cleanup").unwrap();
+        db.discard_files();
+        assert_eq!(pending(), None);
     }
 }

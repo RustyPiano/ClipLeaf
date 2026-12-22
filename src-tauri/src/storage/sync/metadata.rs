@@ -3,6 +3,16 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use tokio::sync::Notify;
 
+pub(super) fn syncable(bytes: &[u8]) -> Result<bool> {
+    let paths: Vec<PathBuf> = serde_json::from_slice(bytes).map_err(error)?;
+    Ok(!paths.is_empty()
+        && paths.iter().all(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(valid_filename)
+        }))
+}
+
 pub(super) fn entries(bytes: &[u8]) -> Result<(Vec<PathBuf>, Vec<RemoteFile>)> {
     let paths: Vec<PathBuf> = serde_json::from_slice(bytes).map_err(error)?;
     let mut files = Vec::with_capacity(paths.len());

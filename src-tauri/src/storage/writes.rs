@@ -15,7 +15,7 @@ impl ClipStorage {
         let tx = self.conn.unchecked_transaction()?;
         let result = self.insert_with_conn(&tx, item, max_history_items)?;
         tx.commit()?;
-        self.discard_files()?;
+        self.discard_files();
         self.reclaim_space();
         Ok(result)
     }
@@ -30,7 +30,7 @@ impl ClipStorage {
         let (duplicate, removed) = self.insert_capture(&tx, item, limit, Some(phone))?;
         let id = duplicate.unwrap_or_else(|| item.id.clone());
         tx.commit()?;
-        self.discard_files()?;
+        self.discard_files();
         self.reclaim_space();
         Ok((id, removed))
     }
@@ -94,8 +94,8 @@ impl ClipStorage {
         } else {
             Self::insert_row(conn, item, &content_hash)?;
         }
+        let id = existing_id.as_deref().unwrap_or(&item.id);
         if let Some(phone) = phone {
-            let id = existing_id.as_deref().unwrap_or(&item.id);
             conn.execute(
                 "UPDATE clips SET source_device=?1, source_app=NULL, html=NULL WHERE id=?2",
                 params![phone, id],
@@ -103,11 +103,9 @@ impl ClipStorage {
             Self::sync_fts_for_clip_id_with_conn(conn, id)?;
         }
         if self.paired {
-            sync::stamp_local(
-                conn,
-                existing_id.as_deref().unwrap_or(&item.id),
-                Change::Capture,
-            )?;
+            sync::stamp_local(conn, id, Change::Capture)?;
+        } else if item.content_type == ContentType::Files {
+            sync::eligible(conn, id)?;
         }
         let removed = self.prune_history_with_conn(conn, max_history_items, None)?;
         Ok((existing_id, removed))
@@ -306,13 +304,14 @@ impl ClipStorage {
         };
         removed.extend(self.prune_history_with_conn(&tx, limit, None)?);
         tx.commit()?;
-        self.discard_files()?;
+        self.discard_files();
         Ok((changed_total, removed))
     }
 
     pub fn batch_delete(&self, ids: &[String]) -> Result<()> {
         self.delete_batch(ids)?;
-        self.discard_files()
+        self.discard_files();
+        Ok(())
     }
 
     fn delete_batch(&self, ids: &[String]) -> Result<()> {
@@ -474,7 +473,7 @@ impl ClipStorage {
             had_duplicate,
             origin,
         });
-        self.discard_files()?;
+        self.discard_files();
         Ok(deleted_at)
     }
 
@@ -532,7 +531,8 @@ impl ClipStorage {
         tx.execute("DELETE FROM discarded_files WHERE id=?1", [id])?;
         tx.commit()?;
         self.deleted = None;
-        self.discard_outputs()
+        self.discard_files();
+        Ok(())
     }
 
     pub fn clear_non_pinned(&self) -> Result<bool> {
@@ -549,7 +549,7 @@ impl ClipStorage {
         tx.execute("DELETE FROM clips WHERE is_pinned = 0", [])?;
         tx.execute("INSERT INTO clips_fts(clips_fts) VALUES('optimize')", [])?;
         tx.commit()?;
-        self.discard_files()?;
+        self.discard_files();
         self.reclaim_space();
         Self::truncate_wal(&self.conn)
     }
@@ -597,7 +597,7 @@ impl ClipStorage {
         let removed = self.prune_history_with_conn(&tx, limit, cutoff)?;
         tx.commit()?;
         if !removed.is_empty() {
-            self.discard_files()?;
+            self.discard_files();
             self.reclaim_space();
         }
         Ok(removed)

@@ -9,6 +9,7 @@
 ## 决定
 
 - `clipboard::read_clipboard_snapshot` 每次变化只读取一个代表格式，优先级为 Files > Text（附带可选 HTML）> Image。图片解码要复制整张位图，只在没有文件和文本时才尝试。
+- 仅 `ContentNotAvailable` 静默跳过，其他非占用错误只记类别并继续尝试可用格式。任一格式（含 HTML）遇到 `ClipboardOccupied` 都从文件列表重读，约 200 ms 后仍被占用就记一次错误并放弃，核对历史时返回错误。
 - `clipboard::start_monitor` 把 `Master::new` 的错误返回给调用方。`run()` 只在系统剪贴板不可用时返回错误，这时应用无法工作，监听线程直接 panic。
 - 在同一对剪贴板序号之间读取系统隐私标记、来源网页和内容。序号变化就放弃，避免串到下一次复制。来源网址只接受不超过 8192 字节的 HTTP(S) 链接，读不到就留空。
 - Windows 优先读取 `Chromium internal source URL` 中以 NUL 结尾的 UTF-8 网址，缺失时再读 CF_HTML 头部的 `SourceURL`。HTML 片段统一由 arboard 读取，避免重复解析。

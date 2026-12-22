@@ -138,7 +138,7 @@ impl ClipStorage {
 fn remove(path: &Path) {
     if let Err(e) = fs::remove_dir_all(path) {
         if e.kind() != io::ErrorKind::NotFound {
-            log::error!("Remove exported files: {e}");
+            log::error!("Remove exported files: {:?}", e.kind());
         }
     }
 }

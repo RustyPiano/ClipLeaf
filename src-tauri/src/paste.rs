@@ -1286,28 +1286,48 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
 }
 
 #[cfg(target_os = "windows")]
+async fn wait_for_paste_target(matches: impl Fn(Option<isize>) -> bool) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        if matches(crate::window::external_foreground()) {
+            return Ok(());
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        tokio::time::sleep(remaining.min(Duration::from_millis(10))).await;
+    }
+    Err("Timed out waiting for paste target".into())
+}
+
+#[cfg(target_os = "windows")]
 async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+    use windows::Win32::Foundation::HWND;
+
     crate::window::check_recorded_target(app, foreground)?;
     if crate::window::target_kept_focus(foreground) {
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while crate::window::external_foreground() != foreground {
-            if Instant::now() >= deadline {
-                return Err("Timed out waiting for paste target".into());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_for_paste_target(|current| current == foreground).await?;
         return send_paste_shortcut(Key::Control);
     }
     crate::window::restore_recorded_foreground_window(foreground)?;
     if crate::window::window_pinned() {
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while crate::window::external_foreground() != foreground {
-            if Instant::now() >= deadline {
-                return Err("Timed out waiting for paste target".into());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_for_paste_target(|current| current == foreground).await?;
         return paste_to_foreground(app, foreground, PasteSource::Regular);
+    }
+    let process_id =
+        |window: isize| crate::window::target::window_process_id(HWND(window as *mut _));
+    let pid = foreground
+        .map(process_id)
+        .filter(|pid| *pid != 0)
+        .ok_or("Missing paste target process")?;
+    let target_active = |current: Option<isize>| current.map(process_id) == Some(pid);
+    wait_for_paste_target(target_active).await?;
+    if app
+        .get_webview_window(crate::window::QUICKBAR_WINDOW_LABEL)
+        .is_none_or(|window| window.is_visible().unwrap_or(true))
+    {
+        return Err("QuickBar reopened before the paste was sent".into());
+    }
+    if !target_active(crate::window::external_foreground()) {
+        return Err("Paste target changed".into());
     }
     send_paste_shortcut(Key::Control)
 }

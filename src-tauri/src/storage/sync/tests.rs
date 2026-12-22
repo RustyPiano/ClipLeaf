@@ -988,6 +988,33 @@ fn undecodable_image_keeps_original_and_acknowledges_copy() {
 }
 
 #[test]
+fn unsyncable_file_names_stay_local_on_pairing_and_recapture() {
+    let mut db = empty();
+    let paths = encode_file_paths(&["/".into()]);
+    let mut old = test_item("old", paths.as_bytes(), 1, true, Some(1));
+    old.content_type = ContentType::Files;
+    db.insert(&old, 100).unwrap();
+    db.conn
+        .execute("UPDATE clips SET local_only=0 WHERE id='old'", [])
+        .unwrap();
+    join(&mut db, 0, &roster(2));
+    assert_eq!(db.set_sync_favorites(true).unwrap(), 1);
+    assert_eq!(db.get_by_id("old").unwrap().unwrap().local_only, Some(true));
+
+    let path = if cfg!(windows) { r"C:\" } else { r"/a\b" };
+    let paths = encode_file_paths(&["valid".into(), path.into()]);
+    let mut item = test_item("new", paths.as_bytes(), 2, false, None);
+    item.content_type = ContentType::Files;
+    db.insert(&item, 100).unwrap();
+    assert_eq!(db.insert(&item, 100).unwrap().0.as_deref(), Some("new"));
+    let saved = db.get_by_id("new").unwrap().unwrap();
+    assert_eq!(saved.content, item.content);
+    assert_eq!(saved.local_only, Some(true));
+    assert!(snapshots(&db).is_empty());
+    assert!(metadata::pending(&db.conn).unwrap().is_empty());
+}
+
+#[test]
 fn file_metadata_is_committed_only_for_the_same_copy() {
     let [a, b] = devices::<2>();
     let paths = encode_file_paths(&["gone".into()]);
