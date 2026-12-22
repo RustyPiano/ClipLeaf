@@ -16,7 +16,7 @@
 - Windows 构建输入推送到 `main` 后，独立的 Windows package 工作流生成 MSI 和 NSIS，按完整提交 SHA 保存 14 天。`scripts/windows-package.py` 查找成功工作流的工件，未命中时等待已有作业或通过 Release cache 请求打包。`--verify` 在内存中核对 GitHub 归档摘要、清单中的提交和两个文件的 SHA-256。正式版继续从发布工作流签名和验签。
 - `preview-package.yml` 在两个系统上都关闭 LTO，使用 16 个代码生成单元，包体积比正式版大。macOS 和 Linux 发布保留 fat LTO 和单个代码生成单元。此前本机的 ThinLTO 实验使构建时间减半，可执行文件从 6.3 MB 增至 8.7 MB，gzip 后从 3.5 MB 增至 4.4 MB。
 - 标签运行只能读取默认分支和本标签创建的缓存，读不到上一个标签的缓存，以前每次发布都从零编译依赖。macOS/Linux 由 `release-cache.yml` 预热，Windows 由 `windows-package.yml` 共用发布的依赖缓存。预热构建运行 `tauri build --no-bundle`（与 tauri-action 相同的特性和环境，直接 `cargo build` 会让部分 crate 重新编译），用 `shared-key` 保存缓存；Release 用同一个 key 恢复且不保存。Cargo 清单或工具链变化时触发，另每 5 天运行一次，避免缓存因 7 天未访问被清除。
-- CI 不生成调试信息（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0`），缩小 target 目录，减少缓存恢复和链接时间。浏览器回归测试在 Chromium 上用一个作业，较慢的 WebKit 拆成两个，各自只安装一个浏览器，按 CPU 核数并发。
+- CI 不生成调试信息（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0`），缩小 target 目录，减少缓存恢复和链接时间。浏览器回归测试把 Chromium 拆成两个作业，较慢的 WebKit 拆成三个，各自只安装一个浏览器。默认的两个并发已用满 CI 机器的 CPU，增加并发不会更快。
 - `cargo test` 和 `cargo clippy` 会构建 Tauri 应用，需要 `dist/` 存在，CI 的 Rust 作业先构建前端。
 - macOS 的 Rust 作业不编译 `#[cfg(windows)]` 的剪贴板和窗口 FFI，所以单独在 Windows runner 上运行 clippy 和测试。MSVC 目标无法从 macOS 交叉编译，因为 rusqlite 内置的 SQLite（C 代码）需要 MSVC 工具链。
 - 开发和测试构建单独优化 `image` 与内置 SQLite，缩短图片编码和数据库测试的运行时间。

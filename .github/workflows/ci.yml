@@ -70,11 +70,15 @@ jobs:
       matrix:
         include:
           - browser: chromium
-            shard: 1/1
-          - browser: webkit
             shard: 1/2
-          - browser: webkit
+          - browser: chromium
             shard: 2/2
+          - browser: webkit
+            shard: 1/3
+          - browser: webkit
+            shard: 2/3
+          - browser: webkit
+            shard: 3/3
     steps:
       - uses: actions/checkout@v4
 
