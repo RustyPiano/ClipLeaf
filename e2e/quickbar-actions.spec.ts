@@ -275,6 +275,24 @@ test('gear groups window commands and the count has a unit', async ({ page }) =>
   await expect.poll(() => calls(page, 'open_settings_window')).toHaveLength(1);
 });
 
+for (const [platform, visible] of [
+  ['Windows NT 10.0', true],
+  ['Linux', false],
+] as const) {
+  test(`source menu exclusion on ${platform}`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => value });
+    }, platform);
+    await page.reload();
+    await expect(page.getByRole('row').first()).toBeVisible();
+    await page.locator('#clip-item-clip-1 .clip-hit').click({ button: 'right' });
+    await page.locator('#action-source').hover();
+    await expect(page.locator('#action-filter')).toBeVisible();
+    await expect(page.locator('#action-exclude')).toHaveCount(visible ? 1 : 0);
+    if (visible) await expect(page.locator('#action-exclude')).toContainText('Stop recording from');
+  });
+}
+
 test('featured actions and fixed controls follow selection only with the preview hidden', async ({
   page,
 }) => {

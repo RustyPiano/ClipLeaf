@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { settingsText } from '$lib/i18n/settings';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
-  import { isMac } from '$lib/utils/platform';
+  import { isMac, isWindows } from '$lib/utils/platform';
   import Card from '$lib/components/ui/Card.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
@@ -367,7 +367,7 @@
         <Switch id="skip-secrets" bind:checked={settings.skipSecrets} />
       </label>
 
-      {#if isMac}
+      {#if isMac || isWindows}
         <div class="space-y-3 px-4 py-3.5 sm:px-5">
           <div class="space-y-0.5">
             <label for="ignored-app" class="block text-sm font-medium leading-snug text-foreground">

@@ -232,6 +232,8 @@ impl ClipboardHandler for Handler {
         let current = front_application();
         #[cfg(target_os = "macos")]
         let previous = self.front.replace(current.clone());
+        #[cfg(windows)]
+        let windows_windows = windows_clipboard_windows();
         let app_handle = &self.app_handle;
         let state = app_handle.state::<AppState>();
         let generation = state
@@ -254,6 +256,11 @@ impl ClipboardHandler for Handler {
         if settings.capture_paused {
             return CallbackResult::Next;
         }
+        #[cfg(windows)]
+        let windows_source = WindowsSource {
+            owner: resolve_window_candidate(windows_windows.owner),
+            foreground: resolve_window_candidate(windows_windows.foreground),
+        };
         let Some(mut source) = CaptureSource::from_clipboard(sequence, &settings) else {
             return CallbackResult::Next;
         };
@@ -298,8 +305,13 @@ impl ClipboardHandler for Handler {
 
         #[cfg(target_os = "macos")]
         let (source_app, source_id, app_icon) = frontmost_app(current.as_deref());
-        #[cfg(not(target_os = "macos"))]
-        let (source_app, source_id, app_icon) = frontmost_app();
+        #[cfg(windows)]
+        let selected_app = select_source_app(&windows_source.owner, &windows_source.foreground);
+        #[cfg(windows)]
+        let source_app = selected_app.map(|app| app.name.clone());
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let (source_app, app_icon): (Option<String>, Option<Result<Vec<u8>, String>>) =
+            (None, None);
         #[cfg(target_os = "macos")]
         let previous = previous
             .map(|front| {
@@ -309,16 +321,26 @@ impl ClipboardHandler for Handler {
                 ]
             })
             .unwrap_or_default();
-        #[cfg(not(target_os = "macos"))]
-        let previous: [Option<String>; 2] = [None, None];
-        if excluded(
+        #[cfg(target_os = "macos")]
+        let is_excluded = excluded(
             previous.each_ref().map(Option::as_deref),
             [source_id.as_deref(), source_app.as_deref()],
             &settings.ignored_apps,
-        ) {
+        );
+        #[cfg(windows)]
+        let is_excluded = excluded(
+            windows_source.owner.terms(),
+            windows_source.foreground.terms(),
+            &settings.ignored_apps,
+        );
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let is_excluded = excluded([None, None], [None, None], &settings.ignored_apps);
+        if is_excluded {
             log::debug!("Skipping clipboard change from an excluded application");
             return CallbackResult::Next;
         }
+        #[cfg(windows)]
+        let app_icon = selected_app.and_then(windows_app_icon);
         if let (Some(name), Some(icon)) = (&source_app, app_icon) {
             save_app_icon(app_handle, name, icon);
         }
@@ -1282,11 +1304,109 @@ impl X11ClipboardProbe<'_> {
 
 static SAVED_APP_ICONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
+#[cfg(target_os = "macos")]
 type FrontApp = (
     Option<String>,
     Option<String>,
     Option<Result<Vec<u8>, String>>,
 );
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WindowsApp {
+    name: String,
+    executable: Option<String>,
+    path: std::path::PathBuf,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AppCandidate {
+    App(WindowsApp),
+    SelfApp,
+    Unavailable,
+}
+
+#[cfg(any(windows, test))]
+impl AppCandidate {
+    fn terms(&self) -> [Option<&str>; 2] {
+        match self {
+            AppCandidate::App(app) => [Some(&app.name), app.executable.as_deref()],
+            _ => [None, None],
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn select_source_app<'a>(
+    owner: &'a AppCandidate,
+    foreground: &'a AppCandidate,
+) -> Option<&'a WindowsApp> {
+    match (owner, foreground) {
+        (AppCandidate::App(app), _) | (_, AppCandidate::App(app)) => Some(app),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct WindowsWindows {
+    owner: Option<windows::Win32::Foundation::HWND>,
+    foreground: Option<windows::Win32::Foundation::HWND>,
+}
+
+#[cfg(windows)]
+struct WindowsSource {
+    owner: AppCandidate,
+    foreground: AppCandidate,
+}
+
+#[cfg(windows)]
+fn windows_clipboard_windows() -> WindowsWindows {
+    use windows::Win32::System::DataExchange::GetClipboardOwner;
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    let owner = unsafe { GetClipboardOwner().ok() }.filter(|hwnd| !hwnd.is_invalid());
+    let foreground = unsafe { GetForegroundWindow() };
+    WindowsWindows {
+        owner,
+        foreground: (!foreground.is_invalid()).then_some(foreground),
+    }
+}
+
+#[cfg(windows)]
+fn resolve_window_candidate(hwnd: Option<windows::Win32::Foundation::HWND>) -> AppCandidate {
+    use crate::window::target;
+
+    let Some(hwnd) = hwnd else {
+        return AppCandidate::Unavailable;
+    };
+    let pid = target::window_process_id(hwnd);
+    if pid == 0 {
+        return AppCandidate::Unavailable;
+    }
+    if pid == std::process::id() {
+        return AppCandidate::SelfApp;
+    }
+    let process = match target::window_process(hwnd) {
+        Ok(process) => process,
+        Err(error) => {
+            log::debug!("Could not read source application path: {error}");
+            return AppCandidate::Unavailable;
+        }
+    };
+    let Some(identity) = process.identity else {
+        return AppCandidate::Unavailable;
+    };
+    let Some(name) = identity.name else {
+        return AppCandidate::Unavailable;
+    };
+    AppCandidate::App(WindowsApp {
+        name,
+        executable: identity.executable,
+        path: identity.path,
+    })
+}
 
 #[cfg(target_os = "macos")]
 fn front_application() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
@@ -1350,7 +1470,39 @@ pub async fn pick_ignored_app(app: AppHandle) -> Result<Option<String>, String> 
     .map_err(|e| e.to_string())?
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+#[tauri::command]
+pub async fn pick_ignored_app(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("Application", &["exe"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("exe"))
+            || !path.is_file()
+        {
+            return Err("Expected an application".into());
+        }
+        let name =
+            crate::window::target::app_name_from_path(&path).ok_or("Missing application name")?;
+        let icon = render_app_icon(&path);
+        save_app_icon(&app, &name, icon);
+        Ok(Some(name))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
 pub async fn pick_ignored_app() -> Result<Option<String>, String> {
     Err("App exclusions require macOS".into())
@@ -1403,9 +1555,160 @@ fn render_app_icon(icon: &objc2_app_kit::NSImage) -> Result<Vec<u8>, String> {
     Ok(png.to_vec())
 }
 
-#[cfg(not(target_os = "macos"))]
-fn frontmost_app() -> FrontApp {
-    (None, None, None)
+#[cfg(windows)]
+struct OwnedIcon(windows::Win32::UI::WindowsAndMessaging::HICON);
+
+#[cfg(windows)]
+impl Drop for OwnedIcon {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::DestroyIcon(self.0) };
+        }
+    }
+}
+
+#[cfg(windows)]
+struct OwnedDc(windows::Win32::Graphics::Gdi::HDC);
+
+#[cfg(windows)]
+impl Drop for OwnedDc {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            let _ = unsafe { windows::Win32::Graphics::Gdi::DeleteDC(self.0) };
+        }
+    }
+}
+
+#[cfg(windows)]
+struct OwnedBitmap(windows::Win32::Graphics::Gdi::HBITMAP);
+
+#[cfg(windows)]
+impl Drop for OwnedBitmap {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            let _ = unsafe { windows::Win32::Graphics::Gdi::DeleteObject(self.0) };
+        }
+    }
+}
+
+#[cfg(windows)]
+struct SelectedBitmap {
+    dc: windows::Win32::Graphics::Gdi::HDC,
+    previous: windows::Win32::Graphics::Gdi::HGDIOBJ,
+}
+
+#[cfg(windows)]
+impl Drop for SelectedBitmap {
+    fn drop(&mut self) {
+        let _ = unsafe { windows::Win32::Graphics::Gdi::SelectObject(self.dc, self.previous) };
+    }
+}
+
+#[cfg(windows)]
+fn render_app_icon(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use image::{DynamicImage, RgbaImage};
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, SelectObject, BITMAPINFO, BI_RGB, DIB_RGB_COLORS,
+        HBRUSH, HDC,
+    };
+    use windows::Win32::UI::Shell::SHDefExtractIconW;
+    use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, DI_NORMAL, HICON};
+
+    const SIZE: i32 = 64;
+    let dc = OwnedDc(unsafe { CreateCompatibleDC(HDC::default()) });
+    if dc.0.is_invalid() {
+        return Err("Failed to create an icon device context".into());
+    }
+    let wide_path: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut hicon = HICON::default();
+    unsafe {
+        SHDefExtractIconW(
+            PCWSTR(wide_path.as_ptr()),
+            0,
+            0,
+            Some(&mut hicon),
+            None,
+            (SIZE as u32) | ((SIZE as u32) << 16),
+        )
+    }
+    .ok()
+    .map_err(|error| format!("Failed to extract the application icon: {error}"))?;
+    if hicon.is_invalid() {
+        return Err("The application has no icon".into());
+    }
+    let icon = OwnedIcon(hicon);
+    let mut bmi = BITMAPINFO::default();
+    bmi.bmiHeader.biSize =
+        std::mem::size_of::<windows::Win32::Graphics::Gdi::BITMAPINFOHEADER>() as u32;
+    bmi.bmiHeader.biWidth = SIZE;
+    bmi.bmiHeader.biHeight = -SIZE;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB.0;
+    let mut bits = std::ptr::null_mut();
+    let bitmap = OwnedBitmap(
+        unsafe { CreateDIBSection(dc.0, &bmi, DIB_RGB_COLORS, &mut bits, HANDLE::default(), 0) }
+            .map_err(|error| format!("Failed to create an icon bitmap: {error}"))?,
+    );
+    if bits.is_null() {
+        return Err("The icon bitmap has no pixel buffer".into());
+    }
+    let previous = unsafe { SelectObject(dc.0, bitmap.0) };
+    if previous.is_invalid() {
+        return Err("Failed to select the icon bitmap".into());
+    }
+    let _selected = SelectedBitmap { dc: dc.0, previous };
+    unsafe {
+        DrawIconEx(
+            dc.0,
+            0,
+            0,
+            icon.0,
+            SIZE,
+            SIZE,
+            0,
+            HBRUSH::default(),
+            DI_NORMAL,
+        )
+    }
+    .map_err(|error| format!("Failed to draw the application icon: {error}"))?;
+    let pixels =
+        unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), (SIZE * SIZE * 4) as usize) };
+    let alpha_missing = pixels.chunks_exact(4).all(|pixel| pixel[3] == 0);
+    let mut rgba = Vec::with_capacity(pixels.len());
+    for pixel in pixels.chunks_exact(4) {
+        let alpha = if alpha_missing { 255 } else { pixel[3] };
+        rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], alpha]);
+    }
+    let image = RgbaImage::from_raw(SIZE as u32, SIZE as u32, rgba)
+        .ok_or("Invalid application icon pixels")?;
+    encode_png(&DynamicImage::ImageRgba8(image))
+}
+
+#[cfg(windows)]
+static WINDOWS_APP_ICON_ATTEMPTS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(Default::default);
+
+#[cfg(windows)]
+fn windows_app_icon(app: &WindowsApp) -> Option<Result<Vec<u8>, String>> {
+    if SAVED_APP_ICONS.lock().unwrap().contains(&app.name) {
+        return None;
+    }
+    if !WINDOWS_APP_ICON_ATTEMPTS
+        .lock()
+        .unwrap()
+        .insert(app.name.clone())
+    {
+        return None;
+    }
+    Some(render_app_icon(&app.path))
 }
 
 fn save_app_icon(app_handle: &AppHandle, name: &str, icon: Result<Vec<u8>, String>) {
@@ -1419,7 +1722,7 @@ fn save_app_icon(app_handle: &AppHandle, name: &str, icon: Result<Vec<u8>, Strin
             SAVED_APP_ICONS.lock().unwrap().insert(name.to_owned());
             app_handle.emit("app-icon-saved", name).ok();
         }
-        Err(error) => log::error!("Failed to save the icon of {name}: {error}"),
+        Err(error) => log::error!("Failed to save an application icon: {error}"),
     }
 }
 
@@ -1509,6 +1812,55 @@ mod tests {
             assert!(excluded(notes, secret, &ignored));
         }
         assert!(!excluded(notes, notes, &ignored));
+    }
+
+    fn windows_candidate(name: &str, executable: Option<&str>, path: &str) -> AppCandidate {
+        AppCandidate::App(WindowsApp {
+            name: name.into(),
+            executable: executable.map(str::to_owned),
+            path: std::path::PathBuf::from(path),
+        })
+    }
+
+    #[test]
+    fn windows_source_selection_prefers_owner_then_foreground() {
+        let owner = windows_candidate("Owner", Some("Owner.exe"), r"C:\Owner.exe");
+        let foreground =
+            windows_candidate("Foreground", Some("Foreground.exe"), r"C:\Foreground.exe");
+        let self_app = AppCandidate::SelfApp;
+        let unavailable = AppCandidate::Unavailable;
+        for (owner, foreground, expected) in [
+            (&owner, &foreground, Some("Owner")),
+            (&self_app, &foreground, Some("Foreground")),
+            (&unavailable, &foreground, Some("Foreground")),
+            (&self_app, &self_app, None),
+            (&self_app, &unavailable, None),
+            (&unavailable, &self_app, None),
+            (&unavailable, &unavailable, None),
+        ] {
+            assert_eq!(
+                select_source_app(owner, foreground).map(|app| app.name.as_str()),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn windows_exclusion_checks_owner_and_foreground_names_and_executables() {
+        let ignored = vec!["keepass.EXE".into(), "vault".into()];
+        let notes = windows_candidate("Notes", Some("Notes.exe"), r"C:\Notes.exe");
+        let keepass = windows_candidate("KeePass", Some("KeePass.exe"), r"C:\KeePass.exe");
+        let vault = windows_candidate("Vault", Some("Vault.exe"), r"C:\Vault.exe");
+        assert!(excluded(keepass.terms(), notes.terms(), &ignored));
+        assert!(excluded(notes.terms(), keepass.terms(), &ignored));
+        assert!(excluded(vault.terms(), notes.terms(), &ignored));
+        assert!(excluded(notes.terms(), vault.terms(), &ignored));
+        assert!(!excluded(notes.terms(), notes.terms(), &ignored));
+        assert!(!excluded(
+            AppCandidate::SelfApp.terms(),
+            AppCandidate::Unavailable.terms(),
+            &ignored,
+        ));
     }
 
     #[test]

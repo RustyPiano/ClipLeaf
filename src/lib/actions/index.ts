@@ -12,7 +12,7 @@ import { phoneText } from '$lib/i18n/phone';
 import { toastStore } from '$lib/stores/toast.svelte';
 import type { ClipDetail, ClipItem, ImagePreview, PasteMode, TableLayout } from '$lib/types';
 import { userError } from '$lib/utils/user-error';
-import { isMac } from '$lib/utils/platform';
+import { isMac, isWindows } from '$lib/utils/platform';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
 import {
   decodeFilePaths,
@@ -703,7 +703,10 @@ export function actionGroups(
         run: () => host.filter(app),
       },
     ];
-    if (isMac && !store.ignoredApps.some((x) => x.toLowerCase() === app.toLowerCase()))
+    if (
+      (isMac || isWindows) &&
+      !store.ignoredApps.some((x) => x.toLowerCase() === app.toLowerCase())
+    )
       children.push({
         id: 'exclude',
         label: i18n.format(labels.exclude, { app }),

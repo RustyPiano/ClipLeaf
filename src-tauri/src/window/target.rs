@@ -118,18 +118,47 @@ unsafe extern "system" fn record_external_foreground_window(
 }
 
 #[cfg(windows)]
-pub(super) fn name(id: isize) -> Result<Option<String>, String> {
-    use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HWND};
+const APPLICATION_FRAME_HOST: &str = "ApplicationFrameHost.exe";
+
+#[cfg(windows)]
+pub(crate) struct ProcessIdentity {
+    pub(crate) path: std::path::PathBuf,
+    pub(crate) name: Option<String>,
+    pub(crate) executable: Option<String>,
+}
+
+#[cfg(windows)]
+pub(crate) struct WindowProcess {
+    pub(crate) identity: Option<ProcessIdentity>,
+    pub(crate) application_frame_host: bool,
+}
+
+#[cfg(windows)]
+pub(crate) fn app_name_from_path(path: &std::path::Path) -> Option<String> {
+    description(path).or_else(|| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    })
+}
+
+#[cfg(windows)]
+pub(crate) fn window_process_id(hwnd: windows::Win32::Foundation::HWND) -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
+#[cfg(windows)]
+fn process_identity(pid: u32) -> Result<Option<ProcessIdentity>, String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, GetWindowThreadProcessId};
 
-    let hwnd = HWND(id as *mut _);
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     if pid == 0 {
         return Ok(None);
     }
@@ -144,28 +173,132 @@ pub(super) fn name(id: isize) -> Result<Option<String>, String> {
             PWSTR(path.as_mut_ptr()),
             &mut length,
         );
-        CloseHandle(process).map_err(super::to_string)?;
+        let closed = CloseHandle(process);
         result.map_err(super::to_string)?;
+        closed.map_err(super::to_string)?;
     }
-    let full_path = String::from_utf16_lossy(&path[..length as usize]);
-    let file_name = std::path::Path::new(&full_path)
+    let path = std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+    let executable = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
-    if file_name.as_deref() == Some("ApplicationFrameHost.exe") {
+    let name = description(&path).or_else(|| executable.clone());
+    Ok(Some(ProcessIdentity {
+        path,
+        name,
+        executable,
+    }))
+}
+
+#[cfg(windows)]
+fn is_application_frame_host(identity: &ProcessIdentity) -> bool {
+    identity
+        .executable
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case(APPLICATION_FRAME_HOST))
+}
+
+#[cfg(windows)]
+fn child_process_identity(
+    hwnd: windows::Win32::Foundation::HWND,
+    parent_pid: u32,
+) -> Option<ProcessIdentity> {
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
+
+    unsafe extern "system" fn collect(
+        hwnd: windows::Win32::Foundation::HWND,
+        lparam: windows::Win32::Foundation::LPARAM,
+    ) -> windows::Win32::Foundation::BOOL {
+        let pids = unsafe { &mut *(lparam.0 as *mut Vec<u32>) };
+        let mut pid = 0;
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        }
+        if pid != 0 && !pids.contains(&pid) {
+            pids.push(pid);
+        }
+        windows::Win32::Foundation::BOOL(1)
+    }
+
+    let mut pids = Vec::new();
+    unsafe {
+        let _ = EnumChildWindows(
+            hwnd,
+            Some(collect),
+            LPARAM(&mut pids as *mut Vec<u32> as isize),
+        );
+    }
+    for pid in pids.into_iter().filter(|pid| *pid != parent_pid) {
+        match process_identity(pid) {
+            Ok(Some(identity)) if !is_application_frame_host(&identity) => return Some(identity),
+            Ok(_) => {}
+            Err(error) => log::debug!("Could not read application path: {error}"),
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+pub(crate) fn window_process(
+    hwnd: windows::Win32::Foundation::HWND,
+) -> Result<WindowProcess, String> {
+    let pid = window_process_id(hwnd);
+    if pid == 0 {
+        return Ok(WindowProcess {
+            identity: None,
+            application_frame_host: false,
+        });
+    }
+    let Some(identity) = process_identity(pid)? else {
+        return Ok(WindowProcess {
+            identity: None,
+            application_frame_host: false,
+        });
+    };
+    if !is_application_frame_host(&identity) {
+        return Ok(WindowProcess {
+            identity: Some(identity),
+            application_frame_host: false,
+        });
+    }
+    Ok(WindowProcess {
+        identity: child_process_identity(hwnd, pid),
+        application_frame_host: true,
+    })
+}
+
+#[cfg(windows)]
+pub(super) fn name(id: isize) -> Result<Option<String>, String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+
+    let hwnd = HWND(id as *mut _);
+    let process = window_process(hwnd)?;
+    if let Some(name) = process.identity.and_then(|identity| identity.name) {
+        return Ok(Some(name));
+    }
+    if process.application_frame_host {
         let mut title = [0u16; 256];
         let length = unsafe { GetWindowTextW(hwnd, &mut title) }.max(0) as usize;
         return Ok((length > 0).then(|| String::from_utf16_lossy(&title[..length])));
     }
-    Ok(description(PCWSTR(path.as_ptr())).or(file_name))
+    Ok(None)
 }
 
 #[cfg(windows)]
-fn description(path: windows::core::PCWSTR) -> Option<String> {
+fn description(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
     };
 
+    let path: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let path = PCWSTR(path.as_ptr());
     let size = unsafe { GetFileVersionInfoSizeW(path, None) };
     if size == 0 {
         return None;

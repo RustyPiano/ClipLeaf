@@ -15,7 +15,7 @@ const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 #[cfg(windows)]
 mod input;
 #[cfg(any(windows, target_os = "macos"))]
-mod target;
+pub(crate) mod target;
 #[cfg(windows)]
 mod win_focus;
 

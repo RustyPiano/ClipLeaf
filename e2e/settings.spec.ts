@@ -262,7 +262,10 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
     await page.goto('/');
     await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
     const app = page.getByPlaceholder('App name, e.g. 1Password');
-    if (platform === 'Mac') {
+    if (platform === 'Linux') {
+      await expect(app).toHaveCount(0);
+      await expect(page.getByText('Exclude apps from history', { exact: true })).toHaveCount(0);
+    } else {
       await app.fill('wei');
       await app.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
       await expect(app).toHaveValue('wei');
@@ -272,8 +275,6 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
       await expect
         .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
         .toEqual(['Mail', 'Notes']);
-    } else {
-      await expect(app).toHaveCount(0);
     }
   });
 }
