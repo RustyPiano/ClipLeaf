@@ -321,6 +321,7 @@ test('featured actions and fixed controls follow selection only with the preview
   await expect(row.locator('.featured span:visible')).toHaveCount(0);
   await expect(row.locator('.featured svg:visible')).toHaveCount(2);
   await expect(row.locator('.featured svg').first()).toHaveCSS('width', '16px');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await page.keyboard.press('Control+Shift+i');
   await expect(controls).toHaveCount(0);
   await expect(page.locator('aside footer .featured button')).toHaveCount(2);
