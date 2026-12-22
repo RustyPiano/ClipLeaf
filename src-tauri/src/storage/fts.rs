@@ -20,7 +20,7 @@ fn fts_insert_sql(filter: &str) -> String {
 }
 
 impl ClipStorage {
-    pub(super) fn initialize_fts(conn: &Connection) -> Result<()> {
+    pub(super) fn register_search_normalize(conn: &Connection) -> Result<()> {
         conn.create_scalar_function(
             "search_normalize",
             1,
@@ -31,7 +31,11 @@ impl ClipStorage {
                     .as_bytes_or_null()?
                     .map(|text| crate::search::normalize(&String::from_utf8_lossy(text))))
             },
-        )?;
+        )
+    }
+
+    pub(super) fn initialize_fts(conn: &Connection) -> Result<()> {
+        Self::register_search_normalize(conn)?;
         conn.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS clips_fts
              USING fts5(clip_id UNINDEXED, search_text, label, source_app, source_url,

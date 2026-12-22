@@ -349,6 +349,7 @@ pub fn migrate_data_location(
     let new_db_path = new_path_buf.join(crate::identity::DATABASE_FILE);
 
     write_destination(&old_path, &new_path_buf, || {
+        let mut queries = state.query_reader.lock().unwrap();
         let mut storage = state.storage.lock().unwrap();
         migrate_received(&old_path, &new_path_buf).map_err(|e| e.to_string())?;
         storage
@@ -364,7 +365,10 @@ pub fn migrate_data_location(
             .verify_sync_identity(&app.config().identifier)
             .map_err(|e| e.to_string())?;
 
-        let reader = new_storage.open_image_reader().map_err(|e| e.to_string())?;
+        let new_queries = new_storage.open_query_reader().map_err(|e| e.to_string())?;
+        let reader = new_storage
+            .open_output_reader()
+            .map_err(|e| e.to_string())?;
         let mut new_settings = state.settings.get();
         new_settings.custom_data_path = Some(new_path.clone());
         state
@@ -374,6 +378,7 @@ pub fn migrate_data_location(
 
         let images = app.state::<crate::storage::clip_images::ImageReader>();
         images.replace(reader);
+        *queries = new_queries;
         *storage = new_storage;
         state.settings.set(new_settings);
         Ok(())

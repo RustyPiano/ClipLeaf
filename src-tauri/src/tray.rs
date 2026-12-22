@@ -201,7 +201,8 @@ pub fn build_tray_menu(
     let i18n = TrayI18n::new(&settings.locale);
 
     let (pinned_items, labels, recent_items) = {
-        let storage = state.storage.lock().unwrap();
+        let storage = state.query_reader.lock().unwrap();
+        let _snapshot = storage.read_transaction()?;
         (
             if settings.tray_labels_only {
                 Vec::new()
@@ -260,7 +261,7 @@ pub fn build_tray_menu(
         menu_builder = menu_builder.item(&header);
 
         for item in items {
-            let icon = state.icon_cache.for_item(item, &state.storage)?;
+            let icon = state.icon_cache.for_item(item, &state.query_reader)?;
             let menu_item = add_clip_menu_item(app, item, icon, max_len, &i18n)?;
             menu_builder = menu_builder.item(&*menu_item);
         }
@@ -499,10 +500,49 @@ pub fn update_indicator(app: &AppHandle) {
     }
 }
 
-pub fn update_tray_menu(app: &AppHandle) {
-    if let Err(error) = refresh_menu(app, false, None) {
-        log::error!("Failed to refresh tray menu: {error}");
+#[derive(Default)]
+pub(crate) struct MenuRefresh {
+    active: bool,
+    pending: bool,
+}
+
+impl MenuRefresh {
+    fn request(&mut self) -> bool {
+        let start_worker = !self.active;
+        self.active = true;
+        self.pending = true;
+        start_worker
     }
+
+    fn begin(&mut self) {
+        self.pending = false;
+    }
+
+    fn finish(&mut self) -> bool {
+        self.active = self.pending;
+        self.active
+    }
+}
+
+pub fn update_tray_menu(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if !state.menu_refresh.lock().unwrap().request() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            state.menu_refresh.lock().unwrap().begin();
+            if let Err(error) = refresh_menu(&app, false, None) {
+                log::error!("Failed to refresh tray menu: {error}");
+            }
+            if !state.menu_refresh.lock().unwrap().finish() {
+                break;
+            }
+        }
+    });
 }
 
 pub fn refresh_menu(
@@ -539,6 +579,23 @@ pub fn refresh_menu(
 mod tests {
     use super::*;
     use crate::storage::ContentType;
+
+    #[test]
+    fn menu_requests_coalesce_before_and_during_a_refresh() {
+        let mut refresh = MenuRefresh::default();
+        assert!(refresh.request());
+        assert!(!refresh.request());
+        refresh.begin();
+        assert!(!refresh.request());
+        assert!(!refresh.request());
+        assert!(refresh.finish());
+        assert!(!refresh.request());
+        refresh.begin();
+        assert!(!refresh.finish());
+        assert!(refresh.request());
+        refresh.begin();
+        assert!(!refresh.finish());
+    }
 
     #[test]
     fn annotation_changes_replace_only_the_affected_icon() {

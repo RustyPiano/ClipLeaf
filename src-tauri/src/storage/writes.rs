@@ -16,7 +16,7 @@ impl ClipStorage {
         let result = self.insert_with_conn(&tx, item, max_history_items)?;
         tx.commit()?;
         self.discard_files();
-        self.reclaim_space();
+        self.reclaim_space(false);
         Ok(result)
     }
 
@@ -31,7 +31,7 @@ impl ClipStorage {
         let id = duplicate.unwrap_or_else(|| item.id.clone());
         tx.commit()?;
         self.discard_files();
-        self.reclaim_space();
+        self.reclaim_space(false);
         Ok((id, removed))
     }
 
@@ -348,7 +348,7 @@ impl ClipStorage {
         }
         Self::delete_rows(&tx, ids)?;
         tx.commit()?;
-        self.reclaim_space();
+        self.reclaim_space(false);
         Ok(())
     }
 
@@ -572,7 +572,7 @@ impl ClipStorage {
         tx.execute("INSERT INTO clips_fts(clips_fts) VALUES('optimize')", [])?;
         tx.commit()?;
         self.discard_files();
-        self.reclaim_space();
+        self.reclaim_space(true);
         Self::truncate_wal(&self.conn)
     }
 
@@ -620,7 +620,7 @@ impl ClipStorage {
         tx.commit()?;
         if !removed.is_empty() {
             self.discard_files();
-            self.reclaim_space();
+            self.reclaim_space(false);
         }
         Ok(removed)
     }

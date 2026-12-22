@@ -7,8 +7,8 @@ use crate::settings::Settings;
 use crate::storage::annotations::{Annotation, AnnotationSource, AnnotationUpdate};
 use crate::storage::image_queue::QrPriority;
 use crate::storage::{
-    current_timestamp, ClipFilter, ClipStorage, ContentType, FrontendClipDetail, FrontendClipItem,
-    ImageCleanup, StorageUsage,
+    current_timestamp, ClipFilter, ClipStorage, ContentType, FavoritesFile, FrontendClipDetail,
+    FrontendClipItem, ImageCleanup, StorageUsage,
 };
 use crate::tray::update_tray_menu;
 use crate::AppState;
@@ -25,6 +25,19 @@ where
         .map_err(|e| e.to_string())?
 }
 
+async fn with_reader<T: Send + 'static>(
+    state: &AppState,
+    query: impl FnOnce(&ClipStorage) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    with_storage(state.query_reader.clone(), move |reader| {
+        let tx = reader.read_transaction().map_err(|e| e.to_string())?;
+        let result = query(reader)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(result)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn get_recent_clips(
     state: State<'_, AppState>,
@@ -35,7 +48,7 @@ pub async fn get_recent_clips(
     source_app: Option<String>,
 ) -> Result<Vec<FrontendClipItem>, String> {
     let filter = ClipFilter::from_optional(filter.as_deref())?;
-    with_storage(state.storage.clone(), move |storage| {
+    with_reader(&state, move |storage| {
         let before = before_timestamp.zip(before_id.as_deref());
         let items = storage
             .get_recent_clip_previews_page(limit, before, filter, source_app.as_deref())
@@ -58,7 +71,7 @@ pub async fn get_copy_history(
     if limit == 0 || limit > MAX_BATCH_IDS {
         return Err("Invalid history page size".into());
     }
-    with_storage(state.storage.clone(), move |storage| {
+    with_reader(&state, move |storage| {
         storage
             .get_copy_history(&id, limit, cursor)
             .map_err(|e| e.to_string())
@@ -68,7 +81,7 @@ pub async fn get_copy_history(
 
 #[tauri::command]
 pub async fn get_pinned_clips(state: State<'_, AppState>) -> Result<Vec<FrontendClipItem>, String> {
-    with_storage(state.storage.clone(), |storage| {
+    with_reader(&state, |storage| {
         let items = storage
             .get_pinned_clip_previews(-1)
             .map_err(|e| e.to_string())?;
@@ -85,10 +98,7 @@ pub async fn get_annotation(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AnnotationSource, String> {
-    with_storage(state.storage.clone(), move |storage| {
-        storage.annotation_source(&id)
-    })
-    .await
+    with_reader(&state, move |storage| storage.annotation_source(&id)).await
 }
 
 async fn update_annotation(
@@ -152,10 +162,7 @@ pub async fn get_image_text(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Vec<crate::storage::ImageTextLine>, String> {
-    with_storage(state.storage.clone(), move |storage| {
-        storage.get_image_text(&id)
-    })
-    .await
+    with_reader(&state, move |storage| storage.get_image_text(&id)).await
 }
 
 #[tauri::command]
@@ -163,7 +170,7 @@ pub async fn get_clip_html(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Option<String>, String> {
-    with_storage(state.storage.clone(), move |storage| {
+    with_reader(&state, move |storage| {
         storage.get_clip_html(&id).map_err(|e| e.to_string())
     })
     .await
@@ -178,10 +185,8 @@ pub async fn get_clip(
 ) -> Result<Option<FrontendClipDetail>, String> {
     let rules = state.link_rules.lock().unwrap().clone();
     let settings = state.settings.get();
-    let shared = state.storage.clone();
     let requested_id = id.clone();
-    let detail = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
-        let storage = shared.lock().unwrap();
+    let detail = with_reader(&state, move |storage| {
         let mut detail = storage.get_detail(&id)?;
         if let Some(detail) = detail.as_mut() {
             if for_actions == Some(true) && (detail.truncated || detail.original_text.is_some()) {
@@ -208,8 +213,7 @@ pub async fn get_clip(
         }
         Ok(detail)
     })
-    .await
-    .map_err(|e| e.to_string())??;
+    .await?;
     if detail.as_ref().is_some_and(|detail| detail.qr_pending) {
         qr_priority.request(&requested_id);
     }
@@ -256,10 +260,7 @@ pub async fn get_image_qr(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Option<crate::storage::ImageQrState>, String> {
-    let mut result = with_storage(state.storage.clone(), move |storage| {
-        storage.image_qr_state(&id)
-    })
-    .await?;
+    let mut result = with_reader(&state, move |storage| storage.image_qr_state(&id)).await?;
     if let Some(result) = result.as_mut() {
         let settings = state.settings.get();
         let rules = state.link_rules.lock().unwrap().clone();
@@ -280,7 +281,7 @@ pub async fn get_app_icon(
     state: State<'_, AppState>,
     name: String,
 ) -> Result<Option<String>, String> {
-    with_storage(state.storage.clone(), move |storage| {
+    with_reader(&state, move |storage| {
         storage.app_icon(&name).map_err(|e| e.to_string())
     })
     .await
@@ -292,7 +293,7 @@ pub async fn get_preview_highlights(
     id: String,
     query: String,
 ) -> Result<crate::storage::PreviewHighlights, String> {
-    with_storage(state.storage.clone(), move |storage| {
+    with_reader(&state, move |storage| {
         storage
             .get_preview_highlights(&id, &query)
             .map_err(|e| e.to_string())
@@ -309,7 +310,7 @@ pub async fn search_clips(
     source_app: Option<String>,
 ) -> Result<Vec<FrontendClipItem>, String> {
     let filter = ClipFilter::from_optional(filter.as_deref())?;
-    with_storage(state.storage.clone(), move |storage| {
+    with_reader(&state, move |storage| {
         let items = storage
             .search_clip_previews_filtered(
                 &query,
@@ -383,7 +384,7 @@ pub async fn undo_delete_clip(
 
 #[tauri::command]
 pub async fn count_expired_clips(state: State<'_, AppState>, days: u8) -> Result<usize, String> {
-    with_storage(state.storage.clone(), move |storage| {
+    with_reader(&state, move |storage| {
         storage.count_expired(days).map_err(|e| e.to_string())
     })
     .await
@@ -425,13 +426,22 @@ pub async fn clear_non_pinned_history(
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
     log::info!("Clearing non-pinned clipboard history (user requested)");
-    let generation = state.capture_generation.clone();
-    let wal_truncated = with_storage(state.storage.clone(), move |storage| {
-        generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let handle = app.clone();
+    let wal_truncated = tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
+        let images = handle.state::<crate::storage::clip_images::ImageReader>();
+        let _settings = state.settings_write_lock.lock().unwrap();
+        let _queries = state.query_reader.lock().unwrap();
+        let mut storage = state.storage.lock().unwrap();
+        let _images = images.connection.lock().unwrap();
+        state
+            .capture_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         storage.expire_delete().map_err(|e| e.to_string())?;
         storage.clear_non_pinned().map_err(|e| e.to_string())
     })
-    .await?;
+    .await
+    .map_err(|e| e.to_string())??;
 
     state.icon_cache.clear();
     update_tray_menu(&app);
@@ -694,7 +704,7 @@ pub async fn open_clip_url(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    let url = with_storage(state.storage.clone(), move |storage| {
+    let url = with_reader(&state, move |storage| {
         let item = storage
             .get_by_id(&id)
             .map_err(|e| e.to_string())?
@@ -890,7 +900,7 @@ pub async fn missing_file_indices(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Vec<usize>, String> {
-    let paths = with_storage(state.storage.clone(), move |storage| {
+    let paths = with_reader(&state, move |storage| {
         let item = storage
             .get_by_id(&id)
             .map_err(|e| e.to_string())?
@@ -971,6 +981,7 @@ pub async fn clean_images(app: AppHandle, older_than_days: u16) -> Result<ImageC
         let mut removed = Vec::new();
         let result = {
             let _migration = state.settings_write_lock.lock().unwrap();
+            let _queries = state.query_reader.lock().unwrap();
             ClipStorage::clean_images(&state.storage, older_than_days, current_timestamp(), &mut removed)
         };
         if !removed.is_empty() {
@@ -1024,10 +1035,19 @@ pub async fn export_favorites(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<ExportResult, String> {
-    let (exported, skipped) = with_storage(state.storage.clone(), move |storage| {
-        storage.export_pinned_to(std::path::Path::new(&path))
+    let reader = state.query_reader.clone();
+    let (exported, skipped) = tauri::async_runtime::spawn_blocking(move || {
+        let (items, skipped) = reader
+            .lock()
+            .unwrap()
+            .pinned_for_export()
+            .map_err(|e| e.to_string())?;
+        let exported = items.len();
+        FavoritesFile::write(items, std::path::Path::new(&path))?;
+        Ok::<_, String>((exported, skipped))
     })
-    .await?;
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(ExportResult { exported, skipped })
 }
 
@@ -1045,13 +1065,17 @@ pub async fn import_favorites(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<ImportResult, String> {
-    let (imported, skipped) = with_storage(state.storage.clone(), move |storage| {
+    let storage = state.storage.clone();
+    let (imported, skipped) = tauri::async_runtime::spawn_blocking(move || {
         let bytes = std::fs::read(&path).map_err(|e| format!("Failed to read {path}: {e}"))?;
-        let file = serde_json::from_slice(&bytes)
+        let file: FavoritesFile = serde_json::from_slice(&bytes)
             .map_err(|e| format!("{path} is not a ClipLeaf favorites file: {e}"))?;
-        storage.import_pinned(file)
+        drop(bytes);
+        let items = file.decode()?;
+        storage.lock().unwrap().import_items(items)
     })
-    .await?;
+    .await
+    .map_err(|e| e.to_string())??;
     if imported > 0 {
         update_tray_menu(&app);
         let _ = app.emit("clips-used", ());

@@ -14,14 +14,28 @@ impl ClipStorage {
         };
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.execute_batch("BEGIN")?;
-        Ok(Some(Self {
+        Ok(Some(self.reader(conn)))
+    }
+
+    pub(crate) fn open_query_reader(&self) -> Result<Self> {
+        let conn = self.open_output_reader()?;
+        Self::register_search_normalize(&conn)?;
+        Ok(self.reader(conn))
+    }
+
+    fn reader(&self, conn: Connection) -> Self {
+        Self {
             metadata: Default::default(),
             conn,
             data_dir: self.data_dir.clone(),
             output_root: self.output_root.clone(),
             deleted: None,
             paired: self.paired,
-        }))
+        }
+    }
+
+    pub(crate) fn read_transaction(&self) -> Result<rusqlite::Transaction<'_>> {
+        self.conn.unchecked_transaction()
     }
 
     pub(crate) fn read<T>(
@@ -54,18 +68,31 @@ impl ClipStorage {
         Ok(())
     }
 
-    pub(super) fn reclaim_space(&self) {
-        let result = self
-            .conn
-            .prepare("PRAGMA incremental_vacuum")
-            .and_then(|mut stmt| {
-                let mut rows = stmt.query([])?;
-                while rows.next()?.is_some() {}
-                Ok(())
-            });
-        if let Err(error) = result {
+    pub(super) fn reclaim_space(&self, force: bool) {
+        if let Err(error) = self.vacuum_free_pages(force) {
             log::warn!("Failed to reclaim database space: {}", error);
         }
+    }
+
+    fn vacuum_free_pages(&self, force: bool) -> Result<()> {
+        let free: i64 = self
+            .conn
+            .query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+        if free == 0 || (!force && free < 256) {
+            return Ok(());
+        }
+        if !force {
+            let pages: i64 = self
+                .conn
+                .query_row("PRAGMA page_count", [], |row| row.get(0))?;
+            if free * 10 < pages {
+                return Ok(());
+            }
+        }
+        let mut stmt = self.conn.prepare("PRAGMA incremental_vacuum")?;
+        let mut rows = stmt.query([])?;
+        while rows.next()?.is_some() {}
+        Ok(())
     }
 
     pub fn backup_to_path(&self, destination_db_path: &Path) -> Result<()> {
@@ -449,9 +476,88 @@ mod tests {
     }
 
     #[test]
+    fn query_reader_sees_new_commits_and_releases_the_wal_between_queries() {
+        let path = temp_db_path("query_reader");
+        let db = ClipStorage::new(&path).unwrap();
+        let reader = db.open_query_reader().unwrap();
+        assert!(reader.conn.is_readonly(rusqlite::MAIN_DB).unwrap());
+        let normalized: String = reader
+            .conn
+            .query_row("SELECT search_normalize('ＡBC')", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(normalized, "abc");
+
+        let tx = reader.read_transaction().unwrap();
+        assert!(reader.get_recent_clip_previews(10).unwrap().is_empty());
+        db.insert(&test_item("new", b"fresh text", 1, false, None), 10)
+            .unwrap();
+        assert!(reader.get_recent_clip_previews(10).unwrap().is_empty());
+        tx.commit().unwrap();
+
+        let tx = reader.read_transaction().unwrap();
+        assert_eq!(reader.get_recent_clip_previews(10).unwrap()[0].id, "new");
+        assert_eq!(reader.search_clip_previews("fresh").unwrap()[0].id, "new");
+        assert_eq!(
+            reader
+                .get_preview_highlights("new", "fresh")
+                .unwrap()
+                .text_ranges,
+            vec![(0, 5)]
+        );
+        tx.commit().unwrap();
+
+        assert!(db.clear_non_pinned().unwrap());
+        assert_eq!(
+            fs::metadata(sqlite_sidecar_path(&path, "-wal"))
+                .unwrap()
+                .len(),
+            0
+        );
+        assert!(reader.search_clip_previews("fresh").unwrap().is_empty());
+        drop(reader);
+        drop(db);
+        cleanup_db(&path);
+    }
+
+    fn free_pages(db: &ClipStorage) -> i64 {
+        db.conn
+            .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn routine_reclamation_requires_both_page_count_and_fraction() {
+        let path = temp_db_path("reclaim_threshold");
+        let db = ClipStorage::new(&path).unwrap();
+        db.conn
+            .execute_batch(
+                "CREATE TABLE blocks(data BLOB);
+                 INSERT INTO blocks SELECT zeroblob(64 * page_size) FROM pragma_page_size;
+                 DELETE FROM blocks;",
+            )
+            .unwrap();
+        db.reclaim_space(false);
+        assert!((1..256).contains(&free_pages(&db)));
+        db.conn
+            .execute_batch(
+                "INSERT INTO blocks SELECT zeroblob(3000 * page_size) FROM pragma_page_size;
+                 INSERT INTO blocks SELECT zeroblob(300 * page_size) FROM pragma_page_size;
+                 DELETE FROM blocks WHERE rowid=2;",
+            )
+            .unwrap();
+        db.reclaim_space(false);
+        assert!(free_pages(&db) >= 256);
+        db.conn.execute("DELETE FROM blocks", []).unwrap();
+        db.reclaim_space(false);
+        assert_eq!(free_pages(&db), 0);
+        drop(db);
+        cleanup_db(&path);
+    }
+
+    #[test]
     fn clearing_large_clips_shrinks_database_file_via_incremental_vacuum() {
-        let db_path = temp_db_path("reclaim_space");
-        let storage = ClipStorage::new(&db_path).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let storage = ClipStorage::new(&dir.path().join(crate::identity::DATABASE_FILE)).unwrap();
 
         storage
             .insert(
@@ -465,8 +571,11 @@ mod tests {
             .unwrap();
 
         let size_before = database_byte_size(&storage);
+        let usage_before = storage.usage().unwrap().database_bytes;
 
-        storage.clear_non_pinned().unwrap();
+        assert!(storage.clear_non_pinned().unwrap());
+        assert_eq!(free_pages(&storage), 0);
+        assert!(storage.usage().unwrap().database_bytes < usage_before);
 
         let size_after = database_byte_size(&storage);
 
@@ -474,8 +583,5 @@ mod tests {
             size_after < size_before,
             "expected database file to shrink after clearing large clips: before={size_before} after={size_after}"
         );
-
-        drop(storage);
-        cleanup_db(&db_path);
     }
 }

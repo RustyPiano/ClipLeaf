@@ -92,6 +92,7 @@ impl ClipStorage {
         if encrypted {
             fs::remove_file(legacy_key).map_err(io_to_rusqlite_error)?;
         }
+        storage.reclaim_space(true);
         Ok(storage)
     }
 
@@ -219,11 +220,19 @@ impl ClipStorage {
              ON clips(is_pinned, timestamp DESC, id DESC)",
             [],
         )?;
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_pinned_order_stable
-             ON clips(is_pinned, (pin_order IS NULL), pin_order ASC, timestamp DESC)",
+        let stable_order: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_index_info('idx_pinned_order_stable')
+             WHERE seqno=3 AND name='sync_key')",
             [],
+            |row| row.get(0),
         )?;
+        if !stable_order {
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS idx_pinned_order_stable;
+                 CREATE INDEX idx_pinned_order_stable
+                 ON clips(is_pinned, (pin_order IS NULL), pin_order ASC, sync_key, timestamp DESC);",
+            )?;
+        }
 
         Ok(())
     }

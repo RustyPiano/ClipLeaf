@@ -1107,6 +1107,15 @@ async fn wait_for_modifiers() -> Result<(), String> {
     }
     tauri::async_runtime::spawn_blocking(|| {
         let deadline = Instant::now() + Duration::from_secs(1);
+        #[cfg(target_os = "linux")]
+        let display = x11rb::connect(None).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        let modifiers_held = || {
+            use x11rb::protocol::xproto::KeyButMask as Mask;
+            key_mask(&display).map(|mask| {
+                mask.intersects(Mask::CONTROL | Mask::SHIFT | Mask::MOD1 | Mask::MOD4 | Mask::MOD5)
+            })
+        };
         while Instant::now() < deadline {
             if !modifiers_held()? {
                 return Ok(());
@@ -1208,21 +1217,17 @@ fn modifiers_held() -> Result<bool, String> {
 
 #[cfg(target_os = "linux")]
 fn control_held() -> Result<bool, String> {
-    Ok(key_mask()?.contains(x11rb::protocol::xproto::KeyButMask::CONTROL))
+    let display = x11rb::connect(None).map_err(|e| e.to_string())?;
+    Ok(key_mask(&display)?.contains(x11rb::protocol::xproto::KeyButMask::CONTROL))
 }
 
 #[cfg(target_os = "linux")]
-fn modifiers_held() -> Result<bool, String> {
-    use x11rb::protocol::xproto::KeyButMask as Mask;
-    Ok(key_mask()?.intersects(Mask::CONTROL | Mask::SHIFT | Mask::MOD1 | Mask::MOD4 | Mask::MOD5))
-}
-
-#[cfg(target_os = "linux")]
-fn key_mask() -> Result<x11rb::protocol::xproto::KeyButMask, String> {
+fn key_mask(
+    (connection, screen): &(x11rb::rust_connection::RustConnection, usize),
+) -> Result<x11rb::protocol::xproto::KeyButMask, String> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::ConnectionExt;
-    let (connection, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
-    let root = connection.setup().roots[screen].root;
+    let root = connection.setup().roots[*screen].root;
     let pointer = connection
         .query_pointer(root)
         .map_err(|e| e.to_string())?

@@ -1087,84 +1087,16 @@ fn cf_html_source_url(data: &[u8]) -> Option<String> {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn read_clipboard_metadata(source: &mut CaptureSource) -> Result<bool, String> {
-    use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, WindowClass};
-    use x11rb::rust_connection::RustConnection;
-
-    let (connection, screen) = RustConnection::connect(None)
-        .map_err(|e| format!("Failed to connect to the X11 display: {e}"))?;
-    let screen = &connection.setup().roots[screen];
-    let window = connection
-        .generate_id()
-        .map_err(|e| format!("Failed to allocate an X11 window id: {e}"))?;
-    connection
-        .create_window(
-            x11rb::COPY_DEPTH_FROM_PARENT,
-            window,
-            screen.root,
-            0,
-            0,
-            1,
-            1,
-            0,
-            WindowClass::INPUT_OUTPUT,
-            screen.root_visual,
-            &CreateWindowAux::new(),
-        )
-        .map_err(|e| e.to_string())?
-        .check()
-        .map_err(|e| format!("Failed to create the X11 clipboard probe window: {e}"))?;
-
-    let clipboard = x11_atom(&connection, "CLIPBOARD")?;
-    let owner = connection
-        .get_selection_owner(clipboard)
-        .map_err(|e| e.to_string())?
-        .reply()
-        .map_err(|e| format!("Failed to query the X11 clipboard owner: {e}"))?
-        .owner;
-    if owner == x11rb::NONE {
-        return Ok(false);
+    thread_local! {
+        static PROBE: std::cell::Cell<Option<X11ClipboardProbe>> = const { std::cell::Cell::new(None) };
     }
-
-    let probe = X11ClipboardProbe {
-        connection: &connection,
-        window,
-        clipboard,
-        property: x11_atom(&connection, "CLIPLEAF_PRIVACY_MARKER")?,
-        incr: x11_atom(&connection, "INCR")?,
+    let mut probe = match PROBE.take() {
+        Some(probe) => probe,
+        None => X11ClipboardProbe::connect()?,
     };
-    let password_hint = x11_atom(&connection, "x-kde-passwordManagerHint")?;
-    let targets = probe.read(x11_atom(&connection, "TARGETS")?, "TARGETS", u32::MAX)?;
-    const SOURCE_URL: &str = "chromium/x-source-url";
-    if let Ok(atom) = x11_atom(&connection, SOURCE_URL) {
-        if targets
-            .value32()
-            .is_some_and(|mut values| values.any(|target| target == atom))
-        {
-            source.url = probe
-                .read(
-                    atom,
-                    SOURCE_URL,
-                    (crate::links::MAX_SOURCE_URL_BYTES / 4 + 1) as u32,
-                )
-                .ok()
-                .filter(|reply| reply.format == 8 && reply.bytes_after == 0)
-                .and_then(|reply| source_url_from_bytes(&reply.value));
-        }
-    }
-    let has_password_hint = targets
-        .value32()
-        .ok_or("The X11 clipboard owner returned TARGETS in a non-32-bit format")?
-        .any(|target| target == password_hint);
-    if !has_password_hint {
-        return Ok(false);
-    }
-
-    let hint = probe.read(password_hint, "x-kde-passwordManagerHint", 16)?;
-    if hint.format != 8 || hint.bytes_after != 0 {
-        return Err("Invalid X11 password manager hint".into());
-    }
-    Ok(hint.value == b"secret")
+    let concealed = probe.metadata(source)?;
+    PROBE.set(Some(probe));
+    concealed.ok_or_else(|| "Could not read X11 clipboard privacy markers".into())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -1274,22 +1206,125 @@ fn x11_atom(
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-struct X11ClipboardProbe<'a> {
-    connection: &'a x11rb::rust_connection::RustConnection,
+struct X11ClipboardProbe {
+    connection: x11rb::rust_connection::RustConnection,
+    screen: usize,
     window: u32,
     clipboard: u32,
     property: u32,
     incr: u32,
+    targets: u32,
+    password_hint: u32,
+    source_url: u32,
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-impl X11ClipboardProbe<'_> {
+impl X11ClipboardProbe {
+    fn connect() -> Result<Self, String> {
+        let (connection, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
+        Ok(Self {
+            window: Self::create_window(&connection, screen)?,
+            clipboard: x11_atom(&connection, "CLIPBOARD")?,
+            property: x11_atom(&connection, "CLIPLEAF_PRIVACY_MARKER")?,
+            incr: x11_atom(&connection, "INCR")?,
+            targets: x11_atom(&connection, "TARGETS")?,
+            password_hint: x11_atom(&connection, "x-kde-passwordManagerHint")?,
+            source_url: x11_atom(&connection, "chromium/x-source-url")?,
+            connection,
+            screen,
+        })
+    }
+
+    fn create_window(
+        connection: &x11rb::rust_connection::RustConnection,
+        screen: usize,
+    ) -> Result<u32, String> {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, WindowClass};
+        let screen = &connection.setup().roots[screen];
+        let window = connection
+            .generate_id()
+            .map_err(|e| format!("Failed to allocate an X11 window id: {e}"))?;
+        connection
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                window,
+                screen.root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                screen.root_visual,
+                &CreateWindowAux::new(),
+            )
+            .map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| format!("Failed to create the X11 clipboard probe window: {e}"))?;
+
+        Ok(window)
+    }
+
+    fn metadata(&mut self, source: &mut CaptureSource) -> Result<Option<bool>, String> {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt;
+
+        let owner = self
+            .connection
+            .get_selection_owner(self.clipboard)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?
+            .owner;
+        while self
+            .connection
+            .poll_for_event()
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {}
+        if owner == x11rb::NONE {
+            return Ok(Some(false));
+        }
+
+        let Some(targets) = self.read(self.targets, "TARGETS", u32::MAX)? else {
+            return Ok(None);
+        };
+        if targets
+            .value32()
+            .is_some_and(|mut values| values.any(|target| target == self.source_url))
+        {
+            source.url = self
+                .read(
+                    self.source_url,
+                    "chromium/x-source-url",
+                    (crate::links::MAX_SOURCE_URL_BYTES / 4 + 1) as u32,
+                )?
+                .filter(|reply| reply.format == 8 && reply.bytes_after == 0)
+                .and_then(|reply| source_url_from_bytes(&reply.value));
+        }
+        let mut atoms = targets.value32().ok_or("Invalid X11 TARGETS format")?;
+        let has_password_hint = atoms.any(|target| target == self.password_hint);
+        let concealed = if has_password_hint {
+            let Some(hint) = self.read(self.password_hint, "x-kde-passwordManagerHint", 16)? else {
+                return Ok(None);
+            };
+            if hint.format != 8 || hint.bytes_after != 0 {
+                return Err("Invalid X11 password manager hint".into());
+            }
+            hint.value == b"secret"
+        } else {
+            false
+        };
+        Ok(Some(concealed))
+    }
+
     fn read(
-        &self,
+        &mut self,
         target: u32,
         target_name: &str,
         max_words: u32,
-    ) -> Result<x11rb::protocol::xproto::GetPropertyReply, String> {
+    ) -> Result<Option<x11rb::protocol::xproto::GetPropertyReply>, String> {
         use std::time::{Duration, Instant};
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
@@ -1310,19 +1345,22 @@ impl X11ClipboardProbe<'_> {
             .map_err(|e| format!("Failed to request X11 clipboard {target_name}: {e}"))?;
 
         let deadline = Instant::now() + OWNER_TIMEOUT;
-        loop {
+        while Instant::now() < deadline {
             let event = self
                 .connection
                 .poll_for_event()
                 .map_err(|e| format!("Lost the X11 connection while reading the clipboard: {e}"))?;
             match event {
                 Some(Event::SelectionNotify(event))
-                    if event.requestor == self.window && event.target == target =>
+                    if event.requestor == self.window
+                        && event.selection == self.clipboard
+                        && event.target == target =>
                 {
                     if event.property == x11rb::NONE {
-                        return Err(format!(
-                            "The X11 clipboard owner refused to provide {target_name}"
-                        ));
+                        break;
+                    }
+                    if event.property != self.property {
+                        return Err("Unexpected X11 selection property".into());
                     }
                     let reply = self
                         .connection
@@ -1338,21 +1376,29 @@ impl X11ClipboardProbe<'_> {
                         .reply()
                         .map_err(|e| format!("Failed to read X11 clipboard {target_name}: {e}"))?;
                     if reply.type_ == self.incr {
-                        return Err(format!(
-                            "The X11 clipboard owner sent {target_name} incrementally"
-                        ));
+                        break;
                     }
-                    return Ok(reply);
+                    if reply.bytes_after != 0 {
+                        self.connection
+                            .delete_property(self.window, self.property)
+                            .map_err(|e| e.to_string())?
+                            .check()
+                            .map_err(|e| e.to_string())?;
+                    }
+                    return Ok(Some(reply));
                 }
                 Some(_) => {}
-                None if Instant::now() >= deadline => {
-                    return Err(format!(
-                        "Timed out waiting for the X11 clipboard owner to provide {target_name}"
-                    ));
-                }
                 None => std::thread::sleep(Duration::from_millis(2)),
             }
         }
+        let replacement = Self::create_window(&self.connection, self.screen)?;
+        self.connection
+            .destroy_window(self.window)
+            .map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| e.to_string())?;
+        self.window = replacement;
+        Ok(None)
     }
 }
 

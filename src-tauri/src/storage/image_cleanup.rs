@@ -104,7 +104,13 @@ impl ClipStorage {
             let db = storage.lock().unwrap();
             bytes += db.clean_image_batch(&mut ids, cutoff, removed)?;
         }
-        let path = storage.lock().unwrap().conn.path().map(str::to_owned);
+        let path = {
+            let db = storage.lock().unwrap();
+            if removed.is_empty() {
+                db.reclaim_space(true);
+            }
+            db.conn.path().map(str::to_owned)
+        };
         let truncated = if let Some(path) = path.filter(|p| !p.is_empty()) {
             let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             conn.busy_timeout(std::time::Duration::from_millis(100))?;
@@ -156,7 +162,7 @@ impl ClipStorage {
         let start = removed.len();
         removed.extend(batch);
         self.discard_files();
-        self.reclaim_space();
+        self.reclaim_space(true);
         for id in &removed[start..] {
             bytes = bytes
                 .checked_sub(output_bytes(self.output_root.as_deref(), id)?)

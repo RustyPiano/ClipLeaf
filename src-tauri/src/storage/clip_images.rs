@@ -3,22 +3,26 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::sync::Mutex;
 use tauri::http::{header, Method, Request, Response, StatusCode};
 
-pub(crate) struct ImageReader(Mutex<Connection>);
+pub(crate) struct ImageReader {
+    pub(crate) connection: Mutex<Connection>,
+}
 
 impl ImageReader {
     pub(crate) fn replace(&self, connection: Connection) {
-        *self.0.lock().unwrap() = connection;
+        *self.connection.lock().unwrap() = connection;
     }
 }
 
 impl From<Connection> for ImageReader {
     fn from(connection: Connection) -> Self {
-        Self(Mutex::new(connection))
+        Self {
+            connection: Mutex::new(connection),
+        }
     }
 }
 
 impl ClipStorage {
-    pub(crate) fn open_image_reader(&self) -> rusqlite::Result<Connection> {
+    pub(crate) fn open_output_reader(&self) -> rusqlite::Result<Connection> {
         let path = self.conn.path().ok_or(rusqlite::Error::InvalidQuery)?;
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         create_output_view(&conn)?;
@@ -67,7 +71,7 @@ pub(crate) fn serve(
     }
 
     let result = reader
-        .0
+        .connection
         .lock()
         .unwrap()
         .query_row(
@@ -110,9 +114,9 @@ mod tests {
     fn protocol_tracks_annotations_and_restoration_on_a_separate_connection() {
         let path = temp_db_path("clip_images");
         let storage = ClipStorage::new(&path).unwrap();
-        let reader = ImageReader::from(storage.open_image_reader().unwrap());
+        let reader = ImageReader::from(storage.open_output_reader().unwrap());
         assert!(reader
-            .0
+            .connection
             .lock()
             .unwrap()
             .is_readonly(rusqlite::MAIN_DB)
@@ -182,7 +186,7 @@ mod tests {
         let second_path = temp_db_path("second_image");
         let first = ClipStorage::new(&first_path).unwrap();
         let second = ClipStorage::new(&second_path).unwrap();
-        let reader = ImageReader::from(first.open_image_reader().unwrap());
+        let reader = ImageReader::from(first.open_output_reader().unwrap());
         let id = Uuid::new_v4().to_string();
         let mut jpeg = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(3, 2)
@@ -198,7 +202,7 @@ mod tests {
             serve(Some(&reader), "settings", &get).status(),
             StatusCode::NOT_FOUND
         );
-        reader.replace(second.open_image_reader().unwrap());
+        reader.replace(second.open_output_reader().unwrap());
         drop(first);
         std::fs::remove_file(&first_path).unwrap();
         let result = serve(Some(&reader), "settings", &get);

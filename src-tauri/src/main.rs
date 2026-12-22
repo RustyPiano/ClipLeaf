@@ -57,10 +57,12 @@ pub struct AppState {
     pub(crate) sync: sync::Service,
     pub capture_generation: Arc<std::sync::atomic::AtomicU64>,
     pub storage: Arc<Mutex<ClipStorage>>,
+    pub(crate) query_reader: Arc<Mutex<ClipStorage>>,
     pub clipboard_use_lock: tokio::sync::Mutex<()>,
     pub settings: Arc<SettingsManager>,
     pub settings_write_lock: Mutex<()>,
     pub tray_menu_lock: Mutex<()>,
+    pub(crate) menu_refresh: Mutex<tray::MenuRefresh>,
     pub(crate) last_copied_by_us: Arc<Mutex<Option<CopyWrite>>>,
     pub(crate) sequence: sequence::PasteSequence,
     pub icon_cache: Arc<TrayIconCache>,
@@ -123,7 +125,7 @@ fn initialize_storage_core(
 fn resolve_storage(
     app: &tauri::AppHandle,
     custom_data_path: Option<String>,
-) -> Result<ClipStorage, String> {
+) -> Result<(ClipStorage, ClipStorage), String> {
     let default_dir = app
         .path()
         .app_data_dir()
@@ -147,9 +149,10 @@ fn resolve_storage(
         .map_err(|e| e.to_string())?;
     storage.clean_received().map_err(|e| e.to_string())?;
     storage.attach_outputs(app.path().app_cache_dir().map_err(|e| e.to_string())?)?;
-    let reader = storage.open_image_reader().map_err(|e| e.to_string())?;
+    let query_reader = storage.open_query_reader().map_err(|e| e.to_string())?;
+    let reader = storage.open_output_reader().map_err(|e| e.to_string())?;
     app.manage(clip_images::ImageReader::from(reader));
-    Ok(storage)
+    Ok((storage, query_reader))
 }
 
 fn notify_issue(app: &tauri::AppHandle, title: &str, message: &str) {
@@ -352,7 +355,7 @@ fn main() {
             }
 
             let settings = settings_manager.get();
-            let storage = match resolve_storage(app.handle(), settings.custom_data_path.clone()) {
+            let (storage, query_reader) = match resolve_storage(app.handle(), settings.custom_data_path.clone()) {
                 Ok(storage) => storage,
                 Err(fatal_error) => {
                     log::error!("ClipLeaf cannot start: {}", fatal_error);
@@ -387,10 +390,12 @@ fn main() {
                 sync:sync::Service::default(),
                 capture_generation: Arc::default(),
                 storage: Arc::new(Mutex::new(storage)),
+                query_reader: Arc::new(Mutex::new(query_reader)),
                 clipboard_use_lock: tokio::sync::Mutex::new(()),
                 settings: settings_manager.clone(),
                 settings_write_lock: Mutex::new(()),
                 tray_menu_lock: Mutex::new(()),
+                menu_refresh: Mutex::default(),
                 last_copied_by_us: last_copied_by_us.clone(),
                 sequence: sequence::PasteSequence::default(),
                 icon_cache: Arc::new(TrayIconCache::new()),

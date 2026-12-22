@@ -8,10 +8,45 @@ use super::{
     ExportedClip, FavoritesFile, FAVORITES_FILE_VERSION,
 };
 
-impl ClipStorage {
-    pub fn export_pinned_to(&self, path: &Path) -> std::result::Result<(usize, usize), String> {
-        let mut skipped = 0;
-        let file = self.export_items(&mut skipped).map_err(|e| e.to_string())?;
+impl FavoritesFile {
+    fn encode(items: Vec<ClipItem>) -> Result<Self> {
+        use data_encoding::BASE64;
+
+        let items = items
+            .into_iter()
+            .map(|item| {
+                let content = match item.content_type {
+                    ContentType::Image => BASE64.encode(&item.content),
+                    ContentType::Text | ContentType::Files => String::from_utf8(item.content)
+                        .map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                1,
+                                rusqlite::types::Type::Blob,
+                                Box::new(e),
+                            )
+                        })?,
+                };
+                Ok(ExportedClip {
+                    local_only: item.local_only == Some(true),
+                    content_type: item.content_type.as_db_value().to_string(),
+                    content,
+                    thumbnail: item.thumbnail.map(|bytes| BASE64.encode(&bytes)),
+                    label: item.label,
+                    html: item.html,
+                    original_text: item.original_text,
+                    copied_at: item.copied_at,
+                    source_url: item.source_url,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            version: FAVORITES_FILE_VERSION,
+            items,
+        })
+    }
+
+    pub(crate) fn write(items: Vec<ClipItem>, path: &Path) -> std::result::Result<(), String> {
+        let file = Self::encode(items).map_err(|e| e.to_string())?;
         let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
         let file_name = path
             .file_name()
@@ -34,82 +69,19 @@ impl ClipStorage {
             }
             return Err(format!("Failed to write {}: {error}", path.display()));
         }
-        Ok((file.items.len(), skipped))
+        Ok(())
     }
 
-    #[cfg(test)]
-    pub fn export_pinned(&self) -> Result<FavoritesFile> {
-        self.export_items(&mut 0)
-    }
-
-    fn export_items(&self, skipped: &mut usize) -> Result<FavoritesFile> {
+    pub(crate) fn decode(self) -> std::result::Result<Vec<(ClipItem, String)>, String> {
         use data_encoding::BASE64;
 
-        let mut stmt = self.conn.prepare(
-            "SELECT content_type, CASE WHEN content_type!='image' THEN content END, output_thumbnail,
-                    label, html, original_text, copied_at, source_url, remote_files IS NOT NULL, id, local_only IS 1
-             FROM clip_outputs WHERE is_pinned = 1
-             ORDER BY pin_order IS NULL, pin_order, timestamp DESC",
-        )?;
-        let items = stmt
-            .query_map([], |row| {
-                let content_type: ContentType = row.get(0)?;
-                let thumbnail: Option<Vec<u8>> = row.get(2)?;
-                let id = row.get_ref(9)?.as_str()?;
-                let content = match content_type {
-                    ContentType::Image => {
-                        let image = self
-                            .get_by_id(id)?
-                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-                        BASE64.encode(crate::output::image_bytes(&image))
-                    }
-                    ContentType::Files if row.get::<_, bool>(8)? => {
-                        *skipped += 1;
-                        return Ok(None);
-                    }
-                    ContentType::Text | ContentType::Files => String::from_utf8(row.get(1)?)
-                        .map_err(|e| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                1,
-                                rusqlite::types::Type::Blob,
-                                Box::new(e),
-                            )
-                        })?,
-                };
-                Ok(Some(ExportedClip {
-                    local_only: row.get(10)?,
-                    content_type: content_type.as_db_value().to_string(),
-                    content,
-                    thumbnail: thumbnail.map(|bytes| BASE64.encode(&bytes)),
-                    label: row.get(3)?,
-                    html: row.get(4)?,
-                    original_text: row.get(5)?,
-                    copied_at: row.get(6)?,
-                    source_url: row.get(7)?,
-                }))
-            })?
-            .filter_map(std::result::Result::transpose)
-            .collect::<Result<Vec<_>>>()?;
-        Ok(FavoritesFile {
-            version: FAVORITES_FILE_VERSION,
-            items,
-        })
-    }
-
-    pub fn import_pinned(
-        &self,
-        file: FavoritesFile,
-    ) -> std::result::Result<(usize, usize), String> {
-        use data_encoding::BASE64;
-
-        if file.version != FAVORITES_FILE_VERSION {
+        if self.version != FAVORITES_FILE_VERSION {
             return Err(format!(
                 "Unsupported favorites file version {}",
-                file.version
+                self.version
             ));
         }
-        let decoded = file
-            .items
+        self.items
             .into_iter()
             .enumerate()
             .map(|(index, item)| {
@@ -163,34 +135,86 @@ impl ClipStorage {
                         "only cleaned plain text can have an original".into(),
                     ));
                 }
-                Ok(ClipItem {
-                    annotation: None,
-                    id: uuid::Uuid::new_v4().to_string(),
-                    content_type,
-                    content,
-                    thumbnail,
-                    timestamp: current_timestamp(),
-                    copied_at: item.copied_at,
-                    source_url: item.source_url,
-                    local_only: Some(local_only),
-                    is_pinned: true,
-                    pin_order: None,
-                    label,
-                    source_app: Some("ClipLeaf".into()),
-                    html: item.html,
-                    original_text: item.original_text,
-                })
+                let hash = hash_bytes(&content);
+                Ok((
+                    ClipItem {
+                        annotation: None,
+                        id: uuid::Uuid::new_v4().to_string(),
+                        content_type,
+                        content,
+                        thumbnail,
+                        timestamp: current_timestamp(),
+                        copied_at: item.copied_at,
+                        source_url: item.source_url,
+                        local_only: Some(local_only),
+                        is_pinned: true,
+                        pin_order: None,
+                        label,
+                        source_app: Some("ClipLeaf".into()),
+                        html: item.html,
+                        original_text: item.original_text,
+                    },
+                    hash,
+                ))
             })
-            .collect::<std::result::Result<Vec<_>, String>>()?;
+            .collect()
+    }
+}
 
+impl ClipStorage {
+    pub(crate) fn pinned_for_export(&self) -> Result<(Vec<ClipItem>, usize)> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, output_image, output_thumbnail, content_type, timestamp, is_pinned,
+                    pin_order, label, source_app, html, original_text, copied_at, source_url,
+                    local_only, content_type='files' AND remote_files IS NOT NULL
+             FROM clip_outputs WHERE is_pinned = 1
+             ORDER BY pin_order IS NULL, pin_order, timestamp DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut items = Vec::new();
+        let mut skipped = 0;
+        while let Some(row) = rows.next()? {
+            if row.get::<_, bool>(14)? {
+                skipped += 1;
+            } else {
+                items.push(Self::raw_item(row)?);
+            }
+        }
+        Ok((items, skipped))
+    }
+
+    #[cfg(test)]
+    pub fn export_pinned_to(&self, path: &Path) -> std::result::Result<(usize, usize), String> {
+        let (items, skipped) = self.pinned_for_export().map_err(|e| e.to_string())?;
+        let count = items.len();
+        FavoritesFile::write(items, path)?;
+        Ok((count, skipped))
+    }
+
+    #[cfg(test)]
+    pub fn export_pinned(&self) -> Result<FavoritesFile> {
+        FavoritesFile::encode(self.pinned_for_export()?.0)
+    }
+
+    #[cfg(test)]
+    pub fn import_pinned(
+        &self,
+        file: FavoritesFile,
+    ) -> std::result::Result<(usize, usize), String> {
+        self.import_items(file.decode()?)
+    }
+
+    pub(crate) fn import_items(
+        &self,
+        decoded: Vec<(ClipItem, String)>,
+    ) -> std::result::Result<(usize, usize), String> {
         let tx = self
             .conn
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
         let mut imported = 0;
         let mut skipped = 0;
-        for mut item in decoded {
-            let content_hash = hash_bytes(&item.content);
+        for (mut item, content_hash) in decoded {
             let existing: Option<(String, bool)> = tx
                 .query_row(
                     "SELECT id, is_pinned FROM clips

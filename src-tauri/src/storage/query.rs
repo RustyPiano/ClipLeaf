@@ -39,6 +39,18 @@ pub(super) fn preview_columns(text_preview: &str) -> String {
     )
 }
 
+const LABELED_FAVORITES: &str =
+    "SELECT id,label FROM clips WHERE is_pinned=1 AND length(trim(label))>0
+     ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC LIMIT ?1";
+
+fn pinned_previews_sql() -> String {
+    let columns = preview_columns(TEXT_HEAD_PREVIEW);
+    format!(
+        "SELECT {columns} FROM clip_outputs WHERE is_pinned = 1
+         ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC LIMIT ?1"
+    )
+}
+
 impl ClipFilter {
     pub(super) fn sql_clause(self) -> &'static str {
         match self {
@@ -120,10 +132,7 @@ impl ClipStorage {
     }
 
     pub fn get_labeled_favorites(&self, limit: usize) -> Result<Vec<(String, String)>> {
-        let mut statement = self.conn.prepare(
-            "SELECT id,label FROM clips WHERE is_pinned=1 AND length(trim(label))>0
-             ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC LIMIT ?1",
-        )?;
+        let mut statement = self.conn.prepare(LABELED_FAVORITES)?;
         let labels = statement.query_map([limit], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
@@ -132,14 +141,7 @@ impl ClipStorage {
 
     pub fn get_pinned_clip_previews(&self, limit: i64) -> Result<Vec<ClipPreviewItem>> {
         let mut items = {
-            let columns = preview_columns(TEXT_HEAD_PREVIEW);
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT {columns}
-                 FROM clip_outputs
-                 WHERE is_pinned = 1
-                 ORDER BY pin_order IS NULL, pin_order ASC, sync_key, timestamp DESC
-                 LIMIT ?1"
-            ))?;
+            let mut stmt = self.conn.prepare(&pinned_previews_sql())?;
             let items = stmt.query_map([limit], Self::preview_from_row)?;
             items.collect::<Result<Vec<_>>>()?
         };
@@ -736,6 +738,42 @@ mod tests {
         storage.batch_delete(&["recent".into()]).unwrap();
         assert!(!storage.previous_is_current(&candidates).unwrap());
         fs::remove_file(missing).unwrap();
+    }
+
+    #[test]
+    fn reopening_replaces_legacy_index_and_orders_both_favorite_queries_without_sorting() {
+        let path = temp_db_path("pinned_index");
+        let db = ClipStorage::new(&path).unwrap();
+        db.conn
+            .execute_batch(
+                "DROP INDEX idx_pinned_order_stable;
+                 CREATE INDEX idx_pinned_order_stable
+                 ON clips(is_pinned, (pin_order IS NULL), pin_order ASC, timestamp DESC);",
+            )
+            .unwrap();
+        drop(db);
+        let db = ClipStorage::new(&path).unwrap();
+        let version: i64 = db
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 4);
+        for sql in [LABELED_FAVORITES.to_owned(), pinned_previews_sql()] {
+            let mut stmt = db
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let plan = stmt
+                .query_map([10], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap()
+                .join("\n");
+            assert!(plan.contains("idx_pinned_order_stable"), "{plan}");
+            assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        }
+        drop(db);
+        cleanup_db(&path);
     }
 
     #[test]
