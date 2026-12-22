@@ -42,7 +42,7 @@
   import { createQuickbarHover } from '$lib/utils/quickbar-hover';
   import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
   import QuickBarHints from './quickbar/QuickBarHints.svelte';
-  import QuickBarMenu from './quickbar/QuickBarMenu.svelte';
+  import QuickBarMenu, { type FooterMenu } from './quickbar/QuickBarMenu.svelte';
   import TemplateEditor from './quickbar/TemplateEditor.svelte';
   import ActionResult from './quickbar/ActionResult.svelte';
   import ClipList from './quickbar/ClipList.svelte';
@@ -74,9 +74,8 @@
   let splitEditor = $state<SplitEditor>();
   const editorOpen = $derived(!!annotation || !!splitting || !!editor || !!splitEditor);
   const selectedClips = $derived(selectionStore.selectedItems(displayItems));
-  let gearMenu = $state<{ keyboard: boolean }>();
-  const actionsOpen = $derived(!!gearMenu);
-  let gear = $state<HTMLButtonElement>();
+  let footerMenu = $state.raw<FooterMenu>();
+  const actionsOpen = $derived(!!footerMenu);
 
   let viewportWidth = $state(window.innerWidth);
   let resizing = $state(false);
@@ -198,7 +197,7 @@
     selectionStore.reset(panel);
     clipboardStore.syncQuickbarPanel(panel);
     clipboardStore.setFilter('all', null, changed);
-    gearMenu = undefined;
+    footerMenu = undefined;
     if (panel === 'recent') clipboardStore.resetRecentPagination();
     list?.scrollToTop();
     if (unfocused) (document.activeElement as HTMLElement | null)?.blur();
@@ -208,7 +207,7 @@
   const labels = $derived(quickbarLabels[i18n.locale]);
   const guideText = $derived(guide[i18n.locale]);
   const phoneTitle = $derived(
-    i18n.format(phoneText[i18n.locale][phoneLink.sending ? 'footerSending' : 'footer'], {
+    i18n.format(phoneText[i18n.locale][phoneLink.sending ? 'sending' : 'connected'], {
       phone: phoneLink.status.phone ?? '',
     })
   );
@@ -222,7 +221,7 @@
     keyboard?: boolean;
   } | null>(null);
   const menuShown = $derived(
-    !!gearMenu || (!!menu && menu.id === selectedItem?.id && !clipboardStore.interactionPending)
+    actionsOpen || (!!menu && menu.id === selectedItem?.id && !clipboardStore.interactionPending)
   );
   let menuLayer: HTMLElement | undefined;
   let quickbar: HTMLDivElement;
@@ -410,7 +409,7 @@
 
   async function changeRecording(paused: boolean) {
     if (recordingBusy) return;
-    gearMenu = undefined;
+    footerMenu = undefined;
     recordingBusy = true;
     try {
       await invoke('set_capture_paused', { paused });
@@ -424,6 +423,10 @@
 
   $effect(() => {
     if (menu && (clipboardStore.interactionPending || selectedItem?.id !== menu.id)) menu = null;
+  });
+
+  $effect(() => {
+    if (footerMenu?.kind === 'phone' && !phoneLink.connected) closeMenu();
   });
 
   function retireMenu(layer: HTMLElement) {
@@ -449,8 +452,20 @@
   function closeMenu() {
     hover.disarm();
     menu = null;
-    gearMenu = undefined;
+    footerMenu = undefined;
     focusSearch();
+  }
+
+  function toggleFooterMenu(
+    kind: FooterMenu['kind'],
+    event: MouseEvent & { currentTarget: HTMLButtonElement }
+  ) {
+    if (footerMenu?.kind === kind) return closeMenu();
+    requestQuickbarFocus();
+    if (result) closeResult();
+    hover.disarm();
+    menu = null;
+    footerMenu = { kind, button: event.currentTarget, keyboard: event.detail === 0 };
   }
 
   async function openRowMenu(search: boolean) {
@@ -605,7 +620,7 @@
     requestQuickbarFocus();
     const item = displayItems[index];
     if (!item) return;
-    gearMenu = undefined;
+    footerMenu = undefined;
     hover.disarm();
     selectionStore.setSelectedIndex(index, displayItems);
     if (result) closeResult();
@@ -727,14 +742,14 @@
   }
 
   async function clearHistory() {
-    gearMenu = undefined;
+    footerMenu = undefined;
     await clipboardStore.clearNonPinned();
     focusSearch();
   }
 
   function openNewPinned() {
     requestQuickbarFocus();
-    gearMenu = undefined;
+    footerMenu = undefined;
     if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
     resetPanel('pinned');
     clipboardStore.newFavoriteOpen = true;
@@ -759,9 +774,9 @@
   function handleWindowFocusIn(event: FocusEvent) {
     if (!menu && !actionsOpen) return;
     const target = event.target as HTMLElement;
-    if (target.closest('[role=menu]') || target === gear) return;
+    if (target.closest('[role=menu], .qb-footer [aria-haspopup="menu"]')) return;
     menu = null;
-    gearMenu = undefined;
+    footerMenu = undefined;
   }
 
   function handleEscape() {
@@ -1003,14 +1018,14 @@
             selectionStore.selectedId = targetId;
             list?.revealSelection();
             clipboardStore.syncQuickbarPanel(panel);
-            gearMenu = undefined;
+            footerMenu = undefined;
             return;
           }
         }
         if (clipboardStore.newFavoriteOpen && panel === 'pinned') {
           selectionStore.panel = 'pinned';
           clipboardStore.syncQuickbarPanel('pinned');
-          gearMenu = undefined;
+          footerMenu = undefined;
           return;
         }
         resetPanel(panel, unfocused);
@@ -1041,7 +1056,7 @@
         phoneLink.closeDialog();
         narrowOpen = false;
         list?.scrollToTop();
-        gearMenu = undefined;
+        footerMenu = undefined;
         flushSync();
         finishHiddenAnimations();
       }),
@@ -1246,11 +1261,10 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={closeMenu}
         ></button>
-        {#key gearMenu ?? menu}
-          {#if gearMenu && gear}
+        {#key footerMenu ?? menu}
+          {#if footerMenu}
             <QuickBarMenu
-              button={gear}
-              keyboard={gearMenu?.keyboard === true}
+              trigger={footerMenu}
               close={closeMenu}
               openSettings={() => openSettings()}
               {openNewPinned}
@@ -1323,10 +1337,12 @@
         <button
           type="button"
           class="qb-footer-icon relative flex h-7 w-7 items-center justify-center rounded-md"
+          class:z-40={actionsOpen}
           title={phoneTitle}
           aria-label={phoneTitle}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => void phoneLink.disconnect()}
+          aria-expanded={footerMenu?.kind === 'phone'}
+          aria-haspopup="menu"
+          onclick={(event) => toggleFooterMenu('phone', event)}
         >
           <Smartphone class="h-4 w-4" />
           <span
@@ -1366,19 +1382,14 @@
 
       <div data-actions>
         <button
-          bind:this={gear}
           type="button"
-          class="qb-footer-icon flex h-7 w-7 items-center justify-center rounded-md"
+          class="qb-footer-icon relative flex h-7 w-7 items-center justify-center rounded-md"
+          class:z-40={actionsOpen}
           title={labels.more}
           aria-label={labels.more}
-          aria-expanded={actionsOpen}
+          aria-expanded={footerMenu?.kind === 'gear'}
           aria-haspopup="menu"
-          onclick={(event) => {
-            requestQuickbarFocus();
-            if (result) closeResult();
-            hover.disarm();
-            gearMenu = actionsOpen ? undefined : { keyboard: event.detail === 0 };
-          }}
+          onclick={(event) => toggleFooterMenu('gear', event)}
         >
           <Settings class="h-4 w-4" />
         </button>

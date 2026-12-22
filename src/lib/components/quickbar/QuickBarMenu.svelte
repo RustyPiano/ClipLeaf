@@ -1,4 +1,13 @@
+<script module lang="ts">
+  export type FooterMenu = {
+    kind: 'gear' | 'phone';
+    button: HTMLButtonElement;
+    keyboard: boolean;
+  };
+</script>
+
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { quickbarLabel, quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -12,8 +21,7 @@
 
   let {
     close,
-    button,
-    keyboard,
+    trigger,
     openSettings,
     openNewPinned,
     changeRecording,
@@ -21,8 +29,7 @@
     recordingBusy,
   }: {
     close: () => void;
-    button: HTMLButtonElement;
-    keyboard: boolean;
+    trigger: FooterMenu;
     openSettings: () => void;
     openNewPinned: () => void;
     changeRecording: (paused: boolean) => void;
@@ -30,19 +37,22 @@
     recordingBusy: boolean;
   } = $props();
 
+  const { kind, button, keyboard } = untrack(() => trigger);
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
   const groups = $derived.by((): MenuEntry[][] => {
     const paused = clipboardStore.capturePaused;
     const phone = phoneText[i18n.locale];
+    const disconnect = {
+      id: 'disconnectPhone',
+      label: i18n.format(phone.disconnectPhone, { phone: phoneLink.status.phone ?? '' }),
+      run: () => phoneLink.disconnect(),
+    };
+    if (kind === 'phone') return [[disconnect]];
     const main: MenuEntry[] = [
       { id: 'newPinned', label: t.newPinnedTitle, run: openNewPinned },
       phoneLink.connected
-        ? {
-            id: 'disconnectPhone',
-            label: i18n.format(phone.disconnectPhone, { phone: phoneLink.status.phone ?? '' }),
-            run: () => phoneLink.disconnect(),
-          }
+        ? disconnect
         : { id: 'phone', label: phone.connect, run: () => phoneLink.connect() },
     ];
     if (!isLinux)
@@ -82,7 +92,7 @@
   });
   function anchor() {
     const rect = button.getBoundingClientRect();
-    return { x: rect.right, y: rect.top - 4, anchor: 'gear', above: true, keyboard };
+    return { x: rect.right, y: rect.top - 4, anchor: kind, above: true, keyboard };
   }
   let position = $state(anchor());
 </script>
@@ -92,7 +102,7 @@
   {groups}
   {position}
   {close}
-  label={labels.more}
+  label={kind === 'phone' ? phoneText[i18n.locale].section : labels.more}
   execute={(action) => action.run('default', '')}
 >
   {#snippet shortcuts()}
