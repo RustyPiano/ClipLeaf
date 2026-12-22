@@ -486,6 +486,7 @@ fn main() {
             commands::save_annotation,
             commands::remove_annotation,
             search_clips,
+            commands::get_preview_highlights,
             toggle_pin,
             batch_toggle_pin,
             delete_clip,

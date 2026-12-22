@@ -434,21 +434,44 @@ export function useQuickbarMock() {
         deleted = undefined;
         return null;
       }
+      if (cmd === 'get_preview_highlights') {
+        if (args.query === 'review' && args.id === 'clip-9')
+          return {
+            textRanges: [],
+            imageRanges: [
+              [13, 19],
+              [34, 40],
+            ],
+          };
+        if (args.query === 'needle' && args.id === 'needle') {
+          const offset = 'A wrapped line\n'.repeat(120).length;
+          return { textRanges: [[offset, offset + 6]], imageRanges: [] };
+        }
+        if (args.query === 'abc "设计"' && args.id === 'mixed-search') {
+          const offset = searchPrefix.length;
+          const last = offset + searchExample.length + 1;
+          return {
+            textRanges: [
+              [offset, offset + 3],
+              [offset + 4, offset + 6],
+              [last, last + 3],
+            ],
+            imageRanges: [],
+          };
+        }
+        return { textRanges: [], imageRanges: [] };
+      }
       if (cmd === 'search_clips') {
         await new Promise((resolve) => setTimeout(resolve, 90));
         if (args.query === 'needle' || args.query === 'abc "设计"') {
           const needle = args.query === 'needle';
           const excerpt = needle ? 'needle' : searchExample;
-          const offset = needle ? 'A wrapped line\n'.repeat(120).length : searchPrefix.length;
           const title = needle
             ? [[0, 6]]
             : [
                 [0, 3],
                 [4, 6],
               ];
-          const textRanges = title.map(([start, end]) => [start + offset, end + offset]);
-          if (!needle)
-            textRanges.push([offset + searchExample.length + 1, offset + searchExample.length + 4]);
           return [
             {
               ...clips[0],
@@ -457,7 +480,6 @@ export function useQuickbarMock() {
               contentBytes: 2000,
               highlights: {
                 title,
-                textRanges,
                 label: [],
                 sourceApp: [],
                 filenames: [],
@@ -474,10 +496,6 @@ export function useQuickbarMock() {
               highlights: {
                 imageExcerpt: agendaLines[1].text,
                 title: [[0, 6]],
-                imageRanges: [
-                  [13, 19],
-                  [34, 40],
-                ],
                 label: [],
                 sourceApp: [],
                 filenames: [],

@@ -336,6 +336,7 @@ const EXCERPT_BYTES: usize = EXCERPT_CHARS * 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Body,
+    Excerpt,
     Image,
     Name,
     Literal,
@@ -366,12 +367,22 @@ pub fn highlight_normalized(
     words: &[Word<'_>],
     field: Field,
 ) -> (Range<usize>, Ranges) {
+    highlight_window(text, indexed, words, field, EXCERPT_BYTES)
+}
+
+fn highlight_window(
+    text: &str,
+    indexed: Option<&str>,
+    words: &[Word<'_>],
+    field: Field,
+    radius: usize,
+) -> (Range<usize>, Ranges) {
     let normalized = indexed.unwrap_or_default();
     let line = match field {
         Field::Literal | Field::Image => "",
         Field::Name => text,
-        Field::Body if words.iter().any(|w| w.pinyin) => first_line(text),
-        Field::Body => "",
+        Field::Body | Field::Excerpt if words.iter().any(|w| w.pinyin) => first_line(text),
+        Field::Body | Field::Excerpt => "",
     };
     let folded_line;
     let prefix = if line.is_ascii() {
@@ -388,14 +399,22 @@ pub fn highlight_normalized(
     };
     let mut hits = Vec::new();
     let mut anchor: Option<usize> = None;
+    let excerpt = matches!(field, Field::Excerpt | Field::Image);
     for &Word { text: word, pinyin } in words {
+        let mut chars = word.chars();
+        let Some(first) = chars.next() else {
+            continue;
+        };
         let finder = memmem::Finder::new(word);
-        let mut from = 0;
-        while from < normalized.len() && !word.is_empty() {
-            let limit = match (field, anchor) {
-                (Field::Image, Some(at)) => {
-                    normalized.len().min(at + EXCERPT_BYTES + word.len() - 1)
-                }
+        let mut from = match anchor {
+            Some(at) if excerpt && !chars.as_str().contains(first) => {
+                at.saturating_sub(radius + word.len() - 1)
+            }
+            _ => 0,
+        };
+        while from < normalized.len() {
+            let limit = match anchor {
+                Some(at) if excerpt => normalized.len().min(at + radius + word.len() - 1),
                 _ => normalized.len(),
             };
             if from >= limit {
@@ -407,7 +426,7 @@ pub fn highlight_normalized(
             let start = from + offset;
             let at = *anchor.get_or_insert(start);
             from = start + word.len();
-            if field != Field::Image || from + EXCERPT_BYTES >= at {
+            if !excerpt || from + radius >= at {
                 hits.push(start..from);
             }
         }
@@ -419,7 +438,6 @@ pub fn highlight_normalized(
         }
     }
     hits.sort_unstable_by_key(|hit| hit.start);
-    let mut at = anchor.unwrap_or(0);
     let (source_text, folded_text) = if indexed.is_some() {
         (text, normalized)
     } else {
@@ -428,15 +446,27 @@ pub fn highlight_normalized(
     let last_end = hits.iter().map(|hit| hit.end).max().unwrap_or(0);
     let same_offsets = source_text.len() <= last_end + EXCERPT_BYTES
         && (source_text == folded_text || source_text.eq_ignore_ascii_case(folded_text));
-    if !hits.is_empty() && !same_offsets {
+    let mut window = 0..text.len();
+    if let Some(at) = anchor.filter(|_| !same_offsets) {
+        let mut covered = 0..text.len();
+        let left = at.saturating_sub(radius);
+        let right = at + radius;
+        let check_end = field == Field::Excerpt && right < normalized.len();
         let mut starts = 0;
         let mut ends: Vec<_> = (0..hits.len()).collect();
         ends.sort_unstable_by_key(|&i| hits[i].end);
         let mut ends = ends.into_iter().peekable();
         let mut offset = 0;
         let _ = fold(source_text, |ch, source| {
-            if Some(offset) == anchor {
-                at = source.start;
+            if offset < left {
+                covered.start = source.end;
+            }
+            let past_end = offset >= right;
+            if past_end {
+                covered.end = covered.end.min(source.start);
+            }
+            if excerpt && offset == at {
+                window = excerpt_window(text, source.start, field);
             }
             while starts < hits.len() && hits[starts].start == offset {
                 hits[starts].start = source.start;
@@ -446,44 +476,24 @@ pub fn highlight_normalized(
             while let Some(i) = ends.next_if(|&i| hits[i].end == offset) {
                 hits[i].end = source.end;
             }
-            if ends.peek().is_none() {
+            if ends.peek().is_none() && (!check_end || past_end || source.start >= window.end) {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
             }
         });
-    }
-    let window = if matches!(field, Field::Body | Field::Image) {
-        let start = text[..at]
-            .char_indices()
-            .rev()
-            .nth(63)
-            .map_or(0, |(i, _)| i);
-        let end = text[start..]
-            .char_indices()
-            .nth(EXCERPT_CHARS)
-            .map_or(text.len(), |(i, _)| start + i);
-        if field == Field::Image {
-            let start = text[start..at].rfind('\n').map_or(start, |i| start + i + 1);
-            let end = text[at..end].find('\n').map_or(end, |i| at + i);
-            start..end
-        } else {
-            start..end
+        if field == Field::Excerpt && (window.start < covered.start || window.end > covered.end) {
+            return highlight_window(text, indexed, words, field, radius * 2);
         }
-    } else {
-        0..text.len()
-    };
+    } else if excerpt {
+        window = excerpt_window(text, anchor.unwrap_or(0), field);
+    }
     let mut ranges: Ranges = Vec::new();
-    let bounds = if field == Field::Body {
-        0..text.len()
-    } else {
-        window.clone()
-    };
-    let mut cursor = bounds.start;
+    let mut cursor = window.start;
     let mut units = 0;
     for hit in hits {
-        let start = hit.start.max(bounds.start);
-        let end = hit.end.min(bounds.end);
+        let start = hit.start.max(window.start);
+        let end = hit.end.min(window.end);
         if end <= cursor || start >= end {
             continue;
         }
@@ -497,6 +507,25 @@ pub fn highlight_normalized(
         cursor = end;
     }
     (window, ranges)
+}
+
+fn excerpt_window(text: &str, at: usize, field: Field) -> Range<usize> {
+    let start = text[..at]
+        .char_indices()
+        .rev()
+        .nth(63)
+        .map_or(0, |(i, _)| i);
+    let end = text[start..]
+        .char_indices()
+        .nth(EXCERPT_CHARS)
+        .map_or(text.len(), |(i, _)| start + i);
+    if field == Field::Image {
+        let start = text[start..at].rfind('\n').map_or(start, |i| start + i + 1);
+        let end = text[at..end].find('\n').map_or(end, |i| at + i);
+        start..end
+    } else {
+        start..end
+    }
 }
 
 #[cfg(test)]
@@ -653,5 +682,10 @@ mod tests {
         );
         assert!(highlight("微信", &["wx"], Field::Literal).1.is_empty());
         assert!(highlight("abc\n文件名", &["wjm"], Field::Body).1.is_empty());
+        let expanded = format!("a{}z{}", "㍿".repeat(400), "z".repeat(2000));
+        assert_eq!(
+            highlight(&expanded, &["a", "z"], Field::Excerpt).1,
+            [(0, 1), (401, 512)]
+        );
     }
 }

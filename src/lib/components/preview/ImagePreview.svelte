@@ -28,6 +28,7 @@
     multi,
     copied,
     loadTextOnly,
+    imageRanges,
     onCopy,
   }: {
     item: ClipItem;
@@ -36,6 +37,7 @@
     multi: boolean;
     copied: boolean;
     loadTextOnly: boolean;
+    imageRanges?: [number, number][];
     onCopy: (text: string) => void;
   } = $props();
 
@@ -89,9 +91,7 @@
   let recognized = $state.raw<ImageTextLine[]>();
   onMount(() => clipDetails.watchImageText(item.id, loadTextOnly, (lines) => (recognized = lines)));
   const lines = $derived(full?.imageText.length ? full.imageText : (recognized ?? []));
-  const layout = $derived(
-    imageTextLayout(lines, clipboardStore.displayQuery ? item.highlights?.imageRanges : undefined)
-  );
+  const layout = $derived(imageTextLayout(lines, imageRanges));
   let frame: HTMLDivElement;
   let selection = $state.raw<ReturnType<typeof imageSelection> | null>(null);
   let drag: { pointer: number; anchor: number; focus?: number; x: number; y: number } | null = null;

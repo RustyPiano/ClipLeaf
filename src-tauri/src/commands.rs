@@ -287,6 +287,20 @@ pub async fn get_app_icon(
 }
 
 #[tauri::command]
+pub async fn get_preview_highlights(
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+) -> Result<crate::storage::PreviewHighlights, String> {
+    with_storage(state.storage.clone(), move |storage| {
+        storage
+            .get_preview_highlights(&id, &query)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn search_clips(
     state: State<'_, AppState>,
     query: String,

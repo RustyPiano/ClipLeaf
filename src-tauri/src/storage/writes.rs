@@ -53,55 +53,66 @@ impl ClipStorage {
     ) -> Result<(Option<String>, Vec<String>)> {
         let content_hash = hash_bytes(&item.content);
 
-        let existing_id: Option<String> = conn
+        let existing = conn
             .query_row(
-                "SELECT id FROM clips
+                "SELECT id, coalesce(copied_at > ?3, 0), source_app, source_url, source_device IS NOT ?4 FROM clips
                  WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2
                  ORDER BY timestamp DESC
                  LIMIT 1",
-                params![content_hash, item.content_type.as_db_value()],
-                |row| row.get(0),
+                params![content_hash, item.content_type.as_db_value(), item.copied_at, phone],
+                |row| Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, bool>(4)?,
+                )),
             )
             .optional()?;
 
-        if let Some(id) = &existing_id {
+        let existing_id = if let Some((id, older, app, url, device_changed)) = existing {
             log::debug!(
                 "Duplicate content detected (hash: {}), updating timestamp",
                 &content_hash[..8]
             );
+            let source_app = if phone.is_some() {
+                None
+            } else if older {
+                app.as_ref()
+            } else {
+                item.source_app.as_ref().or(app.as_ref())
+            };
+            let source_url = if older { &url } else { &item.source_url };
             conn.execute(
                 "UPDATE clips
                  SET timestamp = max(timestamp, ?1),
                      copied_at = CASE WHEN copied_at > ?6 THEN copied_at ELSE ?6 END,
-                     source_url = CASE WHEN copied_at > ?6 THEN source_url ELSE ?7 END,
+                     source_url = ?7,
                      local_only = local_only IS 1 OR ?8,
-                     html = CASE WHEN ?4 IS NULL THEN COALESCE(?2, html) END,
-                     source_app = CASE WHEN copied_at > ?6 THEN source_app ELSE COALESCE(?3, source_app) END,
-                     source_device_id=NULL,source_device=NULL,original_text = ?4
+                     html = CASE WHEN ?4 IS NULL AND ?9 IS NULL THEN COALESCE(?2, html) END,
+                     source_app = ?3, source_device_id=NULL, source_device=?9, original_text = ?4
                  WHERE id = ?5",
                 params![
                     item.timestamp,
                     item.html,
-                    item.source_app,
+                    source_app,
                     item.original_text,
                     id,
                     item.copied_at,
-                    item.source_url,
-                    item.local_only
+                    source_url,
+                    item.local_only,
+                    phone
                 ],
             )?;
-            Self::sync_fts_for_clip_id_with_conn(conn, id)?;
+            if device_changed || source_app != app.as_ref() || source_url != &url {
+                Self::sync_fts_for_clip_id_with_conn(conn, &id)?;
+            }
+            Some(id)
         } else {
-            Self::insert_row(conn, item, &content_hash)?;
-        }
+            Self::insert_row_with_device(conn, item, &content_hash, phone)?;
+            None
+        };
         let id = existing_id.as_deref().unwrap_or(&item.id);
-        if let Some(phone) = phone {
-            conn.execute(
-                "UPDATE clips SET source_device=?1, source_app=NULL, html=NULL WHERE id=?2",
-                params![phone, id],
-            )?;
-            Self::sync_fts_for_clip_id_with_conn(conn, id)?;
-        }
         if self.paired {
             sync::stamp_local(conn, id, Change::Capture)?;
         } else if item.content_type == ContentType::Files {
@@ -112,12 +123,22 @@ impl ClipStorage {
     }
 
     pub(super) fn insert_row(conn: &Connection, item: &ClipItem, content_hash: &str) -> Result<()> {
+        Self::insert_row_with_device(conn, item, content_hash, None)
+    }
+
+    fn insert_row_with_device(
+        conn: &Connection,
+        item: &ClipItem,
+        content_hash: &str,
+        phone: Option<&str>,
+    ) -> Result<()> {
         conn.execute(
             "INSERT INTO clips (
                 id, content, thumbnail, content_hash, content_type, timestamp,
-                is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only
+                is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only, source_device
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, CASE WHEN ?16 IS NULL THEN ?10 END,
+                     CASE WHEN ?16 IS NULL THEN ?11 END, ?12, ?13, ?14, ?15, ?16)",
             params![
                 item.id,
                 item.content,
@@ -134,6 +155,7 @@ impl ClipStorage {
                 item.copied_at,
                 item.source_url,
                 item.local_only,
+                phone,
             ],
         )?;
 
@@ -640,6 +662,42 @@ mod tests {
     use crate::storage::test_support::*;
     use std::fs;
     use uuid::Uuid;
+
+    #[test]
+    fn recopy_reindexes_only_when_the_stored_source_changes() {
+        let db = memory();
+        let mut item = test_item("id", b"report", 1, false, None);
+        item.source_app = Some("Editor".into());
+        db.insert(&item, 10).unwrap();
+        item.source_app = None;
+        item.html = Some("<b>report</b>".into());
+        item.copied_at = Some(2.5);
+        let before = db.conn.total_changes();
+        db.insert(&item, 10).unwrap();
+        assert_eq!(db.conn.total_changes() - before, 1);
+        item.source_app = Some("Browser".into());
+        item.copied_at = Some(2.25);
+        let before = db.conn.total_changes();
+        db.insert(&item, 10).unwrap();
+        assert_eq!(db.conn.total_changes() - before, 1);
+        assert_eq!(db.search_clip_previews("editor").unwrap().len(), 1);
+        item.copied_at = Some(3.0);
+        db.insert(&item, 10).unwrap();
+        assert!(db.search_clip_previews("editor").unwrap().is_empty());
+        assert_eq!(db.search_clip_previews("browser").unwrap().len(), 1);
+        item.source_url = Some("https://example.org".into());
+        db.insert(&item, 10).unwrap();
+        assert_eq!(db.search_clip_previews("example").unwrap().len(), 1);
+        db.insert_from_phone(&item, "Phone", 10).unwrap();
+        assert!(db.search_clip_previews("browser").unwrap().is_empty());
+        assert_eq!(db.search_clip_previews("phone").unwrap().len(), 1);
+        let before = db.conn.total_changes();
+        db.insert_from_phone(&item, "Phone", 10).unwrap();
+        assert_eq!(db.conn.total_changes() - before, 1);
+        db.insert_from_phone(&item, "Tablet", 10).unwrap();
+        assert!(db.search_clip_previews("phone").unwrap().is_empty());
+        assert_eq!(db.search_clip_previews("tablet").unwrap().len(), 1);
+    }
 
     #[test]
     fn expiry_keeps_favorites_and_recently_used_items() {

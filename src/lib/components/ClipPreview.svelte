@@ -11,7 +11,10 @@
   import { favoriteTemplate, MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
   import { onDestroy, untrack } from 'svelte';
-  import type { ClipItem, ClipDetail, RemoteFilesProgress } from '$lib/types';
+  import { invoke } from '@tauri-apps/api/core';
+  import type { ClipItem, ClipDetail, PreviewHighlights, RemoteFilesProgress } from '$lib/types';
+  import { RequestSequencer } from '$lib/utils/request-sequencer';
+  import { userError } from '$lib/utils/user-error';
   import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -257,17 +260,70 @@
       qrPending: qr.qrPending,
     };
   });
+  const actionDetail = $derived(
+    itemType === 'image' ? (imagePreview?.actionDetail() ?? full) : full
+  );
+  const highlightRequests = new RequestSequencer();
+  const highlightQuery = $derived(
+    clipboardStore.quickbarOpen && !editingContent && item?.highlights?.title.length
+      ? clipboardStore.displayQuery
+      : ''
+  );
+  const highlightContent = $derived(
+    itemType === 'image' && actionDetail?.id === itemId ? actionDetail.imageText : full?.text
+  );
+  const highlightMetadata = $derived(
+    highlightQuery && item
+      ? JSON.stringify([
+          item.label,
+          item.sourceApp,
+          item.sourceDevice,
+          item.sourceUrl,
+          item.copiedAt ?? item.timestamp,
+        ])
+      : null
+  );
+  const highlightTarget = $derived.by(() => {
+    const id = itemId;
+    const query = highlightQuery;
+    if (!id || !query || !highlightContent?.length || !highlightMetadata) return null;
+    return { id, query };
+  });
+  let resolved = $state.raw<{ target: typeof highlightTarget; ranges: PreviewHighlights }>();
+  const highlights = $derived(resolved?.target === highlightTarget ? resolved.ranges : undefined);
+  $effect(() => {
+    const target = highlightTarget;
+    if (!target) {
+      resolved = undefined;
+      return;
+    }
+    if (clipboardStore.interactionPending || highlights) return;
+    const request = highlightRequests.next();
+    void invoke<PreviewHighlights>('get_preview_highlights', target)
+      .then((ranges) => {
+        if (highlightRequests.isCurrent(request)) resolved = { target, ranges };
+      })
+      .catch((error) => {
+        if (!highlightRequests.isCurrent(request)) return;
+        resolved = { target, ranges: { textRanges: [], imageRanges: [] } };
+        toastStore.add(userError(error, 'searchFailed'), 'error');
+      });
+    return () => {
+      highlightRequests.next();
+    };
+  });
+
+  const showExcerpt = $derived(
+    itemType === 'text' && (!full || (!!highlightTarget && !highlights))
+  );
   const text = $derived(
-    full?.text ??
-      (item?.contentType === 'text'
-        ? decodeClipText(item, t.emptyContent)
-        : item
-          ? decodeFilePaths(item).join('\n')
-          : '')
+    showExcerpt && item
+      ? decodeClipText(item, t.emptyContent)
+      : (full?.text ?? (item ? decodeFilePaths(item).join('\n') : ''))
   );
   const matches = $derived(
     clipboardStore.displayQuery && itemType === 'text'
-      ? ((full ? item?.highlights?.textRanges : item?.highlights?.title) ?? [])
+      ? ((showExcerpt ? item?.highlights?.title : highlights?.textRanges) ?? [])
       : []
   );
 
@@ -282,7 +338,7 @@
   });
 
   const textIsPartial = $derived(
-    full ? full.truncated : new TextEncoder().encode(text).length < itemBytes
+    full && !showExcerpt ? full.truncated : new TextEncoder().encode(text).length < itemBytes
   );
   const template = $derived(item && favoriteTemplate(item, full));
   export function isTemplate() {
@@ -293,9 +349,6 @@
     () => !!item?.hasHtml
   );
   const table = $derived(splitTable());
-  const actionDetail = $derived(
-    itemType === 'image' ? (imagePreview?.actionDetail() ?? full) : full
-  );
   const content = $derived(
     !multi && item && ready && !editingContent && table != null
       ? contentActions(item, actionDetail, host, { table })
@@ -562,6 +615,7 @@
           <ImagePreview
             bind:this={imagePreview}
             loadTextOnly={itemBytes > AUTO_LOAD_IMAGE_BYTES}
+            imageRanges={highlights?.imageRanges}
             {item}
             {full}
             {loading}
@@ -580,7 +634,7 @@
             ? CODE_PREVIEW_CLASS
             : isUrl
               ? 'qb-link-text font-sans text-[13px] leading-[1.6]'
-              : 'font-sans text-[13px] leading-[1.65]'}">{#each template?.parts ?? [{ text, start: 0, field: undefined }] as part, index (index)}<span
+              : 'font-sans text-[13px] leading-[1.65]'}">{#each (showExcerpt ? null : template?.parts) ?? [{ text, start: 0, field: undefined }] as part, index (index)}<span
               class={part.field !== undefined ? 'rounded bg-primary/10 text-primary' : undefined}
               >{#each highlightSegments( part.text, matches, { offset: part.start } ) as segment}{#if segment.match}<mark
                     class="qb-mark">{segment.text}</mark

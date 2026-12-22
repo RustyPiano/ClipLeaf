@@ -1337,6 +1337,30 @@ test('screenshots cover normalized multi-word hits across the text preview', asy
   await page.screenshot({ path: info.outputPath('quickbar-search-preview.png') });
 });
 
+test('preview keeps excerpt offsets while loading and ignores late highlights', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      const result = await invoke(cmd, args);
+      if (cmd === 'get_preview_highlights' && args.id === 'needle')
+        await new Promise<void>((resolve) => (w.releaseHighlights = resolve));
+      return result;
+    };
+  });
+  const input = page.getByRole('combobox');
+  const preview = page.locator('aside pre');
+  const marks = preview.locator('mark');
+  await input.fill('needle');
+  await page.waitForFunction(() => !!(window as any).releaseHighlights);
+  await expect(preview).toHaveText('needle');
+  await expect(marks).toHaveText('needle');
+  await input.fill('abc "设计"');
+  await expect(marks).toHaveText(['ＡＢＣ', '设计', 'ABC']);
+  await page.evaluate(() => (window as any).releaseHighlights());
+  await expect(marks).toHaveText(['ＡＢＣ', '设计', 'ABC']);
+});
+
 test('wheel scrolling stays inside the list and preview without moving QuickBar', async ({
   page,
 }) => {

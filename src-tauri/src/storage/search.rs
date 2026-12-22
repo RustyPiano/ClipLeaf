@@ -7,7 +7,7 @@ use rusqlite::{params, Result, Row};
 use super::query::preview_columns;
 use super::{
     split_file_paths, string_to_rusqlite_error, ClipFilter, ClipPreviewItem, ClipStorage,
-    ContentType, SearchHighlights,
+    ContentType, PreviewHighlights, SearchHighlights,
 };
 use crate::search::{
     self, basename, first_line, highlight, highlight_normalized, matches_pinyin, Field, Term, Word,
@@ -28,10 +28,18 @@ struct IndexedTerm {
 
 impl IndexedTerm {
     fn date_only(&self, id: i64, seconds: f64) -> Result<bool> {
-        let Some(dates) = &self.term.dates else {
+        self.term.date_only(seconds, || {
+            self.literal.iter().all(|hits| hits.contains_key(&id))
+        })
+    }
+}
+
+impl Term {
+    fn date_only(&self, seconds: f64, all_literal: impl FnOnce() -> bool) -> Result<bool> {
+        let Some(dates) = &self.dates else {
             return Ok(false);
         };
-        if self.literal.iter().all(|hits| hits.contains_key(&id)) {
+        if all_literal() {
             return Ok(false);
         }
         let date = Local
@@ -44,6 +52,63 @@ impl IndexedTerm {
 }
 
 impl ClipStorage {
+    pub fn get_preview_highlights(&self, id: &str, query: &str) -> Result<PreviewHighlights> {
+        let terms = search::parse(query, Local::now().date_naive());
+        self.conn.query_row(
+            "SELECT c.content_type, coalesce(c.copied_at, c.timestamp),
+                    CASE WHEN c.content_type='text' THEN c.content END,
+                    CASE WHEN ?2 AND c.content_type='image' THEN
+                        (SELECT body FROM image_text WHERE clip_id=c.id) END,
+                    CASE WHEN c.content_type='text' OR ?2 THEN f.search_text END,
+                    f.label, f.source_app, f.source_url
+             FROM clips c JOIN clips_fts f ON f.rowid=c.rowid AND f.clip_id=c.id
+             WHERE c.id=?1",
+            params![id, IMAGE_TEXT],
+            |row| {
+                let mut result = PreviewHighlights::default();
+                let kind = row.get::<_, ContentType>(0)?;
+                let Some(indexed) = row.get_ref(4)?.as_str_or_null()? else {
+                    return Ok(result);
+                };
+                let fields = [
+                    Some(indexed),
+                    row.get_ref(5)?.as_str_or_null()?,
+                    row.get_ref(6)?.as_str_or_null()?,
+                    row.get_ref(7)?.as_str_or_null()?,
+                ];
+                let seconds = row.get(1)?;
+                let mut words = Vec::new();
+                for term in &terms {
+                    if !term.date_only(seconds, || {
+                        term.words.iter().all(|word| {
+                            fields
+                                .iter()
+                                .flatten()
+                                .any(|field| field.contains(word.as_str()))
+                        })
+                    })? {
+                        words.extend(term.matches());
+                    }
+                }
+                match kind {
+                    ContentType::Text => {
+                        let text = String::from_utf8_lossy(row.get_ref(2)?.as_blob()?);
+                        result.text_ranges =
+                            highlight_normalized(&text, Some(indexed), &words, Field::Body).1;
+                    }
+                    ContentType::Image => {
+                        if let Some(text) = row.get_ref(3)?.as_str_or_null()? {
+                            result.image_ranges =
+                                highlight_normalized(text, Some(indexed), &words, Field::Literal).1;
+                        }
+                    }
+                    ContentType::Files => {}
+                }
+                Ok(result)
+            },
+        )
+    }
+
     fn literal_matches(&self, word: &str) -> Result<HashMap<i64, bool>> {
         if word.chars().nth(2).is_some() {
             let restriction = if IMAGE_TEXT {
@@ -313,19 +378,9 @@ impl ClipPreviewItem {
         let content = String::from_utf8_lossy(&self.preview_content);
         match self.content_type {
             ContentType::Text => {
-                let (window, ranges) = highlight_normalized(&content, indexed, words, Field::Body);
-                if !ranges.is_empty() {
-                    let offset = content[..window.start].encode_utf16().count();
-                    let limit = offset + content[window.clone()].encode_utf16().count();
-                    marks.title = ranges
-                        .iter()
-                        .filter(|&&(start, end)| start < limit && end > offset)
-                        .map(|&(start, end)| {
-                            (start.saturating_sub(offset), end.min(limit) - offset)
-                        })
-                        .collect();
-                    marks.text_ranges = Some(ranges);
-                }
+                let (window, ranges) =
+                    highlight_normalized(&content, indexed, words, Field::Excerpt);
+                marks.title = ranges;
                 self.preview_content = content.as_bytes()[window].to_vec();
             }
             ContentType::Files => {
@@ -347,8 +402,6 @@ impl ClipPreviewItem {
                     if !ranges.is_empty() {
                         marks.image_excerpt = Some(text[window].to_owned());
                         marks.title = ranges;
-                        marks.image_ranges =
-                            Some(highlight_normalized(text, indexed, words, Field::Literal).1);
                     }
                 }
             }
@@ -490,6 +543,12 @@ mod tests {
             [(0, 2), (6, 8)]
         );
         assert!(result[1].highlights.as_ref().unwrap().label.is_empty());
+        assert_eq!(
+            db.get_preview_highlights("other", "\"bj\" wj")
+                .unwrap()
+                .text_ranges,
+            [(0, 2), (6, 8)]
+        );
     }
 
     #[test]
@@ -542,14 +601,18 @@ mod tests {
         assert!(excerpt.ends_with("ＡＢＣ 中文"));
         assert_eq!(literal[0].highlights.as_ref().unwrap().title, [(128, 134)]);
         let mixed = storage.search_clip_previews("abc中文 wjm").unwrap();
+        assert_eq!(mixed[0].highlights.as_ref().unwrap().title, [(128, 134)]);
+        let json = serde_json::to_value(crate::storage::FrontendClipItem::from_preview(
+            mixed[0].clone(),
+        ))
+        .unwrap();
+        assert!(json["highlights"].get("textRanges").is_none());
+        assert!(json["highlights"].get("imageRanges").is_none());
         assert_eq!(
-            mixed[0]
-                .highlights
-                .as_ref()
+            storage
+                .get_preview_highlights("id", "abc中文 wjm")
                 .unwrap()
-                .text_ranges
-                .as_deref()
-                .unwrap(),
+                .text_ranges,
             [(1, 5), (4005, 4011)]
         );
         drop(storage);
@@ -586,6 +649,23 @@ mod tests {
             ["copy", "legacy", "literal"]
         );
         assert_eq!(result[0].highlights.as_ref().unwrap().title, [(0, 6)]);
+        assert_eq!(
+            storage
+                .get_preview_highlights("copy", "denied Dec 16 2026")
+                .unwrap()
+                .text_ranges,
+            [(0, 6)]
+        );
+        storage
+            .set_clip_label("copy", Some("16 2026".into()))
+            .unwrap();
+        assert_eq!(
+            storage
+                .get_preview_highlights("copy", "denied Dec 16 2026")
+                .unwrap()
+                .text_ranges,
+            [(0, 6), (11, 14)]
+        );
         assert_eq!(
             storage
                 .search_clip_previews("denied 2026-12-16")

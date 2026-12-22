@@ -143,17 +143,19 @@ pub struct SearchHighlights {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image_excerpt: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub image_ranges: Option<Vec<(usize, usize)>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub text_ranges: Option<Vec<(usize, usize)>>,
     pub title: Vec<(usize, usize)>,
     pub label: Vec<(usize, usize)>,
     pub source_app: Vec<(usize, usize)>,
     pub filenames: Vec<Vec<(usize, usize)>>,
     pub directory: Vec<(usize, usize)>,
+}
+
+#[derive(Default, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PreviewHighlights {
+    pub text_ranges: Vec<(usize, usize)>,
+    pub image_ranges: Vec<(usize, usize)>,
 }
 
 #[derive(serde::Deserialize, ts_rs::TS)]
