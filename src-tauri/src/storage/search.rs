@@ -379,12 +379,12 @@ impl ClipPreviewItem {
         match self.content_type {
             ContentType::Text => {
                 let (window, ranges) =
-                    highlight_normalized(content, indexed, words, Field::Excerpt);
+                    highlight_normalized(&content, indexed, words, Field::Excerpt);
                 marks.title = ranges;
                 self.preview_content = content.as_bytes()[window].to_vec();
             }
             ContentType::Files => {
-                for path in split_file_paths(content) {
+                for path in split_file_paths(&content) {
                     let name = basename(&path);
                     marks.filenames.push(highlight(name, words, Field::Name).1);
                     if self.file_count == 1 {

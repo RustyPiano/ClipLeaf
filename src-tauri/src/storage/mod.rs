@@ -24,6 +24,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub(crate) use maintenance::{
@@ -218,9 +219,12 @@ pub struct FrontendClipItem {
     pub has_qr: Option<bool>,
 }
 
-fn preview_text(bytes: &[u8]) -> &str {
-    std::str::from_utf8(bytes)
-        .unwrap_or_else(|error| std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap())
+fn preview_text(bytes: &[u8]) -> Cow<'_, str> {
+    let end = match std::str::from_utf8(bytes) {
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        _ => bytes.len(),
+    };
+    String::from_utf8_lossy(&bytes[..end])
 }
 
 impl FrontendClipItem {
@@ -228,7 +232,7 @@ impl FrontendClipItem {
         Self {
             image_version: item.image_version,
             id: item.id,
-            content: preview_text(&item.preview_content).to_owned(),
+            content: preview_text(&item.preview_content).into_owned(),
             content_type: item.content_type,
             timestamp: item.timestamp,
             copied_at: item.copied_at,
