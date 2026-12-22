@@ -71,6 +71,26 @@ jobs:
           done
           ls -l "$data/app.clipleaf.preview/clipleaf.db"
           grep -qr "Clipboard monitoring started" "$logs"
+          if [ "$RUNNER_OS" = macOS ]; then
+            osascript -l JavaScript -e '
+              ObjC.import("AppKit");
+              const board = $.NSPasteboard.generalPasteboard;
+              board.clearContents;
+              const count = board.changeCount;
+              delay(1);
+              const image = $.NSData.dataWithContentsOfFile("src-tauri/icons/icon.png");
+              if (!board.setDataForType(image, "public.png") || board.changeCount !== count) {
+                throw new Error("Could not write the image after clearing");
+              }
+            '
+            images=0
+            for _ in $(seq 10); do
+              sleep 1
+              images=$(sqlite3 -readonly "$data/app.clipleaf.preview/clipleaf.db" "SELECT count(*) FROM clips WHERE content_type='image'")
+              if [ "$images" = 1 ]; then break; fi
+            done
+            test "$images" = 1
+          fi
           kill "$app"
       - uses: actions/upload-artifact@v4
         with:

@@ -2,12 +2,16 @@ use arboard::{Clipboard, ImageData};
 use clipboard_master::{CallbackResult, ClipboardHandler, Master};
 use image::{DynamicImage, ImageBuffer, RgbaImage};
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::storage::{encode_file_paths, ClipItem, ContentType, CopyMarker};
 use crate::{paste::CopyWrite, settings::Settings, AppState};
+
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 struct Handler {
     app_handle: AppHandle,
@@ -34,9 +38,15 @@ struct CaptureSource {
     concealed: bool,
     universal: bool,
     sequence: Option<u64>,
+    detected_at: Option<f64>,
 }
 
 impl CaptureSource {
+    fn timestamp(&self) -> f64 {
+        self.detected_at
+            .unwrap_or_else(crate::storage::current_timestamp)
+    }
+
     fn from_clipboard(sequence: Option<u64>, settings: &Settings) -> Option<Self> {
         let mut source = Self {
             sequence,
@@ -146,7 +156,7 @@ fn read_snapshot_once(
 fn read_clipboard_snapshot(
     clipboard: &mut Clipboard,
 ) -> Result<Option<ClipboardSnapshot>, &'static str> {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     let deadline = Instant::now() + Duration::from_millis(200);
     loop {
@@ -162,6 +172,33 @@ fn read_clipboard_snapshot(
             Ok(snapshot) => return Ok(snapshot),
         }
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn wait_for_clipboard_content(
+    mut read: impl FnMut() -> Result<Option<ClipboardSnapshot>, &'static str>,
+    mut metadata: impl FnMut() -> Option<CaptureSource>,
+    mut unchanged: impl FnMut() -> bool,
+    elapsed: impl Fn() -> Duration,
+    mut wait: impl FnMut(Duration),
+) -> Option<(ClipboardSnapshot, CaptureSource)> {
+    while unchanged() {
+        let remaining = Duration::from_secs(10).saturating_sub(elapsed());
+        if remaining.is_zero() {
+            log::info!("Clipboard: no recordable format");
+            break;
+        }
+        wait(remaining.min(POLL_INTERVAL));
+        if !unchanged() {
+            return None;
+        }
+        metadata()?;
+        if let Some(snapshot) = read().ok()? {
+            let source = metadata()?;
+            return unchanged().then_some((snapshot, source));
+        }
+    }
+    None
 }
 
 pub(crate) fn current_in_history(state: &AppState, empty_only: bool) -> Result<bool, String> {
@@ -258,16 +295,9 @@ fn record_marker_and_decide_dispatch(
     true
 }
 
-impl ClipboardHandler for Handler {
-    fn sleep_interval(&self) -> std::time::Duration {
-        let interval = std::time::Duration::from_millis(100);
-        #[cfg(target_os = "linux")]
-        if self.after_capture.replace(false) {
-            return interval;
-        }
-        #[cfg(not(windows))]
-        self.last_poll.set(crate::sync::clipboard::Time::now());
-        #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
+impl Handler {
+    fn remember_front_application(&self) {
         if self
             .app_handle
             .state::<AppState>()
@@ -278,7 +308,20 @@ impl ClipboardHandler for Handler {
         } else {
             self.front.set(None);
         }
-        interval
+    }
+}
+
+impl ClipboardHandler for Handler {
+    fn sleep_interval(&self) -> Duration {
+        #[cfg(target_os = "linux")]
+        if self.after_capture.replace(false) {
+            return POLL_INTERVAL;
+        }
+        #[cfg(not(windows))]
+        self.last_poll.set(crate::sync::clipboard::Time::now());
+        #[cfg(target_os = "macos")]
+        self.remember_front_application();
+        POLL_INTERVAL
     }
 
     fn on_clipboard_change(&mut self) -> CallbackResult {
@@ -290,15 +333,15 @@ impl ClipboardHandler for Handler {
         let windows_windows = windows_clipboard_windows();
         let app_handle = &self.app_handle;
         let state = app_handle.state::<AppState>();
-        let generation = state
-            .capture_generation
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let generation = state.capture_generation.load(Ordering::SeqCst);
         if self.generation != generation {
             self.last_marker = None;
             self.generation = generation;
         }
         let sequence = crate::paste::clipboard_sequence();
         let time = crate::sync::clipboard::Time::now();
+        #[cfg(target_os = "macos")]
+        let detected_at = crate::storage::current_timestamp();
         #[cfg(not(windows))]
         let earliest = self.last_poll.replace(time);
         #[cfg(target_os = "linux")]
@@ -310,6 +353,20 @@ impl ClipboardHandler for Handler {
         if settings.capture_paused {
             return CallbackResult::Next;
         }
+        #[cfg(target_os = "macos")]
+        let [source_app, source_id] = application_identity(
+            current
+                .as_deref()
+                .filter(|app| app.processIdentifier() != std::process::id() as i32),
+        );
+        #[cfg(target_os = "macos")]
+        let is_excluded = excluded(
+            application_identity(previous.as_deref())
+                .each_ref()
+                .map(Option::as_deref),
+            [source_id.as_deref(), source_app.as_deref()],
+            &settings.ignored_apps,
+        );
         #[cfg(windows)]
         let windows_source = WindowsSource {
             owner: resolve_window_candidate(windows_windows.owner),
@@ -327,12 +384,45 @@ impl ClipboardHandler for Handler {
             }
         };
 
-        let Ok(Some(snapshot)) = read_clipboard_snapshot(&mut clipboard) else {
-            return CallbackResult::Next;
+        #[cfg(target_os = "macos")]
+        let mut settings = settings;
+        let snapshot = match read_clipboard_snapshot(&mut clipboard) {
+            Ok(Some(snapshot)) if sequence == crate::paste::clipboard_sequence() => snapshot,
+            #[cfg(target_os = "macos")]
+            Ok(None) if !is_excluded => {
+                let Some((snapshot, refreshed)) = wait_for_clipboard_content(
+                    || read_clipboard_snapshot(&mut clipboard),
+                    || {
+                        settings = state.settings.get();
+                        if settings.capture_paused {
+                            return None;
+                        }
+                        CaptureSource::from_clipboard(sequence, &settings)
+                    },
+                    || {
+                        let poll = crate::sync::clipboard::Time::now();
+                        if sequence != crate::paste::clipboard_sequence()
+                            || generation != state.capture_generation.load(Ordering::SeqCst)
+                        {
+                            return false;
+                        }
+                        self.last_poll.set(poll);
+                        true
+                    },
+                    || time.mono.elapsed(),
+                    |delay| {
+                        self.remember_front_application();
+                        std::thread::sleep(delay);
+                    },
+                ) else {
+                    return CallbackResult::Next;
+                };
+                source = refreshed;
+                source.detected_at = Some(detected_at);
+                snapshot
+            }
+            _ => return CallbackResult::Next,
         };
-        if sequence != crate::paste::clipboard_sequence() {
-            return CallbackResult::Next;
-        }
         let marker = snapshot_marker(&snapshot);
 
         let capture_rich_text = matches!(&snapshot, ClipboardSnapshot::Text { html: Some(_), .. })
@@ -357,8 +447,6 @@ impl ClipboardHandler for Handler {
             return CallbackResult::Next;
         }
 
-        #[cfg(target_os = "macos")]
-        let (source_app, source_id, app_icon) = frontmost_app(current.as_deref());
         #[cfg(windows)]
         let selected_app = select_source_app(&windows_source.owner, &windows_source.foreground);
         #[cfg(windows)]
@@ -366,21 +454,6 @@ impl ClipboardHandler for Handler {
         #[cfg(not(any(target_os = "macos", windows)))]
         let (source_app, app_icon): (Option<String>, Option<Result<Vec<u8>, String>>) =
             (None, None);
-        #[cfg(target_os = "macos")]
-        let previous = previous
-            .map(|front| {
-                [
-                    front.localizedName().map(|s| s.to_string()),
-                    front.bundleIdentifier().map(|s| s.to_string()),
-                ]
-            })
-            .unwrap_or_default();
-        #[cfg(target_os = "macos")]
-        let is_excluded = excluded(
-            previous.each_ref().map(Option::as_deref),
-            [source_id.as_deref(), source_app.as_deref()],
-            &settings.ignored_apps,
-        );
         #[cfg(windows)]
         let is_excluded = excluded(
             windows_source.owner.terms(),
@@ -393,6 +466,13 @@ impl ClipboardHandler for Handler {
             log::debug!("Skipping clipboard change from an excluded application");
             return CallbackResult::Next;
         }
+        #[cfg(target_os = "macos")]
+        let app_icon = match (&source_app, current) {
+            (Some(name), Some(front)) if !SAVED_APP_ICONS.lock().unwrap().contains(name) => {
+                front.icon().map(|icon| render_app_icon(&icon))
+            }
+            _ => None,
+        };
         #[cfg(windows)]
         let app_icon = selected_app.and_then(windows_app_icon);
         if let (Some(name), Some(icon)) = (&source_app, app_icon) {
@@ -567,7 +647,7 @@ fn process_files_change(
     let Some(local_only) = source.local_only(&content, None, settings) else {
         return;
     };
-    let timestamp = crate::storage::current_timestamp();
+    let timestamp = source.timestamp();
     log::info!("Files clipboard changed: {} path(s)", paths.len());
     let item = ClipItem {
         annotation: None,
@@ -602,7 +682,7 @@ fn process_image_change(
     max_image_dimension: u32,
     generation: u64,
 ) {
-    let captured_at = crate::storage::current_timestamp();
+    let captured_at = source.timestamp();
     let width = image.width;
     let height = image.height;
     let rgba_bytes = image.bytes.into_owned();
@@ -681,11 +761,7 @@ fn save_to_storage(
     let state = app_handle.state::<AppState>();
     let result = {
         let storage = state.storage.lock().unwrap();
-        if generation
-            != state
-                .capture_generation
-                .load(std::sync::atomic::Ordering::SeqCst)
-        {
+        if generation != state.capture_generation.load(Ordering::SeqCst) {
             return false;
         }
         let max_history_items = state.settings.get().max_history_items;
@@ -827,9 +903,7 @@ pub async fn copy_example(app: AppHandle, state: tauri::State<'_, AppState>) -> 
         .try_lock()
         .map_err(|_| "Clipboard busy")?;
     let marker = state.last_copied_by_us.clone();
-    let generation = state
-        .capture_generation
-        .load(std::sync::atomic::Ordering::SeqCst);
+    let generation = state.capture_generation.load(Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let settings = app.state::<AppState>().settings.get();
         if settings.capture_paused
@@ -884,7 +958,7 @@ fn capture_text(
         return None;
     }
     let local_only = source.local_only(text, cleaned_text.as_deref(), settings)?;
-    let timestamp = crate::storage::current_timestamp();
+    let timestamp = source.timestamp();
     let rewrite = ((settings.strips_rich_text_at_capture() && html.is_some())
         || cleaned_text.is_some())
     .then(|| LiveRewrite {
@@ -1404,13 +1478,6 @@ impl X11ClipboardProbe {
 
 static SAVED_APP_ICONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
-#[cfg(target_os = "macos")]
-type FrontApp = (
-    Option<String>,
-    Option<String>,
-    Option<Result<Vec<u8>, String>>,
-);
-
 #[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WindowsApp {
@@ -1516,25 +1583,16 @@ fn front_application() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApp
 }
 
 #[cfg(target_os = "macos")]
-fn frontmost_app(front: Option<&objc2_app_kit::NSRunningApplication>) -> FrontApp {
+fn application_identity(
+    front: Option<&objc2_app_kit::NSRunningApplication>,
+) -> [Option<String>; 2] {
     let Some(front) = front else {
-        return (None, None, None);
+        return [None, None];
     };
-    if front.processIdentifier() == std::process::id() as i32 {
-        return (None, None, None);
-    }
-    let name = front.localizedName().map(|name| name.to_string());
-    let icon = match &name {
-        Some(name) if !SAVED_APP_ICONS.lock().unwrap().contains(name) => {
-            front.icon().map(|icon| render_app_icon(&icon))
-        }
-        _ => None,
-    };
-    (
-        name,
+    [
+        front.localizedName().map(|name| name.to_string()),
         front.bundleIdentifier().map(|id| id.to_string()),
-        icon,
-    )
+    ]
 }
 
 #[cfg(target_os = "macos")]
@@ -1829,6 +1887,102 @@ fn save_app_icon(app_handle: &AppHandle, name: &str, icon: Result<Vec<u8>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn delayed_content_uses_metadata_read_after_the_snapshot() {
+        let elapsed = Cell::new(Duration::ZERO);
+        let ready = Cell::new(false);
+        let (snapshot, source) = wait_for_clipboard_content(
+            || {
+                if elapsed.get() < Duration::from_millis(700) {
+                    return Ok(None);
+                }
+                ready.set(true);
+                Ok(Some(ClipboardSnapshot::Text {
+                    text: "hello".into(),
+                    html: None,
+                }))
+            },
+            || {
+                Some(CaptureSource {
+                    url: ready.get().then(|| "https://example.org/".into()),
+                    ..Default::default()
+                })
+            },
+            || true,
+            || elapsed.get(),
+            |delay| elapsed.set(elapsed.get() + delay),
+        )
+        .unwrap();
+        assert_eq!(elapsed.get(), Duration::from_millis(700));
+        assert!(matches!(snapshot, ClipboardSnapshot::Text { text, .. } if text == "hello"));
+        assert_eq!(source.url.as_deref(), Some("https://example.org/"));
+    }
+
+    #[test]
+    fn changed_sequence_stops_the_wait_before_reading_again() {
+        let sequence = Cell::new(1);
+        let result = wait_for_clipboard_content(
+            || panic!("read the next copy"),
+            || panic!("read metadata for the next copy"),
+            || sequence.get() == 1,
+            || Duration::ZERO,
+            |_| sequence.set(2),
+        );
+        assert!(result.is_none());
+        assert_eq!(sequence.get(), 2);
+    }
+
+    #[test]
+    fn empty_clipboard_stops_after_ten_seconds() {
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut reads = 0;
+        let result = wait_for_clipboard_content(
+            || {
+                reads += 1;
+                Ok(None)
+            },
+            || Some(CaptureSource::default()),
+            || true,
+            || elapsed.get(),
+            |delay| {
+                assert_eq!(delay, Duration::from_millis(100));
+                elapsed.set(elapsed.get() + delay);
+            },
+        );
+        assert!(result.is_none());
+        assert_eq!(elapsed.get(), Duration::from_secs(10));
+        assert_eq!(reads, 100);
+    }
+
+    #[test]
+    fn delayed_privacy_marker_blocks_capture_before_or_after_the_read() {
+        let settings = Settings::default();
+        for marked_at in [1, 2] {
+            let mut checks = 0;
+            let mut reads = 0;
+            let result = wait_for_clipboard_content(
+                || {
+                    reads += 1;
+                    Ok(Some(ClipboardSnapshot::Text {
+                        text: "private".into(),
+                        html: None,
+                    }))
+                },
+                || {
+                    checks += 1;
+                    CaptureSource::default().checked(Ok(checks == marked_at), Some(1), &settings)
+                },
+                || true,
+                || Duration::ZERO,
+                |_| {},
+            );
+            assert!(result.is_none());
+            assert_eq!(checks, marked_at);
+            assert_eq!(reads, marked_at - 1);
+        }
+    }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
