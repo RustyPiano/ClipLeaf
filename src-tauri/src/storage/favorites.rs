@@ -349,7 +349,10 @@ mod tests {
             .iter()
             .find(|item| item.content_type == ContentType::Image)
             .unwrap();
-        assert_eq!(Some(tiny_png()), restored_image.thumbnail);
+        assert_eq!(
+            Some(tiny_png()),
+            target.output_thumbnail(&restored_image.id).unwrap()
+        );
         assert_eq!(restored_image.copied_at, image.copied_at);
         assert_eq!(restored_image.source_url, image.source_url);
         assert_eq!(
