@@ -103,11 +103,16 @@ fn thumbnail(path: &Path) -> Option<String> {
     ))
 }
 
+#[derive(Default, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FileInfo {
+    bytes: Option<u64>,
+    thumbnail: Option<String>,
+}
+
 #[tauri::command]
-pub async fn file_info(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Vec<(Option<u64>, Option<String>)>, String> {
+pub async fn file_info(state: State<'_, AppState>, id: String) -> Result<Vec<FileInfo>, String> {
     let paths = with_storage(state.query_reader.clone(), move |storage| {
         let detail = storage.get_detail(&id)?.ok_or("Clip not found")?;
         Ok(detail.file_paths)
@@ -120,20 +125,23 @@ pub async fn file_info(
             .map(|value| {
                 let path = Path::new(value);
                 if !local(path) {
-                    return (None, None);
+                    return FileInfo::default();
                 }
                 let Ok(meta) = path.symlink_metadata() else {
-                    return (None, None);
+                    return FileInfo::default();
                 };
                 if !meta.is_file() {
-                    return (None, None);
+                    return FileInfo::default();
                 }
                 let photo = if paths.len() == 1 && crate::photos::is_photo(value) {
                     thumbnail(path)
                 } else {
                     None
                 };
-                (Some(meta.len()), photo)
+                FileInfo {
+                    bytes: Some(meta.len()),
+                    thumbnail: photo,
+                }
             })
             .collect())
     })

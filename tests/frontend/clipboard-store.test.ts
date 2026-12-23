@@ -86,7 +86,7 @@ function resetStore() {
   clipboardStore.contentDrafts = {};
   clipboardStore.editingClipId = null;
   clipboardStore.editingLabelId = null;
-  selectionStore.selectedIds.clear();
+  selectionStore.reset();
   toastStore.toasts = [];
 }
 
@@ -385,6 +385,7 @@ describe('clipboard store races', () => {
     for (const layout of ['row', 'column'] as const) {
       selectionStore.toggleSelected('second');
       selectionStore.toggleSelected('first');
+      selectionStore.retain([...selectionStore.selectedIds].map((id) => clip({ id })));
       await clipActions.useSelectedClips('opposite', { layout });
       expect(calls.at(-1)).toEqual({
         cmd: 'paste_clips',
@@ -689,6 +690,7 @@ describe('clipboard store races', () => {
     });
     selectionStore.toggleSelected('first');
     selectionStore.toggleSelected('second');
+    selectionStore.retain([...selectionStore.selectedIds].map((id) => clip({ id })));
     await clipActions.useSelectedClips();
     expect(toastStore.toasts.at(-1)?.message).toBe(i18n.t.mergeTooLarge);
     expect(logged).toEqual(['mergeTooLarge']);
@@ -765,6 +767,7 @@ describe('clipboard store races', () => {
     selectionStore.toggleSelected('first');
     selectionStore.toggleSelected('second');
     selectionStore.toggleSelected('third');
+    selectionStore.retain([...selectionStore.selectedIds].map((id) => clip({ id })));
     await clipActions.useSelectedClips('opposite');
     expect(calls).toEqual([{ ids: ['first', 'second', 'third'], mode: 'opposite' }]);
     expect(selectionStore.selectedIds.size).toBe(0);
@@ -773,6 +776,7 @@ describe('clipboard store races', () => {
     clipboardStore.autoPaste = true;
     selectionStore.toggleSelected('a');
     selectionStore.toggleSelected('b');
+    selectionStore.retain([...selectionStore.selectedIds].map((id) => clip({ id })));
     await clipActions.useSelectedClips('default');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
     expect(toastStore.toasts.at(-1)?.type).toBe('error');

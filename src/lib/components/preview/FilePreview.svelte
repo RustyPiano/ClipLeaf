@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ClipItem, ClipDetail } from '$lib/types';
+  import type { ClipItem, ClipDetail, FileInfo } from '$lib/types';
   import { invoke } from '@tauri-apps/api/core';
   import { getAbortSignal } from 'svelte';
   import { userError } from '$lib/utils/user-error';
@@ -42,7 +42,6 @@
     full?.remoteFiles?.map((file) => file.name) ?? full?.filePaths ?? decodeFilePaths(item)
   );
   const missingFiles = $derived(clipDetails.missingIndices(item.id));
-  type FileInfo = [number | null, string | null];
   let files = $state.raw<FileInfo[]>([]);
   $effect(() => {
     files = [];
@@ -64,8 +63,8 @@
     {@const path = full?.filePaths[index] ?? name}
     {@const isDir = info?.directory ?? looksLikeDirectory(name)}
     {@const unavailable = missingFiles.has(index)}
-    {@const size = files[index]?.[0]}
-    {@const photo = files[index]?.[1]}
+    {@const size = files[index]?.bytes}
+    {@const photo = files[index]?.thumbnail}
     <li class="group flex items-center">
       <button
         type="button"

@@ -181,7 +181,7 @@ test('selected files can be used one at a time in file order', async ({ page }) 
 test('photo metadata removal is previewed before the file is used', async ({ page }) => {
   await page.evaluate(() => {
     const w = window as any;
-    w.fileInfo = { 'clip-8': [[2048, w.readImage('thumb', 'clip-9')]] };
+    w.fileInfo = { 'clip-8': [{ bytes: 2048, thumbnail: w.readImage('thumb', 'clip-9') }] };
   });
   await page.locator('#clip-item-clip-8').hover();
   await expect(page.locator('aside img.photo')).toBeVisible();

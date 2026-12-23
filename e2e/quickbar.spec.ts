@@ -999,6 +999,7 @@ test('old compression results cannot replace or paste a new choice', async ({ pa
   await expect(page.locator('aside figcaption')).toContainText('499 KB');
   await input.press('Escape');
   await page.setViewportSize({ width: 510, height: 450 });
+  await expect(page.locator('aside')).toHaveCount(0);
   await input.press('Control+k');
   await page.getByPlaceholder('Search actions').fill('compress');
   await page.locator('#action-compress').click();

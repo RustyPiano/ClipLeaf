@@ -370,6 +370,10 @@ class ClipActions {
     if (!selectionStore.selectedIds.size || this.isUsing || clipboardStore.interactionPending)
       return false;
     const selected = selectionStore.selectedItems(clipboardStore.panelItems);
+    if (selected.length !== selectionStore.selectedIds.size) {
+      toastStore.add(i18n.t.operationFailed, 'error');
+      return false;
+    }
     const kind = selectionKind(selected);
     if (command === 'paste_clips' && kind === 'sequence' && !options) {
       if (mode === 'opposite') {
@@ -390,7 +394,7 @@ class ClipActions {
             (item) =>
               item.contentType === 'text' || (options?.includePaths && item.contentType === 'files')
           );
-    const ids = selected.length ? items.map((item) => item.id) : [...selectionStore.selectedIds];
+    const ids = items.map((item) => item.id);
     if (!sequence && kind === 'stitch') {
       const revision = selectionStore.beginUse();
       this.isUsing = true;
