@@ -4,13 +4,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { removeAnnotation } from '$lib/annotation/canvas';
 import { i18n } from '$lib/i18n';
 import { quickbarLabels } from '$lib/i18n/quickbar';
+import { selectionKind, selectionOutput } from '$lib/stores/selection-output.svelte';
 import { clipActions } from '$lib/stores/clip-actions.svelte';
 import { clipboardStore as store } from '$lib/stores/clipboard.svelte';
 import { clipDetails } from '$lib/stores/clip-details.svelte';
 import { phoneLink } from '$lib/stores/phone.svelte';
 import { phoneText } from '$lib/i18n/phone';
 import { toastStore } from '$lib/stores/toast.svelte';
-import type { ClipDetail, ClipItem, ImagePreview, PasteMode, TableLayout } from '$lib/types';
+import type { ClipDetail, ClipItem, ImagePreview, PasteMode } from '$lib/types';
 import { userError } from '$lib/utils/user-error';
 import { isMac, isWindows } from '$lib/utils/platform';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
@@ -42,11 +43,12 @@ export interface Action {
   id: string;
   label: string;
   pinyin?: string;
-  run: (mode: PasteMode, result: string, image?: ImagePreview) => unknown;
+  run: (mode: PasteMode, result: string, image?: ImagePreview, option?: number) => unknown;
   tablePreview?: () => Promise<string[]>;
-  layout?: TableLayout;
+  optionPinyin?: string[];
+  outputFile?: string;
   imagePreview?: (option: number) => Promise<ImagePreview>;
-  preview?: () => string | Promise<string | null>;
+  preview?: (option?: number) => string | Promise<string | null>;
   compareOriginal?: boolean;
   options?: string[];
   availableOptions?: number;
@@ -77,17 +79,35 @@ export interface ActionHost {
   filter: (app: string) => void;
 }
 
-export function matchesAction(action: MenuEntry, query: string) {
-  const needle = query.trim().toLowerCase();
-  if (action.label.toLowerCase().includes(needle)) return true;
-  if (!action.pinyin) return false;
-  const syllables = action.pinyin.split(' ');
+function matchesPinyin(pinyin: string | undefined, needle: string) {
+  if (!pinyin) return false;
+  const syllables = pinyin.split(' ');
   return (
     syllables.join('').includes(needle) ||
     syllables
       .map((word) => word[0])
       .join('')
       .includes(needle)
+  );
+}
+
+export function matchingOption(action: Action, query: string) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return -1;
+  return (
+    action.options?.findIndex(
+      (label, index) =>
+        label.toLowerCase().includes(needle) || matchesPinyin(action.optionPinyin?.[index], needle)
+    ) ?? -1
+  );
+}
+
+export function matchesAction(action: MenuEntry, query: string) {
+  const needle = query.trim().toLowerCase();
+  return (
+    action.label.toLowerCase().includes(needle) ||
+    matchesPinyin(action.pinyin, needle) ||
+    (!('children' in action) && matchingOption(action, query) >= 0)
   );
 }
 
@@ -322,10 +342,27 @@ function linkActions(item: ClipItem, text: string) {
   return actions;
 }
 
-function formatJsonAction(text: string) {
-  return transform('formatJson', name('JSON 格式化', 'Format JSON'), 'json ge shi hua', () =>
-    formatJson(text, true)
-  );
+function formatJsonAction(text: string): Action {
+  return {
+    ...transform('formatJson', name('整理 JSON', 'Format JSON'), 'json ge shi hua', (option = 0) =>
+      formatJson(text, option === 0)
+    ),
+    options: [name('展开', 'Expand'), name('压缩', 'Minify')],
+    optionPinyin: ['zhan kai', 'ya suo'],
+  };
+}
+
+function lineAction(text: string): Action {
+  return {
+    ...transform(
+      'sort',
+      name('排序或去重', 'Sort or remove duplicates'),
+      'pai xu huo qu chong',
+      (option = 0) => transformLines(text, option === 0)
+    ),
+    options: [name('排序', 'Sort lines'), name('去掉重复', 'Remove duplicate lines')],
+    optionPinyin: ['an hang pai xu', 'an hang qu chong'],
+  };
 }
 
 function imageActions(item: ClipItem, imageText: ClipDetail['imageText'] | undefined) {
@@ -388,12 +425,7 @@ export function contentActions(
     } else if (link) {
       actions.push(...linkActions(item, text));
     } else if (json) {
-      actions.push(
-        formatJsonAction(text),
-        transform('compactJson', name('JSON 压缩', 'Minify JSON'), 'json ya suo', () =>
-          formatJson(text, false)
-        )
-      );
+      actions.push(formatJsonAction(text));
     } else if (color) {
       for (const key of ['hex', 'rgb', 'hsl'] as const)
         actions.push(transform(key, key.toUpperCase(), key, () => color[key]));
@@ -421,28 +453,26 @@ export function contentActions(
       );
     if (ordinary) {
       const conversions: Action[] = [];
-      if (hasLines(text))
-        conversions.push(
-          transform('unique', name('按行去重', 'Remove duplicate lines'), 'an hang qu chong', () =>
-            transformLines(text, false)
-          ),
-          transform('sort', name('按行排序', 'Sort lines'), 'an hang pai xu', () =>
-            transformLines(text, true)
-          )
-        );
+      if (hasLines(text)) conversions.push(lineAction(text));
       if (hasLatin(text))
-        conversions.push(
-          transform('upper', name('转大写', 'Uppercase'), 'zhuan da xie', () => text.toUpperCase()),
-          transform('lower', name('转小写', 'Lowercase'), 'zhuan xiao xie', () =>
-            text.toLowerCase()
+        conversions.push({
+          ...transform(
+            'upper',
+            name('改大小写', 'Change case'),
+            'gai da xiao xie',
+            (option = 0) => {
+              if (option === 1) return text.toLowerCase();
+              if (option === 2) return capitalizeWords(text);
+              return text.toUpperCase();
+            }
           ),
-          transform(
-            'capitalize',
+          options: [
+            name('大写', 'Uppercase'),
+            name('小写', 'Lowercase'),
             name('单词首字母大写', 'Capitalize words'),
-            'dan ci shou zi mu da xie',
-            () => capitalizeWords(text)
-          )
-        );
+          ],
+          optionPinyin: ['zhuan da xie', 'zhuan xiao xie', 'dan ci shou zi mu da xie'],
+        });
       const filename = fileName(text);
       if (filename)
         conversions.push(
@@ -565,6 +595,13 @@ function onlyFolders(item: ClipItem, full: ActionDetail | null) {
 }
 
 function phoneAction(item: ClipItem, full: ActionDetail | null): Action | undefined {
+  if (phoneLink.progress.has(item.id))
+    return {
+      id: 'sendToPhone',
+      label: phoneText[i18n.locale].stop,
+      pinyin: 'ting zhi fa song',
+      run: () => phoneLink.stop(item.id),
+    };
   if (item.contentType === 'files' && onlyFolders(item, full)) return;
   return {
     id: 'sendToPhone',
@@ -620,12 +657,17 @@ function contentFeatured(
   return featured.slice(0, 2);
 }
 
-export async function runQuickAction(action: Action, host: ActionHost, original = '') {
+export async function runQuickAction(
+  action: Action,
+  host: ActionHost,
+  original = '',
+  mode: PasteMode = 'default'
+) {
   if (store.interactionPending || clipActions.isUsing || action.disabled) return;
   if (action.preview || action.imagePreview || action.tablePreview)
     return host.preview(action, original);
   try {
-    await action.run('default', '');
+    await action.run(mode, '');
   } catch (error) {
     toastStore.add(userError(error), 'error');
   }
@@ -713,7 +755,11 @@ export function actionGroups(
         pinyin: 'bu zai ji lu lai zi ' + app.toLowerCase() + ' de nei rong',
         run: async () => {
           await invoke('exclude_source', { sourceApp: app });
-          toastStore.add(labels.excluded, 'success');
+          toastStore.add(labels.excluded, 'success', () => {
+            void invoke('exclude_source', { sourceApp: app, undo: true }).catch((error) =>
+              toastStore.add(userError(error), 'error')
+            );
+          });
         },
       });
     actions.push({ id: 'source', label: i18n.format(labels.from, { app }), children });
@@ -732,9 +778,7 @@ export function sequenceAction() {
     id: 'sequence',
     label: i18n.t.sequence,
     pinyin: 'lian xu zhan tie',
-    run: async () => {
-      if (await clipActions.startSequence()) finishTip('sequence');
-    },
+    run: () => clipActions.startSequence(),
   } satisfies Action;
 }
 
@@ -744,42 +788,108 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
   const ids = items.map((item) => item.id);
   if (items.length === 1)
     actions.push(...standardActions(items[0], full).filter((action) => !action.disabled));
-  if (items.length >= 2) {
-    if (items.every((item) => item.contentType === 'image'))
-      actions.push({
-        id: 'stitch',
-        label: name('拼接图片', 'Stitch images'),
-        pinyin: 'pin jie tu pian',
-        take: 'default',
-        options: [name('竖排', 'Vertical'), name('横排', 'Horizontal')],
-        imagePreview: (option) => clipActions.prepareImage(ids, option === 1),
-        run: (mode, _, image) => clipActions.useImage(image!.token, mode),
-      });
-    else
-      actions.push({
-        id: 'merge',
-        label: store.autoPaste ? t.mergePaste : t.mergeCopy,
-        pinyin: store.autoPaste ? 'he bing zhan tie' : 'he bing fu zhi',
-        take: 'default',
-        preview: () => invoke<string>('preview_clip_text', { ids, joinLines: false }),
-        run: (mode) => clipActions.useSelectedClips(mode),
-      });
+  const kind = selectionKind(items);
+  if (kind === 'stitch') {
+    actions.push({
+      id: 'stitch',
+      label: name('拼接图片', 'Stitch images'),
+      pinyin: 'pin jie tu pian',
+      take: 'default',
+      options: [name('竖排', 'Vertical'), name('横排', 'Horizontal')],
+      imagePreview: (option) => clipActions.prepareImage(ids, option === 1),
+      run: (mode, _, image) => clipActions.useImage(image!.token, mode),
+    });
+  }
+  if (kind === 'bundle' || kind === 'merge') {
+    const files = items.reduce((n, item) => n + item.fileCount, 0);
+    actions.push({
+      id: 'merge',
+      label:
+        kind === 'bundle'
+          ? (store.autoPaste ? t.paste : t.copy) + ' ' + i18n.format(t.fileCount, { n: files })
+          : store.autoPaste
+            ? t.mergePaste
+            : t.mergeCopy,
+      pinyin: store.autoPaste ? 'he bing zhan tie' : 'he bing fu zhi',
+      take: 'default',
+      preview:
+        kind === 'bundle'
+          ? undefined
+          : async () => {
+              await selectionOutput.ready;
+              return selectionOutput.error ? null : selectionOutput.text;
+            },
+      run: (mode) => clipActions.useSelectedClips(mode),
+    });
+  }
+  if (items.length > 1) {
     actions.push(sequenceAction());
-    if (items.some((item) => item.contentType !== 'image')) {
-      for (const layout of ['row', 'column'] as const) {
-        const row = layout === 'row';
-        actions.push({
-          id: layout,
-          layout,
-          label: row
-            ? name('粘贴为一行', 'Paste as a row')
-            : name('粘贴为一列', 'Paste as a column'),
-          pinyin: row ? 'zhan tie wei yi hang' : 'zhan tie wei yi lie',
-          take: 'default',
-          tablePreview: () => invoke<string[]>('preview_table_cells', { ids }),
-          run: (mode) => clipActions.useSelectedClips(mode, { layout }),
-        });
-      }
+    const words = items.filter((item) => item.contentType === 'text');
+    const withFiles = items.filter((item) => item.contentType !== 'image');
+    const includePaths = withFiles.some((item) => item.contentType === 'files');
+    const cells = async () => {
+      await selectionOutput.ready;
+      if (selectionOutput.error) throw new Error(selectionOutput.error);
+      if (!includePaths) return selectionOutput.lines;
+      const values = await invoke<string[]>('preview_table_cells', {
+        ids: withFiles.map((item) => item.id),
+      });
+      const templates = selectionOutput.replacements;
+      return values.map((value, index) => templates?.[withFiles[index].id] ?? value);
+    };
+    if (includePaths)
+      actions.push({
+        id: 'paths',
+        label: words.length
+          ? name('合并文字和文件路径', 'Merge text and file paths')
+          : name('合并文件路径', 'Merge file paths'),
+        pinyin: 'he bing wen jian lu jing',
+        take: 'default',
+        preview: async () => (await cells()).join(selectionOutput.separator),
+        run: (mode) => clipActions.useSelectedClips(mode, { includePaths: true }),
+      });
+    if (words.length && hasLines(selectionOutput.text)) {
+      const sort = lineAction(selectionOutput.text);
+      actions.push({
+        ...sort,
+        compareOriginal: false,
+        run: async (mode, text) => {
+          if (await selectionOutput.check()) await sort.run(mode, text);
+        },
+      });
+    }
+    if (withFiles.length > 1) {
+      actions.push({
+        id: 'column',
+        label: includePaths
+          ? name('合并为表格（含文件路径）', 'Table with file paths')
+          : name('合并成表格', 'Merge as table'),
+        pinyin: 'he bing cheng biao ge',
+        take: 'default',
+        options: [name('粘贴为一列', 'Paste as a column'), name('粘贴为一行', 'Paste as a row')],
+        optionPinyin: ['zhan tie wei yi lie', 'zhan tie wei yi hang'],
+        tablePreview: cells,
+        run: (mode, _text, _image, option) =>
+          clipActions.useSelectedClips(mode, {
+            layout: option === 1 ? 'row' : 'column',
+            includePaths,
+          }),
+      });
+    }
+    if (words.length) {
+      const outputFile = name('合并内容.txt', 'Merged text.txt');
+      actions.push({
+        id: 'copyFile',
+        outputFile,
+        label: name('转为文件', 'Convert to file'),
+        pinyin: 'zhuan wei wen jian',
+        take: 'default',
+        preview: async () => {
+          await selectionOutput.ready;
+          return selectionOutput.error ? null : selectionOutput.text;
+        },
+        run: (mode, text) => clipActions.useMergedFile(words[0].id, outputFile, text, mode),
+      });
     }
   }
   const pinned = items.every((item) => item.isPinned);

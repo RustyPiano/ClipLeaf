@@ -1,4 +1,5 @@
-import { SvelteSet } from 'svelte/reactivity';
+import type { ClipItem } from '$lib/types';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { RequestSequencer } from '$lib/utils/request-sequencer';
 
 export type QuickBarPanel = 'recent' | 'pinned';
@@ -13,7 +14,8 @@ class SelectionStore {
   selectedId = $state<string | null>(null);
   selectedIds = new SvelteSet<string>();
   private uses = new RequestSequencer();
-  private anchorId: string | null = null;
+  private span: { id: string; added: boolean }[] = [];
+  private retained = new SvelteMap<string, ClipItem>();
 
   index(items: readonly Item[]) {
     return Math.max(
@@ -22,10 +24,26 @@ class SelectionStore {
     );
   }
 
-  selectedItems<T extends Item>(items: readonly T[]) {
+  retain(items: readonly ClipItem[]) {
+    if (!this.selectedIds.size) return;
+    for (const item of items) {
+      if (this.selectedIds.has(item.id)) this.retained.set(item.id, item);
+    }
+  }
+
+  patch(id: string, changes: Partial<ClipItem>) {
+    const item = this.retained.get(id);
+    if (item) this.retained.set(id, { ...item, ...changes });
+  }
+
+  retainedItem(id: string) {
+    return this.retained.get(id);
+  }
+
+  selectedItems(items: readonly ClipItem[]) {
     if (!this.selectedIds.size) return [];
     const byId = new Map(items.map((item) => [item.id, item]));
-    return [...this.selectedIds].flatMap((id) => byId.get(id) ?? []);
+    return [...this.selectedIds].flatMap((id) => byId.get(id) ?? this.retained.get(id) ?? []);
   }
 
   setSelectedIndex(index: number, items: readonly Item[]) {
@@ -40,54 +58,79 @@ class SelectionStore {
   }
 
   extendSelection(delta: number, items: readonly Item[]) {
-    const from = this.index(items);
-    if (!this.hasAnchor(items)) this.anchorId = items[from]?.id ?? null;
-    this.setSelectedIndex(from + delta, items);
-    this.selectRange(items);
+    const index = this.index(items);
+    const current = items[index];
+    if (!current) return;
+    if (this.span.at(-1)?.id !== current.id) {
+      this.span = [];
+      this.include(current.id);
+    }
+    const next = items[index + delta];
+    if (!next) return;
+    this.setSelectedIndex(index + delta, items);
+    if (this.span.at(-2)?.id === next.id) {
+      const last = this.span.pop()!;
+      if (last.added) this.remove(last.id);
+    } else this.include(next.id);
+  }
+
+  private include(id: string) {
+    this.span.push({ id, added: !this.selectedIds.has(id) });
+    this.selectedIds.add(id);
   }
 
   extendTo(id: string, items: readonly Item[]) {
-    this.setSelectedIndex(
-      items.findIndex((item) => item.id === id),
-      items
-    );
-    if (this.hasAnchor(items)) return this.selectRange(items);
-    this.selectedIds.clear();
-    this.toggleSelected(id);
+    const end = items.findIndex((item) => item.id === id);
+    const last = [...this.selectedIds].at(-1);
+    const start = items.findIndex((item) => item.id === last);
+    const step = start > end ? -1 : 1;
+    this.setSelectedIndex(end, items);
+    this.span = [];
+    for (let i = start < 0 ? end : start; i !== end + step; i += step)
+      this.selectedIds.add(items[i].id);
   }
 
-  private hasAnchor(items: readonly Item[]) {
-    return this.selectedIds.size > 0 && items.some((item) => item.id === this.anchorId);
+  reorder(ids: string[]) {
+    this.cancelUse();
+    this.span = [];
+    this.selectedIds.clear();
+    for (const id of ids) this.selectedIds.add(id);
   }
 
-  private selectRange(items: readonly Item[]) {
-    const anchor = items.findIndex((item) => item.id === this.anchorId);
-    const cursor = this.index(items);
-    this.selectedIds.clear();
-    if (anchor === cursor) return;
-    for (const item of items.slice(Math.min(anchor, cursor), Math.max(anchor, cursor) + 1))
-      this.selectedIds.add(item.id);
+  resetCursor() {
+    this.selectedId = null;
+    this.span = [];
   }
 
   reset(panel: QuickBarPanel = 'recent') {
-    this.panel = panel;
-    this.resetSelection();
     this.cancelUse();
+    this.panel = panel;
+    this.resetCursor();
+    this.clearSelection();
   }
 
-  resetSelection() {
-    this.selectedId = null;
-    this.clearSelection();
+  private remove(id: string) {
+    this.retained.delete(id);
+    this.selectedIds.delete(id);
+  }
+
+  forget(id: string) {
+    if (!this.selectedIds.has(id)) return;
+    this.span = [];
+    this.remove(id);
   }
 
   toggleSelected(id: string) {
     this.cancelUse();
-    if (!this.selectedIds.delete(id)) this.selectedIds.add(id);
-    this.anchorId = id;
+    this.span = [];
+    if (this.selectedIds.has(id)) this.remove(id);
+    else this.selectedIds.add(id);
   }
 
   clearSelection() {
     if (this.selectedIds.size) this.cancelUse();
+    this.span = [];
+    this.retained.clear();
     this.selectedIds.clear();
   }
 

@@ -22,6 +22,8 @@
 
   let {
     displayItems,
+    repeating,
+    onUse,
     selectedIndex,
     previewTransferId,
     canReorder,
@@ -39,6 +41,8 @@
     suggestMenu,
   }: {
     displayItems: ClipItem[];
+    repeating: boolean;
+    onUse: (item: ClipItem, position: number) => void;
     selectedIndex: number;
     previewTransferId?: string;
     canReorder: boolean;
@@ -353,6 +357,17 @@
     return true;
   }
 
+  export function jump(key: string) {
+    const next =
+      key === 'Home'
+        ? 0
+        : key === 'End'
+          ? displayItems.length - 1
+          : selectedIndex + (key === 'PageUp' ? -8 : 8);
+    selectionStore.setSelectedIndex(next, displayItems);
+    revealSelection();
+  }
+
   export function move(delta: number, extend: boolean) {
     if (history) {
       const next = selectedIndex + delta;
@@ -360,15 +375,14 @@
       if (next >= displayItems.length - 10) void history.loadMore('older');
       if ((next < 0 && history.hasNewer) || (next >= displayItems.length && history.hasOlder))
         return;
-      selectionStore.move(delta, displayItems);
+      selectionStore.setSelectedIndex(next, displayItems);
     } else {
       if (extend) selectionStore.extendSelection(delta, displayItems);
       else if (gallery) {
         const next = selectedIndex + 2 * delta;
         if (next >= 0 && next < displayItems.length)
           selectionStore.setSelectedIndex(next, displayItems);
-      } else if (multiCount) selectionStore.setSelectedIndex(selectedIndex + delta, displayItems);
-      else selectionStore.move(delta, displayItems);
+      } else selectionStore.setSelectedIndex(selectedIndex + delta, displayItems);
       if (
         selectionStore.panel === 'recent' &&
         selectionStore.index(displayItems) >= displayItems.length - 10
@@ -402,14 +416,39 @@
     }
   }
 
+  function collapse(row: HTMLElement) {
+    const copy = row.cloneNode(true) as HTMLElement;
+    copy.removeAttribute('id');
+    copy.removeAttribute('role');
+    copy.inert = true;
+    copy.setAttribute('aria-hidden', 'true');
+    copy.classList.remove('clip-row');
+    Object.assign(copy.style, {
+      position: 'absolute',
+      left: row.offsetLeft + 'px',
+      top: row.offsetTop + 'px',
+      width: row.offsetWidth + 'px',
+      overflow: 'hidden',
+    });
+    row.parentElement!.append(copy);
+    const animation = copy.animate(
+      [
+        { height: rowHeight + 'px', opacity: 1 },
+        { height: '0px', opacity: 0 },
+      ],
+      { duration: 130, easing: 'cubic-bezier(.2,.8,.2,1)' }
+    );
+    animation.oncancel = animation.onfinish = () => copy.remove();
+  }
+
   let previousFilter = '';
   let previousDelete = clipboardStore.lastDeleted;
   let oldPositions: Map<string, DOMRect> | null = null;
   $effect.pre(() => {
     const next = [clipboardStore.filter, clipboardStore.sourceApp, selectionStore.panel].join('/');
     const removed = clipboardStore.lastDeleted;
-    const changed =
-      (previousFilter && next !== previousFilter) || (removed && removed !== previousDelete);
+    const deleting = !!removed && removed !== previousDelete && !gallery;
+    const changed = (previousFilter && next !== previousFilter) || deleting;
     previousFilter = next;
     previousDelete = removed;
     if (!clipboardStore.quickbarOpen || prefersReducedMotion.current || !resultsScroller) {
@@ -418,7 +457,11 @@
       return;
     }
     if (changed) {
-      const rows = resultsScroller.querySelectorAll('.clip-row');
+      const rows = resultsScroller.querySelectorAll<HTMLElement>('.clip-row');
+      if (deleting) {
+        const row = document.getElementById('clip-item-' + removed.id);
+        if (row && resultsScroller.contains(row)) collapse(row);
+      }
       oldPositions = new Map(Array.from(rows, (row) => [row.id, row.getBoundingClientRect()]));
     }
     if (clipboardStore.interactionPending || !oldPositions) return;
@@ -438,7 +481,7 @@
           : { opacity: before ? 0.35 : 0 };
         row.getAnimations().forEach((a) => a.cancel());
         row.animate([from, {}], {
-          duration: moved ? 220 : 160,
+          duration: deleting ? 130 : moved ? 220 : 160,
           easing: 'cubic-bezier(.2,.8,.2,1)',
         });
       }
@@ -582,6 +625,7 @@
     {#if !gallery && !drag && selectedIndex >= 0 && selectedIndex < displayItems.length}
       <div
         class="row-indicator"
+        class:still={repeating}
         aria-hidden="true"
         style:transform={`translateY(${rowTop(selectedIndex)}px)`}
       ></div>
@@ -624,7 +668,7 @@
         onSelect={() => selectionStore.setSelectedIndex(position, displayItems)}
         onToggleSelect={() => selectionStore.toggleSelected(item.id)}
         onExtendSelect={() => selectionStore.extendTo(item.id, displayItems)}
-        onUse={() => clipActions.useClip(item)}
+        onUse={() => onUse(item, position)}
         onReorder={canReorder
           ? (press, event) => beginReorder(item, position, press, event)
           : undefined}
@@ -707,7 +751,7 @@
     cursor: grabbing;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .row-indicator {
+    .row-indicator:not(.still) {
       transition: transform 120ms var(--qb-ease);
     }
     .ordering :global(.clip-row:not(.reordering)) {

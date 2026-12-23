@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -23,6 +24,43 @@ const IMAGE_SIZES: &str = "
     LEFT JOIN image_qr q ON q.clip_id = c.id
     LEFT JOIN image_text t ON t.clip_id = c.id
     WHERE c.content_type = 'image'";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CleanupSelection {
+    id: String,
+    image_version: String,
+    timestamp: String,
+    bytes: u64,
+}
+
+#[tauri::command]
+pub async fn image_cleanup_previews(
+    app: tauri::AppHandle,
+    older_than_days: u16,
+) -> Result<Vec<CleanupSelection>, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<crate::AppState>();
+        let _migration = state.settings_write_lock.lock().unwrap();
+        ClipStorage::read(&state.storage, |storage| {
+            storage.cleanup_previews(older_than_days, super::current_timestamp())
+        })
+        .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn cutoff(days: u16, now: f64) -> Result<Option<f64>> {
+    if !DAYS.contains(&days) {
+        return Err(string_to_rusqlite_error(
+            "Invalid image cleanup period".into(),
+        ));
+    }
+    Ok((days != 0).then(|| now - f64::from(days) * 86400.))
+}
 
 fn output_bytes(root: Option<&Path>, id: &str) -> Result<u64> {
     let Some(root) = root.filter(|_| valid_id(id)) else {
@@ -78,28 +116,41 @@ impl ClipStorage {
         rows.collect()
     }
 
+    pub(crate) fn cleanup_previews(&self, days: u16, now: f64) -> Result<Vec<CleanupSelection>> {
+        let cutoff = cutoff(days, now)?;
+        super::schema::create_output_view(&self.conn)?;
+        self.register_output_bytes()?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT i.id, v.image_version, printf('%!.17g',i.timestamp), i.bytes + output_bytes(i.id)
+             FROM ({IMAGE_SIZES}) i JOIN clip_outputs v ON i.id=v.id
+             WHERE i.is_pinned=0 AND (?1 IS NULL OR i.timestamp < ?1)
+             ORDER BY i.timestamp DESC, i.id DESC"
+        ))?;
+        let rows = stmt.query_map([cutoff], |row| {
+            Ok(CleanupSelection {
+                id: row.get(0)?,
+                image_version: row.get(1)?,
+                timestamp: row.get(2)?,
+                bytes: row.get(3)?,
+            })
+        })?;
+        rows.collect()
+    }
+
     pub(crate) fn clean_images(
         storage: &Mutex<Self>,
         older_than_days: u16,
         now: f64,
         removed: &mut Vec<String>,
+        selected: &[CleanupSelection],
     ) -> Result<(ImageCleanup, bool)> {
-        if !DAYS.contains(&older_than_days) {
-            return Err(string_to_rusqlite_error(
-                "Invalid image cleanup period".into(),
-            ));
+        let cutoff = cutoff(older_than_days, now)?;
+        let mut seen = HashSet::new();
+        if selected.iter().any(|entry| !seen.insert(&entry.id)) {
+            return Err(string_to_rusqlite_error("Duplicate cleanup image".into()));
         }
-        let cutoff = (older_than_days != 0).then(|| now - f64::from(older_than_days) * 86400.);
-        let candidates = Self::read(storage, |db| {
-            let mut stmt = db.conn.prepare(
-                "SELECT id FROM clips WHERE content_type='image' AND is_pinned=0
-                 AND (?1 IS NULL OR timestamp < ?1)",
-            )?;
-            let rows = stmt.query_map([cutoff], |row| row.get::<_, String>(0))?;
-            rows.collect::<Result<Vec<_>>>()
-        })?;
         let mut bytes = 0;
-        let mut ids = candidates.into_iter();
+        let mut ids = selected.iter();
         while !ids.as_slice().is_empty() {
             let db = storage.lock().unwrap();
             bytes += db.clean_image_batch(&mut ids, cutoff, removed)?;
@@ -130,7 +181,7 @@ impl ClipStorage {
 
     fn clean_image_batch(
         &self,
-        candidates: &mut impl Iterator<Item = String>,
+        candidates: &mut std::slice::Iter<'_, CleanupSelection>,
         cutoff: Option<f64>,
         removed: &mut Vec<String>,
     ) -> Result<u64> {
@@ -139,15 +190,21 @@ impl ClipStorage {
         let mut bytes = 0u64;
         {
             let mut stmt = tx.prepare_cached(&format!(
-                "{IMAGE_SIZES} AND c.id=?1 AND c.is_pinned=0 AND (?2 IS NULL OR c.timestamp < ?2)"
+                "{IMAGE_SIZES} AND c.id=?1 AND c.is_pinned=0 AND (?2 IS NULL OR c.timestamp < ?2)
+                 AND printf('%!.17g',c.timestamp)=?3
+                 AND (SELECT image_version FROM clip_outputs WHERE id=c.id)=?4"
             ))?;
-            for id in candidates.take(BATCH_IMAGES) {
+            for item in candidates.take(BATCH_IMAGES) {
+                let id = &item.id;
                 let size = stmt
-                    .query_row(params![id, cutoff], |row| row.get::<_, u64>("bytes"))
+                    .query_row(
+                        params![id, cutoff, item.timestamp, item.image_version],
+                        |row| row.get::<_, u64>("bytes"),
+                    )
                     .optional()?;
                 if let Some(size) = size {
-                    bytes += size + output_bytes(self.output_root.as_deref(), &id)?;
-                    batch.push(id);
+                    bytes += size + output_bytes(self.output_root.as_deref(), id)?;
+                    batch.push(id.clone());
                     if bytes >= BATCH_BYTES {
                         break;
                     }
@@ -192,6 +249,38 @@ mod tests {
         }
     }
 
+    fn preview(storage: &Mutex<ClipStorage>) -> Vec<CleanupSelection> {
+        ClipStorage::read(storage, |db| db.cleanup_previews(0, NOW)).unwrap()
+    }
+
+    #[test]
+    fn cleanup_respects_selection_and_skips_changed_items() {
+        let db = memory();
+        for id in ["delete", "keep", "pinned", "used", "edited"] {
+            db.insert(&image(id, id.as_bytes()), 100).unwrap();
+        }
+        let mut selected = db.cleanup_previews(0, NOW).unwrap();
+        selected.retain(|item| item.id != "keep");
+        db.conn
+            .execute("UPDATE clips SET timestamp=timestamp+1 WHERE id='used'", [])
+            .unwrap();
+        db.conn
+            .execute("UPDATE clips SET is_pinned=1 WHERE id='pinned'", [])
+            .unwrap();
+        db.conn
+            .execute(
+                "UPDATE clips SET content_hash='changed' WHERE id='edited'",
+                [],
+            )
+            .unwrap();
+        db.insert(&image("new", b"new"), 100).unwrap();
+        let storage = Mutex::new(db);
+        let mut removed = Vec::new();
+        ClipStorage::clean_images(&storage, 0, NOW, &mut removed, &selected).unwrap();
+        assert_eq!(removed, ["delete"]);
+        assert_eq!(storage.lock().unwrap().usage().unwrap().images, 5);
+    }
+
     #[test]
     fn options_and_cleanup_use_strict_last_use_cutoffs_and_keep_other_records() {
         for (days, count) in [(7, 5), (30, 3), (90, 1), (0, 7)] {
@@ -230,8 +319,13 @@ mod tests {
             );
             let storage = Mutex::new(db);
             let mut removed = Vec::new();
-            assert!(ClipStorage::clean_images(&storage, 1, NOW, &mut removed).is_err());
-            let (result, _) = ClipStorage::clean_images(&storage, days, NOW, &mut removed).unwrap();
+            assert!(
+                ClipStorage::clean_images(&storage, 1, NOW, &mut removed, &preview(&storage))
+                    .is_err()
+            );
+            let (result, _) =
+                ClipStorage::clean_images(&storage, days, NOW, &mut removed, &preview(&storage))
+                    .unwrap();
             assert_eq!(result.images, count);
             assert_eq!(result.bytes, count as u64);
             let db = storage.into_inner().unwrap();
@@ -284,7 +378,9 @@ mod tests {
         assert!(usage.database_bytes >= image_bytes);
         let options = ClipStorage::read(&storage, |db| db.image_cleanup_options(NOW)).unwrap();
         assert!(options.iter().all(|o| o.images == 1 && o.bytes == bytes));
-        let (result, _) = ClipStorage::clean_images(&storage, 0, NOW, &mut Vec::new()).unwrap();
+        let (result, _) =
+            ClipStorage::clean_images(&storage, 0, NOW, &mut Vec::new(), &preview(&storage))
+                .unwrap();
         assert_eq!(result, options[3]);
         let db = storage.into_inner().unwrap();
         assert!(db.qr_result(&id).unwrap().is_none());
@@ -309,12 +405,14 @@ mod tests {
         assert_eq!(reader.usage().unwrap().images, 1);
         let storage = Mutex::new(db);
         let (result, truncated) =
-            ClipStorage::clean_images(&storage, 0, NOW, &mut Vec::new()).unwrap();
+            ClipStorage::clean_images(&storage, 0, NOW, &mut Vec::new(), &preview(&storage))
+                .unwrap();
         assert_eq!(result.images, 1);
         assert!(!truncated);
         drop(reader);
         let (retry, truncated) =
-            ClipStorage::clean_images(&storage, 0, NOW, &mut Vec::new()).unwrap();
+            ClipStorage::clean_images(&storage, 0, NOW, &mut Vec::new(), &preview(&storage))
+                .unwrap();
         assert_eq!(retry.images, 0);
         assert!(truncated);
         drop(storage);
@@ -334,7 +432,7 @@ mod tests {
         let storage = Mutex::new(db);
         let mut removed = Vec::new();
         let (result, truncated) =
-            ClipStorage::clean_images(&storage, 0, NOW, &mut removed).unwrap();
+            ClipStorage::clean_images(&storage, 0, NOW, &mut removed, &preview(&storage)).unwrap();
         assert_eq!(result.images, BATCH_IMAGES + 1);
         assert_eq!(result.bytes, (BATCH_IMAGES + 1) as u64 * 32768);
         assert!(truncated);

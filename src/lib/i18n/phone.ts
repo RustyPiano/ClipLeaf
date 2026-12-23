@@ -2,6 +2,9 @@ export const phoneText = {
   'zh-CN': {
     connect: '连接手机',
     send: '发到手机',
+    stop: '停止发送',
+    stopped: '已停止发送',
+    reconnect: '重新连接并发送',
     scan: '用手机相机扫码',
     scanToSend: '用手机相机扫码，连上后自动发送这条内容',
     qrLabel: '扫码连接手机',
@@ -22,6 +25,9 @@ export const phoneText = {
   en: {
     connect: 'Connect phone',
     send: 'Send to phone',
+    stop: 'Stop sending',
+    stopped: 'Sending stopped',
+    reconnect: 'Reconnect and send',
     scan: 'Scan with your phone camera',
     scanToSend: 'Scan with your phone camera. This item is sent once it connects.',
     qrLabel: 'QR code to connect your phone',

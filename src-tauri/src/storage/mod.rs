@@ -1,8 +1,9 @@
 pub(crate) mod annotations;
 pub(crate) mod clip_images;
+mod edit;
 mod favorites;
 mod fts;
-mod image_cleanup;
+pub(crate) mod image_cleanup;
 mod image_qr;
 pub(crate) mod image_queue;
 mod maintenance;
@@ -374,7 +375,7 @@ pub struct ExportedClip {
     pub source_url: Option<String>,
 }
 
-pub const UNDO_DURATION: std::time::Duration = std::time::Duration::from_secs(5);
+pub const UNDO_DURATION: std::time::Duration = std::time::Duration::from_secs(9);
 
 #[derive(Clone)]
 pub(crate) struct DeletedClip {

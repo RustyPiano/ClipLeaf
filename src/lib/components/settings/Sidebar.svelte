@@ -13,11 +13,16 @@
   } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import { settingsText } from '$lib/i18n/settings';
+  import { deviceText } from '$lib/i18n/devices';
+  import { phoneText } from '$lib/i18n/phone';
+  import { quickbarLabels } from '$lib/i18n/quickbar';
+  import { quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
   import type { SettingsTab } from '$lib/types';
 
   let {
     activeTab,
     tabLabels,
+    apps,
     saving,
     onBack,
     onSelect,
@@ -26,6 +31,7 @@
   }: {
     activeTab: SettingsTab;
     tabLabels: Record<SettingsTab, string>;
+    apps: string[];
     saving: boolean;
     onBack?: () => void;
     onSelect: (tab: SettingsTab) => void;
@@ -44,6 +50,24 @@
         t.autoPaste,
         t.autostart,
         t.settingsTray,
+        t.trayClickOpensQuickbar,
+        t.trayClickOpensQuickbarDesc,
+        t.trayTextLength,
+        t.maxPinnedInTray,
+        t.maxRecentInTray,
+        t.themeSystem,
+        t.themeLight,
+        t.themeDark,
+        t.themePink,
+        labels.onSelect,
+        labels.richContent,
+        labels.preserve,
+        labels.plain,
+        labels.alwaysPlain,
+        t.pasteFormatTakePlainDesc,
+        t.pasteFormatGlobalPlainDesc,
+        t.resetSettingsDesc,
+        labels.accessibilityRequired,
         t.themeMode,
         t.language,
         t.pasteFormat,
@@ -60,6 +84,14 @@
         t.openClipLeaf,
         t.pinnedShortcut,
         t.previousShortcut,
+        t.previousShortcutHint,
+        t.winVOpensQuickbar,
+        t.winVOpensQuickbarDesc,
+        labels.inWindow,
+        labels.switchPanel,
+        ...(Object.keys(quickbarShortcuts) as (keyof typeof quickbarShortcuts)[]).map((key) =>
+          key === 'pause' || key === 'previewShortcut' ? quickbarLabels[i18n.locale][key] : t[key]
+        ),
         '快捷键 键盘 keyboard shortcut win+v',
       ],
     },
@@ -76,6 +108,25 @@
         labels.historyLimit,
         t.skipSecrets,
         t.ignoreConcealed,
+        t.ignoreConcealedDesc,
+        t.skipSecretsDesc,
+        t.ignoredAppsDesc,
+        labels.chooseApp,
+        labels.recordApps,
+        t.cleanTrackingLinksDesc,
+        t.trackingExcludedDomains,
+        t.trackingExcludedDomainsDesc,
+        t.maxTextBytesDesc,
+        t.maxImageDimensionDesc,
+        labels.capacity,
+        labels.links,
+        labels.privacy,
+        labels.month,
+        labels.year,
+        t.noExpiry,
+        t.oneDay,
+        quickbarLabels[i18n.locale].pause,
+        ...apps,
         '记录 暂停 保留 密码 隐私 链接 跟踪 域名 容量 限制 history pause retention privacy password apps tracking limit',
       ],
     },
@@ -85,18 +136,39 @@
       keywords: [
         t.selectDataLocation,
         labels.cleanImages,
+        labels.cleanImagesDesc,
+        t.storageUsage,
+        t.currentLocation,
+        t.changeLocation,
+        t.openFolder,
+        t.favoritesBackup,
+        t.exportFavorites,
+        t.importFavorites,
+        t.clearHistoryTitle,
+        t.clearHistoryAction,
+        t.deleteOldBackups,
+        t.oldBackups,
         '删除 清空 清理 图片 空间 位置 导出 导入 备份 delete remove clear storage images backup import export',
       ],
     },
     {
       id: 'phone',
       icon: Smartphone,
-      keywords: ['扫码 二维码 互传 手机 phone iphone android qr'],
+      keywords: [
+        phoneText[i18n.locale].scan,
+        phoneText[i18n.locale].cardText,
+        phoneText[i18n.locale].disconnect,
+        '扫码 二维码 互传 手机 phone iphone android qr',
+      ],
     },
     {
       id: 'devices',
       icon: Laptop,
-      keywords: [t.settingsDevices, '设备 同步 电脑 共享 收藏 配对 devices sync pair favorites'],
+      keywords: [
+        t.settingsDevices,
+        ...Object.values(deviceText[i18n.locale]).filter((value) => typeof value === 'string'),
+        '设备 同步 电脑 共享 收藏 配对 devices sync pair favorites',
+      ],
     },
     {
       id: 'about',
@@ -105,6 +177,13 @@
         t.checkUpdate,
         t.diagnostics,
         labels.feedback,
+        t.autoCheckUpdates,
+        t.autoCheckUpdatesDesc,
+        t.copyDiagnostics,
+        t.diagnosticsDesc,
+        t.openLogs,
+        t.installUpdate,
+        t.restartNow,
         '版本 更新 反馈 日志 诊断 version update feedback log',
       ],
     },
@@ -117,8 +196,25 @@
         .includes(query.trim().toLowerCase())
     )
   );
+  function gap(id: SettingsTab, index: number) {
+    return index > 0 && !query && (id === 'phone' || id === 'about');
+  }
+  const offset = $derived.by(() => {
+    let y = 0;
+    for (const [index, tab] of filtered.entries()) {
+      if (gap(tab.id, index)) y += 13;
+      if (tab.id === activeTab) return y;
+      y += 40;
+    }
+    return null;
+  });
+
   let search: HTMLInputElement;
   let nav: HTMLElement;
+
+  export function isSearching() {
+    return document.activeElement === search;
+  }
 
   export function focusSearch() {
     search.focus({ preventScroll: true });
@@ -184,12 +280,17 @@
   </div>
   <div class="subject">{t.settings}</div>
   <nav id="settings-tabs" bind:this={nav} aria-label={t.settings}>
+    {#if offset !== null}<div
+        class="indicator"
+        style:transform={`translateY(${offset}px)`}
+        aria-hidden="true"
+      ></div>{/if}
     {#each filtered as tab, i (tab.id)}
       <button
         type="button"
         aria-current={activeTab === tab.id ? 'page' : undefined}
         class="settings-no-press"
-        class:gap={i > 0 && !query && (tab.id === 'phone' || tab.id === 'about')}
+        class:gap={gap(tab.id, i)}
         onkeydown={handleKey}
         onclick={() => onSelect(tab.id)}
       >
@@ -255,6 +356,7 @@
     font-size: 13px;
   }
   nav {
+    position: relative;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -272,12 +374,27 @@
     font-size: 14px;
     width: 100%;
   }
-  button:hover {
+  button:hover:not([aria-current]) {
     background: var(--qb-hover);
     color: var(--foreground);
   }
-  button[aria-current] {
+  .indicator {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 4px;
+    height: 40px;
+    border-radius: 10px;
     background: var(--qb-selection);
+    pointer-events: none;
+  }
+  @media (max-width: 470px) {
+    .indicator {
+      display: none;
+    }
+    button[aria-current] {
+      background: var(--qb-selection);
+    }
   }
   button.gap {
     margin-top: 13px;
@@ -305,13 +422,22 @@
     }
   }
   @media (prefers-reduced-motion: no-preference) {
+    .indicator {
+      transition: transform 120ms var(--qb-ease);
+    }
     nav,
     .subject {
-      animation: slide-in 180ms var(--qb-ease);
+      animation:
+        slide-in 180ms var(--qb-ease),
+        fade-in 130ms ease;
+    }
+    @keyframes fade-in {
+      from {
+        opacity: 0;
+      }
     }
     @keyframes slide-in {
       from {
-        opacity: 0;
         translate: 22px 0;
       }
     }

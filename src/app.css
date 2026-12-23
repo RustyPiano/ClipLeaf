@@ -1018,3 +1018,19 @@ html.switching-theme::view-transition-new(root) {
     scroll-behavior: auto !important;
   }
 }
+
+@container (width < 315px) {
+  .qb-count {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qb-body > main > :is(.qb-filter-bar, #clipboard-results) {
+    transition: opacity 130ms, translate 180ms var(--qb-ease);
+  }
+  .qb-body.side > main > :is(.qb-filter-bar, #clipboard-results) {
+    opacity: 0;
+    translate: -22px 0;
+  }
+}

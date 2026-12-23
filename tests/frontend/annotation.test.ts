@@ -8,6 +8,7 @@ import {
   fit,
   history,
   hitTest,
+  limitPan,
   metrics,
   pixels,
   redo,
@@ -31,6 +32,10 @@ test('cropped coordinates round trip and zoom keeps the pointer fixed', () => {
   const image = toImage(pointer, view);
   expect(toScreen(image, zoom(view, pointer, 2, view))).toEqual(pointer);
   expect(zoom(view, pointer, 0.1, view)).toEqual(view);
+  const enlarged = zoom(view, pointer, 20, view);
+  expect(enlarged.scale).toBe(8 * view.scale);
+  const pan = limitPan({ ...enlarged, x: 100000, y: -100000 }, box, 532, 432);
+  expect(toScreen({ x: box.x, y: box.y + box.height }, pan)).toEqual({ x: 24, y: 408 });
 });
 
 test('hollow strokes, solid text and masks, topmost shape and arrowhead', () => {

@@ -14,6 +14,7 @@ mod output;
 mod paste;
 mod phone;
 mod photos;
+mod preview;
 mod qr;
 mod search;
 mod secrets;
@@ -555,6 +556,12 @@ fn main() {
             get_storage_usage,
             commands::image_cleanup_options,
             commands::clean_images,
+            storage::image_cleanup::image_cleanup_previews,
+            phone::cancel_phone_send,
+            preview::save_plain_copy,
+            preview::file_info,
+            preview::start_file_sequence,
+            preview::undo_text_edit,
             commands::choose_settings_path,
             commands::use_file_selection,
             count_expired_clips,

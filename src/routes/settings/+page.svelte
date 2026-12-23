@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { onMount, tick } from 'svelte';
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
@@ -24,6 +25,33 @@
 
   let { initialTab, onBack }: { initialTab?: string; onBack?: () => void } = $props();
   let sidebar: ReturnType<typeof Sidebar>;
+  let storage = $state<ReturnType<typeof StorageSettings>>();
+  let shell: HTMLDivElement;
+  let leaving = $state(false);
+
+  async function leave() {
+    if (!onBack || leaving || changingDataPath) return;
+    if (!prefersReducedMotion.current) {
+      leaving = true;
+      for (const element of shell.querySelectorAll('nav,.subject,h2')) {
+        element.animate([{ translate: '0 0' }, { translate: '22px 0' }], {
+          duration: 180,
+          easing: 'cubic-bezier(.2,.8,.2,1)',
+          fill: 'forwards',
+        });
+      }
+      const animation = shell.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 130,
+        fill: 'forwards',
+      });
+      const finished = await animation.finished.then(
+        () => true,
+        () => false
+      );
+      if (!finished || !shell?.isConnected) return;
+    }
+    onBack();
+  }
   let query = $state('');
   let empty = $state(false);
   const labels = $derived(settingsText[i18n.locale]);
@@ -81,6 +109,7 @@
 
   function handleKey(event: KeyboardEvent) {
     if (
+      leaving ||
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
@@ -88,18 +117,33 @@
       shortcuts?.isRecording()
     )
       return;
-    if (event.key === 'Escape') {
-      if (query) {
-        event.preventDefault();
+    const editable =
+      event.target instanceof HTMLElement &&
+      event.target.matches(
+        'input:not([type=radio],[type=checkbox]),textarea,[contenteditable=true]'
+      );
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 'z' &&
+      (!editable || (sidebar.isSearching() && !query))
+    ) {
+      if (toastStore.undo()) event.preventDefault();
+      return;
+    }
+    if (
+      event.key === 'Escape' ||
+      (event.key === 'Backspace' && !query && !event.repeat && (sidebar.isSearching() || !editable))
+    ) {
+      event.preventDefault();
+      if (storage?.cancelCleanup()) return;
+      if (onBack) void leave();
+      else if (query) {
         sidebar.clearQuery();
         sidebar.focusSearch();
-      } else if (!onBack && activeTab === 'phone') {
-        event.preventDefault();
+      } else if (activeTab === 'phone') {
         void switchTab('general');
         sidebar.focusSearch();
-      } else if (onBack && !changingDataPath) {
-        event.preventDefault();
-        onBack();
       }
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault();
@@ -114,17 +158,23 @@
     if (!content || activeTab !== tab) return;
     content.scrollTop = scrollPositions[tab] ?? 0;
     if (query.trim()) {
-      const target = Array.from(
-        content.querySelectorAll<HTMLElement>('label, h3, summary, button, span')
-      ).find((node) => node.textContent?.toLowerCase().includes(query.trim().toLowerCase()));
+      const search = query.trim().toLowerCase();
+      const matches = (node: HTMLElement) => node.textContent?.toLowerCase().includes(search);
+      const target =
+        Array.from(content.querySelectorAll<HTMLElement>('label, summary')).find(matches) ??
+        Array.from(content.querySelectorAll<HTMLElement>('h3,button,span,p')).find(matches);
       if (target) {
         const group = target.closest('details');
         if (group) group.open = true;
         target.scrollIntoView({ block: 'nearest' });
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
-          target.animate([{ background: 'var(--qb-pick)' }, { background: 'transparent' }], {
-            duration: 850,
-          });
+        if (!prefersReducedMotion.current)
+          (target.closest('.settings-rows > *, .setting,li') ?? target).animate(
+            [{ background: 'var(--qb-pick)' }, { background: 'transparent' }],
+            {
+              duration: 1600,
+              easing: 'ease-out',
+            }
+          );
       }
     }
     if (shortcutRequest && shortcuts) {
@@ -332,12 +382,17 @@
 
 <svelte:window onkeydown={handleKey} />
 
-<div class="settings-shell" class:embedded={!!onBack}>
+<div class="settings-shell" class:embedded={!!onBack} bind:this={shell} inert={leaving}>
   <Sidebar
     bind:this={sidebar}
     {tabLabels}
     {activeTab}
-    {onBack}
+    onBack={onBack ? leave : undefined}
+    apps={[
+      ...recentApps,
+      ...(settings?.ignoredApps ?? []),
+      ...(settings?.trackingExcludedDomains ?? []),
+    ]}
     onSelect={switchTab}
     bind:query
     bind:empty
@@ -370,6 +425,7 @@
               <PhoneSettings />
             {:else if activeTab === 'storage'}
               <StorageSettings
+                bind:this={storage}
                 {currentDataPath}
                 {loadingDataPath}
                 {dataPathError}

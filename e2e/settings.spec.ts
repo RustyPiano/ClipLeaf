@@ -84,10 +84,24 @@ useTauriMock('settings', () => {
       return args.purpose === 'location' ? '/qa/new-data' : '/qa/favorites.json';
     if (cmd === 'export_favorites') return { exported: 3, skipped: 2 };
     if (cmd === 'count_expired_clips') return 2;
+    if (cmd === 'get_diagnostics') return 'ClipLeaf diagnostics';
     if (cmd === 'get_storage_usage') return structuredClone(w.storageUsage);
     if (cmd === 'image_cleanup_options') {
       if (w.failImageCleanupOptions) throw new Error('options unavailable');
       return structuredClone(w.imageCleanupOptions);
+    }
+    if (cmd === 'image_cleanup_previews') {
+      const range = w.imageCleanupOptions.find(
+        (option: any) => option.olderThanDays === args.olderThanDays
+      );
+      return Array.from({ length: range.images }, (_, index) => ({
+        id: 'photo-' + index,
+        imageVersion: 'v1',
+        timestamp: String(index + 1),
+        bytes:
+          Math.floor((range.bytes * (index + 1)) / range.images) -
+          Math.floor((range.bytes * index) / range.images),
+      }));
     }
     if (cmd === 'clean_images') {
       if (w.holdCleanImages) {
@@ -98,10 +112,11 @@ useTauriMock('settings', () => {
       }
       if (w.failCleanImages) throw new Error('clean unavailable');
       if (![7, 30, 90, 0].includes(args.olderThanDays)) throw new Error('invalid retention');
-      const selected = w.imageCleanupOptions.find(
-        (opt: any) => opt.olderThanDays === args.olderThanDays
-      ) ?? { olderThanDays: args.olderThanDays, images: 0, bytes: 0 };
-      const cleaned = structuredClone(selected);
+      const cleaned = {
+        olderThanDays: args.olderThanDays,
+        images: args.selected.length,
+        bytes: args.selected.reduce((total: number, item: any) => total + item.bytes, 0),
+      };
       w.storageUsage = {
         ...w.storageUsage,
         total: Math.max(w.storageUsage.pinned, w.storageUsage.total - cleaned.images),
@@ -713,6 +728,11 @@ test('About keeps updates beside the version and groups diagnostic actions', asy
     expect(await page.getByRole('button', { name }).getAttribute('class')).toBe(outline);
   }
   await report.click();
+  expect((await calls(page, 'get_diagnostics', 'copy_plain_text', 'open_url')).slice(-3)).toEqual([
+    { cmd: 'get_diagnostics', args: {} },
+    { cmd: 'copy_plain_text', args: { text: 'ClipLeaf diagnostics' } },
+    { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf/issues/new' } },
+  ]);
   expect((await calls(page, 'open_url')).map((call) => call.args.url)).toEqual([
     'https://github.com/RustyPiano/ClipLeaf',
     'https://github.com/RustyPiano/ClipLeaf/issues/new',
@@ -1433,8 +1453,12 @@ test('storage image cleanup shows breakdown, disables empty ranges, cleans with 
   await radios.nth(1).check();
   const confirmBtn = page.getByRole('button', { name: 'Clean 18 images (20.0 MB)', exact: true });
   await expect(confirmBtn).toBeEnabled();
+  await expect(page.locator('.thumbs button')).toHaveCount(18);
+  await page.clock.install();
   await confirmBtn.click();
-
+  await expect(page.getByRole('button', { name: /Undo/ })).toBeVisible();
+  expect(await calls(page, 'clean_images')).toEqual([]);
+  await page.clock.fastForward(8010);
   await expect(page.getByRole('button', { name: 'Cleaning…' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
   await page.evaluate(() => (window as any).finishCleanImages());
@@ -1444,10 +1468,13 @@ test('storage image cleanup shows breakdown, disables empty ranges, cleans with 
   ).toBeVisible();
   await expect(page.getByText('236.0 MB', { exact: true })).toBeVisible();
   await expect(page.getByText('76.0 MB', { exact: true })).toBeVisible();
-  expect(await calls(page, 'image_cleanup_options', 'clean_images')).toEqual([
+  expect(await calls(page, 'image_cleanup_options', 'image_cleanup_previews')).toEqual([
     { cmd: 'image_cleanup_options', args: {} },
-    { cmd: 'clean_images', args: { olderThanDays: 30 } },
+    { cmd: 'image_cleanup_previews', args: { olderThanDays: 30 } },
   ]);
+  const [cleaned] = await calls(page, 'clean_images');
+  expect(cleaned.args.olderThanDays).toBe(30);
+  expect(cleaned.args.selected).toHaveLength(18);
 });
 
 test('storage image cleanup handles empty state and backend errors without faking success', async ({
@@ -1476,7 +1503,9 @@ test('storage image cleanup handles empty state and backend errors without fakin
   });
   await page.getByRole('button', { name: 'Clean images', exact: true }).click();
   await page.getByRole('radiogroup').getByRole('radio').first().check();
+  await page.clock.install();
   await page.getByRole('button', { name: /Clean 5 images/ }).click();
+  await page.clock.fastForward(8010);
   await expect(page.getByRole('alert')).toContainText('Failed to clear');
 });
 
@@ -1711,7 +1740,9 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
   await page.screenshot({ path: testInfo.outputPath('settings-storage-cleanup-select-dark.png') });
 
   await setTheme('light');
+  await page.clock.install();
   await page.getByRole('button', { name: /清理 28 张/ }).click();
+  await page.clock.fastForward(8010);
   await expect(page.getByRole('status').filter({ hasText: '已清理 28 张图片' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('settings-storage-cleanup-done.png') });
 
@@ -1814,4 +1845,46 @@ test('settings search, capture pause and yearly expiration use the stored settin
   await expect(search).toHaveValue('');
   await search.fill('max image');
   await expect(page.locator('#max-image-dimension')).toBeVisible();
+});
+
+test('cleanup keeps unchecked photos, supports undo and survives switching pages', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.imageCleanupOptions = [{ olderThanDays: 0, images: 3, bytes: 3072 }];
+  });
+  await page.route('**/clip/thumb/**', (route) =>
+    route.fulfill({ path: 'src/assets/practice.jpg', contentType: 'image/jpeg' })
+  );
+  await page.goto('/');
+  const storage = page.getByRole('button', { name: 'Storage', exact: true });
+  await storage.click();
+  await page.getByRole('button', { name: 'Clean images', exact: true }).click();
+  await page.getByRole('radio').check();
+  const photos = page.locator('.thumbs button');
+  await expect(photos).toHaveCount(3);
+  await photos.nth(1).click();
+  await expect(photos.nth(1)).toHaveAttribute('aria-pressed', 'false');
+  await expect
+    .poll(() =>
+      photos
+        .nth(1)
+        .locator('img')
+        .evaluate((img) => (img as HTMLImageElement).naturalWidth)
+    )
+    .toBeGreaterThan(0);
+  const clean = page.getByRole('button', { name: /Clean 2 images/ });
+  await page.clock.install();
+  await clean.click();
+  await page.keyboard.press('Control+z');
+  await page.clock.fastForward(9000);
+  expect(await calls(page, 'clean_images')).toHaveLength(0);
+  await clean.click();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+  await page.clock.fastForward(8100);
+  const [request] = await calls(page, 'clean_images');
+  expect(request.args.selected.map((image: any) => image.id)).toEqual(['photo-0', 'photo-2']);
+  await storage.click();
+  await expect(page.getByText(/Cleaned 2 images/)).toBeVisible();
 });

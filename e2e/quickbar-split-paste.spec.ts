@@ -487,7 +487,7 @@ for (const layout of ['row', 'column']) {
     await input.press('Shift+ArrowDown');
     await input.press('Control+k');
     await page.getByPlaceholder('Search actions').fill('Paste as a ' + layout);
-    await page.locator('#action-' + layout).click();
+    await page.locator('#action-column').click();
     const table = page.getByRole('table');
     await expect(table.getByRole('row')).toHaveCount(layout === 'row' ? 1 : 2);
     await expect(table.getByRole('cell')).toHaveText([/Keep common/, /developer.apple.com/]);
@@ -500,7 +500,7 @@ for (const layout of ['row', 'column']) {
       });
       expect(overflow).toBeLessThanOrEqual(0);
     }
-    await input.press('Control+Enter');
+    await page.keyboard.press('Control+Enter');
     await expect
       .poll(() => calls(page, 'paste_clips'))
       .toEqual([

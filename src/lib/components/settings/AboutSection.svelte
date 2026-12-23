@@ -102,11 +102,12 @@
     }
   }
 
-  async function copyDiagnostics() {
+  async function copyDiagnostics(feedback = false) {
     try {
       const text = await invoke<string>('get_diagnostics');
       await invoke('copy_plain_text', { text });
       toastStore.add(t.diagnosticsCopied, 'success');
+      if (feedback) openGitHub('/issues/new');
     } catch (err) {
       toastStore.add(userError(err, 'operationFailed'), 'error');
     }
@@ -256,7 +257,12 @@
     <div class="space-y-3">
       <p class="text-xs leading-relaxed text-muted-foreground">{t.diagnosticsDesc}</p>
       <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" class="gap-1.5 rounded-lg" onclick={copyDiagnostics}>
+        <Button
+          variant="outline"
+          size="sm"
+          class="gap-1.5 rounded-lg"
+          onclick={() => copyDiagnostics()}
+        >
           <ClipboardCopy class="h-3.5 w-3.5" aria-hidden="true" />{t.copyDiagnostics}
         </Button>
         <Button variant="outline" size="sm" class="gap-1.5 rounded-lg" onclick={openLogs}>
@@ -266,7 +272,8 @@
           variant="outline"
           size="sm"
           class="gap-1.5 rounded-lg"
-          onclick={() => openGitHub('/issues/new')}
+          onclick={() => copyDiagnostics(true)}
+          title={settingsText[i18n.locale].feedbackHint}
         >
           <ExternalLink class="size-3.5" aria-hidden="true" />{settingsText[i18n.locale].feedback}
         </Button>

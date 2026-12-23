@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { phoneLink } from '$lib/stores/phone.svelte';
+  import { phoneText } from '$lib/i18n/phone';
   import { clipImageUrl } from '$lib/utils/clip-image';
   import { onDestroy, untrack } from 'svelte';
   import type { Action } from '$lib/actions';
@@ -158,11 +160,17 @@
   const missing = $derived(clipDetails.fileMissing(item.id));
   const remoteStatus = $derived(item.sourceDevice ? clipDetails.remote.get(item.id) : undefined);
   const remoteOffline = $derived(!!remoteStatus && !remoteStatus.ready && !remoteStatus.online);
+  const sending = $derived(phoneLink.progress.get(item.id));
   const activeTransfer = $derived(clipDetails.progress.has(item.id));
   const transfer = $derived(!transferInPreview && clipDetails.progress.get(item.id));
   const saving = $derived(clipboardStore.savingLabelIds.has(item.id));
   const showActions = $derived(
-    !showPreview && selected && !multiSelecting && !transfer && !clipboardStore.editingLabelId
+    !showPreview &&
+      selected &&
+      !multiSelecting &&
+      !transfer &&
+      sending === undefined &&
+      !clipboardStore.editingLabelId
   );
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout>;
@@ -280,7 +288,6 @@
       onSelect();
       onToggleSelect();
     } else {
-      onSelect();
       void onUse();
     }
   }
@@ -356,7 +363,7 @@
   style:top={dragTop !== undefined ? dragTop + 'px' : undefined}
   style:translate={shift ? '0 ' + shift + 'px' : undefined}
   style:height={gallery ? '110px' : `${ROW_HEIGHT_REM}rem`}
-  class="clip-row"
+  class="clip-row row-content"
   onpointerdown={pointerDown}
   onpointermove={pointerMove}
   onlostpointercapture={() => (press = null)}
@@ -533,7 +540,7 @@
                 </span>
               {/if}
             </span>
-            {#if !showActions && !transfer}
+            {#if !showActions && !transfer && sending === undefined}
               <span class="row-meta">
                 <span class="at">
                   {clock}
@@ -558,6 +565,33 @@
       </button>
     </div>
 
+    {#if sending !== undefined && !transfer}
+      <div
+        role="gridcell"
+        class="flex shrink-0 items-center gap-1 text-xs tabular-nums"
+        class:photo-send={gallery}
+      >
+        <span
+          role="progressbar"
+          aria-label={phoneText[i18n.locale].send}
+          aria-valuenow={sending}
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          {sending}%
+        </span>
+        <button
+          type="button"
+          class="row-action-btn"
+          aria-label={phoneText[i18n.locale].stop}
+          title={phoneText[i18n.locale].stop}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => phoneLink.stop(item.id)}
+        >
+          <X class="size-4" />
+        </button>
+      </div>
+    {/if}
     {#if transfer}
       <div role="gridcell" class="qb-fade-enter absolute right-2 top-1/2 -translate-y-1/2">
         <button
@@ -619,7 +653,7 @@
             onmousedown={(event) => event.preventDefault()}
             onclick={() => {
               onSelect();
-              void clipboardStore.togglePin(item.id, false);
+              void clipboardStore.togglePin(item.id);
             }}
           >
             <Star class="h-4 w-4 {item.isPinned ? 'animate-pin-pop fill-current' : ''}" />
@@ -656,7 +690,16 @@
 </div>
 
 <style>
-  .clip-row {
+  .photo-send {
+    position: absolute;
+    right: 5px;
+    top: 5px;
+    padding-left: 7px;
+    background: var(--qb-preview-surface);
+    border-radius: 8px;
+  }
+
+  .row-content {
     display: flex;
     align-items: center;
     gap: 11px;
@@ -777,8 +820,7 @@
 
   @keyframes number-in {
     from {
-      transform: scale(0.8);
-      opacity: 0;
+      transform: scale(0.6);
     }
   }
   .summary {

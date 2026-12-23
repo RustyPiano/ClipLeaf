@@ -48,7 +48,7 @@ test('new input, navigation and window reset invalidate a pending use intent', (
   expect(selectionStore.isCurrentUse(revision)).toBe(false);
 });
 
-test('shift-arrows grow and shrink a range; collapsing to one row or a plain arrow clears it', () => {
+test('shift-arrows keep the starting row and preserve separate selections', () => {
   const rows = [...items, { id: 'd' }];
   selectionStore.extendSelection(1, rows);
   selectionStore.extendSelection(1, rows);
@@ -56,13 +56,13 @@ test('shift-arrows grow and shrink a range; collapsing to one row or a plain arr
   selectionStore.extendSelection(-1, rows);
   expect([...selectionStore.selectedIds]).toEqual(['a', 'b']);
   selectionStore.extendSelection(-1, rows);
-  expect(selectionStore.selectedIds.size).toBe(0);
+  expect([...selectionStore.selectedIds]).toEqual(['a']);
   selectionStore.extendSelection(-1, rows);
-  expect(selectionStore.selectedIds.size).toBe(0);
+  expect([...selectionStore.selectedIds]).toEqual(['a']);
 
   selectionStore.setSelectedIndex(1, rows);
   selectionStore.extendSelection(1, rows);
-  expect([...selectionStore.selectedIds]).toEqual(['b', 'c']);
+  expect([...selectionStore.selectedIds]).toEqual(['a', 'b', 'c']);
   selectionStore.move(1, rows);
   expect(selectionStore.selectedIds.size).toBe(0);
   expect(selectionStore.selectedId).toBe('d');
@@ -76,7 +76,15 @@ test('shift-click starts a selection at the clicked row, then selects the range 
   expect([...selectionStore.selectedIds]).toEqual(['b', 'c', 'd']);
   expect(selectionStore.selectedId).toBe('d');
   selectionStore.extendTo('a', rows);
-  expect([...selectionStore.selectedIds]).toEqual(['a', 'b']);
-  selectionStore.extendSelection(1, rows);
-  expect(selectionStore.selectedIds.size).toBe(0);
+  expect([...selectionStore.selectedIds]).toEqual(['b', 'c', 'd', 'a']);
+});
+
+test('upward selection takes in gesture order without losing the start on reversal', () => {
+  selectionStore.setSelectedIndex(2, items);
+  selectionStore.extendSelection(-1, items);
+  selectionStore.extendSelection(-1, items);
+  expect([...selectionStore.selectedIds]).toEqual(['c', 'b', 'a']);
+  selectionStore.extendSelection(1, items);
+  selectionStore.extendSelection(1, items);
+  expect([...selectionStore.selectedIds]).toEqual(['c']);
 });

@@ -1,5 +1,9 @@
 <script lang="ts">
   import type { ClipItem, ClipDetail } from '$lib/types';
+  import { invoke } from '@tauri-apps/api/core';
+  import { getAbortSignal } from 'svelte';
+  import { userError } from '$lib/utils/user-error';
+  import { toastStore } from '$lib/stores/toast.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
   import { formatBytes } from '$lib/utils/format-bytes';
@@ -20,12 +24,14 @@
     full,
     selected,
     copied,
+    withoutLocation,
     onCopy,
   }: {
     item: ClipItem;
     full: ClipDetail | null;
     selected: ReadonlySet<number>;
     copied: string | number | null;
+    withoutLocation: boolean;
     onCopy: (index: number) => void;
   } = $props();
 
@@ -36,6 +42,20 @@
     full?.remoteFiles?.map((file) => file.name) ?? full?.filePaths ?? decodeFilePaths(item)
   );
   const missingFiles = $derived(clipDetails.missingIndices(item.id));
+  type FileInfo = [number | null, string | null];
+  let files = $state.raw<FileInfo[]>([]);
+  $effect(() => {
+    files = [];
+    if (!full?.filePaths.length || (remote && !full.hasPhotos)) return;
+    const signal = getAbortSignal();
+    void invoke<FileInfo[]>('file_info', { id: item.id })
+      .then((info) => {
+        if (!signal.aborted) files = info;
+      })
+      .catch((error) => {
+        if (!signal.aborted) toastStore.add(userError(error), 'error');
+      });
+  });
 </script>
 
 <ul class:solo={item.fileCount === 1}>
@@ -44,6 +64,8 @@
     {@const path = full?.filePaths[index] ?? name}
     {@const isDir = info?.directory ?? looksLikeDirectory(name)}
     {@const unavailable = missingFiles.has(index)}
+    {@const size = files[index]?.[0]}
+    {@const photo = files[index]?.[1]}
     <li class="group flex items-center">
       <button
         type="button"
@@ -54,7 +76,9 @@
         title={path}
         onmousedown={(event) => event.preventDefault()}
       >
-        {#if isDir}
+        {#if photo && !unavailable}
+          <img src={photo} class="photo" alt="" draggable="false" />
+        {:else if isDir}
           <Folder class="h-8 w-8 flex-none text-muted-foreground" strokeWidth={1.5} />
         {:else}
           <FileBadge {path} />
@@ -65,6 +89,8 @@
           </span>
           {#if unavailable}
             <span class="text-xs text-destructive" title={path}>{labels.missing}</span>
+          {:else if size != null}
+            <span class="text-xs tabular-nums text-muted-foreground">{formatBytes(size)}</span>
           {:else if info}
             <span class="text-xs tabular-nums text-muted-foreground">
               {isDir
@@ -76,6 +102,11 @@
           {:else if fileDirname(path)}
             <span class="block truncate text-[12.5px] text-muted-foreground">
               {fileDirname(path)}
+            </span>
+          {/if}
+          {#if withoutLocation}
+            <span class="ml-2 text-xs text-muted-foreground">
+              {i18n.locale === 'zh-CN' ? '粘贴时不带位置' : 'Location removed on paste'}
             </span>
           {/if}
         </span>
@@ -134,10 +165,20 @@
     margin-left: 10px;
   }
   .solo {
+    container-type: size;
     display: grid;
     place-content: center;
     height: 100%;
     grid-template-columns: minmax(0, 1fr);
+  }
+  .photo {
+    max-width: 100%;
+    max-height: max(40px, calc(100cqh - 136px));
+    object-fit: contain;
+    border-radius: 8px;
+    box-shadow:
+      0 0 0 1px var(--qb-divider),
+      0 6px 20px rgb(0 0 0 / 10%);
   }
   .solo li {
     flex-direction: column;

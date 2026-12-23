@@ -18,7 +18,7 @@
     labelEditorVisible,
     selectedItem,
     counts,
-    stitchLabel,
+    primaryLabel,
     backToList,
   }: {
     pasteTarget: string | null;
@@ -28,7 +28,7 @@
     labelEditorVisible: boolean;
     selectedItem: ClipItem | undefined;
     counts: { selected: number; skippedImages: number };
-    stitchLabel: string | undefined;
+    primaryLabel: string;
     backToList: boolean;
   } = $props();
 
@@ -52,6 +52,8 @@
     {t.loading}
   {:else if clipboardStore.keepOpen && clipActions.useNotice}
     {clipActions.useNotice}
+  {:else if clipboardStore.keepOpen && clipActions.feedback}
+    {clipActions.feedback}
   {:else if activeTip}
     {@const tip = activeTip}
     <div class="flex items-center gap-2 text-xs text-foreground">
@@ -120,7 +122,7 @@
       <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: counts.selected })}</span>
       <span class="qb-hint-text">
         <kbd class="kbd-keycap">{enterKey}</kbd>
-        {stitchLabel ?? (clipboardStore.autoPaste ? t.mergePasteHint : t.mergeCopyHint)}
+        {primaryLabel}
       </span>
       {#if counts.skippedImages}
         <span class="qb-hint-text">

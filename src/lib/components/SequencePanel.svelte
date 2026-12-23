@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { prefersReducedMotion } from 'svelte/motion';
   import { clipImageUrl } from '$lib/utils/clip-image';
   import { getAbortSignal, onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -62,7 +63,35 @@
     };
   });
 
+  let panel = $state<HTMLDivElement>();
+  let departure: Animation | undefined;
   function update(value: PasteProgress | null) {
+    departure?.cancel();
+    departure = undefined;
+    if (
+      value &&
+      progress &&
+      value.completed > progress.completed &&
+      panel &&
+      !prefersReducedMotion.current
+    ) {
+      const animation = panel.animate(
+        [{}, { transform: 'translate(-60px,-30px) scale(.9)', opacity: 0 }],
+        {
+          duration: 130,
+          easing: 'cubic-bezier(.2,.8,.2,1)',
+        }
+      );
+      departure = animation;
+      animation.onfinish = () => {
+        if (departure !== animation) return;
+        departure = undefined;
+        display(value);
+      };
+    } else display(value);
+  }
+
+  function display(value: PasteProgress | null) {
     if (value) i18n.setLocale(value.locale);
     showContent = localStorage.getItem('preview-enabled') !== 'false';
     failedThumbnail = undefined;
@@ -80,7 +109,10 @@
       const current = await invoke<PasteProgress | null>('get_paste_progress');
       if (!received) update(current);
     });
-    return () => void subscription.then((stop) => stop());
+    return () => {
+      departure?.cancel();
+      void subscription.then((stop) => stop());
+    };
   });
 </script>
 
@@ -94,6 +126,7 @@
     class:deep={active && progress.total - progress.completed > 2}
   >
     <div
+      bind:this={panel}
       class={[
         'panel relative flex flex-col justify-center overflow-hidden',
         active ? 'quickbar-panel rounded-xl px-3.5 py-2.5' : 'finished qb-toast-pill',
@@ -219,9 +252,7 @@
     .panel {
       animation: arrive 120ms ease-out;
     }
-    .item {
-      animation: next-item 130ms ease-out;
-    }
+
     .fill {
       transition: transform 150ms ease-out;
     }
@@ -239,12 +270,7 @@
     .confirmation {
       animation: arrive 120ms 60ms ease-out backwards;
     }
-    @keyframes next-item {
-      from {
-        opacity: 0;
-        transform: translate(10px, -5px) scale(0.95);
-      }
-    }
+
     @keyframes arrive {
       from {
         opacity: 0;

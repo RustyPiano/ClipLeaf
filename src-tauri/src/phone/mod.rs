@@ -344,19 +344,28 @@ impl Server {
             self.status().state == PhoneState::Connected,
             "Phone disconnected"
         );
+        let mut cancelled = self.transfers.begin(&id)?;
         let db = self.transfers.history.db.clone();
-        let items = tokio::task::spawn_blocking(move || {
-            let clip = crate::output::source(&db, &id).map_err(anyhow::Error::msg)?;
+        let clip_id = id.clone();
+        let load = tokio::task::spawn_blocking(move || {
+            let clip = crate::output::source(&db, &clip_id).map_err(anyhow::Error::msg)?;
             content::outgoing(clip)
-        })
-        .await??;
-        for item in items {
-            tokio::select! {
-                _ = self.until_stopped() => bail!("Phone disconnected"),
-                result = self.transfers.send(item) => result?,
-            }
-        }
-        Ok(())
+        });
+        let transfer = async {
+            let items = tokio::select! {
+                biased;
+                _ = cancelled.changed() => bail!("Phone send cancelled"),
+                result = load => result??,
+            };
+            self.transfers.send(&id, items, cancelled).await
+        };
+        let result = tokio::select! {
+            biased;
+            _ = self.until_stopped() => Err(anyhow!("Phone disconnected")),
+            result = transfer => result,
+        };
+        self.transfers.end(&id);
+        result
     }
 }
 
@@ -456,6 +465,13 @@ pub async fn cancel_phone_link(service: State<'_, Service>) -> Result<(), String
 #[tauri::command]
 pub fn disconnect_phone(service: State<'_, Service>) -> Result<(), String> {
     service.shutdown();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_phone_send(service: State<'_, Service>, id: String) -> Result<(), String> {
+    let server = service.current().ok_or("Phone disconnected")?;
+    server.transfers.stop(&id);
     Ok(())
 }
 

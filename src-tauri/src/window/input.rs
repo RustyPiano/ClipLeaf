@@ -17,9 +17,9 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_0, VK_1, VK_9, VK_A, VK_BACK,
-    VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_MENU, VK_OEM_102, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP, VK_V, VK_Z,
+    VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LMENU,
+    VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_OEM_102, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT,
+    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_V, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -51,6 +51,10 @@ enum FrontendKey {
     ArrowDown,
     ArrowLeft,
     ArrowRight,
+    PageDown,
+    PageUp,
+    Home,
+    End,
     Enter,
     Escape,
     Digit(u8),
@@ -100,6 +104,7 @@ impl Outcome {
 #[derive(Clone, Copy, Debug)]
 struct RouteContext {
     pub win_v_enabled: bool,
+    pub holding: bool,
     pub session_active: bool,
     pub pinned: bool,
     pub window_focused: bool,
@@ -289,6 +294,12 @@ impl KeyState {
             return Outcome::pass();
         }
         let modifiers = self.modifiers();
+        let cycling = context.session_active
+            && context.holding
+            && context.win_v_enabled
+            && modifiers.win
+            && !modifiers.ctrl
+            && !modifiers.alt;
         if modifiers.win {
             if context.win_v_enabled
                 && key == VK_V.0
@@ -298,7 +309,13 @@ impl KeyState {
             {
                 return Outcome::swallow(RouteAction::WinVToggle);
             }
-            return Outcome::pass();
+            if !cycling
+                || !((key == VK_V.0 && modifiers.shift)
+                    || [VK_UP.0, VK_DOWN.0, VK_RETURN.0, VK_ESCAPE.0].contains(&key)
+                    || (VK_1.0..=VK_9.0).contains(&key))
+            {
+                return Outcome::pass();
+            }
         }
         if !context.session_active
             || context.pinned
@@ -329,7 +346,11 @@ impl KeyState {
             shift: modifiers.shift,
             repeat: repeated,
         };
-        if modifiers.ctrl && !modifiers.alt && !modifiers.shift && (VK_1.0..=VK_9.0).contains(&key)
+        if cycling && key == VK_V.0 {
+            return Outcome::swallow(RouteAction::Frontend(event(FrontendKey::ArrowUp)));
+        }
+        if (cycling || (modifiers.ctrl && !modifiers.alt && !modifiers.shift))
+            && (VK_1.0..=VK_9.0).contains(&key)
         {
             return Outcome::swallow(RouteAction::Frontend(event(FrontendKey::Digit(
                 (key - VK_0.0) as u8,
@@ -343,6 +364,18 @@ impl KeyState {
         }
         if let Some(arrow) = Self::arrow(key) {
             return Outcome::swallow(RouteAction::Frontend(event(arrow)));
+        }
+        if !modifiers.alt && !modifiers.ctrl && !modifiers.shift {
+            let navigation = match key {
+                k if k == VK_HOME.0 => Some(FrontendKey::Home),
+                k if k == VK_END.0 => Some(FrontendKey::End),
+                k if k == VK_PRIOR.0 => Some(FrontendKey::PageUp),
+                k if k == VK_NEXT.0 => Some(FrontendKey::PageDown),
+                _ => None,
+            };
+            if let Some(key) = navigation {
+                return Outcome::swallow(RouteAction::Frontend(event(key)));
+            }
         }
         if modifiers.alt {
             return Outcome::pass();
@@ -426,6 +459,7 @@ fn read_context(time: u32) -> RouteContext {
     let pending = PENDING.load(SeqCst) != 0;
     RouteContext {
         win_v_enabled: WIN_V_ENABLED.load(SeqCst),
+        holding: crate::shortcuts::hold::active(),
         session_active,
         pinned,
         window_focused: session_active
@@ -940,6 +974,10 @@ fn emit_key(app: &AppHandle, event: KeyEvent) -> Result<(), String> {
         FrontendKey::ArrowDown => "ArrowDown".to_string(),
         FrontendKey::ArrowLeft => "ArrowLeft".to_string(),
         FrontendKey::ArrowRight => "ArrowRight".to_string(),
+        FrontendKey::Home => "Home".to_string(),
+        FrontendKey::End => "End".to_string(),
+        FrontendKey::PageUp => "PageUp".to_string(),
+        FrontendKey::PageDown => "PageDown".to_string(),
         FrontendKey::Enter => "Enter".to_string(),
         FrontendKey::Escape => "Escape".to_string(),
         FrontendKey::Digit(digit) => digit.to_string(),
@@ -1157,6 +1195,7 @@ mod tests {
     fn base_context() -> RouteContext {
         RouteContext {
             win_v_enabled: false,
+            holding: false,
             session_active: true,
             pinned: false,
             window_focused: false,
@@ -1198,6 +1237,10 @@ mod tests {
             (VK_DOWN.0, FrontendKey::ArrowDown),
             (VK_LEFT.0, FrontendKey::ArrowLeft),
             (VK_RIGHT.0, FrontendKey::ArrowRight),
+            (VK_HOME.0, FrontendKey::Home),
+            (VK_END.0, FrontendKey::End),
+            (VK_PRIOR.0, FrontendKey::PageUp),
+            (VK_NEXT.0, FrontendKey::PageDown),
             (VK_RETURN.0, FrontendKey::Enter),
             (VK_ESCAPE.0, FrontendKey::Escape),
         ] {

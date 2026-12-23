@@ -2,7 +2,8 @@
   import { getAbortSignal } from 'svelte';
   import { flip } from 'svelte/animate';
   import { prefersReducedMotion } from 'svelte/motion';
-  import { invoke } from '@tauri-apps/api/core';
+  import TemplateFields from './TemplateFields.svelte';
+  import { selectionKind, selectionOutput } from '$lib/stores/selection-output.svelte';
   import { ChevronLeft, Ellipsis, GripVertical, ListOrdered, Star, Trash2, X } from 'lucide-svelte';
   import { type Action, sequenceAction } from '$lib/actions';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -16,17 +17,20 @@
   import { decodeFilePaths, fileBasename } from '$lib/utils/clip-items';
   import { userError } from '$lib/utils/user-error';
   import type { ClipItem, ImagePreview, PasteMode } from '$lib/types';
+  import { growButton } from './grow-button';
   import { slidingIndicator } from './sliding-indicator';
 
   let {
     items,
     mergeAction,
+    menuOpen,
     narrow,
     onBack,
     onMenu,
   }: {
     items: ClipItem[];
     mergeAction: Action | undefined;
+    menuOpen: boolean;
     narrow: boolean;
     onBack: () => void;
     onMenu: () => void;
@@ -35,28 +39,37 @@
   const t = $derived(i18n.t);
   const zh = $derived(i18n.locale === 'zh-CN');
   const ids = $derived(items.map((item) => item.id));
-  const stitch = $derived(mergeAction?.id === 'stitch');
-  const bundle = $derived(items.length > 1 && items.every((item) => item.contentType === 'files'));
+  const kind = $derived(selectionKind(items));
+  const stitch = $derived(kind === 'stitch');
+  const bundle = $derived(kind === 'bundle');
+  const sequential = $derived(kind === 'sequence');
   const count = $derived(items.reduce((total, item) => total + item.fileCount, 0));
   const busy = $derived(clipboardStore.interactionPending || clipActions.isUsing);
   const pinned = $derived(items.every((item) => item.isPinned));
   const pinLabel = $derived(pinned ? t.batchUnpin : t.batchPin);
-  const ready = $derived(!items.some((item) => clipDetails.needsDownload(item)));
   const sequence = $derived(sequenceAction());
   const paste = $derived(clipboardStore.autoPaste);
-  let horizontal = $state(localStorage.getItem('action-option-stitch') === '1');
-  let option = $state(0);
-  const separator = $derived([undefined, '\n\n', zh ? '，' : ', ', ''][option]);
+  let fields = $state<TemplateFields>();
+  const template = $derived(selectionOutput.template);
+  const option = $derived(stitch ? Number(selectionOutput.horizontal) : selectionOutput.option);
+  const text = $derived(sequential ? '' : selectionOutput.text);
+  $effect(() => {
+    selectionOutput.warnEmpty = fields?.warnEmpty;
+    return () => {
+      selectionOutput.warnEmpty = undefined;
+    };
+  });
   const options = $derived(
     stitch
       ? mergeAction?.options
-      : bundle || items.length < 2
+      : kind !== 'merge'
         ? undefined
         : zh
           ? ['换行', '空行', '逗号', '不分隔']
           : ['New line', 'Blank line', 'Comma', 'None']
   );
   const primary = $derived.by(() => {
+    if (sequential) return sequence.label;
     if (bundle) return (paste ? t.paste : t.copy) + ' ' + i18n.format(t.fileCount, { n: count });
     if (stitch)
       return zh
@@ -68,10 +81,11 @@
           : 'Stitch and copy';
     return mergeAction?.label ?? (paste ? t.paste : t.copy);
   });
-  let text = $state('');
-  let error = $state('');
+  let imageError = $state('');
+  const error = $derived(stitch ? imageError : selectionOutput.error);
   let image = $state.raw<ImagePreview>();
-  let pending = $state(false);
+  let loadingImage = $state(false);
+  const pending = $derived(loadingImage || selectionOutput.pending);
   let retry = $state(0);
   let dragging = $state('');
   let start = 0;
@@ -92,69 +106,57 @@
   }
 
   $effect(() => {
-    text = error = '';
+    imageError = '';
     image = undefined;
-    pending = false;
-    if (!ready || clipboardStore.interactionPending || dragging) return;
-    if (bundle || (!mergeAction && items[0].contentType !== 'text')) return;
+    loadingImage = false;
+    if (!stitch || menuOpen || clipboardStore.interactionPending || dragging) return;
     const signal = getAbortSignal();
     const order = ids;
-    const side = horizontal;
-    const join = separator;
-    const pictures = stitch;
+    const side = selectionOutput.horizontal;
     void retry;
-    pending = true;
-    const timer = setTimeout(
-      async () => {
-        try {
-          if (pictures) {
-            const result = await clipActions.prepareImage(order, side);
-            const discard = () => clipActions.discardImage(result.token);
-            if (signal.aborted) return discard();
-            signal.addEventListener('abort', discard, { once: true });
-            image = result;
-          } else {
-            const result = await invoke<string>('preview_clip_text', {
-              ids: order,
-              joinLines: false,
-              separator: join,
-            });
-            if (!signal.aborted) text = result;
-          }
-        } catch (reason) {
-          if (!signal.aborted) error = userError(reason);
-        } finally {
-          if (!signal.aborted) pending = false;
-        }
-      },
-      pictures ? 90 : 20
-    );
+    loadingImage = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await clipActions.prepareImage(order, side);
+        const discard = () => clipActions.discardImage(result.token);
+        if (signal.aborted) return discard();
+        signal.addEventListener('abort', discard, { once: true });
+        image = result;
+      } catch (reason) {
+        if (!signal.aborted) imageError = userError(reason);
+      } finally {
+        if (!signal.aborted) loadingImage = false;
+      }
+    }, 90);
     return () => clearTimeout(timer);
   });
 
   export async function take(mode: PasteMode = 'default') {
     if (busy || dragging || error) return;
-    if (items.length === 1) return clipActions.useClip(items[0], mode);
+    if (items.length === 1) {
+      const item = items[0];
+      const revision = selectionStore.beginUse();
+      if (!(await selectionOutput.check()) || !selectionStore.isCurrentUse(revision)) return;
+      const replacement = selectionOutput.replacements?.[item.id];
+      if (replacement !== undefined) await clipActions.useTemplate(item, mode, replacement);
+      else await clipActions.useClip(item, mode);
+      return;
+    }
     if (stitch && image) {
       const used = await clipActions.useImage(image.token, mode);
       if (!used || clipboardStore.keepOpen) retry++;
-    } else if (bundle) await clipActions.useSelectedClips(mode, { bundleFiles: true });
-    else if (separator !== undefined && !stitch)
-      await clipActions.useSelectedClips(mode, { separator });
-    else await clipActions.useSelectedClips(mode);
+    } else await clipActions.useSelectedClips(mode);
   }
 
   function choose(index: number) {
     selectionStore.cancelUse();
-    if (stitch) {
-      horizontal = index === 1;
-      localStorage.setItem('action-option-stitch', String(index));
-    } else option = index;
+    if (stitch) selectionOutput.horizontal = index === 1;
+    else selectionOutput.option = index;
   }
 
   export function cycle(delta: number) {
     if (!options) return false;
-    choose(((stitch ? Number(horizontal) : option) + delta + options.length) % options.length);
+    if (option + delta >= 0 && option + delta < options.length) choose(option + delta);
     return true;
   }
 
@@ -164,8 +166,7 @@
     if (from < 0 || to === from || to < 0 || to >= order.length || busy) return;
     order.splice(from, 1);
     order.splice(to, 0, id);
-    selectionStore.clearSelection();
-    for (const key of order) selectionStore.selectedIds.add(key);
+    selectionStore.reorder(order);
   }
 
   function begin(event: PointerEvent, id: string) {
@@ -270,7 +271,7 @@
           {:else if clipDetails.needsDownload(item)}<small>
               {zh ? '还没接收' : 'Not received'}
             </small>
-          {:else if item.contentType === 'image' && !stitch && items.length > 1}<small>
+          {:else if item.contentType !== 'text' && kind === 'merge'}<small>
               {zh ? '不参与合并' : 'Skipped in merge'}
             </small>{/if}
           <button
@@ -296,7 +297,7 @@
           <button
             type="button"
             class="truncate rounded-[7px] px-3 py-[5px]"
-            aria-pressed={index === (stitch ? Number(horizontal) : option)}
+            aria-pressed={index === option}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => choose(index)}
           >
@@ -321,13 +322,22 @@
           </figcaption>
         </figure>
       {:else if pending}<p class="qb-wait">{t.loading}</p>
+      {:else if template}
+        {#key template.fields}
+          <TemplateFields
+            bind:this={fields}
+            {template}
+            bind:values={selectionOutput.values}
+            onSubmit={(opposite) => take(opposite ? 'opposite' : 'default')}
+          />
+        {/key}
       {:else}{text.slice(0, 1048576)}{#if text.length > 1048576}<p>
             {t.previewTruncated}
           </p>{/if}{/if}
     </div>
   </div>
   <footer class="qb-takebar">
-    {#if items.length > 1}
+    {#if items.length > 1 && !sequential}
       <button
         type="button"
         class="qb-action"
@@ -350,17 +360,27 @@
     >
       <Ellipsis size={16} />
     </button>
+    {#if !sequential}
+      <button
+        type="button"
+        class="qb-action"
+        onmousedown={(event) => event.preventDefault()}
+        disabled={busy || !!error}
+        onclick={() => take('opposite')}
+      >
+        {paste ? t.copy : t.paste}
+      </button>
+    {/if}
     <button
       type="button"
-      class="qb-action"
-      onmousedown={(event) => event.preventDefault()}
+      class="qb-go"
+      {@attach growButton}
       disabled={busy || !!error}
-      onclick={() => take('opposite')}
+      onclick={() => take()}
     >
-      {paste ? t.copy : t.paste}
-    </button>
-    <button type="button" class="qb-go" disabled={busy || !!error} onclick={() => take()}>
-      <span>{primary}</span><kbd>{shortcutLabel('Enter')}</kbd>
+      {#if sequential}<ListOrdered size={16} />{/if}<span>
+        {clipActions.feedback || primary}
+      </span><kbd>{shortcutLabel('Enter')}</kbd>
     </button>
   </footer>
 </div>

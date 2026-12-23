@@ -420,8 +420,14 @@ fn image_cleanup_ignores_replayed_copies_without_deleting_on_peers() {
     let id = only(&b);
     let storage = std::sync::Mutex::new(b);
     let mut removed = Vec::new();
+    let selected = storage
+        .lock()
+        .unwrap()
+        .cleanup_previews(0, current_timestamp())
+        .unwrap();
     let (result, _) =
-        ClipStorage::clean_images(&storage, 0, current_timestamp(), &mut removed).unwrap();
+        ClipStorage::clean_images(&storage, 0, current_timestamp(), &mut removed, &selected)
+            .unwrap();
     assert_eq!(result.images, 1);
     assert_eq!(removed, [id]);
     let b = storage.into_inner().unwrap();

@@ -8,6 +8,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
+use tauri::Emitter;
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
@@ -31,8 +32,22 @@ enum Request {
     Download { id: String, offset: u64 },
 }
 
+struct Download {
+    item: Outgoing,
+    clip_id: String,
+    sent: u64,
+    total: u64,
+    cancelled: watch::Receiver<bool>,
+}
+
+impl Download {
+    fn percent(&self, offset: u64) -> u8 {
+        ((self.sent + offset) * 100 / self.total.max(1)).min(99) as u8
+    }
+}
+
 struct Offer {
-    item: Arc<Outgoing>,
+    download: Arc<Download>,
     done: oneshot::Sender<Result<()>>,
 }
 
@@ -59,6 +74,7 @@ pub struct Transfers {
     activity: Mutex<SystemTime>,
     uploads: Mutex<HashMap<String, Slot>>,
     offers: Mutex<HashMap<String, Offer>>,
+    sending: Mutex<HashMap<String, watch::Sender<bool>>>,
     pub pending: watch::Sender<Vec<Header>>,
 }
 
@@ -69,6 +85,7 @@ impl Transfers {
             activity: Mutex::new(SystemTime::now()),
             uploads: Mutex::default(),
             offers: Mutex::default(),
+            sending: Mutex::default(),
             pending: watch::channel(vec![]).0,
         }
     }
@@ -83,19 +100,61 @@ impl Transfers {
         self.pending.send_replace(vec![]);
         self.uploads.lock().unwrap().clear();
     }
-    pub async fn send(&self, item: Outgoing) -> Result<()> {
-        let header = item.header.clone();
-        let (done, rx) = oneshot::channel();
-        self.offers.lock().unwrap().insert(
-            header.id.clone(),
-            Offer {
-                item: Arc::new(item),
-                done,
-            },
-        );
-        self.pending.send_modify(|headers| headers.push(header));
-        self.touch();
-        rx.await?
+    pub fn begin(&self, id: &str) -> Result<watch::Receiver<bool>> {
+        let mut sending = self.sending.lock().unwrap();
+        ensure!(!sending.contains_key(id), "Phone send already active");
+        let (stop, cancelled) = watch::channel(false);
+        sending.insert(id.to_owned(), stop);
+        Ok(cancelled)
+    }
+
+    pub fn stop(&self, id: &str) {
+        if let Some(stop) = self.sending.lock().unwrap().get(id) {
+            stop.send_replace(true);
+        }
+    }
+
+    pub fn end(&self, id: &str) {
+        self.sending.lock().unwrap().remove(id);
+    }
+
+    pub async fn send(
+        &self,
+        id: &str,
+        items: Vec<Outgoing>,
+        mut cancelled: watch::Receiver<bool>,
+    ) -> Result<()> {
+        let total = items.iter().map(|item| item.header.size).sum();
+        let mut sent = 0;
+        for item in items {
+            ensure!(!*cancelled.borrow(), "Phone send cancelled");
+            let header = item.header.clone();
+            let (done, rx) = oneshot::channel();
+            let download = Arc::new(Download {
+                item,
+                clip_id: id.to_owned(),
+                sent,
+                total,
+                cancelled: cancelled.clone(),
+            });
+            let transfer = header.id.clone();
+            sent += header.size;
+            {
+                let mut offers = self.offers.lock().unwrap();
+                offers.insert(transfer.clone(), Offer { download, done });
+                self.pending.send_modify(|headers| headers.push(header));
+            }
+            self.touch();
+            tokio::select! {
+                biased;
+                result = rx => result.context("Phone disconnected")??,
+                _ = cancelled.changed() => {
+                    self.complete(&transfer, Err(anyhow!("Phone send cancelled")));
+                    bail!("Phone send cancelled");
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn complete(&self, id: &str, result: Result<()>) {
@@ -200,9 +259,14 @@ impl Pipe {
                     .lock()
                     .unwrap()
                     .get(&id)
-                    .map(|o| o.item.clone());
-                if let Some(item) = offer {
-                    let result = self.download(transfers, &item, offset).await;
+                    .map(|offer| offer.download.clone());
+                if let Some(download) = offer {
+                    let mut cancelled = download.cancelled.clone();
+                    let result = tokio::select! {
+                        biased;
+                        _ = cancelled.wait_for(|stop| *stop) => bail!("Phone send cancelled"),
+                        result = self.download(transfers, &download, offset) => result,
+                    };
                     if let Err(e) = result {
                         if e.is::<std::io::Error>() {
                             transfers.complete(&id, Err(anyhow!("{e}")));
@@ -285,9 +349,11 @@ impl Pipe {
     async fn download(
         &mut self,
         transfers: &Transfers,
-        item: &Outgoing,
+        download: &Download,
         mut offset: u64,
     ) -> Result<()> {
+        let item = &download.item;
+        let mut last = download.percent(offset.min(item.header.size));
         if let Self::Relay(send, _) = self {
             if item.header.kind == super::content::Kind::Text {
                 send.set_priority(1)?;
@@ -321,6 +387,17 @@ impl Pipe {
             self.write(data).await?;
             offset += len as u64;
             transfers.touch();
+            let percent = download.percent(offset);
+            if percent != last {
+                last = percent;
+                if let Some(app) = &transfers.history.app {
+                    if let Err(error) =
+                        app.emit("phone-send-progress", (&download.clip_id, percent))
+                    {
+                        log::warn!("Phone send progress: {error}");
+                    }
+                }
+            }
         }
         if let (Some(file), Source::File(_, modified)) = (file, &item.source) {
             verify(&file, size, *modified).await?;
@@ -387,6 +464,36 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
         let db = server.transfers.history.db.lock().unwrap();
         assert_eq!(db.get_recent_clip_previews(10)?.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelling_one_clip_withdraws_only_its_offer() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let transfers = Transfers::new(history(dir.path()));
+        let send = |id: &str| Outgoing {
+            header: Header {
+                id: id.to_owned(),
+                ..header(Kind::Text, "", 3)
+            },
+            source: Source::Bytes(vec![1, 2, 3]),
+        };
+        let first = transfers.send("one", vec![send("a"), send("b")], transfers.begin("one")?);
+        let second = transfers.send("two", vec![send("c")], transfers.begin("two")?);
+        let check = async {
+            assert_eq!(transfers.pending.borrow().len(), 2);
+            assert_eq!(
+                transfers.offers.lock().unwrap()["a"].download.percent(3),
+                50
+            );
+            transfers.stop("one");
+            transfers.complete("c", Ok(()));
+        };
+        let (first, second, _) = tokio::join!(biased; first, second, check);
+        assert_eq!(first.unwrap_err().to_string(), "Phone send cancelled");
+        second?;
+        assert!(transfers.pending.borrow().is_empty());
+        assert!(transfers.offers.lock().unwrap().is_empty());
         Ok(())
     }
 

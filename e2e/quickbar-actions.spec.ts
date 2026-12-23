@@ -22,9 +22,8 @@ test('actions filter by name, pinyin and initials, preview results, and restore 
     await expect(search).toHaveAttribute('aria-activedescendant', 'action-filename');
   }
   await search.fill('case');
-  await search.press('ArrowDown');
-  await search.press('Enter');
-  await expect(page.locator('aside pre').first()).toHaveText('clipboard entry 22');
+  await search.press('ArrowRight');
+  await expect(page.locator('[data-result=upper] pre').first()).toHaveText('clipboard entry 22');
   await page.keyboard.press('Escape');
   await expect(input).toHaveValue('many');
   await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-22');
@@ -49,9 +48,9 @@ test('action Enter ignores composition and takes the preview exactly once', asyn
   await action.press('Enter');
   await action.dispatchEvent('compositionend');
   await expect(action).toBeFocused();
-  await action.press('Enter');
-  await expect(page.locator('aside pre').first()).toContainText('KEEP COMMON ACTIONS');
-  const expected = await page.locator('aside pre').first().textContent();
+  const preview = page.locator('[data-result=upper] pre').first();
+  await expect(preview).toContainText('KEEP COMMON ACTIONS');
+  const expected = await preview.textContent();
   expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
   await page.keyboard.press('Enter');
   await expect
@@ -83,14 +82,21 @@ test('multi-selection actions preview in selection order and preserve selection 
   const input = page.getByRole('combobox');
   await input.press('Shift+ArrowDown');
   await input.press('Control+k');
-  await expectMenu(page, [['merge', 'sequence', 'row', 'column'], ['pin'], ['delete']]);
+  await expectMenu(page, [
+    ['merge', 'sequence', 'sort', 'column', 'copyFile'],
+    ['pin'],
+    ['delete'],
+  ]);
   await page.locator('#action-merge').click();
-  await expect(page.locator('aside pre')).toContainText('developer.apple.com');
-  await input.press('Escape');
+  await expect(page.locator('[data-result=merge] pre')).toContainText('developer.apple.com');
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('row', { selected: true })).toHaveCount(2);
   await input.press('Shift+F10');
-  await expectMenu(page, [['merge', 'sequence', 'row', 'column'], ['pin'], ['delete']]);
-  await page.keyboard.press('Enter');
+  await expectMenu(page, [
+    ['merge', 'sequence', 'sort', 'column', 'copyFile'],
+    ['pin'],
+    ['delete'],
+  ]);
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'paste_clips'))
@@ -106,7 +112,7 @@ test('actions transform the full clip beyond the detail limit', async ({ page })
   await expect(page.locator('#action-split')).toHaveCount(0);
   await page.getByPlaceholder('Search actions').fill('upper');
   await page.locator('#action-upper').click();
-  await input.press('Enter');
+  await page.keyboard.press('Enter');
   await expect
     .poll(async () =>
       page.evaluate(() =>
@@ -131,8 +137,8 @@ test('late QR preview cannot take a result after canceling the result', async ({
   await input.press('Control+k');
   await page.locator('#action-scan').click();
   await page.waitForFunction(() => !!(window as any).finishQr);
-  await input.press('Enter');
-  await input.press('Escape');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
   await page.evaluate(() => (window as any).finishQr('old'));
   await expect(page.locator('#clipboard-results')).toBeVisible();
   expect(await calls(page, 'use_draft', 'copy_plain_text', 'paste_clip')).toEqual([]);
@@ -176,7 +182,7 @@ for (const [id, groups] of [
       ['delete'],
     ],
   ],
-  [3, [[...take, 'format'], ['formatJson', 'compactJson'], save, organize, ['delete']]],
+  [3, [[...take, 'format'], ['formatJson'], save, organize, ['delete']]],
   [
     4,
     [
@@ -227,11 +233,8 @@ test('the text action list supports keyboard and pointer navigation', async ({ p
   const submenu = page.locator('#menu-entries');
   await expect(submenu).toBeVisible();
   await expect(submenu.getByRole('menuitem')).toHaveText([
-    'Remove duplicate lines',
-    'Sort lines',
-    'Uppercase',
-    'Lowercase',
-    'Capitalize words',
+    'Sort or remove duplicates',
+    'Change case',
     'Convert to filename',
   ]);
   await submenu.evaluate((node) =>
@@ -248,7 +251,7 @@ test('the text action list supports keyboard and pointer navigation', async ({ p
   await expect(page.locator('#action-filename')).toHaveCount(0);
   await expect(transform).toHaveAttribute('data-active', 'true');
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('#action-unique')).toHaveAttribute('data-active', 'true');
+  await expect(page.locator('#action-sort')).toHaveAttribute('data-active', 'true');
   await page.keyboard.press('Escape');
   await expect(transform).toHaveAttribute('data-active', 'true');
   await page.keyboard.press('Escape');
@@ -426,8 +429,8 @@ test('result closes on keyboard selection, menu and edit without changing histor
   page,
 }) => {
   for (const key of ['ArrowDown', 'Control+k', 'Control+e']) {
-    await page.locator('#clip-item-clip-3 .clip-hit').click({ button: 'right' });
-    await page.locator('#action-formatJson').click();
+    await page.locator('#clip-item-clip-3 .clip-hit').hover();
+    await page.locator('aside footer').getByRole('button', { name: 'Format JSON' }).click();
     await expect(page.locator('[data-result=formatJson]')).toBeVisible();
     await expect(page.locator('#clipboard-results')).toBeVisible();
     await expect(page.locator('.qb-hints button')).toHaveCount(0);
@@ -515,8 +518,8 @@ test('QR shows only Done and JSON formatting stays beside the list', async ({ pa
   await link.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Show QR code' }).click();
   await expect(page.locator('aside svg[role=img]')).toBeVisible();
-  await expect(page.locator('aside footer button')).toHaveText([/^Done/]);
-  await page.locator('aside footer button').click();
+  await expect(page.locator('[data-result=qr] footer button')).toHaveText([/^Done/]);
+  await page.locator('[data-result=qr] footer button').click();
   await expect(link).toHaveAttribute('data-active', 'true');
   await expect(page.getByRole('combobox')).toBeFocused();
   await page.locator('#clip-item-clip-3').hover();
@@ -595,11 +598,122 @@ test('the menu starts multiple selection and the second item enables paste in or
   await page.locator('#clip-item-clip-0 .clip-hit').click();
   await expect(sequence).toBeVisible();
   await bar.getByRole('button', { name: 'More actions' }).click();
-  await expect(page.locator('#action-row')).toBeVisible();
-  await expect(page.locator('#action-column')).toBeVisible();
+  await page.locator('#action-column').click();
+  await expect(page.getByRole('button', { name: 'Paste as a row', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste as a column', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await sequence.click();
   await expect
     .poll(async () => (await calls(page, 'start_paste_sequence'))[0]?.args.ids)
     .toEqual(['clip-1', 'clip-0']);
+});
+
+test('right click on a checked row keeps the separator and skips file paths in a text merge', async ({
+  page,
+}) => {
+  for (const id of [3, 4, 5]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  const panel = page.locator('[data-selection]');
+  await expect(panel.locator('.card small')).toHaveText('Skipped in merge');
+  await panel.getByRole('button', { name: 'Comma', exact: true }).click();
+  await page.locator('#clip-item-clip-3 .clip-hit').click({ button: 'right' });
+  await expect(page.locator('#action-paths')).toBeVisible();
+  await expect(page.locator('[data-result=merge] pre')).toContainText('}, 周会纪要');
+  await page.keyboard.press('Control+Enter');
+  await expect
+    .poll(() => calls(page, 'paste_clips'))
+    .toEqual([
+      {
+        cmd: 'paste_clips',
+        args: { ids: ['clip-3', 'clip-5'], mode: 'opposite', separator: ', ' },
+      },
+    ]);
+});
+
+for (const width of [520, 820]) {
+  test(
+    'multiple file records paste as files with no preview at ' + width + 'px',
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 520 });
+      if (width === 820) await page.keyboard.press('Control+Shift+i');
+      await page.locator('#clip-item-clip-4 .clip-glyph').click();
+      await page.locator('#clip-item-clip-7 .clip-glyph').click();
+      await page.keyboard.press('Enter');
+      await expect
+        .poll(() => calls(page, 'paste_clips'))
+        .toEqual([
+          {
+            cmd: 'paste_clips',
+            args: { ids: ['clip-4', 'clip-7'], mode: 'default', bundleFiles: true },
+          },
+        ]);
+    }
+  );
+}
+
+test('one template and one image paste in order with the entered values', async ({ page }) => {
+  await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}} from {{clipboard}}', 'QA'));
+  await page.locator('#clip-item-template .clip-glyph').click();
+  await page.locator('#clip-item-clip-2 .clip-glyph').click();
+  const panel = page.locator('[data-selection]');
+  const field = panel.getByRole('textbox', { name: 'Name' });
+  await expect(panel.locator('.qb-go')).toContainText('Paste in order');
+  await expect(field).toBeVisible();
+  await panel.locator('.qb-go').click();
+  await expect(field).toBeFocused();
+  expect(await calls(page, 'start_paste_sequence')).toHaveLength(0);
+  await field.fill('Jay');
+  await field.press('Enter');
+  await expect
+    .poll(() => calls(page, 'start_paste_sequence'))
+    .toEqual([
+      {
+        cmd: 'start_paste_sequence',
+        args: { ids: ['template', 'clip-2'], templates: { template: 'Hi Jay from QA' } },
+      },
+    ]);
+});
+
+test('merged template fields are synchronized and converted to a text file in selection order', async ({
+  page,
+}) => {
+  await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}} {{Name}}', ''));
+  await page.locator('#clip-item-template .clip-glyph').click();
+  await page.locator('#clip-item-clip-5 .clip-glyph').click();
+  const panel = page.locator('[data-selection]');
+  const fields = panel.getByRole('textbox', { name: 'Name' });
+  await fields.first().fill('Jay');
+  await expect(fields.last()).toHaveValue('Jay');
+  await panel.getByRole('button', { name: 'Comma', exact: true }).click();
+  await panel.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.locator('#action-copyFile').click();
+  await expect(page.locator('[data-result=copyFile]')).toContainText('Merged text.txt');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'use_clip_file'))[0]?.args)
+    .toMatchObject({
+      id: 'template',
+      name: 'Merged text.txt',
+      mode: 'default',
+      text: expect.stringMatching(/^Hi Jay Jay, 周会纪要/),
+    });
+});
+
+test('action search previews and copies a selected conversion without opening a second result page', async ({
+  page,
+}) => {
+  await page.keyboard.press('Control+k');
+  const search = page.getByPlaceholder('Search actions');
+  await search.fill('lowercase');
+  const result = page.locator('[data-result=upper]');
+  await expect(result.locator('pre').first()).toContainText('keep common actions');
+  await search.press('ArrowRight');
+  await search.press('ArrowRight');
+  await expect(result.getByRole('button', { name: 'Capitalize words' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await search.press('Control+c');
+  await expect
+    .poll(async () => (await calls(page, 'use_draft'))[0]?.args)
+    .toMatchObject({ mode: 'opposite', text: expect.stringMatching(/^Keep Common Actions/) });
 });

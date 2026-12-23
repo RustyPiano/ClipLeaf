@@ -4,6 +4,7 @@
   import type { Snippet } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { scale } from 'svelte/transition';
+  import { growButton } from './grow-button';
   import { i18n } from '$lib/i18n';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -43,6 +44,16 @@
   const primary = $derived(primaryLabel ?? (clipboardStore.autoPaste ? i18n.t.paste : i18n.t.copy));
   const alternate = $derived(clipboardStore.autoPaste ? i18n.t.copy : i18n.t.paste);
   let panel: HTMLElement;
+  function panelTransition(node: HTMLElement, enter: boolean) {
+    const duration =
+      prefersReducedMotion.current || !clipboardStore.quickbarOpen ? 0 : enter ? 180 : 100;
+    if (!onSave) return scale(node, { start: 0.98, duration });
+    const color = getComputedStyle(node).backgroundColor;
+    return {
+      duration: duration && (enter ? 160 : 170),
+      css: (t: number) => `background-color:color-mix(in srgb, ${color} ${t * 100}%, transparent)`,
+    };
+  }
 
   function handleKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -74,11 +85,8 @@
 <svelte:window onkeydown={handleKey} />
 <section
   bind:this={panel}
-  in:scale|global={{ start: 0.98, duration: prefersReducedMotion.current ? 0 : 180 }}
-  out:scale|global={{
-    start: 0.98,
-    duration: clipboardStore.quickbarOpen && !prefersReducedMotion.current ? 100 : 0,
-  }}
+  in:panelTransition|global={true}
+  out:panelTransition|global={false}
   aria-label={label}
   class="quickbar-panel fixed inset-0 z-40 flex flex-col overflow-hidden rounded-xl"
   aria-busy={busy}
@@ -94,6 +102,7 @@
     </div>{/if}
   {#if clipboardStore.quickbarOpen}<Toast inline />{/if}
   <footer
+    class:tools-enter={!!onSave}
     class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs whitespace-nowrap"
     inert={busy || !ready}
   >
@@ -137,6 +146,7 @@
         type="button"
         {disabled}
         class="qb-go"
+        {@attach growButton}
         title={primary + ' · ' + shortcutLabel('Enter')}
         onmousedown={(e) => e.preventDefault()}
         onclick={() => onUse('default')}
@@ -154,6 +164,17 @@
 <style>
   footer {
     padding: 9px 14px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .tools-enter {
+      animation: tools-in 200ms var(--qb-ease);
+    }
+    @keyframes tools-in {
+      from {
+        opacity: 0;
+        translate: 0 10px;
+      }
+    }
   }
   @media (max-width: 620px) {
     footer {

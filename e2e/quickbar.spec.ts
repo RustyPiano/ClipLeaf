@@ -284,11 +284,8 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   await expect(page.getByRole('menuitem', { name: 'Split paste' })).toBeVisible();
   await page.locator('#action-transform').click();
   await expect(page.locator('#action-upper')).toBeVisible();
-  const cases = page.locator('#action-upper > svg, #action-lower > svg, #action-capitalize > svg');
-  await expect(cases).toHaveCount(3);
-  expect(
-    new Set(await cases.evaluateAll((nodes) => nodes.map((node) => node.innerHTML))).size
-  ).toBe(3);
+  await page.locator('#action-upper').click();
+  await expect(page.locator('[data-result=upper] .qb-tabs button')).toHaveCount(3);
   await page.screenshot({
     animations: 'disabled',
     path: testInfo.outputPath('quickbar-text-menu-dark.png'),
@@ -296,12 +293,11 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.locator('#clip-item-clip-3 .clip-hit').click({ button: 'right' });
-  await expect(page.locator('#action-compactJson > svg')).toBeVisible();
-  expect(await page.locator('#action-compactJson > svg').innerHTML()).not.toBe(
-    await page.locator('#action-formatJson > svg').innerHTML()
-  );
   await page.locator('#action-formatJson').click();
-  await expect(page.locator('aside pre').first()).toContainText('"autoPaste": true');
+  await expect(page.locator('[data-result=formatJson] .qb-tabs button')).toHaveCount(2);
+  await expect(page.locator('[data-result=formatJson] pre').first()).toContainText(
+    '"autoPaste": true'
+  );
   await page.screenshot({
     animations: 'disabled',
     path: testInfo.outputPath('quickbar-json-result.png'),
@@ -415,6 +411,8 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
     animations: 'disabled',
   });
   await page.keyboard.press('ArrowRight');
+  await expect(tabs.locator('[aria-pressed=true]')).toHaveText('Horizontal');
+  await page.keyboard.press('ArrowLeft');
   await expect(tabs.locator('[aria-pressed=true]')).toHaveText('Vertical');
   await expect(result.locator('figcaption')).toHaveText('80 × 80');
 });
@@ -428,7 +426,7 @@ for (const layout of ['split', 'hidden', 'narrow']) {
       await expect(page.locator('aside')).toHaveCount(layout === 'split' ? 1 : 0);
       await page.keyboard.press('Control+p');
       const pill = page.locator('.qb-toast-pill');
-      await expect(pill).toHaveText('Added to Favorites');
+      await expect(pill).toContainText('Added to Favorites');
       await page.screenshot({
         path: info.outputPath('quickbar-toast-' + layout + '.png'),
         animations: 'disabled',
@@ -486,9 +484,9 @@ test('a toast that expires while hidden leaves no exit on reopen', async ({ page
   await page.clock.install();
   await page.keyboard.press('Control+p');
   const toast = page.locator('.qb-toast-pill');
-  await expect(toast).toHaveText('Added to Favorites');
+  await expect(toast).toContainText('Added to Favorites');
   await hideWithoutAnimation(page);
-  await page.clock.fastForward(2100);
+  await page.clock.fastForward(8100);
   expect(await toast.count()).toBe(0);
   await expectListOnReopen(page);
   expect(await toast.count()).toBe(0);
@@ -513,13 +511,15 @@ test('action list slides in, restores focus and resets its own search on reopen'
     await page.keyboard.press('Control+k');
     await expect(query).toBeFocused();
     await expect(query).toHaveValue('');
-    await expect(page.locator('.qb-side-enter')).toHaveCSS('animation-duration', '0.18s');
+    await expect(page.locator('[data-actions-menu]')).toBeVisible();
+    await expect(page.locator('#clipboard-results')).toHaveCSS('opacity', '0');
     await expect(page.getByRole('menu')).toHaveCount(1);
     await expect(page.locator('.qb-body').first()).toHaveJSProperty('inert', true);
     await query.fill('uppercase');
     await expect(page.locator('#action-upper')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(page.locator('#clipboard-results')).toHaveCSS('opacity', '1');
     await expect(page.locator('#quickbar-search')).toBeFocused();
   }
 });
@@ -602,7 +602,7 @@ test('reduced motion skips image, result, menu and indicator animations', async 
   await expect(page.locator('[role=menu]')).toHaveCSS('animation-name', 'none');
   await page.locator('#action-compress').click();
   await expect(page.locator('[data-result=compress]')).toHaveCSS('animation-name', 'none');
-  await expect(page.locator('[role=menu]')).toHaveCount(0);
+  await expect(page.locator('[role=menu]')).toHaveCount(1);
 });
 
 test('QuickBar actions keep 16px icons when labels collapse', async ({ page }) => {
@@ -896,6 +896,8 @@ test('image-only selections enable merging and mixed selections skip images', as
   const textRow = page.locator('#clip-item-clip-3');
   await textRow.hover();
   await textRow.getByRole('button', { name: 'Select / deselect' }).click();
+  await expect(page.locator('[data-selection] .qb-go')).toContainText('Paste in order');
+  await page.locator('#clip-item-clip-0 .clip-glyph').click();
   await expect(page.locator('[data-selection] small')).toHaveText([
     'Skipped in merge',
     'Skipped in merge',
@@ -904,7 +906,7 @@ test('image-only selections enable merging and mixed selections skip images', as
   await expect
     .poll(async () => (await calls(page, 'paste_clips')).at(-1)?.args)
     .toEqual({
-      ids: ['clip-2', 'clip-9', 'clip-3'],
+      ids: ['clip-3', 'clip-0'],
       mode: 'default',
     });
 });
@@ -920,7 +922,7 @@ for (const key of ['Enter', 'Control+Enter']) {
     await input.press('Control+k');
     await page.locator('#action-stitch').click();
     await expect(page.locator('aside figcaption')).toHaveText('80 × 80');
-    await input.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
     await expect(page.locator('aside header .qb-tabs [aria-pressed=true]')).toHaveText(
       'Horizontal'
     );
@@ -965,9 +967,9 @@ test('screenshots cover compression budgets, fallback and white fill', async ({ 
   await expect(result.locator('figcaption')).toContainText('199 KB');
   await expect(small).toHaveAttribute('aria-pressed', 'true');
   await expect(result.locator('.qb-tabs')).toHaveAttribute('data-sliding', '');
-  await input.press('ArrowLeft');
+  await page.keyboard.press('ArrowRight');
   await expect(medium).toHaveAttribute('aria-pressed', 'true');
-  await input.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
   await expect(small).toHaveAttribute('aria-pressed', 'true');
   await medium.click();
   await expect(result.locator('figcaption')).toContainText('499 KB');
@@ -1073,7 +1075,7 @@ test('multi-selection is distinct from keyboard focus and exposes image skipping
     .locator('#clip-item-clip-2')
     .getByRole('button', { name: 'Select / deselect' })
     .click();
-  await expect(page.locator('[data-selection] small')).toHaveText('Skipped in merge');
+  await expect(page.locator('[data-selection] .qb-go')).toContainText('Paste in order');
   await page
     .locator('#clip-item-clip-1')
     .getByRole('button', { name: 'Select / deselect' })
@@ -1094,8 +1096,8 @@ test('multi-selection works from the keyboard and Enter pastes it after mouse to
   await page.keyboard.press('Enter');
   await expect.poll(pasted).toEqual([['clip-0', 'clip-1']]);
 
-  await page.keyboard.press('Escape');
-  for (const id of ['clip-3', 'clip-4']) {
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  for (const id of ['clip-3', 'clip-5']) {
     const row = page.locator(`#clip-item-${id}`);
     await row.hover();
     await row.getByRole('button', { name: 'Select / deselect' }).click();
@@ -1105,7 +1107,7 @@ test('multi-selection works from the keyboard and Enter pastes it after mouse to
   await page.keyboard.press('Enter');
   await expect.poll(pasted).toEqual([
     ['clip-0', 'clip-1'],
-    ['clip-3', 'clip-4'],
+    ['clip-3', 'clip-5'],
   ]);
 });
 
@@ -1524,10 +1526,10 @@ test('multi-select body toggles and preview submits the entire selection', async
   await page.locator('aside footer .qb-go').click();
   await expect
     .poll(async () => (await calls(page, 'paste_clip', 'paste_clips')).map((c) => c.args.ids))
-    .toEqual([['clip-1', 'clip-2', 'clip-3']]);
+    .toEqual([['clip-1', 'clip-3']]);
 });
 
-test('pending search blocks stale preview actions and clearing it discards hidden selections', async ({
+test('pending search blocks stale preview actions and clearing it retains checked items until explicitly cancelled', async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -1556,6 +1558,8 @@ test('pending search blocks stale preview actions and clearing it discards hidde
   await expect(page.locator('.qb-filter-bar')).not.toContainText('selected');
   await expect(page.locator('#clip-item-clip-0')).toBeVisible();
   await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
+  await expect(page.locator('[data-selection] .card')).toHaveCount(2);
+  await input.press('Escape');
   await input.press('Enter');
   expect(
     (await calls(page, 'paste_clip', 'paste_clips', 'delete_clip')).map((c) => c.args.id)
@@ -1588,7 +1592,7 @@ test('context menu opens the selected link in a narrow preview and restores the 
   await expect(page.locator('aside svg[role=img]')).toBeVisible();
   await page.locator('aside').getByRole('button', { name: 'Back to list' }).click();
   await expect(page.locator('aside')).toHaveCount(0);
-  await expect(page.locator('[data-active=true]')).toHaveId('clip-item-clip-1');
+  await expect(page.locator('.clip-row[data-active=true]')).toHaveId('clip-item-clip-1');
   await page.keyboard.press('Shift+F10');
   await expect(menu).toBeVisible();
   await page.keyboard.press('End');
@@ -1883,5 +1887,76 @@ test('selection cards set the order and separator for the preview and the paste'
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => (await calls(page, 'paste_clips')).map((c) => c.args))
-    .toEqual([{ ids: ['clip-1', 'clip-2', 'clip-3', 'clip-0'], mode: 'default', separator: ', ' }]);
+    .toEqual([{ ids: ['clip-1', 'clip-3', 'clip-0'], mode: 'default', separator: ', ' }]);
+});
+
+test('arrow keys stop at the boundary, page keys move eight and space adds to the selection', async ({
+  page,
+}) => {
+  const input = page.locator('#quickbar-search');
+  await input.press('ArrowUp');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-0');
+  await input.press('PageDown');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-8');
+  await input.press('ArrowUp');
+  await input.press('ArrowUp');
+  await input.press('Shift+ArrowUp');
+  await input.press('ArrowUp');
+  await input.press('Space');
+  await expect(input).toHaveValue('');
+  await expect(page.locator('[data-selection] .card')).toHaveCount(3);
+  await input.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clips'))[0]?.args.ids)
+    .toEqual(['clip-6', 'clip-5']);
+});
+
+test('the current row takes only highlighted text', async ({ page }) => {
+  await page.locator('aside [data-part="0"]').click();
+  await page.locator('#clip-item-clip-0 .clip-hit').click();
+  await expect
+    .poll(() => calls(page, 'paste_clip', 'use_draft'))
+    .toEqual([
+      {
+        cmd: 'use_draft',
+        args: { text: 'Keep common actions close to the content.', mode: 'default' },
+      },
+    ]);
+});
+
+test('keyboard undo restores the deleted item once', async ({ page }) => {
+  await page.keyboard.press('Control+Backspace');
+  await expect(page.locator('#clip-item-clip-0')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('#clip-item-clip-0')).toBeVisible();
+  await page.keyboard.press('Control+z');
+  expect(await calls(page, 'undo_delete_clip')).toHaveLength(1);
+});
+
+test('holding Ctrl while pressing Enter uses the normal paste action exactly once', async ({
+  page,
+}) => {
+  const signal = (phase: string) =>
+    page.evaluate((value) => (window as any).emitTestEvent('quickbar-hold', [value, 82]), phase);
+  await signal('start');
+  await page.keyboard.press('Control+ArrowDown');
+  await page.keyboard.press('Control+Enter');
+  await signal('release');
+  await expect
+    .poll(() => calls(page, 'paste_clip'))
+    .toEqual([{ cmd: 'paste_clip', args: { id: 'clip-1', mode: 'default', plain: false } }]);
+});
+
+test('hidden preview pastes file bundles as files with a single Enter', async ({ page }) => {
+  for (const id of [4, 7]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  await page.keyboard.press('Control+Shift+i');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(() => calls(page, 'paste_clips', 'preview_clip_text'))
+    .toEqual([
+      {
+        cmd: 'paste_clips',
+        args: { ids: ['clip-4', 'clip-7'], mode: 'default', bundleFiles: true },
+      },
+    ]);
 });

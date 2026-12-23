@@ -7,20 +7,23 @@
   import { i18n } from '$lib/i18n';
   import { SEARCH_INPUT_ID } from '$lib/constants';
   import { parseTemplate } from '$lib/utils/template';
+  import type { ClipItem } from '$lib/types';
+  import { selectionStore } from '$lib/stores/selection.svelte';
 
   let {
-    itemId,
-    favorite,
+    item,
+    original,
     onSaved,
     onLearn,
   }: {
-    itemId: string;
-    favorite: boolean;
+    item: ClipItem;
+    original?: string;
     onSaved: (id: string, content: string) => void;
     onLearn: (key: 'edit') => void;
   } = $props();
 
   let editor: HTMLTextAreaElement;
+  const itemId = $derived(item.id);
 
   function makeField() {
     const start = editor.selectionStart;
@@ -49,6 +52,15 @@
   }
 
   function cancelEditContent() {
+    const id = itemId;
+    const draft = contentDraft;
+    if (draft !== original)
+      toastStore.add(i18n.locale === 'zh-CN' ? '已放弃修改' : 'Changes discarded', 'info', () => {
+        if (!clipboardStore.panelItems.some((row) => row.id === id)) return;
+        selectionStore.selectedId = id;
+        clipboardStore.setContentDraft(id, draft);
+        clipboardStore.editingClipId = id;
+      });
     finishEdit(itemId);
     document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
   }
@@ -58,7 +70,7 @@
     const id = itemId;
     savingContent = true;
     try {
-      if (await clipActions.useDraft(contentDraft)) {
+      if (await clipActions.useClip(item, 'default', { draft: contentDraft })) {
         onLearn('edit');
         finishEdit(id);
       }
@@ -73,9 +85,9 @@
     const targetId = itemId;
     const nextContent = contentDraft;
     try {
-      await clipboardStore.updateClipContent(targetId, nextContent);
+      const saved = await clipboardStore.updateClipContent(item, nextContent);
       finishEdit(targetId);
-      onSaved(targetId, nextContent);
+      if (saved === targetId) onSaved(targetId, nextContent);
       document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
     } catch (error) {
       toastStore.add(userError(error), 'error');
@@ -113,7 +125,7 @@
     <button type="button" class="qb-action" disabled={savingContent} onclick={cancelEditContent}>
       {t.cancel}
     </button>
-    {#if favorite}
+    {#if item.isPinned}
       <button
         type="button"
         class="qb-action"

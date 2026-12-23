@@ -1,15 +1,21 @@
 use std::path::{Component, Path};
 
-pub fn missing_indices(paths: &[String]) -> Result<Vec<usize>, String> {
+pub(crate) fn local_files() -> Result<impl Fn(&Path) -> bool, String> {
     let local = local_paths().map_err(|error| error.to_string())?;
+    Ok(move |path: &Path| {
+        path.is_absolute()
+            && !path.as_os_str().as_encoded_bytes().starts_with(b"//")
+            && !path.components().any(|part| part == Component::ParentDir)
+            && local(path)
+    })
+}
+
+pub fn missing_indices(paths: &[String]) -> Result<Vec<usize>, String> {
+    let local = local_files()?;
     let mut missing = Vec::new();
     for (index, value) in paths.iter().enumerate() {
         let path = Path::new(value);
-        if !path.is_absolute()
-            || value.starts_with("//")
-            || path.components().any(|part| part == Component::ParentDir)
-            || !local(path)
-        {
+        if !local(path) {
             continue;
         }
         match std::fs::symlink_metadata(path) {

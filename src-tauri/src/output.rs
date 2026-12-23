@@ -122,10 +122,20 @@ pub async fn use_clip_file(
     id: String,
     name: Option<String>,
     mode: String,
+    text: Option<String>,
 ) -> Result<UseOutcome, String> {
     let storage = state.storage.clone();
     paste::use_output(&app, &state, &mode, move |marker| {
-        let item = source(&storage, &id)?;
+        let mut item = source(&storage, &id)?;
+        if let Some(text) = text {
+            if name.is_none() || item.content_type != ContentType::Text {
+                return Err("Expected a text file".into());
+            }
+            if text.len() > paste::MAX_MERGE_BYTES {
+                return Err("Merge exceeds the 50 MB content limit".into());
+            }
+            item.content = text.into_bytes();
+        }
         if let Some(name) = name {
             let path = generate_file(&storage, &item, &name)?;
             paste::write_file(path.to_str().ok_or("Invalid file path")?.into(), marker)

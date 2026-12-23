@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { practice } from '$lib/stores/practice.svelte';
   import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
   import { sequenceAction } from '$lib/actions';
@@ -13,6 +14,7 @@
   let {
     displayItems,
     mergeLabel,
+    sequential,
     showPreview,
     resetPanel,
     onFilter,
@@ -21,6 +23,7 @@
   }: {
     displayItems: ClipItem[];
     mergeLabel: string;
+    sequential: boolean;
     showPreview: boolean;
     resetPanel: (panel: QuickBarPanel) => void;
     onFilter: (filter: ClipFilter) => void;
@@ -29,11 +32,10 @@
   } = $props();
 
   const t = $derived(i18n.t);
-  const onboardingOpen = $derived(!clipboardStore.onboardingCompleted);
+  const onboardingOpen = $derived(!clipboardStore.onboardingCompleted && !practice.open);
   const multiCount = $derived(selectionStore.selectedIds.size);
   const selectedAllPinned = $derived(
-    multiCount > 0 &&
-      displayItems.every((item) => item.isPinned || !selectionStore.selectedIds.has(item.id))
+    multiCount > 0 && selectionStore.selectedItems(displayItems).every((item) => item.isPinned)
   );
   const pinLabel = $derived(selectedAllPinned ? t.batchUnpin : t.batchPin);
   const busy = $derived(clipboardStore.interactionPending || clipActions.isUsing);
@@ -56,7 +58,6 @@
         {i18n.format(t.selectedCount, { n: multiCount })}
       </span>
       {#if multiCount >= 2}
-        {@const sequence = sequenceAction()}
         <button
           type="button"
           class="primary min-w-0"
@@ -66,16 +67,19 @@
         >
           <span class="truncate">{mergeLabel}</span>
         </button>
-        <button
-          type="button"
-          class="sequence"
-          disabled={busy}
-          title={i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={sequence.run}
-        >
-          {sequence.label}
-        </button>
+        {#if !sequential}
+          {@const sequence = sequenceAction()}
+          <button
+            type="button"
+            class="sequence"
+            disabled={busy}
+            title={i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={sequence.run}
+          >
+            {sequence.label}
+          </button>
+        {/if}
       {/if}
       <button
         type="button"

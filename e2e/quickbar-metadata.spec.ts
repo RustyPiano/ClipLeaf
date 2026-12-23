@@ -30,7 +30,7 @@ test('preview metadata keeps labels for screen readers and puts the full time in
 test('tracking cleanup leads the common actions and cleaned links keep extras in the menu', async ({
   page,
 }) => {
-  const input = page.getByRole('combobox');
+  const input = page.locator('#quickbar-search');
   const preview = page.locator('aside');
   const featured = preview.locator('footer .featured > button');
   await input.fill('tracked');
@@ -67,10 +67,12 @@ test('actions restore cleaned text and report only cleaning metadata', async ({ 
   const preview = page.locator('aside');
   await expect(preview.locator('footer .featured > button')).toHaveText(['Open link', 'QR code']);
   await expect(preview.locator('dl')).not.toContainText('utm_source');
-  const input = page.getByRole('combobox');
+  const input = page.locator('#quickbar-search');
   await input.press('Control+k');
   await page.locator('#action-original').click();
-  await expect(preview.locator('pre')).toContainText('&utm_source=feed&spm_id_from=333');
+  await expect(preview.locator('[data-result=original] pre')).toContainText(
+    '&utm_source=feed&spm_id_from=333'
+  );
   await expect(preview.getByText('Original', { exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await input.press('Control+k');

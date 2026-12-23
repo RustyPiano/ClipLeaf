@@ -9,6 +9,7 @@
     type Action,
   } from '$lib/actions';
   import { actionIcons } from './quickbar/action-icons';
+  import { growButton } from './quickbar/grow-button';
   import { favoriteTemplate, MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
   import { SEARCH_INPUT_ID } from '$lib/constants';
   import CellGrid from '$lib/split/CellGrid.svelte';
@@ -87,6 +88,8 @@
     onMenu,
     pasteTarget,
     cyclingLabel,
+    repeating,
+    onOpenImage,
     previewTransfer,
     onUseSelection,
     narrow,
@@ -101,6 +104,8 @@
     onMenu: () => void;
     pasteTarget?: string | null;
     cyclingLabel?: string | null;
+    repeating: boolean;
+    onOpenImage: () => void;
     previewTransfer?: RemoteFilesProgress;
     onUseSelection: () => void;
     narrow: boolean;
@@ -113,6 +118,7 @@
   const labels = $derived(previewLabels[i18n.locale]);
   let detail = $state.raw<ClipDetail | null>(null);
   let flipFormat = $state(false);
+  let withoutLocation = $state(false);
   let loading = $state(false);
   let slowLoad = $state(false);
   let body: HTMLDivElement | undefined = $state();
@@ -221,6 +227,7 @@
     const id = itemId;
     const type = itemType;
     const bytes = itemBytes;
+    void item?.content;
     void itemTimestamp;
     let cached = id ? (clipDetails.getCachedFullClip(id) ?? null) : null;
     if (type === 'image') {
@@ -394,6 +401,7 @@
     clipboardStore.autoPaste && pasteTarget && appIconStore.get(pasteTarget)
   );
   const primary = $derived.by(() => {
+    if (clipboardStore.keepOpen && clipActions.feedback) return clipActions.feedback;
     if (cyclingLabel) return cyclingLabel;
     if (remote && remoteResumable) return labels.resume;
     if (remote && !ready)
@@ -574,7 +582,11 @@
   );
 
   export function hasSelection() {
-    return active;
+    return active || flipFormat || withoutLocation;
+  }
+
+  export function selectedLines() {
+    return itemType === 'image' ? ordered : [];
   }
 
   export function clearSelection() {
@@ -584,8 +596,9 @@
     native = '';
     anchor = cursor = -1;
     selected = new Set();
-    if (!had && flipFormat) {
+    if (!had && (flipFormat || withoutLocation)) {
       flipFormat = false;
+      withoutLocation = false;
       return true;
     }
     return had || image;
@@ -602,6 +615,7 @@
     untrack(() => {
       clearSelection();
       flipFormat = false;
+      withoutLocation = false;
     });
   });
 
@@ -684,10 +698,13 @@
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  async function take(mode: PasteMode, alternate = false, copyOnly = false) {
+  export async function take(mode: PasteMode = 'default', alternate = false, copyOnly = false) {
     if (!item || blocked || clipboardStore.interactionPending || clipActions.isUsing) return;
     if (!active) {
-      if (flipFormat && !alternate) {
+      if (withoutLocation) {
+        if (copyOnly) await clipActions.copyToClipboard(item, 'withoutLocation');
+        else await clipActions.useClip(item, mode, { action: 'withoutLocation' });
+      } else if (flipFormat && !alternate) {
         if (copyOnly && plain) return copyText(text, 'item');
         await clipActions.useClip(item, mode, { plain });
       } else if (copyOnly) await handleCopy();
@@ -698,7 +715,7 @@
     const id = item.id;
     let used: boolean;
     if (itemType === 'files') {
-      used = await clipActions.useFiles(item, ordered, mode, copyOnly);
+      used = await clipActions.useFiles(item, ordered, mode, copyOnly, withoutLocation);
     } else if (table && selected.size > 1) {
       const rows = selectedRows(table, ordered);
       used = await clipActions.useCells(rows, mode, alternate !== plain, copyOnly);
@@ -723,7 +740,7 @@
       if (search && search.selectionStart !== search.selectionEnd) return false;
       if (!active && !window.getSelection()?.isCollapsed) return false;
       if (!event.repeat) void take(clipboardStore.autoPaste ? 'opposite' : 'default', false, true);
-    } else if ((active || flipFormat) && event.key === 'Enter') {
+    } else if (hasSelection() && event.key === 'Enter') {
       if (!event.repeat)
         void take(action === 'oppositeAction' ? 'opposite' : 'default', event.altKey);
     } else if (
@@ -743,7 +760,7 @@
       !clipboardStore.searchQuery &&
       itemType === 'image'
     ) {
-      if (!event.repeat) host.detail('edit');
+      if (!event.repeat) onOpenImage();
     } else return false;
     event.preventDefault();
     return true;
@@ -833,7 +850,7 @@
             aria-label={item.isPinned ? t.unpin : t.pin}
             aria-pressed={item.isPinned}
             onmousedown={(event) => event.preventDefault()}
-            onclick={() => void clipboardStore.togglePin(item.id, false)}
+            onclick={() => void clipboardStore.togglePin(item.id)}
           >
             <Star class="h-4 w-4 {item.isPinned ? 'fill-current' : ''}" />
           </button>
@@ -852,11 +869,13 @@
     </header>
 
     {#if editingContent}
-      <ClipEditor itemId={item.id} favorite={item.isPinned} onSaved={showSavedContent} {onLearn} />
+      <ClipEditor {item} original={full?.text} onSaved={showSavedContent} {onLearn} />
     {:else}
       {#key item.id}
+        {@const animate = untrack(() => !repeating)}
         <div
           bind:this={body}
+          class:animate
           class="preview-body min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] pt-1 pb-5"
           aria-busy={loading}
         >
@@ -871,7 +890,7 @@
                 {loading}
                 {selected}
                 onSelect={togglePart}
-                onOpen={() => host.detail('edit')}
+                onOpen={onOpenImage}
                 copied={copied === 'qr'}
                 onCopy={(value) => void copyText(value, 'qr')}
               />
@@ -879,7 +898,14 @@
           {:else if color}
             <ColorPreview {color} {selected} {copied} onCopy={copyText} />
           {:else if item.contentType === 'files'}
-            <FilePreview {item} {full} {selected} {copied} onCopy={copyFilePath} />
+            <FilePreview
+              {item}
+              {full}
+              {selected}
+              {copied}
+              {withoutLocation}
+              onCopy={copyFilePath}
+            />
           {:else if table}
             {@const data = table}
             <CellGrid bind:this={grid} content={table} scroller={body}>
@@ -917,7 +943,7 @@
               blocks={split ? split.blocks : undefined}
               rich={!!item.hasHtml && !plain && !isCode && !isUrl && !template}
               link={isUrl}
-              onFill={onUseSelection}
+              onFill={(start) => void clipActions.useClip(item, 'default', { start })}
             />
           {/if}
 
@@ -1047,15 +1073,18 @@
                   {selectedLabel}
                 </span>
               </button>
-              {#if fragments.length > 1 && itemType !== 'files' && clipboardStore.autoPaste}
+              {#if fragments.length > 1 && clipboardStore.autoPaste}
                 <button
                   type="button"
                   class="qb-action shrink-0"
                   aria-label={t.sequence}
                   title={t.sequence}
-                  disabled={clipActions.isUsing || fragments.length > 10000}
+                  disabled={blocked || clipActions.isUsing || fragments.length > 10000}
                   onmousedown={(event) => event.preventDefault()}
-                  onclick={() => clipActions.startFragments(fragments)}
+                  onclick={() =>
+                    itemType === 'files'
+                      ? clipActions.startFiles(item, ordered, withoutLocation)
+                      : clipActions.startFragments(fragments)}
                 >
                   {#if actionWidth < 207}
                     <ListOrdered size={16} />
@@ -1073,19 +1102,32 @@
                     class="qb-action"
                     title={action.disabled ? t.cannotEditTruncated : action.label}
                     aria-label={action.label}
-                    aria-pressed={action.id === 'format' ? flipFormat : undefined}
+                    aria-pressed={action.id === 'format'
+                      ? flipFormat
+                      : action.id === 'withoutLocation'
+                        ? withoutLocation
+                        : undefined}
                     disabled={clipActions.isUsing || action.disabled}
                     onmousedown={(event) => event.preventDefault()}
                     class:suggested={(activeTip === 'join' && action.id === 'joinLines') ||
                       (activeTip === 'clean' && action.id === 'cleanLinks')}
                     onclick={() => {
                       if (action.id === 'format') flipFormat = !flipFormat;
+                      else if (action.id === 'withoutLocation') withoutLocation = !withoutLocation;
                       else void runQuickAction(action, host, full?.text);
                     }}
                   >
                     <Icon size={16} class="shrink-0" />
                     <span class="featured-label truncate">
-                      {action.id === 'edit' ? (chinese ? '编辑' : 'Edit') : featuredLabel(action)}
+                      {action.id === 'edit'
+                        ? chinese
+                          ? '编辑'
+                          : 'Edit'
+                        : action.id === 'withoutLocation' && withoutLocation
+                          ? chinese
+                            ? '保留位置'
+                            : 'Keep location'
+                          : featuredLabel(action)}
                     </span>
                   </button>
                 {/each}
@@ -1114,7 +1156,7 @@
               onmousedown={(event) => event.preventDefault()}
               onclick={() => take('opposite', false, clipboardStore.autoPaste)}
             >
-              {#if clipboardStore.autoPaste && copied === 'item'}
+              {#if !clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
                 <Check size={14} />{t.copied}
               {:else}
                 {clipboardStore.autoPaste ? t.copy : t.paste}
@@ -1123,6 +1165,7 @@
             <button
               type="button"
               class="qb-go"
+              {@attach growButton}
               title={primary}
               disabled={clipActions.isUsing || blocked}
               onmousedown={(event) => event.preventDefault()}
@@ -1231,7 +1274,7 @@
     padding-inline: 5px;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .preview-body {
+    .preview-body.animate {
       animation: preview-show 110ms ease-out;
     }
     .pinned :global(svg) {

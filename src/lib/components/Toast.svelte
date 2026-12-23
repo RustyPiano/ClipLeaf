@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcutLabel } from '$lib/utils/shortcut';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -34,11 +35,20 @@
         <span class="min-w-0 [overflow-wrap:anywhere]">{toast.message}</span>
         {#if toast.undo}
           <button
+            aria-label={i18n.t.undo}
             type="button"
             class="pointer-events-auto shrink-0 px-1 underline"
-            onclick={toast.undo}
+            onclick={() => toastStore.undo(toast.id)}
           >
-            {i18n.t.undo}
+            {i18n.t.undo} <kbd>{shortcutLabel('CommandOrControl+Z')}</kbd>
+          </button>
+        {:else if toast.action}
+          <button
+            class="pointer-events-auto shrink-0 px-1 underline"
+            type="button"
+            onclick={toast.action.run}
+          >
+            {toast.action.label}
           </button>
         {/if}
       </div>

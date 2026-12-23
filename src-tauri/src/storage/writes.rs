@@ -266,6 +266,16 @@ impl ClipStorage {
         is_pinned: bool,
         limit: usize,
     ) -> Result<(usize, Vec<String>)> {
+        self.update_favorites(ids, is_pinned, limit, None)
+    }
+
+    pub(crate) fn update_favorites(
+        &self,
+        ids: &[String],
+        is_pinned: bool,
+        limit: usize,
+        restore_order: Option<&[String]>,
+    ) -> Result<(usize, Vec<String>)> {
         if ids.is_empty() {
             return Ok((0, Vec::new()));
         }
@@ -324,6 +334,13 @@ impl ClipStorage {
             }
             changed
         };
+        if let Some(order) = restore_order {
+            let positions: std::collections::HashMap<_, _> =
+                order.iter().enumerate().map(|(i, id)| (id, i)).collect();
+            let mut pinned = Self::pinned_ids(&tx, false)?;
+            pinned.sort_by_key(|id| positions.get(id).copied());
+            self.write_pin_order(&tx, &pinned)?;
+        }
         removed.extend(self.prune_history_with_conn(&tx, limit, None)?);
         tx.commit()?;
         self.discard_files();
@@ -557,6 +574,33 @@ impl ClipStorage {
         Ok(())
     }
 
+    pub(crate) fn removal_targets(&self, ids: Option<&[String]>) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, json_array(printf('%!.17g',timestamp),content_hash,label,is_pinned,
+                    (SELECT revision FROM annotations WHERE clip_id=clips.id))
+             FROM clips WHERE CASE WHEN ?1 IS NULL THEN is_pinned=0
+                    ELSE id IN (SELECT value FROM json_each(?1)) END ORDER BY id",
+        )?;
+        let encoded = ids.map(|keys| serde_json::to_string(keys).unwrap());
+        let rows = stmt.query_map([encoded], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
+    pub(crate) fn clear_unchanged(&self, targets: &[(String, String)]) -> Result<bool> {
+        let current = self.removal_targets(None)?;
+        if current == targets {
+            return self.clear_non_pinned();
+        }
+        let ids = current
+            .into_iter()
+            .filter(|entry| targets.binary_search(entry).is_ok())
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        let tx = self.conn.unchecked_transaction()?;
+        self.clear_local_rows(&tx, &ids)?;
+        self.finish_clear(tx)
+    }
+
     pub fn clear_non_pinned(&self) -> Result<bool> {
         log::info!("Clearing non-pinned clipboard history");
         let tx = self.conn.unchecked_transaction()?;
@@ -569,6 +613,10 @@ impl ClipStorage {
             [],
         )?;
         tx.execute("DELETE FROM clips WHERE is_pinned = 0", [])?;
+        self.finish_clear(tx)
+    }
+
+    fn finish_clear(&self, tx: rusqlite::Transaction<'_>) -> Result<bool> {
         tx.execute("INSERT INTO clips_fts(clips_fts) VALUES('optimize')", [])?;
         tx.commit()?;
         self.discard_files();
@@ -1179,6 +1227,23 @@ mod tests {
         assert_eq!(0, orphan_fts_count);
         drop(storage);
         cleanup_db(&db_path);
+    }
+
+    #[test]
+    fn pending_clear_keeps_new_and_edited_rows() {
+        let db = memory();
+        db.insert(&test_item("a", b"old", 1, false, None), 10)
+            .unwrap();
+        db.insert(&test_item("b", b"remove", 2, false, None), 10)
+            .unwrap();
+        let targets = db.removal_targets(None).unwrap();
+        db.update_text_content("a", "edited").unwrap();
+        db.insert(&test_item("c", b"new", 3, false, None), 10)
+            .unwrap();
+        db.clear_unchanged(&targets).unwrap();
+        assert_eq!(db.get_by_id("a").unwrap().unwrap().content, b"edited");
+        assert!(db.get_by_id("b").unwrap().is_none());
+        assert!(db.get_by_id("c").unwrap().is_some());
     }
 
     #[test]

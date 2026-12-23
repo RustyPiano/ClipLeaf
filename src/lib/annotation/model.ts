@@ -8,7 +8,7 @@ export type Shape =
   | { type: 'arrow' | 'pen'; points: Point[]; color: Color }
   | TextShape;
 export type AnnotationDocument = { shapes: Shape[]; crop: Rect | null };
-export type Tool = Shape['type'] | 'crop';
+export type Tool = Shape['type'] | 'crop' | 'select';
 export type View = Point & { scale: number };
 
 export function history(current: AnnotationDocument) {
@@ -69,10 +69,20 @@ export function toScreen(point: Point, view: View) {
 }
 
 export function zoom(view: View, center: Point, factor: number, minimum: View) {
-  const scale = Math.min(view.scale * factor, Math.max(32, minimum.scale * 2));
-  if (scale <= minimum.scale) return minimum;
+  const scale = Math.min(view.scale * factor, minimum.scale * 8);
+  if (scale < minimum.scale * 1.02) return minimum;
   const origin = toImage(center, view);
   return { scale, x: center.x - origin.x * scale, y: center.y - origin.y * scale };
+}
+
+export function limitPan(view: View, area: Rect, width: number, height: number): View {
+  const w = area.width * view.scale,
+    h = area.height * view.scale;
+  const x = (width - w) / 2 - area.x * view.scale;
+  const y = (height - h) / 2 - area.y * view.scale;
+  const dx = Math.max(0, (w - width) / 2 + 24);
+  const dy = Math.max(0, (h - height) / 2 + 24);
+  return { scale: view.scale, x: clamp(view.x, x - dx, x + dx), y: clamp(view.y, y - dy, y + dy) };
 }
 
 export function constrain(start: Point, end: Point, type: 'rect' | 'arrow'): Point {

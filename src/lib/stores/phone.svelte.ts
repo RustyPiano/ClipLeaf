@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { SvelteMap } from 'svelte/reactivity';
 import { listen } from '@tauri-apps/api/event';
 import { i18n } from '$lib/i18n';
 import { phoneText } from '$lib/i18n/phone';
@@ -13,7 +14,12 @@ const IDLE: PhoneStatus = { state: 'idle', phone: null, url: null };
 class PhoneLink {
   status = $state.raw<PhoneStatus>(IDLE);
   dialog = $state.raw<{ pending: ClipItem | null } | null>(null);
-  sending = $state(0);
+  readonly progress = new SvelteMap<string, number>();
+  private preparing = new Set<string>();
+
+  get sending() {
+    return this.progress.size;
+  }
   private reads = new RequestSequencer();
   private subscription: Promise<unknown> | null = null;
   private disconnecting = false;
@@ -25,9 +31,12 @@ class PhoneLink {
   async initialize() {
     const request = this.reads.next();
     try {
-      this.subscription ??= listen<PhoneStatus>('phone-status', ({ payload }) =>
-        this.update(payload)
-      );
+      this.subscription ??= Promise.all([
+        listen<PhoneStatus>('phone-status', ({ payload }) => this.update(payload)),
+        listen<[string, number]>('phone-send-progress', ({ payload: [id, percent] }) => {
+          if (this.progress.has(id)) this.progress.set(id, percent);
+        }),
+      ]);
       await this.subscription;
       const status = await invoke<PhoneStatus>('get_phone_status');
       if (this.reads.isCurrent(request)) this.update(status);
@@ -85,12 +94,29 @@ class PhoneLink {
     }
   }
 
+  async stop(id: string) {
+    if (!this.progress.has(id)) return;
+    if (this.preparing.has(id)) {
+      clipDetails.cancel(id);
+      return;
+    }
+    try {
+      await invoke('cancel_phone_send', { id });
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    }
+  }
+
   private async transmit(item: ClipItem) {
+    const { id } = item;
+    if (this.progress.has(id)) return;
     const phone = this.status.phone ?? '';
-    this.sending++;
+    this.progress.set(id, 0);
     try {
       if (isRemoteFileClip(item)) {
+        this.preparing.add(id);
         const ready = await clipDetails.ensureFiles(item);
+        this.preparing.delete(id);
         if (ready === null) return;
         if (!ready) {
           const reason = clipDetails.message(item);
@@ -98,12 +124,18 @@ class PhoneLink {
           return;
         }
       }
-      await invoke('send_to_phone', { id: item.id });
+      await invoke('send_to_phone', { id });
       toastStore.add(i18n.format(phoneText[i18n.locale].sent, { phone }), 'success');
     } catch (error) {
-      toastStore.add(userError(error, 'sendToPhoneFailed'), 'error');
+      const labels = phoneText[i18n.locale];
+      if (error === 'Phone send cancelled') toastStore.add(labels.stopped, 'info');
+      else if (error === 'Phone disconnected') {
+        if (!this.disconnecting)
+          toastStore.action(i18n.t.phoneDisconnected, labels.reconnect, () => this.send(item));
+      } else toastStore.add(userError(error, 'sendToPhoneFailed'), 'error');
     } finally {
-      this.sending--;
+      this.preparing.delete(id);
+      this.progress.delete(id);
     }
   }
 }

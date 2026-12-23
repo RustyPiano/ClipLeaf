@@ -165,6 +165,7 @@ test.describe('Keep open', () => {
     ]);
     const search = page.getByRole('combobox');
     await search.press('Escape');
+    await expect.poll(() => calls(page, 'hide_quickbar')).toHaveLength(1);
     await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
     await expect(page.getByRole('row').first()).toHaveId('clip-item-clip-2');
     await keepQuickBarOpen(page);
@@ -205,10 +206,10 @@ test('favorite template fields, composition, multiline, escape and dark preview'
   await showTemplate(page, 'Hi {{ Name }},\n{{Message}}\nThanks, {{Name}}');
   await expect(page.locator('aside pre button.slot')).toHaveCount(3);
   await page.keyboard.press('Enter');
-  const name = page.getByRole('textbox', { name: 'Name', exact: true });
+  const name = page.getByRole('textbox', { name: 'Name', exact: true }).first();
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
   await expect(name).toBeFocused();
-  await expect(page.locator('aside textarea')).toHaveCount(2);
+  await expect(page.locator('aside textarea')).toHaveCount(3);
   for (const key of ['Enter', 'Escape']) {
     await name.dispatchEvent('keydown', { key, isComposing: true });
     await expect(name).toBeFocused();
@@ -225,8 +226,7 @@ test('favorite template fields, composition, multiline, escape and dark preview'
   await page.keyboard.insertText('明天见');
   await expect(message).toHaveValue('收到\n明天见');
   await expect(name).toHaveValue('小叶');
-  await expect(page.locator('aside p span')).toHaveText('小叶');
-  await expect(page.locator('aside p')).toContainText('Thanks, 小叶');
+  await expect(page.locator('aside textarea').last()).toHaveValue('小叶');
   await page.evaluate(() =>
     window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }))
   );
@@ -243,6 +243,10 @@ test('favorite template fields, composition, multiline, escape and dark preview'
   await expect(name).toHaveValue('');
   await name.fill('Lee');
   await name.press('Control+Enter');
+  await expect(message).toBeFocused();
+  await expect(page.getByText('Some fields are empty')).toBeVisible();
+  expect(await calls(page, 'paste_clip')).toEqual([]);
+  await message.press('Control+Enter');
   await expect
     .poll(async () => (await calls(page, 'paste_clip'))[0]?.args)
     .toEqual({

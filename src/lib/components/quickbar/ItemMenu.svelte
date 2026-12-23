@@ -1,13 +1,20 @@
 <script lang="ts">
   import { getAbortSignal, onMount, tick } from 'svelte';
   import { selectionActions, actionGroups, runQuickAction, type ActionHost } from '$lib/actions';
-  import { ArrowLeft, ChevronRight, Search } from 'lucide-svelte';
+  import { ArrowLeft, ChevronRight } from 'lucide-svelte';
   import { actionIcons } from './action-icons';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { matchesAction, type MenuEntry } from '$lib/actions';
   import ActionResult from './ActionResult.svelte';
-  import { canBeTemplate } from '$lib/utils/template';
+  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { selectionStore } from '$lib/stores/selection.svelte';
+  import { selectionOutput } from '$lib/stores/selection-output.svelte';
+  import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { toastStore } from '$lib/stores/toast.svelte';
+  import { growButton } from './grow-button';
   import { userError } from '$lib/utils/user-error';
   import { i18n } from '$lib/i18n';
   import { clipDetails, trackSplitTable } from '$lib/stores/clip-details.svelte';
@@ -16,7 +23,7 @@
     item,
     selected,
     narrow,
-    close,
+    close: dismiss,
     host,
   }: {
     item: ClipItem;
@@ -26,16 +33,17 @@
     host: ActionHost;
   } = $props();
   const t = $derived(i18n.t);
+  const target = $derived(selected[0] ?? item);
+  const multi = $derived(selected.length > 1);
   let full = $state.raw<ClipDetail | null>(null);
   let imageText = $state.raw<ImageTextLine[]>([]);
   let status = $state('');
   $effect(() => {
-    const target = selected[0] ?? item;
     const id = target.id;
     void target.timestamp;
     full = null;
     status = '';
-    if (selected.length && (selected.length > 1 || !canBeTemplate(target))) return;
+    if (multi) return;
     if (clipDetails.needsDownload(target)) return;
     const signal = getAbortSignal();
     status = t.loading;
@@ -54,7 +62,8 @@
         failed
       );
     }
-    void (selected.length ? clipDetails.fetchFullClip(id) : clipDetails.forActions(id, signal))
+    void clipDetails
+      .forActions(id, signal)
       .then((detail) => {
         if (signal.aborted) return;
         full = detail;
@@ -63,14 +72,14 @@
       .catch(failed);
   });
   const isTable = trackSplitTable(
-    () => (selected.length ? null : full),
-    () => item.hasHtml
+    () => (multi ? null : full),
+    () => target.hasHtml
   );
   const table = $derived(isTable());
   const groups = $derived(
-    selected.length
-      ? selectionActions(selected, full)
-      : actionGroups(item, table == null ? null : full, host, { table: !!table, imageText })
+    multi
+      ? selectionActions(selected)
+      : actionGroups(target, table == null ? null : full, host, { table: !!table, imageText })
   );
   let input: HTMLInputElement;
   let query = $state('');
@@ -96,8 +105,11 @@
   const result = $derived(
     active &&
       !('children' in active) &&
-      (active.preview || active.tablePreview) &&
-      !selected.some((clip) => clipDetails.needsDownload(clip))
+      (active.preview || active.tablePreview || active.imagePreview) &&
+      !(
+        (active.id === 'paths' || active.tablePreview) &&
+        selected.some((clip) => clipDetails.needsDownload(clip))
+      )
       ? active
       : null
   );
@@ -105,64 +117,210 @@
     table === null ? t.loadContentFailed : table === undefined ? t.loading : status
   );
   const subject = $derived(
-    selected.length
+    multi
       ? i18n.format(t.selectedCount, { n: selected.length })
-      : item.label ||
-          (item.contentType === 'text'
-            ? item.content
-            : item.contentType === 'image'
+      : target.label ||
+          (target.contentType === 'text'
+            ? target.content
+            : target.contentType === 'image'
               ? t.image
-              : i18n.format(t.fileCount, { n: item.fileCount }))
+              : i18n.format(t.fileCount, { n: target.fileCount }))
   );
+  let menu: HTMLDivElement;
+  let layer: HTMLDivElement;
+  function close() {
+    layer.setAttribute('aria-hidden', 'true');
+    clearTimeout(hoverTimer);
+    dismiss();
+  }
+  function restore() {
+    if (layer.inert || !layer.hasAttribute('aria-hidden')) return;
+    layer.removeAttribute('aria-hidden');
+    input.value = '';
+    composing = false;
+    filter();
+    input.focus({ preventScroll: true });
+  }
+  let sliding = $state(false);
+  let hoverTimer: ReturnType<typeof setTimeout>;
+  let lastX = 0;
+  let lastY = 0;
+  const position = $derived.by(() => {
+    let offset = 0;
+    for (const group of visible) {
+      for (const entry of group) {
+        if (entry === active) return offset;
+        offset += 40;
+      }
+      offset += 13;
+    }
+    return 0;
+  });
 
-  onMount(() => input.focus({ preventScroll: true }));
+  onMount(() => {
+    input.focus({ preventScroll: true });
+    if (multi) selectionOutput.beforeWarning = close;
+    return () => {
+      clearTimeout(hoverTimer);
+      if (selectionOutput.beforeWarning === close) selectionOutput.beforeWarning = undefined;
+    };
+  });
+
+  function side(_node: HTMLElement) {
+    return {
+      duration: prefersReducedMotion.current ? 0 : 180,
+      css: (t: number) =>
+        `opacity:${Math.min((t * 180) / 130, 1)};translate:${22 * (1 - t) ** 3}px 0`,
+    };
+  }
 
   function filter() {
+    clearTimeout(hoverTimer);
     query = input.value;
     parentId = selectedId = '';
+    sliding = false;
     reveal();
   }
 
   function reveal() {
-    const id = active?.id;
     void tick().then(() => {
-      document.getElementById('action-' + id)?.scrollIntoView({ block: 'nearest' });
+      menu?.querySelector('[data-active=true]')?.scrollIntoView({ block: 'nearest' });
     });
   }
 
   function back() {
+    selectionStore.cancelUse();
     if (!parentId) return close();
+    sliding = false;
     selectedId = parentId;
     parentId = '';
     reveal();
     input.focus();
   }
 
-  function activate(entry: MenuEntry) {
-    if ('children' in entry) {
-      parentId = entry.id;
-      selectedId = '';
-      reveal();
-      input.focus();
+  function openChildren(entry: MenuEntry) {
+    sliding = false;
+    parentId = entry.id;
+    selectedId = '';
+    reveal();
+    input.focus();
+  }
+
+  function pointer(event: PointerEvent) {
+    clearTimeout(hoverTimer);
+    const dx = event.clientX - lastX;
+    const dy = event.clientY - lastY;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    if (layer.inert || event.buttons || event.pointerType !== 'mouse') return;
+    const row = (event.target as Element).closest<HTMLButtonElement>('[role=menuitem]');
+    if (!row || !menu.contains(row)) return;
+    const entry = options.find((candidate) => 'action-' + candidate.id === row.id);
+    if (!entry) return;
+    const choose = () => {
+      if (!row.matches(':hover') || layer.inert) return;
+      sliding = true;
+      selectedId = entry.id;
+      if ('children' in entry)
+        hoverTimer = setTimeout(() => {
+          if (row.matches(':hover') && !layer.inert) openChildren(entry);
+        }, 320);
+    };
+    if (dx > 0 && dx >= Math.abs(dy) * 0.3) hoverTimer = setTimeout(choose, 140);
+    else choose();
+  }
+
+  function activate(entry: MenuEntry, event?: KeyboardEvent) {
+    clearTimeout(hoverTimer);
+    if ('children' in entry) return openChildren(entry);
+    if (entry.disabled || clipActions.isUsing) return;
+    if (
+      !narrow &&
+      (entry.preview || entry.imagePreview || entry.tablePreview) &&
+      !(
+        selected.some((clip) => clipDetails.needsDownload(clip)) &&
+        (entry.id === 'paths' || entry.tablePreview)
+      )
+    ) {
+      selectedId = entry.id;
+      sliding = true;
+      if (event) preview?.handleKey(event);
+      else input.focus();
       return;
     }
     close();
-    void runQuickAction(entry, host, full?.text);
+    void runQuickAction(
+      entry,
+      host,
+      full?.text,
+      event && quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default'
+    );
   }
 
   function keydown(event: KeyboardEvent) {
-    if (composing || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-    const key = event.key;
+    if (!layer.inert) restore();
     if (
-      key === 'Escape' ||
-      (key === 'Backspace' && !query) ||
-      (key === 'ArrowLeft' && parentId && !query)
+      layer.inert ||
+      composing ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.defaultPrevented
     )
-      back();
-    else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'k') close();
-    else if (key === 'Enter' && event.target === input) {
-      if (!event.repeat && active) activate(active);
-    } else if (key === 'ArrowRight' && active && 'children' in active && !query) activate(active);
+      return;
+    clearTimeout(hoverTimer);
+    const key = event.key;
+    const action = quickbarAction(event);
+    if (
+      action === 'copy' &&
+      (input.selectionStart !== input.selectionEnd || window.getSelection()?.toString())
+    )
+      return;
+    if (action === 'copy' && preview && result?.take) return preview.handleKey(event);
+    if (action === 'undo' && !query && toastStore.undo()) {
+      event.preventDefault();
+      return;
+    }
+    if (
+      action === 'copy' ||
+      action === 'pin' ||
+      action === 'editContent' ||
+      action === 'pasteFormat' ||
+      (action === 'delete' && !query)
+    ) {
+      const wanted =
+        action === 'editContent'
+          ? ['edit', 'annotate']
+          : action === 'pasteFormat'
+            ? ['literal', 'format']
+            : [action];
+      const match = groups.flat().find((entry) => !entry.disabled && wanted.includes(entry.id));
+      if (match && !('children' in match)) {
+        event.preventDefault();
+        if (!event.repeat) activate(match);
+      } else if (action === 'copy' && multi) {
+        event.preventDefault();
+        if (!event.repeat) {
+          close();
+          void clipActions.useSelectedClips(clipboardStore.autoPaste ? 'opposite' : 'default');
+        }
+      }
+      return;
+    }
+    if (key === 'Escape' || (key === 'Backspace' && !query)) back();
+    else if (action === 'moreActions' || (key === 'Tab' && event.target === input)) {
+      selectionStore.cancelUse();
+      close();
+    } else if (key === 'Enter' && event.target === input) {
+      if (!event.repeat && active) activate(active, event);
+    } else if (
+      (key === 'ArrowLeft' || key === 'ArrowRight') &&
+      preview &&
+      result?.options &&
+      (!query || input.selectionStart === input.value.length)
+    )
+      return preview.handleKey(event);
+    else if (!query && key === 'ArrowLeft' && parentId) back();
+    else if (!query && key === 'ArrowRight' && active && 'children' in active) openChildren(active);
     else if (
       ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key) &&
       options.length &&
@@ -176,18 +334,29 @@
             ? options.length - 1
             : (index + (key === 'ArrowUp' ? -1 : 1) + options.length) % options.length;
       selectedId = options[next].id;
+      sliding = !event.repeat;
       reveal();
-    } else if (!query && (key === 'ArrowLeft' || key === 'ArrowRight'))
-      return preview?.handleKey(event);
-    else return;
+    } else return;
     event.preventDefault();
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} onpointermove={pointer} />
 
-<div class="qb-body absolute inset-0 z-40 grid" class:split={!narrow}>
-  <div class="qb-side-enter flex min-h-0 flex-col bg-[var(--qb-surface)]">
+<div
+  bind:this={layer}
+  data-actions-menu
+  class="qb-body absolute inset-0 z-40 grid"
+  class:split={!narrow}
+  onoutrostart={() => {
+    if (!layer.inert) return;
+    layer.setAttribute('aria-hidden', 'true');
+    clearTimeout(hoverTimer);
+  }}
+  onintrostart={restore}
+  transition:side
+>
+  <div class="flex min-h-0 flex-col bg-[var(--qb-surface)]">
     <div class="flex h-[54px] shrink-0 items-center gap-2 px-3 pt-1">
       <button
         type="button"
@@ -198,7 +367,6 @@
       >
         <ArrowLeft size={16} />
       </button>
-      <Search size={16} class="shrink-0 text-muted-foreground" />
       <input
         bind:this={input}
         class="qb-search h-full min-w-0 flex-1 text-base"
@@ -227,13 +395,22 @@
       {parent?.label ?? subject}
     </div>
     <div
+      bind:this={menu}
       id="menu-entries"
-      class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-1 pb-2 [scrollbar-width:none]"
+      class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-1 pb-2 [scrollbar-width:none]"
       role="menu"
       tabindex="-1"
       aria-label={selected.length ? t.moreActions : t.actions}
       aria-activedescendant={active ? 'action-' + active.id : undefined}
     >
+      {#if active}
+        <div
+          class="indicator"
+          class:sliding
+          style:transform={`translateY(${position}px)`}
+          aria-hidden="true"
+        ></div>
+      {/if}
       {#each visible as group, i (group[0].id)}
         {#if i}<hr class="mx-3 my-1.5" />{/if}
         {#each group as entry (entry.id)}
@@ -250,9 +427,6 @@
             aria-haspopup={'children' in entry ? 'menu' : undefined}
             class="op"
             class:danger={entry.id === 'delete'}
-            onpointermove={() => {
-              if (!entry.disabled) selectedId = entry.id;
-            }}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => activate(entry)}
           >
@@ -282,6 +456,7 @@
           <ActionResult
             bind:this={preview}
             current={result}
+            {query}
             original={full?.text ?? ''}
             {narrow}
             {close}
@@ -299,7 +474,12 @@
           </p>
         </div>
         <footer class="qb-takebar">
-          <button type="button" class="qb-go ml-auto" onclick={() => activate(active)}>
+          <button
+            type="button"
+            class="qb-go ml-auto"
+            {@attach growButton}
+            onclick={() => activate(active)}
+          >
             <span>{active.label}</span><kbd>{shortcutLabel('Enter')}</kbd>
           </button>
         </footer>
@@ -310,6 +490,7 @@
 
 <style>
   .op {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -326,13 +507,32 @@
   .op:disabled {
     opacity: 0.45;
   }
-  .op[data-active='true'] {
-    background: var(--qb-selection);
+  .indicator {
+    position: absolute;
+    inset: 4px 8px auto;
+    height: 40px;
+    border-radius: 10px;
+    background: var(--qb-preview-surface);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.1),
+      0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent);
+    pointer-events: none;
+  }
+  :global(.dark) .indicator {
+    background: #303034;
+  }
+  .sliding {
+    transition: transform 120ms var(--qb-ease);
+  }
+  @media (forced-colors: active) {
+    .indicator {
+      outline: 2px solid Highlight;
+    }
   }
   .op.danger {
     color: var(--destructive);
   }
-  :global([data-os='win']) .op {
+  :global([data-os='win']) :is(.op, .indicator) {
     border-radius: 6px;
   }
 </style>

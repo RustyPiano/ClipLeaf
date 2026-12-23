@@ -46,6 +46,7 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
   };
   const phone: PhoneStatus = { state: 'idle', phone: null, url: null };
   let phoneLinks = 0;
+  const outgoing = new Map<string, (error?: string) => void>();
   const publishPhone = (next: PhoneStatus) => {
     Object.assign(phone, next);
     w.emitTestEvent('phone-status', structuredClone(phone));
@@ -115,8 +116,21 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
         w.endPhoneLink();
         return null;
       }
+      if (cmd === 'cancel_phone_send') {
+        outgoing.get(args.id)?.('Phone send cancelled');
+        return null;
+      }
       if (cmd === 'send_to_phone') {
-        if (w.holdSend) await new Promise<void>((resolve) => (w.finishSend = resolve));
+        if (w.holdSend)
+          await new Promise<void>((resolve, reject) => {
+            const finish = (error?: string) => {
+              outgoing.delete(args.id);
+              if (error) reject(error);
+              else resolve();
+            };
+            outgoing.set(args.id, finish);
+            w.finishSend = finish;
+          });
         if (phone.state !== 'connected') throw 'Phone disconnected';
         if (w.sendError) throw w.sendError;
         return null;

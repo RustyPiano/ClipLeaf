@@ -36,11 +36,13 @@ export const settingsText = {
     trayLabelsOnly: '收藏只显示标签',
     hideTrayRecent: '隐藏最近记录',
     feedback: '反馈问题',
+    feedbackHint: '复制诊断信息并打开反馈页',
     totalUsage: '合计',
     receivedUsage: '接收文件',
     exportUsage: '导出缓存',
     imagesUsage: '图片',
     otherUsage: '其他',
+    undoCleanup: (count: number) => `8 秒后清理 ${count} 张图片`,
     cleanImages: '清理图片',
     cleanImagesDesc: '仅删除未收藏的图片，保留文字、链接、文件和收藏。',
     cleanImagesAction: '清理图片',
@@ -50,7 +52,7 @@ export const settingsText = {
     imageCount: (n: number) => `${n} 张`,
     noCleanableImages: '当前没有可清理的未收藏图片。',
     cleanImagesConfirmNote:
-      '收藏及文字、链接、文件记录不受影响，其他电脑上的图片不受影响。删除后无法恢复。',
+      '收藏及文字、链接、文件记录不受影响，其他电脑上的图片不受影响。仅清理打勾的图片，8 秒内可撤销。',
     confirmCleanImages: (count: number, size: string) => `清理 ${count} 张（释放 ${size}）`,
     cleaningImages: '正在清理…',
     cleanedImagesResult: (count: number, size: string) =>
@@ -93,11 +95,14 @@ export const settingsText = {
     trayLabelsOnly: 'Show only labels for favorites',
     hideTrayRecent: 'Hide recent items',
     feedback: 'Report an issue',
+    feedbackHint: 'Copy diagnostics and open the issue form',
     totalUsage: 'Total',
     receivedUsage: 'Received files',
     exportUsage: 'Export cache',
     imagesUsage: 'Images',
     otherUsage: 'Other',
+    undoCleanup: (count: number) =>
+      `Cleaning ${count} ${count === 1 ? 'image' : 'images'} in 8 seconds`,
     cleanImages: 'Clean images',
     cleanImagesDesc: 'Delete non-favorite images only. Keeps text, links, files, and favorites.',
     cleanImagesAction: 'Clean images',
@@ -107,7 +112,7 @@ export const settingsText = {
     imageCount: (n: number) => (n === 1 ? '1 image' : `${n} images`),
     noCleanableImages: 'No non-favorite images to clean.',
     cleanImagesConfirmNote:
-      'Favorites, text, links, and files are kept. Images on other computers are not affected. This cannot be undone.',
+      'Favorites, text, links, and files are kept. Images on other computers are not affected. Only checked images are cleaned. Undo within 8 seconds.',
     confirmCleanImages: (count: number, size: string) =>
       `Clean ${count === 1 ? '1 image' : `${count} images`} (${size})`,
     cleaningImages: 'Cleaning…',

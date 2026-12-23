@@ -114,7 +114,7 @@ describe('clipboard store races', () => {
     expect(clipboardStore.searchResults).toEqual([image, current]);
     expect(selectionStore.selectedId).toBe(current.id);
     expect([...selectionStore.selectedIds]).toEqual([current.id]);
-    selectionStore.resetSelection();
+    selectionStore.reset();
   });
 
   test('image detail loads immediately and QR updates without reading the image again', async () => {

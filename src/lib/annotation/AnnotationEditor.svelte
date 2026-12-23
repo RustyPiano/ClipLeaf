@@ -1,7 +1,12 @@
 <script lang="ts">
   import { Maximize, Minus, Plus } from 'lucide-svelte';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { cubicOut } from 'svelte/easing';
+  import { clipDetails } from '$lib/stores/clip-details.svelte';
+  import ImageTextLayer from '../components/preview/ImageTextLayer.svelte';
+  import { selectionLabel } from '../components/preview/parts';
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
@@ -9,7 +14,7 @@
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import type { ClipItem, PasteMode } from '$lib/types';
+  import type { ClipItem, ImageTextLine, PasteMode } from '$lib/types';
   import EditorShell from '../components/quickbar/EditorShell.svelte';
   import Toolbar, { tools } from './Toolbar.svelte';
   import {
@@ -43,6 +48,7 @@
     toImage,
     toScreen,
     zoom,
+    limitPan,
     type Point,
     type Tool,
     type View,
@@ -51,7 +57,13 @@
     type AnnotationDocument,
   } from './model';
 
-  let { item, close }: { item: ClipItem; close: () => void } = $props();
+  let {
+    item,
+    close,
+    selectText,
+    initialLines = [],
+  }: { item: ClipItem; close: () => void; selectText: boolean; initialLines?: number[] } = $props();
+  const sourceId = untrack(() => item.id);
   let image = $state.raw<HTMLImageElement>();
   const empty: AnnotationDocument = { shapes: [], crop: null };
   let saved = $state.raw(empty);
@@ -59,7 +71,10 @@
   let timeline = $state.raw(history(empty));
   let draft = $state.raw<AnnotationDocument>();
   const doc = $derived(draft ?? timeline.current);
-  let tool = $state<Tool>('rect');
+  let tool = $state<Tool>(untrack(() => (selectText ? 'select' : 'rect')));
+  let ocr = $state<ImageTextLayer>();
+  let recognized = $state.raw<ImageTextLine[]>([]);
+  let chosen = $state.raw(untrack(() => new Set(selectText ? initialLines : [])));
   let selected = $state(-1);
   let editing = $state<TextShape>();
   const changed = $derived(
@@ -72,7 +87,7 @@
   let space = $state(false);
   let busy = $state(false);
   let error = $state('');
-  let canvas: HTMLCanvasElement;
+  let canvas = $state<HTMLCanvasElement>();
   let overlay: HTMLCanvasElement;
   let width = $state(0),
     height = $state(0);
@@ -80,7 +95,92 @@
   const area = $derived(tool === 'crop' ? full : (doc.crop ?? full));
   const minimum = $derived(fit(area, width, height));
   let custom = $state.raw<View>();
-  const view = $derived(custom ?? minimum);
+  const view = $derived(
+    custom && custom.scale > minimum.scale ? limitPan(custom, area, width, height) : minimum
+  );
+  const lines = $derived.by(() => {
+    if (!changed) return recognized;
+    const source = saved.crop ?? full;
+    const masks = doc.shapes.flatMap((shape) => (shape.type === 'mask' ? [shape.rect] : []));
+    return recognized.flatMap(({ text, segments }) => {
+      const transformed = segments.map((segment) => {
+        const x = source.x + source.width * segment.x;
+        const y = source.y + source.height * segment.y;
+        const right = x + source.width * segment.width;
+        const bottom = y + source.height * segment.height;
+        if (
+          x < area.x ||
+          y < area.y ||
+          right > area.x + area.width ||
+          bottom > area.y + area.height ||
+          masks.some(
+            (mask) =>
+              x < mask.x + mask.width &&
+              right > mask.x &&
+              y < mask.y + mask.height &&
+              bottom > mask.y
+          )
+        )
+          return null;
+        return {
+          ...segment,
+          x: (x - area.x) / area.width,
+          y: (y - area.y) / area.height,
+          width: (right - x) / area.width,
+          height: (bottom - y) / area.height,
+        };
+      });
+      if (transformed.includes(null)) return [];
+      return [{ text, segments: transformed.filter((s) => s !== null) }];
+    });
+  });
+  const selectedText = $derived(
+    ocr?.selectedText() ??
+      [...chosen]
+        .sort((a, b) => a - b)
+        .map((row) => lines[row]?.text)
+        .join('\n')
+  );
+  const selectionStatus = $derived(
+    selectedText
+      ? selectionLabel(
+          chosen.size ? 'area' : 'character',
+          chosen.size || Array.from(selectedText).length,
+          i18n.locale === 'zh-CN'
+        )
+      : ''
+  );
+  function clearText() {
+    ocr?.clearSelection();
+    chosen = new Set();
+  }
+  function selectLine(row: number | null) {
+    const next = new Set(row === null ? [] : chosen);
+    if (row !== null && !next.delete(row)) next.add(row);
+    chosen = next;
+  }
+  function imageFly(node: HTMLElement, duration: number) {
+    const frame = document.querySelector<HTMLElement>('[data-preview-image]');
+    if (
+      !frame ||
+      frame.dataset.previewImage !== sourceId ||
+      prefersReducedMotion.current ||
+      !clipboardStore.quickbarOpen
+    )
+      return { duration: 0 };
+    const start = frame.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    const origin = toScreen(area, view);
+    const ratio = start.width / (area.width * view.scale);
+    const x = start.left - rect.left - origin.x * ratio;
+    const y = start.top - rect.top - origin.y * ratio;
+    return {
+      duration,
+      easing: cubicOut,
+      css: (_t: number, u: number) =>
+        `transform-origin:0 0;transform:translate(${x * u}px,${y * u}px) scale(${1 + (ratio - 1) * u})`,
+    };
+  }
   const { line, font } = $derived(metrics(full));
   const shape = $derived(doc.shapes[selected]);
   const box = $derived(
@@ -96,6 +196,7 @@
   let pointer = $state.raw<Point>();
   const cursor = $derived.by(() => {
     if (space) return 'grab';
+    if (tool === 'select') return view.scale > minimum.scale ? 'grab' : 'default';
     const fallback = tool === 'text' ? 'text' : 'crosshair';
     if (!pointer) return fallback;
     const p = toImage(pointer, view);
@@ -120,6 +221,7 @@
 
   onMount(() => {
     const surface = overlay;
+    const unwatch = clipDetails.watchImageText(item.id, true, (lines) => (recognized = lines));
     let disposed = false;
     let pinchScale = 1;
     function pinch(event: Event) {
@@ -147,13 +249,14 @@
       });
     return () => {
       disposed = true;
+      unwatch();
       surface.removeEventListener('gesturestart', pinch);
       surface.removeEventListener('gesturechange', pinch);
     };
   });
 
   function measure(text: TextShape) {
-    return textBounds(canvas.getContext('2d')!, text, font);
+    return textBounds(overlay.getContext('2d')!, text, font);
   }
 
   function prepare(layer: HTMLCanvasElement) {
@@ -169,6 +272,7 @@
   }
 
   function render(original: HTMLImageElement) {
+    if (!canvas) return;
     const ctx = prepare(canvas);
     ctx.save();
     ctx.translate(view.x, view.y);
@@ -242,6 +346,7 @@
 
   function choose(next: Tool) {
     finishText();
+    clearText();
     if ((tool === 'crop') !== (next === 'crop')) custom = undefined;
     tool = next;
     selected = -1;
@@ -261,6 +366,7 @@
 
   function step(forward = false) {
     finishText();
+    clearText();
     const next = forward ? redo(timeline) : undo(timeline);
     if (next.current.crop !== timeline.current.crop) custom = undefined;
     timeline = next;
@@ -268,7 +374,7 @@
   }
 
   function position(event: MouseEvent) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = overlay.getBoundingClientRect();
     return {
       x: ((event.clientX - rect.left) * width) / rect.width,
       y: ((event.clientY - rect.top) * height) / rect.height,
@@ -299,7 +405,8 @@
     overlay.focus({ preventScroll: true });
     const screen = position(event);
     const point = toImage(screen, view);
-    if (space) {
+    if (space || tool === 'select') {
+      if (tool === 'select') clearText();
       drag = { pointer: event.pointerId, start: screen, handle: -1, pan: view, points: [] };
     } else {
       const outside = !inside(point, area);
@@ -394,6 +501,10 @@
   }
 
   function doubleClick(event: MouseEvent) {
+    if (tool === 'select') {
+      custom = undefined;
+      return;
+    }
     const p = toImage(position(event), view);
     const index = inside(p, area) ? hit(p) : -1;
     const target = doc.shapes[index];
@@ -407,12 +518,22 @@
   function wheel(event: WheelEvent) {
     event.preventDefault();
     if (drag) return;
-    custom = zoom(
-      view,
-      position(event),
-      Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002)),
-      minimum
-    );
+    const m = event.deltaMode ? 16 : 1;
+    if (event.ctrlKey || event.metaKey)
+      custom = zoom(
+        view,
+        position(event),
+        Math.exp(-Math.max(-60, Math.min(60, event.deltaY * m)) * 0.012),
+        minimum
+      );
+    else if (view.scale > minimum.scale) {
+      const horizontal = event.shiftKey && !event.deltaX;
+      custom = {
+        ...view,
+        x: view.x - (horizontal ? event.deltaY : event.deltaX) * m,
+        y: view.y - (horizontal ? 0 : event.deltaY) * m,
+      };
+    }
   }
 
   function zoomCenter(factor: number) {
@@ -438,8 +559,12 @@
     else if (action === 'undo') step(false);
     else if (action === 'redo') step(true);
     else if (!mod && /^[1-6]$/.test(name)) choose(tools[Number(name) - 1]);
-    else if (name === ' ' && !(event.target instanceof HTMLButtonElement)) space = true;
-    else if (name === 'delete' || name === 'backspace') {
+    else if (action === 'copy') {
+      if (!event.repeat) void finish(clipboardStore.autoPaste ? 'opposite' : 'default');
+    } else if (name === ' ' && !(event.target instanceof HTMLButtonElement)) {
+      if (!event.repeat && view.scale === minimum.scale && !canSave) void cancel();
+      else space = true;
+    } else if (name === 'delete' || name === 'backspace') {
       if (shape) change(replace(doc, selected, null));
       selected = -1;
     } else return;
@@ -470,6 +595,7 @@
     endDrag();
     finishText();
     const revision = selectionStore.beginUse();
+    const text = tool === 'select' ? selectedText : '';
     try {
       const current = timeline.current;
       if (changed) {
@@ -477,7 +603,12 @@
         saved = current;
         clipboardStore.annotationChanged(item.id, patch);
       }
-      if (mode && selectionStore.isCurrentUse(revision)) await clipActions.useClip(item, mode);
+      if (mode && selectionStore.isCurrentUse(revision)) {
+        const used = text
+          ? await clipActions.useDraft(text, mode)
+          : await clipActions.useClip(item, mode);
+        if (!used) return;
+      }
       close();
     } catch (reason) {
       error = userError(reason, 'annotationFailed');
@@ -510,6 +641,7 @@
   {busy}
   {error}
   ready={!!image}
+  disabled={tool === 'select' && !!chosen.size && !selectedText}
   onKey={key}
   onExit={cancel}
   onSave={() => void finish()}
@@ -519,20 +651,28 @@
   <div class="flex h-full flex-col">
     <div
       class="relative min-h-0 flex-1 overflow-hidden"
+      role="presentation"
+      onwheel={wheel}
       bind:clientWidth={width}
       bind:clientHeight={height}
     >
-      {#if image}
+      {#if image && width && height}
         {@const origin = toScreen(area, view)}
         <div
-          class="absolute shadow-md"
-          style:left={origin.x + 'px'}
-          style:top={origin.y + 'px'}
-          style:width={area.width * view.scale + 'px'}
-          style:height={area.height * view.scale + 'px'}
-        ></div>
+          class="pointer-events-none absolute inset-0"
+          in:imageFly|global={220}
+          out:imageFly|global={170}
+        >
+          <div
+            class="absolute shadow-md"
+            style:left={origin.x + 'px'}
+            style:top={origin.y + 'px'}
+            style:width={area.width * view.scale + 'px'}
+            style:height={area.height * view.scale + 'px'}
+          ></div>
+          <canvas bind:this={canvas} class="absolute inset-0 size-full" aria-hidden="true"></canvas>
+        </div>
       {/if}
-      <canvas bind:this={canvas} class="absolute inset-0 size-full" aria-hidden="true"></canvas>
       <canvas
         bind:this={overlay}
         tabindex="-1"
@@ -550,8 +690,19 @@
           if (e.pointerId === drag?.pointer) endDrag(true);
         }}
         ondblclick={doubleClick}
-        onwheel={wheel}
       ></canvas>
+      {#if image && tool === 'select' && !space}
+        {@const origin = toScreen(area, view)}
+        <div
+          class="pointer-events-none absolute"
+          style:left={origin.x + 'px'}
+          style:top={origin.y + 'px'}
+          style:width={area.width * view.scale + 'px'}
+          style:height={area.height * view.scale + 'px'}
+        >
+          <ImageTextLayer bind:this={ocr} {lines} selected={chosen} onSelect={selectLine} />
+        </div>
+      {/if}
       {#if editing}
         {@const point = toScreen(editing.at, view)}
         {@const stroke = textStroke(editing.color, font * view.scale)}
@@ -585,7 +736,7 @@
             type="button"
             aria-label={zh ? '放大' : 'Zoom in'}
             class="zoom"
-            disabled={view.scale >= Math.max(32, minimum.scale * 2)}
+            disabled={view.scale >= minimum.scale * 8}
             onclick={() => zoomCenter(1.5)}
           >
             <Plus size={16} />
@@ -624,6 +775,14 @@
   {#snippet tools()}
     <Toolbar
       {tool}
+      selectedText={selectionStatus}
+      clearSelection={clearText}
+      uncrop={doc.crop
+        ? () => {
+            change({ ...doc, crop: null });
+            custom = undefined;
+          }
+        : undefined}
       color={activeColor}
       canUndo={timeline.past.length > 0}
       {choose}

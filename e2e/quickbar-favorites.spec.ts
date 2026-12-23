@@ -164,7 +164,7 @@ test('reorder discovery requires two favorites and stops after dismissal', async
   await page.evaluate(async () => {
     const path = '/src/lib/stores/clipboard.svelte.ts';
     const { clipboardStore } = await import(path);
-    await clipboardStore.togglePin('clip-3', false);
+    await clipboardStore.togglePin('clip-3');
   });
   await expect(page.getByRole('row')).toHaveCount(2);
   await page.clock.fastForward(1000);

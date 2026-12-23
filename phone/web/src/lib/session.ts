@@ -122,6 +122,21 @@ export function open(hash: string): Session {
       if (signal !== link) return;
       if (data.type === 'hello') direct.start(data.stun);
       else if (data.type === 'offers') {
+        const offered = new Set((data.items as Header[]).map((header) => header.id));
+        for (const [id, job] of jobs) {
+          const { entry } = job;
+          if (
+            entry.from === 'computer' &&
+            entry.status !== 'done' &&
+            entry.status !== 'failed' &&
+            !offered.has(id) &&
+            entry.transferred < entry.size
+          ) {
+            jobs.delete(id);
+            job.parts.length = 0;
+          }
+        }
+        publish();
         for (const header of data.items as Header[]) {
           const job = jobs.get(header.id);
           if (!job) add(header);
@@ -260,6 +275,7 @@ export function open(hash: string): Session {
     } catch (error) {
       if (stopped) return;
       if (pipe && direct.pipe === pipe) direct.fail();
+      if (!jobs.has(entry.id)) return;
       if (error instanceof Rejected || error instanceof RangeError || ++job.attempts >= 5) {
         entry.status = 'failed';
         if (entry.from === 'computer') sendSignal({ type: 'receipt', id: entry.id, ok: false });

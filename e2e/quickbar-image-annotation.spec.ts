@@ -588,7 +588,7 @@ test.describe('image annotation', () => {
     await page.keyboard.press('1');
     await expect(editor(page).getByRole('button', { name: 'Pen', exact: true })).toBeVisible();
     const icons = editor(page).locator('footer > div:first-child svg');
-    await expect(icons).toHaveCount(8);
+    await expect(icons).toHaveCount(9);
     for (const theme of ['light', 'dark', 'light-pink', 'narrow']) {
       if (theme === 'narrow') await page.setViewportSize({ width: 520, height: 420 });
       else

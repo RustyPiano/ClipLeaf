@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Listener, Manager, State};
 
 use crate::links::LinkRules;
 use crate::settings::Settings;
@@ -15,7 +15,7 @@ use crate::AppState;
 
 const MAX_BATCH_IDS: usize = 10_000;
 
-async fn with_storage<T, F>(storage: Arc<Mutex<ClipStorage>>, op: F) -> Result<T, String>
+pub(crate) async fn with_storage<T, F>(storage: Arc<Mutex<ClipStorage>>, op: F) -> Result<T, String>
 where
     F: FnOnce(&mut ClipStorage) -> Result<T, String> + Send + 'static,
     T: Send + 'static,
@@ -342,7 +342,7 @@ pub async fn toggle_pin(
     id: String,
     is_pinned: bool,
 ) -> Result<(), String> {
-    batch_toggle_pin(app, state, vec![id], is_pinned)
+    batch_toggle_pin(app, state, vec![id], is_pinned, None)
         .await
         .map(|_| ())
 }
@@ -475,12 +475,46 @@ pub async fn open_accessibility_settings(
     Ok(())
 }
 
+async fn pending_removal(
+    app: &AppHandle,
+    state: &AppState,
+    token: uuid::Uuid,
+    ids: Option<Vec<String>>,
+) -> Result<Option<Vec<(String, String)>>, String> {
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let listener = app.once(format!("undo-removal-{token}"), move |_| {
+        let _ = cancel.send(());
+    });
+    let targets = with_storage(state.storage.clone(), move |storage| {
+        storage
+            .removal_targets(ids.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await;
+    let proceed = targets.is_ok()
+        && tokio::time::timeout(std::time::Duration::from_secs(8), cancelled)
+            .await
+            .is_err();
+    app.unlisten(listener);
+    Ok(proceed.then_some(targets?))
+}
+
 #[tauri::command]
 pub async fn clear_non_pinned_history(
     app: AppHandle,
     state: State<'_, AppState>,
+    token: String,
 ) -> Result<Option<String>, String> {
-    log::info!("Clearing non-pinned clipboard history (user requested)");
+    let Some(targets) = pending_removal(
+        &app,
+        &state,
+        uuid::Uuid::parse_str(&token).map_err(|e| e.to_string())?,
+        None,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
     let handle = app.clone();
     let wal_truncated = tauri::async_runtime::spawn_blocking(move || {
         let state = handle.state::<AppState>();
@@ -493,7 +527,7 @@ pub async fn clear_non_pinned_history(
             .capture_generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         storage.expire_delete().map_err(|e| e.to_string())?;
-        storage.clear_non_pinned().map_err(|e| e.to_string())
+        storage.clear_unchanged(&targets).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -592,6 +626,7 @@ pub async fn use_file_selection(
     id: String,
     mode: String,
     indices: Vec<usize>,
+    without_location: Option<bool>,
 ) -> Result<crate::paste::UseOutcome, String> {
     crate::paste::use_clips(
         &app,
@@ -601,7 +636,11 @@ pub async fn use_file_selection(
             hide: mode != "copy",
             mode,
             plain: false,
-            action: crate::paste::ClipAction::Files(Some(indices)),
+            action: if without_location == Some(true) {
+                crate::paste::ClipAction::PhotoSelection(indices)
+            } else {
+                crate::paste::ClipAction::Files(Some(indices))
+            },
         },
     )
     .await
@@ -688,7 +727,7 @@ pub async fn set_clip_label(
     Ok(())
 }
 
-fn validate_edit(content: &str, max_bytes: usize) -> Result<(), String> {
+pub(crate) fn validate_edit(content: &str, max_bytes: usize) -> Result<(), String> {
     if content.trim().is_empty() {
         return Err("Content cannot be empty".to_string());
     }
@@ -753,6 +792,7 @@ pub async fn batch_toggle_pin(
     state: State<'_, AppState>,
     ids: Vec<String>,
     is_pinned: bool,
+    restore_order: Option<Vec<String>>,
 ) -> Result<usize, String> {
     if ids.len() > MAX_BATCH_IDS {
         return Err(format!(
@@ -761,9 +801,12 @@ pub async fn batch_toggle_pin(
     }
     let settings = state.settings.clone();
     let (changed, removed) = with_storage(state.storage.clone(), move |storage| {
-        storage
-            .batch_update_pin(&ids, is_pinned, settings.get().max_history_items)
-            .map_err(|e| e.to_string())
+        let limit = settings.get().max_history_items;
+        match restore_order {
+            Some(order) if is_pinned => storage.update_favorites(&ids, true, limit, Some(&order)),
+            _ => storage.batch_update_pin(&ids, is_pinned, limit),
+        }
+        .map_err(|e| e.to_string())
     })
     .await?;
 
@@ -777,19 +820,40 @@ pub async fn batch_delete_clips(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
-) -> Result<(), String> {
+    token: String,
+) -> Result<Vec<String>, String> {
     if ids.len() > MAX_BATCH_IDS {
         return Err(format!(
             "Cannot process more than {MAX_BATCH_IDS} clips at once"
         ));
     }
-    with_storage(state.storage.clone(), move |storage| {
-        storage.batch_delete(&ids).map_err(|e| e.to_string())
+    let Some(targets) = pending_removal(
+        &app,
+        &state,
+        uuid::Uuid::parse_str(&token).map_err(|e| e.to_string())?,
+        Some(ids.clone()),
+    )
+    .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let removed = with_storage(state.storage.clone(), move |storage| {
+        let current = storage
+            .removal_targets(Some(&ids))
+            .map_err(|e| e.to_string())?;
+        let unchanged = current
+            .into_iter()
+            .filter(|entry| targets.binary_search(entry).is_ok())
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        storage
+            .batch_delete(&unchanged)
+            .map_err(|e| e.to_string())?;
+        Ok(unchanged)
     })
     .await?;
-
     update_tray_menu(&app);
-    Ok(())
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -972,12 +1036,20 @@ pub async fn set_capture_paused(app: AppHandle, paused: bool) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub async fn exclude_source(app: AppHandle, source_app: String) -> Result<(), String> {
+pub async fn exclude_source(
+    app: AppHandle,
+    source_app: String,
+    undo: Option<bool>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _guard = state.settings_write_lock.lock().unwrap();
         let mut settings = state.settings.get();
-        settings.ignored_apps.push(source_app);
+        if undo == Some(true) {
+            settings.ignored_apps.retain(|name| name != &source_app);
+        } else {
+            settings.ignored_apps.push(source_app);
+        }
         let settings = settings.validate_and_normalize()?;
         state.settings.save(&app, &settings)?;
         state.settings.set(settings);
@@ -1067,14 +1139,18 @@ pub async fn image_cleanup_options(app: AppHandle) -> Result<Vec<ImageCleanup>, 
 }
 
 #[tauri::command]
-pub async fn clean_images(app: AppHandle, older_than_days: u16) -> Result<ImageCleanup, String> {
+pub async fn clean_images(
+    app: AppHandle,
+    older_than_days: u16,
+    selected: Vec<crate::storage::image_cleanup::CleanupSelection>,
+) -> Result<ImageCleanup, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut removed = Vec::new();
         let result = {
             let _migration = state.settings_write_lock.lock().unwrap();
             let _queries = state.query_reader.lock().unwrap();
-            ClipStorage::clean_images(&state.storage, older_than_days, current_timestamp(), &mut removed)
+            ClipStorage::clean_images(&state.storage, older_than_days, current_timestamp(), &mut removed, &selected)
         };
         if !removed.is_empty() {
             update_tray_menu(&app);

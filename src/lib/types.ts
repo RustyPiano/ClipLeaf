@@ -5,6 +5,7 @@ export type { AnnotationUpdate } from './bindings/AnnotationUpdate';
 export type { BackupFile } from './bindings/BackupFile';
 export type { ClipDetail } from './bindings/ClipDetail';
 export type { ClipItem } from './bindings/ClipItem';
+export type { CleanupSelection } from './bindings/CleanupSelection';
 export type { ImageCleanup } from './bindings/ImageCleanup';
 export type { ImagePreview } from './bindings/ImagePreview';
 export type { ImageQrState } from './bindings/ImageQrState';
@@ -52,6 +53,7 @@ export interface Toast {
   message: string;
   type: ToastType;
   undo?: () => void;
+  action?: { label: string; run: () => void };
 }
 
 export type SettingsTab =

@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
-  import { Square, Pencil, Type, Crop, Redo2, Undo2 } from 'lucide-svelte';
+  import { Square, Pencil, Type, Crop, Redo2, Undo2, MousePointer2, X } from 'lucide-svelte';
   import ArrowIcon from './ArrowIcon.svelte';
   import CoverIcon from './CoverIcon.svelte';
   import { i18n } from '$lib/i18n';
@@ -18,6 +18,9 @@
     choose,
     paint,
     step,
+    selectedText,
+    clearSelection,
+    uncrop,
   }: {
     tool: Tool;
     color: Color;
@@ -26,6 +29,9 @@
     choose: (tool: Tool) => void;
     paint: (color: Color) => void;
     step: (forward: boolean) => void;
+    selectedText: string;
+    clearSelection: () => void;
+    uncrop?: () => void;
   } = $props();
   const zh = $derived(i18n.locale === 'zh-CN');
   const icons = [Square, ArrowIcon, Pencil, Type, CoverIcon, Crop];
@@ -39,6 +45,17 @@
   );
 </script>
 
+<button
+  type="button"
+  title={zh ? '选择文字' : 'Select text'}
+  aria-label={zh ? '选择文字' : 'Select text'}
+  aria-pressed={tool === 'select'}
+  onmousedown={(event) => event.preventDefault()}
+  onclick={() => choose('select')}
+>
+  <MousePointer2 size={18} />
+  {#if tool === 'select'}<span class="name">{zh ? '选择文字' : 'Select text'}</span>{/if}
+</button>
 {#each tools as name, i (name)}
   {@const Icon = icons[i]}
   <button
@@ -54,47 +71,66 @@
   </button>
 {/each}
 <span class="divider"></span>
-{#each Object.keys(colors) as key, i (key)}
-  {@const name = key as Color}
+{#if tool === 'select'}
+  {#if selectedText}<button class="clear" type="button" onclick={clearSelection}>
+      <X size={14} />{selectedText}
+    </button>{/if}
+{:else}
+  {#if tool === 'crop'}
+    {#if uncrop}<button type="button" class="clear" onclick={uncrop}>
+        {zh ? '取消裁剪' : 'Reset crop'}
+      </button>{/if}
+  {:else}
+    {#each Object.keys(colors) as key, i (key)}
+      {@const name = key as Color}
+      <button
+        type="button"
+        class="swatch"
+        class:black={name === 'black'}
+        aria-label={names[i]}
+        title={names[i]}
+        aria-pressed={color === name}
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => paint(name)}
+      >
+        <span style:background={colors[name]} style:color={colors[name]}></span>
+      </button>
+    {/each}
+  {/if}
+  <span class="divider"></span>
   <button
     type="button"
-    class="swatch"
-    class:black={name === 'black'}
-    disabled={tool === 'crop'}
-    aria-label={names[i]}
-    title={names[i]}
-    aria-pressed={color === name && tool !== 'crop'}
+    aria-label={i18n.t.undo}
+    title={i18n.t.undo + ' · ' + quickbarLabel('undo')}
+    disabled={!canUndo}
     onmousedown={(e) => e.preventDefault()}
-    onclick={() => paint(name)}
+    onclick={() => step(false)}
   >
-    <span style:background={colors[name]} style:color={colors[name]}></span>
+    <Undo2 size={18} />
   </button>
-{/each}
-<span class="divider"></span>
-<button
-  type="button"
-  aria-label={i18n.t.undo}
-  title={i18n.t.undo + ' · ' + quickbarLabel('undo')}
-  disabled={!canUndo}
-  onmousedown={(e) => e.preventDefault()}
-  onclick={() => step(false)}
->
-  <Undo2 size={18} />
-</button>
-<button
-  type="button"
-  aria-label={i18n.t.redo}
-  title={i18n.t.redo + ' · ' + quickbarLabel('redo')}
-  disabled={!canRedo}
-  onmousedown={(event) => event.preventDefault()}
-  onclick={() => step(true)}
->
-  <Redo2 size={18} />
-</button>
+  <button
+    type="button"
+    aria-label={i18n.t.redo}
+    title={i18n.t.redo + ' · ' + quickbarLabel('redo')}
+    disabled={!canRedo}
+    onmousedown={(event) => event.preventDefault()}
+    onclick={() => step(true)}
+  >
+    <Redo2 size={18} />
+  </button>
+{/if}
 
 <style>
   .name {
     display: none;
+  }
+  button.clear {
+    width: auto;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    padding: 0 8px;
+    font-size: 13px;
   }
   @media (min-width: 795px) {
     button:not(.swatch)[aria-pressed='true'] {

@@ -161,8 +161,13 @@ pub async fn start_paste_sequence(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
+    templates: Option<std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
     validate_sequence(ids.len())?;
+    let mut templates = templates.unwrap_or_default();
+    if templates.values().map(String::len).sum::<usize>() > crate::paste::MAX_MERGE_BYTES {
+        return Err("Merge exceeds the 50 MB content limit".into());
+    }
     let storage = state.storage.clone();
     let selected = ids.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -174,7 +179,23 @@ pub async fn start_paste_sequence(
     })
     .await
     .map_err(|e| e.to_string())??;
-    start(app, state, ids.into_iter().map(Step::Clip).collect()).await
+    let steps = ids
+        .into_iter()
+        .map(|id| match templates.remove(&id) {
+            Some(text) => Step::Fragment(text),
+            None => Step::Clip(id),
+        })
+        .collect();
+    start(app, state, steps).await
+}
+
+pub(crate) async fn start_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    validate_sequence(paths.len())?;
+    start(app, state, paths.into_iter().map(Step::File).collect()).await
 }
 
 #[tauri::command]
@@ -198,13 +219,21 @@ pub async fn start_fragment_sequence(
 enum Step {
     Clip(String),
     Fragment(String),
+    File(String),
 }
 
 impl PasteProgress {
     async fn show_step(&mut self, state: &AppState, step: &Step) -> Result<(), String> {
+        self.next = None;
+        self.fragment = None;
         match step {
             Step::Clip(id) => self.next = Some(preview(state, id).await?),
             Step::Fragment(text) => self.fragment = Some(text.chars().take(160).collect()),
+            Step::File(path) => {
+                self.fragment = std::path::Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            }
         }
         Ok(())
     }
@@ -281,7 +310,18 @@ async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> 
             let result = match step {
                 Step::Fragment(text) if text.is_empty() => Ok(UseOutcome::PasteRequested),
                 Step::Fragment(text) => {
-                    crate::paste::use_fragment(&app, &state, text.clone(), target).await
+                    let text = text.clone();
+                    crate::paste::use_fragment(&app, &state, target, move |marker| {
+                        crate::paste::write_plain_text_to_system_clipboard(&text, marker)
+                    })
+                    .await
+                }
+                Step::File(path) => {
+                    let path = path.clone();
+                    crate::paste::use_fragment(&app, &state, target, move |marker| {
+                        crate::paste::write_file(path, marker)
+                    })
+                    .await
                 }
                 Step::Clip(id) => {
                     let request = UseRequest {

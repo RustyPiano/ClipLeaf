@@ -1,12 +1,13 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
-  import { Check, ArrowDownLeft } from 'lucide-svelte';
+  import { Check } from 'lucide-svelte';
   import { settingsText } from '$lib/i18n/settings';
   import { clipImageUrl } from '$lib/utils/clip-image';
   import picture from '../../assets/practice.jpg';
-  import type { ClipItem } from '$lib/types';
+  import { practice } from '$lib/stores/practice.svelte';
+  import { selectionStore } from '$lib/stores/selection.svelte';
   import Button from './ui/Button.svelte';
   import { i18n } from '$lib/i18n';
   import { guide } from '$lib/i18n/guide';
@@ -35,23 +36,15 @@
   let saving = $state(false);
   type Sample = 'address' | 'link' | 'image';
   const examples = ['address', 'link', 'image'] as const;
-  const practice = $derived(settingsText[i18n.locale]);
-  const items = $derived(
-    clipboardStore.recentItems
-      .filter((item) => item.sourceApp === 'ClipLeaf' && item.contentType !== 'files')
-      .slice(0, 3)
-  );
+  const text = $derived(settingsText[i18n.locale]);
   let copied = $state<Sample>();
-  let choosing = $state(false);
-  let pasted = $state.raw<ClipItem>();
-  let first: HTMLButtonElement;
+  const pasted = $derived(practice.result);
 
   async function copy(sample: Sample) {
     saving = true;
     try {
       await invoke('copy_example', { sample });
-      choosing = false;
-      pasted = undefined;
+      practice.result = null;
       copied = sample;
     } catch (error) {
       toastStore.add(userError(error, 'copyFailed'), 'error');
@@ -61,29 +54,22 @@
   }
 
   async function showRecent() {
-    if (!copied || saving) return;
-    choosing = true;
-    await tick();
-    first?.focus();
-  }
-
-  async function paste(item: ClipItem) {
-    saving = true;
-    try {
-      await invoke('copy_to_system_clipboard', { clipId: item.id, action: 'copy' });
-      pasted = item;
-      choosing = false;
-      copied = undefined;
-    } catch (error) {
-      toastStore.add(userError(error, 'copyFailed'), 'error');
-    } finally {
-      saving = false;
-    }
+    if (practice.open) return practice.close();
+    if (saving) return;
+    selectionStore.panel = 'recent';
+    selectionStore.clearSelection();
+    await clipboardStore.clearSearch({ resetFilter: true, reload: false });
+    selectionStore.setSelectedIndex(0, clipboardStore.recentItems);
+    await practice.show();
   }
 
   onMount(() => {
     const subscription = listen('onboarding-open', showRecent);
-    return () => void subscription.then((stop) => stop());
+    return () => {
+      practice.result = null;
+      practice.open = false;
+      void subscription.then((stop) => stop());
+    };
   });
 
   async function checkAccessibility() {
@@ -123,21 +109,19 @@
 
 <svelte:window onfocus={checkAccessibility} />
 
-<section aria-labelledby="onboarding-title" class="welcome">
+<section aria-labelledby="onboarding-title" class="welcome" hidden={practice.open}>
   <div class="practice">
-    <h1 id="onboarding-title">{practice.practice}</h1>
+    <h1 id="onboarding-title">{text.practice}</h1>
     <p class="step" role="status">
-      {#if choosing}
-        {practice.chooseRecent}
+      {#if pasted}
+        <Check class="inline size-4" />{text.pasted}
       {:else if copied}
         {#if !shortcutFailed}
           {#each shortcutKeys as key (key)}<kbd class="kbd-keycap">{key}</kbd>{/each}
         {/if}
-        <button type="button" class="open" onclick={showRecent}>{practice.openRecent}</button>
-      {:else if pasted}
-        <Check class="inline size-4" />{practice.pasted}
+        <button type="button" class="open" onclick={showRecent}>{text.openRecent}</button>
       {:else}
-        {practice.choose}
+        {text.choose}
       {/if}
     </p>
 
@@ -147,40 +131,22 @@
           {#if sample === 'image'}
             <img src={picture} alt={t.image} />
           {:else}
-            <span>{sample === 'link' ? 'developer.apple.com' : practice.sampleText}</span>
+            <span>{sample === 'link' ? 'developer.apple.com' : text.sampleText}</span>
           {/if}
-          {#if copied === sample}<b>{t.copied}</b>{/if}
+          {#if !pasted && copied === sample}<b>{t.copied}</b>{/if}
         </button>
       {/each}
     </div>
 
     <div class="paper" class:filled={!!pasted} aria-live="polite">
-      {#if choosing}
-        <div class="recent">
-          {#each items as item, index (item.id)}
-            <button
-              type="button"
-              disabled={saving}
-              onclick={() => paste(item)}
-              {@attach (node) => {
-                if (index === 0) first = node;
-              }}
-            >
-              {#if item.contentType === 'image' && item.imageVersion}
-                <img src={clipImageUrl('thumb', item.id, item.imageVersion)} alt={t.image} />
-              {:else}<span class="truncate">{item.content}</span>{/if}
-              <ArrowDownLeft class="ml-auto size-4 shrink-0" />
-            </button>
-          {/each}
-        </div>
-      {:else if pasted}
-        {#if pasted.contentType === 'image' && pasted.imageVersion}
+      {#if pasted}
+        {#if pasted.imageVersion}
           <img src={clipImageUrl('thumb', pasted.id, pasted.imageVersion)} alt={t.image} />
         {:else}
           {pasted.content}
         {/if}
       {:else}
-        {practice.pasteHere}
+        {text.pasteHere}
       {/if}
     </div>
 
@@ -223,6 +189,9 @@
 </section>
 
 <style>
+  .welcome[hidden] {
+    display: none;
+  }
   .welcome {
     position: absolute;
     inset: 0;
@@ -325,28 +294,6 @@
     border-radius: 6px;
     object-fit: contain;
   }
-  .recent {
-    background: var(--qb-preview-surface);
-    border-radius: 11px;
-    padding: 5px;
-  }
-  .recent button {
-    display: flex;
-    width: 100%;
-    align-items: center;
-    gap: 12px;
-    min-height: 44px;
-    padding: 5px 10px;
-    border-radius: 8px;
-    color: var(--foreground);
-  }
-  .recent button:hover,
-  .recent button:focus-visible {
-    background: var(--qb-selection);
-  }
-  .recent img {
-    max-height: 36px;
-  }
   @media (max-width: 620px) {
     .samples {
       gap: 8px;
@@ -369,7 +316,6 @@
         0 0 0 0.5px var(--border);
     }
     .samples b,
-    .recent,
     .paper.filled {
       animation: enter 180ms var(--qb-ease);
     }

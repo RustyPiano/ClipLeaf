@@ -105,11 +105,8 @@ describe('QuickBar actions', () => {
       'split',
       'joinLines',
       'sourceUrl',
-      'unique',
       'sort',
       'upper',
-      'lower',
-      'capitalize',
       'filename',
     ]);
     expect(content(clip, full)[2].preview?.()).toBe('b\na\nhttps://example.org/');
@@ -120,7 +117,7 @@ describe('QuickBar actions', () => {
       ['delete'],
     ]);
     expect(ids('没有英文')).not.toContain('upper');
-    expect(ids('123\n')).not.toContain('unique');
+    expect(ids('123\n')).not.toContain('sort');
     expect(groups(item, detail('中'.repeat(501)))[1]).toEqual(['split']);
     expect(content(item, { ...full, truncated: true })).toHaveLength(0);
   });
@@ -211,16 +208,7 @@ describe('QuickBar actions', () => {
     for (const action of content(item, detail('b\na'))) {
       await runQuickAction({ ...action, run: (mode) => opened.push(mode) }, target);
     }
-    expect(opened).toEqual([
-      'default',
-      'joinLines',
-      'unique',
-      'sort',
-      'upper',
-      'lower',
-      'capitalize',
-      'filename',
-    ]);
+    expect(opened).toEqual(['default', 'joinLines', 'sort', 'upper', 'filename']);
   });
   test('available file names form a submenu and paths are direct', () => {
     const files = { ...item, contentType: 'files' as const };
@@ -292,8 +280,8 @@ describe('QuickBar actions', () => {
   test('JSON, colors and timestamps start with their own actions only', () => {
     const json = '{\n  "language": "English"\n}';
     for (const [text, expected] of [
-      [json, ['formatJson', 'compactJson']],
-      ['[1,2,3]', ['formatJson', 'compactJson']],
+      [json, ['formatJson']],
+      ['[1,2,3]', ['formatJson']],
       ['#abc', ['hex', 'rgb', 'hsl']],
       ['rgb(18, 52, 86)', ['hex', 'rgb', 'hsl']],
       ['1735793445', ['date']],
@@ -424,7 +412,7 @@ describe('QuickBar actions', () => {
       selectionActions([image, item])
         .flat()
         .map((a) => a.id)
-    ).toEqual(['merge', 'sequence', 'row', 'column', 'pin', 'delete']);
+    ).toEqual(['sequence', 'copyFile', 'pin', 'delete']);
   });
 });
 
@@ -438,7 +426,11 @@ describe('text transformations', () => {
     );
     for (const invalid of ['true', 'null', '123', '"[]"', '{} extra', '[1,]'])
       expect(ids(invalid)).not.toContain('formatJson');
-    for (const valid of [input, '[]', ' [1] ']) expect(ids(valid)).toContain('compactJson');
+    for (const valid of [input, '[]', ' [1] ']) {
+      const json = content(item, detail(valid)).find((action) => action.id === 'formatJson')!;
+      expect(json.preview?.(0)).toBe(formatJson(valid, true));
+      expect(json.preview?.(1)).toBe(formatJson(valid, false));
+    }
   });
   test('deduplicates in source order and sorts without dropping duplicates or final newline', () => {
     expect(transformLines('b\r\na\r\nb\r\n', false)).toBe('b\r\na\r\n');
@@ -448,7 +440,8 @@ describe('text transformations', () => {
   test('converts Latin case and preserves the rest of each word when capitalizing', () => {
     const actions = content(item, detail('éTé myAPI 中文'));
     expect(actions.find((a) => a.id === 'upper')?.preview?.()).toBe('ÉTÉ MYAPI 中文');
-    expect(actions.find((a) => a.id === 'lower')?.preview?.()).toBe('été myapi 中文');
+    expect(actions.find((a) => a.id === 'upper')?.preview?.(1)).toBe('été myapi 中文');
+    expect(actions.find((a) => a.id === 'upper')?.preview?.(2)).toBe('ÉTé MyAPI 中文');
     expect(capitalizeWords("éTé myAPI 中文 don't re-do")).toBe("ÉTé MyAPI 中文 Don't Re-Do");
   });
   test('converts exact second and millisecond timestamps to local time', () => {

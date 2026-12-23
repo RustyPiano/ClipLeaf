@@ -25,7 +25,7 @@
     blocks?: Content['blocks'];
     rich: boolean;
     link: boolean;
-    onFill: () => void;
+    onFill: (start: number) => void;
   } = $props();
 
   const hostname = $derived(
@@ -75,12 +75,14 @@
   class:rich
   class:link
   class:template={!!template}
-  data-select-text>{#each runs as part, index (part.start)}{#if part.field !== undefined && template}<button
-        type="button"
-        class="slot"
-        onmousedown={(e) => e.preventDefault()}
-        onclick={onFill}>{part.text}</button
-      >{:else}<span
+  data-select-text>{#each runs as part, index (part.start)}{#if part.field !== undefined && template}{@const field =
+        template.fields[part.field]}{#if field.automatic}<span class="automatic">{field.name}</span
+        >{:else}<button
+          type="button"
+          class="slot"
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => onFill(part.start)}>{field.name}</button
+        >{/if}{:else}<span
         data-part={parts.length ? index : undefined}
         class:picked={selected.has(index)}
         class:heading={part.style === 'heading'}
@@ -141,6 +143,11 @@
   }
   .slot:hover {
     box-shadow: inset 0 0 0 1.5px var(--pin-accent);
+  }
+  .automatic {
+    background: var(--qb-hover);
+    padding: 2px 5px;
+    border-radius: 5px;
   }
   .code {
     font: 12.5px/1.75 var(--font-mono);

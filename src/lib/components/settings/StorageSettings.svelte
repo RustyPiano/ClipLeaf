@@ -1,3 +1,33 @@
+<script lang="ts" module>
+  import { invoke } from '@tauri-apps/api/core';
+  import { toastStore } from '$lib/stores/toast.svelte';
+  import { userError } from '$lib/utils/user-error';
+  import type { CleanupSelection, ImageCleanup } from '$lib/types';
+
+  let cleaningImages = $state(false);
+  let cleanupError = $state('');
+  let cleanupResult = $state.raw<ImageCleanup | null>(null);
+
+  function scheduleCleanup(olderThanDays: number, selected: CleanupSelection[], message: string) {
+    cleaningImages = true;
+    const timer = setTimeout(async () => {
+      dismiss();
+      try {
+        cleanupResult = await invoke<ImageCleanup>('clean_images', { olderThanDays, selected });
+      } catch (error) {
+        cleanupError = userError(error, 'clearFailed');
+        toastStore.add(cleanupError, 'error');
+      } finally {
+        cleaningImages = false;
+      }
+    }, 8000);
+    const dismiss = toastStore.add(message, 'info', () => {
+      clearTimeout(timer);
+      cleaningImages = false;
+    });
+  }
+</script>
+
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
   import {
@@ -10,23 +40,15 @@
     Trash2,
     Upload,
   } from 'lucide-svelte';
-  import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { clipImageUrl } from '$lib/utils/clip-image';
   import { i18n } from '$lib/i18n';
   import { settingsText } from '$lib/i18n/settings';
-  import { userError } from '$lib/utils/user-error';
-  import { toastStore } from '$lib/stores/toast.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { formatBytes } from '$lib/utils/format-bytes';
   import { RequestSequencer } from '$lib/utils/request-sequencer';
-  import type {
-    BackupFile,
-    ExportResult,
-    ImageCleanup,
-    ImportResult,
-    StorageUsage,
-  } from '$lib/types';
+  import type { BackupFile, ExportResult, ImportResult, StorageUsage } from '$lib/types';
 
   let {
     currentDataPath,
@@ -56,9 +78,11 @@
   let loadingOptions = $state(false);
   let cleanupOptions = $state.raw<ImageCleanup[] | null>(null);
   let selectedDays = $state<number | null>(null);
-  let cleaningImages = $state(false);
-  let cleanupError = $state('');
-  let cleanupResult = $state.raw<ImageCleanup | null>(null);
+  let previews = $state.raw<CleanupSelection[]>([]);
+  let loadingPreviews = $state(false);
+  const keep = new SvelteSet<string>();
+  const selectedImages = $derived(previews.filter((image) => !keep.has(image.id)));
+  const selectedBytes = $derived(selectedImages.reduce((total, image) => total + image.bytes, 0));
 
   const categories = $derived(
     usage
@@ -83,13 +107,10 @@
       : []
   );
   const totalBytes = $derived(categories.reduce((sum, item) => sum + item.bytes, 0));
-  const selectedOption = $derived(
-    cleanupOptions?.find((opt) => opt.olderThanDays === selectedDays && opt.images > 0) ?? null
-  );
   const hasCleanableImages = $derived(!!cleanupOptions?.some((opt) => opt.images > 0));
 
-  onMount(() => {
-    void refresh();
+  $effect(() => {
+    if (!cleaningImages) void refresh();
   });
 
   async function refresh() {
@@ -122,6 +143,8 @@
     cleanupResult = null;
     cleanupError = '';
     selectedDays = null;
+    previews = [];
+    keep.clear();
     cleanupOptions = null;
     loadingOptions = true;
     const request = optionRequests.next();
@@ -146,26 +169,37 @@
     selectedDays = null;
   }
 
-  async function confirmCleanImages() {
-    if (!selectedOption || busy || cleaningImages) return;
-    cleaningImages = true;
+  export function cancelCleanup() {
+    if (!cleanupOpen || cleaningImages) return false;
+    closeImageCleanup();
+    return true;
+  }
+
+  async function selectRange(olderThanDays: number) {
+    const request = optionRequests.next();
+    selectedDays = olderThanDays;
     cleanupError = '';
+    loadingPreviews = true;
+    previews = [];
     try {
-      const result = await invoke<ImageCleanup>('clean_images', {
-        olderThanDays: selectedOption.olderThanDays,
-      });
-      cleanupResult = result;
-      cleanupOpen = false;
-      cleanupOptions = null;
-      selectedDays = null;
-      await refresh();
-    } catch (err) {
-      cleanupError = userError(err, 'clearFailed');
-      await refresh();
+      const rows = await invoke<CleanupSelection[]>('image_cleanup_previews', { olderThanDays });
+      if (optionRequests.isCurrent(request)) previews = rows;
+    } catch (error) {
+      if (optionRequests.isCurrent(request)) cleanupError = userError(error, 'operationFailed');
     } finally {
-      cleaningImages = false;
+      if (optionRequests.isCurrent(request)) loadingPreviews = false;
     }
   }
+
+  function confirmCleanImages() {
+    if (!selectedImages.length || selectedDays === null || busy || cleaningImages) return;
+    cleanupError = '';
+    scheduleCleanup(selectedDays, selectedImages, labels.undoCleanup(selectedImages.length));
+  }
+
+  $effect(() => {
+    if (cleanupResult) cleanupOpen = false;
+  });
 
   function optionLabel(olderThanDays: number) {
     return olderThanDays === 0 ? labels.cleanImagesAll : labels.cleanImagesOlderThan(olderThanDays);
@@ -301,6 +335,9 @@
           {/if}
         </div>
 
+        {#if cleanupError && !cleanupOpen}<p class="text-xs text-destructive" role="alert">
+            {cleanupError}
+          </p>{/if}
         {#if cleanupResult && !cleanupOpen}
           <div
             role="status"
@@ -355,10 +392,7 @@
                           value={option.olderThanDays}
                           disabled={empty || cleaningImages}
                           checked={selected}
-                          onchange={() => {
-                            selectedDays = option.olderThanDays;
-                            cleanupError = '';
-                          }}
+                          onchange={() => selectRange(option.olderThanDays)}
                         />
                         <span class="truncate text-sm font-medium text-foreground">
                           {optionLabel(option.olderThanDays)}
@@ -382,6 +416,32 @@
                   <p class="text-xs text-muted-foreground">{labels.noCleanableImages}</p>
                 {/if}
               </div>
+
+              {#if loadingPreviews}
+                <Loader2 class="mx-auto size-5 animate-spin" aria-label={t.loading} />
+              {:else if previews.length}
+                <div class="thumbs">
+                  {#each previews as image, index (image.id)}
+                    <button
+                      type="button"
+                      disabled={cleaningImages}
+                      aria-pressed={!keep.has(image.id)}
+                      aria-label={t.image + ' ' + (index + 1) + ' · ' + formatBytes(image.bytes)}
+                      onclick={() =>
+                        keep.has(image.id) ? keep.delete(image.id) : keep.add(image.id)}
+                    >
+                      <img
+                        loading="lazy"
+                        src={clipImageUrl('thumb', image.id, image.imageVersion)}
+                        alt=""
+                      />
+                      <span><Check size={12} strokeWidth={3} /></span>
+                    </button>
+                  {/each}
+                </div>
+              {:else if selectedDays !== null && !cleanupError}
+                <p class="text-xs text-muted-foreground">{labels.noCleanableImages}</p>
+              {/if}
 
               <p class="text-xs leading-relaxed text-muted-foreground">
                 {labels.cleanImagesConfirmNote}
@@ -411,17 +471,14 @@
                   variant="destructive"
                   size="sm"
                   class="gap-1.5 rounded-lg"
-                  disabled={cleaningImages || !selectedOption}
+                  disabled={cleaningImages || !selectedImages.length}
                   onclick={confirmCleanImages}
                 >
                   {#if cleaningImages}
                     <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     {labels.cleaningImages}
-                  {:else if selectedOption}
-                    {labels.confirmCleanImages(
-                      selectedOption.images,
-                      formatBytes(selectedOption.bytes)
-                    )}
+                  {:else if selectedImages.length}
+                    {labels.confirmCleanImages(selectedImages.length, formatBytes(selectedBytes))}
                   {:else}
                     {labels.cleanImagesAction}
                   {/if}
@@ -582,3 +639,52 @@
     </section>
   {/if}
 </div>
+
+<style>
+  .thumbs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    max-height: 224px;
+    gap: 8px;
+    align-content: start;
+    overflow: auto;
+    padding: 2px;
+    scrollbar-width: thin;
+  }
+  .thumbs button {
+    position: relative;
+    border-radius: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 72px;
+  }
+  .thumbs img {
+    display: block;
+    width: 100%;
+    height: 72px;
+    object-fit: cover;
+    object-position: left top;
+    border-radius: 8px;
+    box-shadow: 0 0 0 1px var(--border);
+  }
+  .thumbs button[aria-pressed='false'] img {
+    opacity: 0.4;
+  }
+  .thumbs span {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--qb-preview-surface);
+    box-shadow: 0 0 0 1.5px var(--muted-foreground);
+    color: transparent;
+  }
+  .thumbs button[aria-pressed='true'] span {
+    background: var(--foreground);
+    color: var(--qb-preview-surface);
+    box-shadow: 0 0 0 1.5px var(--qb-preview-surface);
+  }
+</style>

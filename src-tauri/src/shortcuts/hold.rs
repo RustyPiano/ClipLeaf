@@ -9,6 +9,11 @@ use crate::window::{self, ForegroundWindowStore, QuickBarPanel, QuickBarPanelSto
 static ACTIVE: AtomicU64 = AtomicU64::new(0);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(windows)]
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::SeqCst) != 0
+}
+
 pub fn cancel() {
     ACTIVE.store(0, Ordering::SeqCst);
 }

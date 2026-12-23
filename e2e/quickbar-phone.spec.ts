@@ -230,6 +230,68 @@ test.describe('phone', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 
+  test('progress belongs to its item and a stopped transfer never reports success', async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.connectPhone();
+      w.holdSend = true;
+    });
+    const row = page.locator('#clip-item-clip-0');
+    await page.locator('aside footer').getByRole('button', { name: 'Send to phone' }).click();
+    const progress = row.getByRole('progressbar');
+    await expect(progress).toHaveAttribute('aria-valuenow', '0');
+    await page.evaluate(() => (window as any).emitTestEvent('phone-send-progress', ['clip-0', 47]));
+    await expect(progress).toHaveText('47%');
+    await expect(page.locator('#clip-item-clip-1').getByRole('progressbar')).toHaveCount(0);
+    await row.getByRole('button', { name: 'Stop sending' }).click();
+    await expect(progress).toHaveCount(0);
+    await expect(toast(page, 'Sending stopped')).toBeVisible();
+    await expect(toast(page, 'Sent to iPhone')).toHaveCount(0);
+    expect(await calls(page, 'cancel_phone_send')).toEqual([
+      { cmd: 'cancel_phone_send', args: { id: 'clip-0' } },
+    ]);
+  });
+
+  test('disconnected send reconnects and resends only the requested item', async ({ page }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.connectPhone();
+      w.holdSend = true;
+    });
+    await page.locator('aside footer').getByRole('button', { name: 'Send to phone' }).click();
+    await expect.poll(() => calls(page, 'send_to_phone')).toHaveLength(1);
+    await page.evaluate(() => {
+      const w = window as any;
+      w.endPhoneLink();
+      w.holdSend = false;
+      w.finishSend();
+    });
+    await page.getByRole('button', { name: 'Reconnect and send' }).click();
+    await expect(
+      page.getByRole('dialog', { name: 'Connect phone' }).getByRole('img')
+    ).toBeVisible();
+    await page.evaluate(() => (window as any).connectPhone('Android'));
+    await expect(toast(page, 'Sent to Android')).toBeVisible();
+    expect((await calls(page, 'send_to_phone')).map((call) => call.args.id)).toEqual([
+      'clip-0',
+      'clip-0',
+    ]);
+  });
+
+  test('an empty settings search returns on Backspace and folded settings are searchable', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const search = page.getByRole('textbox', { name: 'Search settings' });
+    await search.fill('recent items');
+    await expect(page.locator('#hide-tray-recent')).toBeVisible();
+    await search.fill('');
+    await search.press('Backspace');
+    await expect(page.getByRole('combobox')).toBeFocused();
+  });
+
   test('records with only folders cannot be sent but single files can', async ({ page }) => {
     await page.evaluate(() => (window as any).loadFolder());
     await expect(page.locator('#clip-item-folder')).toBeVisible();

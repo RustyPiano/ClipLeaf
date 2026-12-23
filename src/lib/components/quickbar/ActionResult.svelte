@@ -4,14 +4,16 @@
   import CellGrid from '$lib/split/CellGrid.svelte';
   import { tableContent, type Content } from '$lib/split/model';
   import { getAbortSignal } from 'svelte';
-  import { ChevronLeft } from 'lucide-svelte';
-  import { takesPaste, type Action } from '$lib/actions';
+  import { ChevronLeft, FileText } from 'lucide-svelte';
+  import { growButton } from './grow-button';
+  import { matchingOption, takesPaste, type Action } from '$lib/actions';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
   import { i18n } from '$lib/i18n';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { clipboardStore as store } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
+  import { selectionOutput } from '$lib/stores/selection-output.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import type { ImagePreview, PasteMode } from '$lib/types';
   import { looksLikeCode } from '$lib/utils/clip-items';
@@ -24,8 +26,10 @@
     current,
     original,
     narrow,
+    query,
     close,
-  }: { current: Action; original: string; narrow: boolean; close: () => void } = $props();
+  }: { current: Action; original: string; narrow: boolean; query?: string; close: () => void } =
+    $props();
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
   const tabs = $derived(
@@ -33,6 +37,9 @@
   );
   const available = $derived(current.availableOptions ?? current.options?.length ?? 0);
   let option = $derived.by(() => {
+    if (current.id === 'stitch') return Number(selectionOutput.horizontal);
+    const match = matchingOption(current, query ?? '');
+    if (match >= 0 && match < available) return match;
     const saved = current.options ? Number(localStorage.getItem('action-option-' + current.id)) : 0;
     return current.options?.[saved] ? Math.min(saved, available - 1) : 0;
   });
@@ -81,8 +88,7 @@
     async function loadPreview(action: Action) {
       if (action.tablePreview) {
         const cells = await action.tablePreview();
-        if (!signal.aborted)
-          table = tableContent(cells, action.layout === 'row' ? cells.length : 1);
+        if (!signal.aborted) table = tableContent(cells, selectedOption === 1 ? cells.length : 1);
         return;
       }
       if (action.imagePreview) {
@@ -93,7 +99,7 @@
         image = preview;
         return;
       }
-      const text = await action.preview!();
+      const text = await action.preview!(selectedOption);
       if (signal.aborted) return;
       if (text === null) errorMessage = t.operationFailed;
       else if (!text && action.id === 'scan') errorMessage = labels.noQr;
@@ -108,7 +114,8 @@
       });
   });
 
-  async function execute(action: Action, mode: PasteMode = 'default') {
+  export async function take(mode: PasteMode = 'default') {
+    const action = current;
     if (clipActions.isUsing || store.interactionPending || (mode === 'opposite' && !action.take))
       return;
     const revision = selectionStore.beginUse();
@@ -123,9 +130,15 @@
       return;
     try {
       if (action.imagePreview && !image) return;
-      const used = await action.run(mode, result, image ?? undefined);
-      if (!action.take) return close();
-      if (!signal.aborted && action.imagePreview && used === false) retry++;
+      const before = clipActions.useCount;
+      const used = await action.run(mode, result, image ?? undefined, option);
+      if (signal.aborted) return;
+      if (
+        !action.take ||
+        (query !== undefined && store.keepOpen && clipActions.useCount !== before)
+      )
+        return close();
+      if (action.imagePreview && (used === false || store.keepOpen)) retry++;
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
@@ -134,16 +147,24 @@
   function selectOption(index: number) {
     if (index === option) return;
     selectionStore.cancelUse();
+    if (current.id === 'stitch') {
+      selectionOutput.horizontal = index === 1;
+      return;
+    }
     option = index;
     localStorage.setItem('action-option-' + current.id, String(option));
   }
 
   function changeOption(delta: number) {
-    selectOption((option + delta + available) % available);
+    if (option + delta >= 0 && option + delta < available) selectOption(option + delta);
   }
 
   export function handleKey(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    if (quickbarAction(event) === 'copy' && current.take && !window.getSelection()?.toString()) {
+      event.preventDefault();
+      if (!event.repeat) void take(takesPaste(current) ? 'opposite' : 'default');
+    } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
     } else if (
@@ -155,7 +176,7 @@
     } else if (event.key === 'Enter' && !(event.target as HTMLElement).closest('button')) {
       event.preventDefault();
       if (!event.repeat)
-        void execute(current, quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default');
+        void take(quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default');
     }
   }
 </script>
@@ -237,6 +258,14 @@
           {imageInfo}
         </figcaption>
       </figure>
+    {:else if current.outputFile}
+      <div class="flex h-full flex-col items-center justify-center gap-3">
+        <FileText size={54} /><b>{current.outputFile}</b><span
+          class="text-sm text-muted-foreground"
+        >
+          {formatBytes(new TextEncoder().encode(result).length)}
+        </span>
+      </div>
     {:else if current.id === 'qr'}<QrCodePreview text={result} />
     {:else}
       <pre
@@ -271,7 +300,7 @@
         title={alternate + ' · ' + quickbarLabel('oppositeAction')}
         disabled={pending || !!errorMessage || clipActions.isUsing}
         onmousedown={(e) => e.preventDefault()}
-        onclick={() => execute(current, 'opposite')}
+        onclick={() => take('opposite')}
       >
         {alternate}
       </button>
@@ -279,12 +308,15 @@
     <button
       type="button"
       class="qb-go"
+      {@attach growButton}
       class:ml-auto={!current.take}
       disabled={pending || !!errorMessage || clipActions.isUsing}
       onmousedown={(e) => e.preventDefault()}
-      onclick={() => execute(current)}
+      onclick={() => take()}
     >
-      <span class="truncate">{current.take ? primary : labels.done}</span><kbd>
+      <span class="truncate">
+        {current.take ? clipActions.feedback || primary : labels.done}
+      </span><kbd>
         {shortcutLabel('Enter')}
       </kbd>
     </button>

@@ -580,6 +580,20 @@ export function useQuickbarMock() {
         return changed;
       }
       if (cmd === 'set_quickbar_panel') return null;
+      if (cmd==='file_info') return w.fileInfo?.[args.id] ?? [];
+      if (cmd==='save_plain_copy') {
+        const source=clips.find(item=>item.id===args.id)!;
+        const id='plain-'+source.id;
+        clips.unshift({...source,id,content:args.content,hasHtml:false,contentBytes:new TextEncoder().encode(args.content).length,timestamp:Date.now()/1000+10});
+        return id;
+      }
+      if (cmd==='undo_text_edit') {
+        const index=clips.findIndex(item=>item.id===args.id);
+        if (index < 0 || clips[index].content!==args.expected) throw new Error('Clip changed');
+        if (args.previous===undefined) clips.splice(index,1);
+        else Object.assign(clips[index],{content:args.previous,contentBytes:new TextEncoder().encode(args.previous).length});
+        return null;
+      }
       if (cmd === 'update_clip_content') {
         const item = clips.find((entry) => entry.id === args.id);
         if (item) {
@@ -792,7 +806,7 @@ export function useQuickbarMock() {
             contentType: 'files',
             sourceDevice: item.sourceDevice,
             remoteFiles: remote ? remoteFiles : null,
-            hasPhotos: !!remote?.ready,
+            hasPhotos: !!remote?.ready || !!w.fileInfo?.[args.id]?.[0]?.[1],
             text: filePaths.join('\n'),
             filePaths,
             truncated: false,
@@ -826,6 +840,7 @@ export function useQuickbarMock() {
           'hide_quickbar',
           'use_draft',
           'use_file_selection',
+          'start_file_sequence',
           'start_paste_sequence',
           'start_fragment_sequence',
           'use_image_result',

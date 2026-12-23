@@ -154,7 +154,7 @@ const zh = {
   installUpdateFailed: '安装更新失败',
   releaseNotes: '更新内容',
 
-  confirmClearHistory: '所有未收藏的历史记录都将被删除，删除后无法恢复。',
+  confirmClearHistory: '未收藏的历史记录将在 8 秒后删除。',
   confirmResetSettings: '确定要重置所有设置吗？这将恢复默认配置。',
 
   loadSettingsFailed: '加载设置失败',
@@ -207,7 +207,6 @@ const zh = {
   maxImageDimensionDesc: '超过上限的图片会等比例缩小。设为 0 时保留原尺寸。',
 
   selectedCount: '已选 {n} 项',
-  mergePasteHint: '合并粘贴（换行分隔）',
   multiSelectHint: '多选',
   pinnedToast: '已收藏',
   unpinnedToast: '已取消收藏',
@@ -332,7 +331,6 @@ const zh = {
   copyPlain: '复制为纯文本',
   copyRich: '复制为富文本',
   mergeCopy: '合并复制',
-  mergeCopyHint: '合并复制（换行分隔）',
   mergeUnavailable: '所选内容无法合并',
   imageTooLarge: '图片过大，无法处理',
   fileSaveFailed: '无法保存文件，请检查存储位置和写入权限',
@@ -520,7 +518,7 @@ const en: Translations = {
   installUpdateFailed: 'Failed to install update',
   releaseNotes: 'Release Notes',
 
-  confirmClearHistory: 'All history except your favorites will be deleted. This cannot be undone.',
+  confirmClearHistory: 'Unfavorited history will be deleted after 8 seconds.',
   confirmResetSettings: 'Are you sure you want to reset all settings to defaults?',
 
   loadSettingsFailed: 'Failed to load settings',
@@ -577,7 +575,6 @@ const en: Translations = {
     'Scale down larger images while keeping their proportions. Set to 0 to keep the original size.',
 
   selectedCount: '{n} selected',
-  mergePasteHint: 'Merge paste (newlines)',
   multiSelectHint: 'Multi-select',
   pinnedToast: 'Added to Favorites',
   unpinnedToast: 'Removed from Favorites',
@@ -708,7 +705,6 @@ const en: Translations = {
   copyPlain: 'Copy as plain text',
   copyRich: 'Copy with formatting',
   mergeCopy: 'Merge and copy',
-  mergeCopyHint: 'Merge and copy (separate with newlines)',
   mergeUnavailable: 'These items cannot be merged.',
   imageTooLarge: 'Image too large to process.',
   fileSaveFailed: 'Could not save the file. Check the location and write permissions.',

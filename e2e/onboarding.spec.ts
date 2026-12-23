@@ -193,9 +193,10 @@ test('welcome practices copying and taking a real sample without sending keys ou
   await page.getByRole('button', { name: 'developer.apple.com' }).click();
   await expect(page.getByRole('region').getByText('Copied', { exact: true })).toBeVisible();
   await page.evaluate(() => (window as any).emitTestEvent('onboarding-open'));
-  const item = page.getByRole('button', { name: 'sample', exact: true });
-  await expect(item).toBeFocused();
-  await item.press('Enter');
+  await expect(page.getByRole('combobox')).toBeFocused();
+  await expect(page.getByRole('row')).toContainText('sample');
+  await expect(page.locator('aside')).toContainText('sample');
+  await page.keyboard.press('Enter');
   await expect(page.getByText('Pasted', { exact: true })).toBeVisible();
   await expect(page.getByRole('region').getByText('sample', { exact: true })).toBeVisible();
   expect(

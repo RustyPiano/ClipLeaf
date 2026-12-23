@@ -94,6 +94,7 @@ pub enum ClipAction {
     Next(Option<isize>),
     Merge(Option<TableLayout>, Option<String>),
     Files(Option<Vec<usize>>),
+    PhotoSelection(Vec<usize>),
     JoinLines,
     CleanLinks,
     WithoutLocation,
@@ -173,7 +174,10 @@ fn merge_items(items: &mut Vec<ClipItem>, separator: Option<String>) -> Result<S
     )
 }
 
-fn selected_files(items: &[ClipItem], indices: Option<Vec<usize>>) -> Result<Vec<String>, String> {
+pub(crate) fn selected_files(
+    items: &[ClipItem],
+    indices: Option<Vec<usize>>,
+) -> Result<Vec<String>, String> {
     let mut paths = Vec::new();
     for item in items {
         if item.content_type != ContentType::Files {
@@ -417,7 +421,10 @@ async fn use_if_current(
 
     let marker = state.last_copied_by_us.clone();
     let rules = state.link_rules.lock().unwrap().clone();
-    let cache_dir = if action == ClipAction::WithoutLocation {
+    let cache_dir = if matches!(
+        action,
+        ClipAction::WithoutLocation | ClipAction::PhotoSelection(_)
+    ) {
         Some(
             app.path()
                 .app_cache_dir()
@@ -465,11 +472,12 @@ async fn use_if_current(
                     }
                     write_plain_text_to_system_clipboard(&cleaned, &marker)?;
                 }
-                ClipAction::WithoutLocation => {
-                    if item.content_type != ContentType::Files {
-                        return Err("Only file clips can be copied without location data".into());
-                    }
-                    let paths = split_file_paths(&String::from_utf8_lossy(&item.content));
+                ClipAction::WithoutLocation | ClipAction::PhotoSelection(_) => {
+                    let indices = match action {
+                        ClipAction::PhotoSelection(indices) => Some(indices),
+                        _ => None,
+                    };
+                    let paths = selected_files(&items, indices)?;
                     let cache_dir =
                         cache_dir.expect("the cache directory is resolved for photo copies");
                     let copies = crate::photos::copies_without_location(&paths, &cache_dir)?;
@@ -546,8 +554,8 @@ async fn finish_use(
 pub(crate) async fn use_fragment(
     app: &AppHandle,
     state: &AppState,
-    text: String,
     target: Option<isize>,
+    write: impl FnOnce(&Mutex<Option<CopyWrite>>) -> Result<(), String> + Send + 'static,
 ) -> Result<UseOutcome, String> {
     let _operation = state
         .clipboard_use_lock
@@ -555,11 +563,9 @@ pub(crate) async fn use_fragment(
         .map_err(|_| "A clipboard operation is already running".to_string())?;
     check_target(app, PasteSource::Sequence, target)?;
     let marker = state.last_copied_by_us.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        write_plain_text_to_system_clipboard(&text, &marker)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || write(&marker))
+        .await
+        .map_err(|e| e.to_string())??;
     Ok(finish_copy(app, state, true, false, target, PasteSource::Sequence).await)
 }
 

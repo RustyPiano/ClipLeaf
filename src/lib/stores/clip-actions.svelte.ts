@@ -1,7 +1,10 @@
+import { practice } from './practice.svelte';
+import { settingsText } from '$lib/i18n/settings';
 import { invoke } from '@tauri-apps/api/core';
 import { outputName } from '$lib/actions/text';
 import { clipboardStore } from './clipboard.svelte';
 import { clipDetails, isRemoteFileClip } from './clip-details.svelte';
+import { selectionKind, selectionOutput } from './selection-output.svelte';
 import { selectionStore } from './selection.svelte';
 import { toastStore } from './toast.svelte';
 import { i18n } from '$lib/i18n';
@@ -17,6 +20,7 @@ import type {
 } from '$lib/types';
 import {
   favoriteTemplate,
+  parseTemplate,
   fillTemplate,
   templateValues,
   canBeTemplate,
@@ -28,17 +32,27 @@ export interface TemplateForm {
   mode: PasteMode;
   template: Template;
   values: string[];
+  start?: number;
+  draft?: string;
 }
 
-type SelectionOutput = { layout: TableLayout } | { separator: string } | { bundleFiles: true };
+type SelectionOutput = { layout?: TableLayout; includePaths?: boolean };
 
-type TakeOptions = { plain?: boolean; action?: CopyAction; literal?: boolean; copyOnly?: boolean };
+type TakeOptions = {
+  start?: number;
+  draft?: string;
+  plain?: boolean;
+  action?: CopyAction;
+  literal?: boolean;
+  copyOnly?: boolean;
+};
 
 class ClipActions {
   form = $state.raw<TemplateForm | null>(null);
   isUsing = $state(false);
   dragging = $state(false);
   useNotice = $state('');
+  feedback = $state('');
   useCount = $state(0);
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -77,7 +91,7 @@ class ClipActions {
   }
 
   async useClip(item: ClipItem, mode: PasteMode = 'default', options: TakeOptions = {}) {
-    await this.takeSingle(item, mode, options);
+    return this.takeSingle(item, mode, options);
   }
 
   private async takeSingle(item: ClipItem, mode: PasteMode, options: TakeOptions) {
@@ -87,9 +101,10 @@ class ClipActions {
       const revision = selectionStore.beginUse();
       const current = () =>
         selectionStore.isCurrentUse(revision) && !clipboardStore.interactionPending;
-      const detail = await clipDetails.fetchFullClip(item.id);
-      if (!detail || !current()) return false;
-      const template = favoriteTemplate(item, detail);
+      const { draft, start } = options;
+      const detail = draft === undefined ? await clipDetails.fetchFullClip(item.id) : null;
+      if ((!detail && draft === undefined) || !current()) return false;
+      const template = draft !== undefined ? parseTemplate(draft) : favoriteTemplate(item, detail);
       if (template) {
         if (options.literal) return this.useTemplate(item, mode);
         let clipboard = '';
@@ -103,12 +118,17 @@ class ClipActions {
           if (!current()) return false;
         }
         const values = templateValues(template, clipboard, new Date());
-        if (values.every(Boolean))
-          return this.useTemplate(item, mode, fillTemplate(template, values));
-        this.form = { item, template, mode, values };
+        if (values.every(Boolean)) {
+          const text = fillTemplate(template, values);
+          return draft === undefined
+            ? this.useTemplate(item, mode, text)
+            : this.useDraft(text, mode);
+        }
+        this.form = { item, template, mode, values, start, draft };
         return false;
       }
     }
+    if (options.draft !== undefined) return this.useDraft(options.draft, mode);
     if (options.copyOnly)
       return this.performUse('copy_to_system_clipboard', { clipId: item.id, action }, mode, [item]);
     const used = await this.performUse(
@@ -168,8 +188,28 @@ class ClipActions {
       return false;
     this.isUsing = true;
     this.useNotice = '';
-    const sequence = command === 'start_paste_sequence' || command === 'start_fragment_sequence';
+    this.feedback = '';
+    const sequence =
+      command === 'start_paste_sequence' ||
+      command === 'start_fragment_sequence' ||
+      command === 'start_file_sequence';
     try {
+      if (practice.open && command !== 'copy_to_system_clipboard') {
+        if (
+          command === 'paste_clip' &&
+          items.length === 1 &&
+          (!args.action || args.action === 'copy')
+        ) {
+          await practice.take(items[0]);
+          return true;
+        }
+        if (command === 'use_draft' && typeof args.text === 'string') {
+          await practice.takeText(args.text);
+          return true;
+        }
+        toastStore.add(settingsText[i18n.locale].chooseRecent, 'info');
+        return false;
+      }
       if (sequence) {
         await invoke(command, args);
         return true;
@@ -180,13 +220,10 @@ class ClipActions {
       if (result === 'copiedOnly') {
         this.useNotice = i18n.t.copiedOnly;
         this.noticeTimer = setTimeout(() => (this.useNotice = ''), 5000);
-      } else if (
-        result === 'copied' &&
-        clipboardStore.keepOpen &&
-        command !== 'copy_to_system_clipboard'
-      ) {
-        this.useNotice = i18n.t.copied;
-        this.noticeTimer = setTimeout(() => (this.useNotice = ''), 1500);
+      } else if (clipboardStore.keepOpen && (result === 'copied' || result === 'pasteRequested')) {
+        this.feedback =
+          result === 'copied' ? i18n.t.copied : i18n.locale === 'zh-CN' ? '已粘贴' : 'Pasted';
+        this.noticeTimer = setTimeout(() => (this.feedback = ''), 900);
       }
       return true;
     } catch (error) {
@@ -210,10 +247,30 @@ class ClipActions {
     return this.performUse('use_draft', { cells, mode: copyOnly ? 'copy' : mode, plain }, mode);
   }
 
-  useFiles(item: ClipItem, indices: number[], mode: PasteMode, copyOnly: boolean) {
+  startFiles(item: ClipItem, indices: number[], withoutLocation: boolean) {
+    return this.performUse(
+      'start_file_sequence',
+      { id: item.id, indices, withoutLocation },
+      'default',
+      [item]
+    );
+  }
+
+  useFiles(
+    item: ClipItem,
+    indices: number[],
+    mode: PasteMode,
+    copyOnly: boolean,
+    withoutLocation: boolean
+  ) {
     return this.performUse(
       'use_file_selection',
-      { id: item.id, indices, mode: copyOnly ? 'copy' : mode },
+      {
+        id: item.id,
+        indices,
+        mode: copyOnly ? 'copy' : mode,
+        ...(withoutLocation && { withoutLocation }),
+      },
       mode,
       [item]
     );
@@ -279,6 +336,19 @@ class ClipActions {
     return used;
   }
 
+  dismissSelectionInput() {
+    selectionOutput.needsInput = false;
+  }
+
+  get selectionNeedsInput() {
+    return selectionOutput.needsInput;
+  }
+
+  async useMergedFile(id: string, name: string, text: string, mode: PasteMode) {
+    if (!(await selectionOutput.check())) return false;
+    return this.performUse('use_clip_file', { id, name, text, mode }, mode);
+  }
+
   async startSequence() {
     if (selectionStore.selectedIds.size < 2) return;
     return this.useSelection('start_paste_sequence', 'default');
@@ -297,20 +367,36 @@ class ClipActions {
     mode: PasteMode,
     options?: SelectionOutput
   ) {
-    const ids = [...selectionStore.selectedIds];
-    if (!ids.length || clipboardStore.interactionPending) return;
+    if (!selectionStore.selectedIds.size || this.isUsing || clipboardStore.interactionPending)
+      return false;
     const selected = selectionStore.selectedItems(clipboardStore.panelItems);
-    if (
-      command === 'paste_clips' &&
-      selected.length === ids.length &&
-      selected.every((item) => item.contentType === 'image')
-    ) {
-      if (this.isUsing) return;
+    const kind = selectionKind(selected);
+    if (command === 'paste_clips' && kind === 'sequence' && !options) {
+      if (mode === 'opposite') {
+        toastStore.add(
+          i18n.locale === 'zh-CN'
+            ? '这些内容不能一起复制，可以逐条粘贴'
+            : 'Paste these items in order instead of copying them together.'
+        );
+        return false;
+      }
+      command = 'start_paste_sequence';
+    }
+    const sequence = command === 'start_paste_sequence';
+    const items =
+      sequence || kind === 'bundle' || kind === 'stitch'
+        ? selected
+        : selected.filter(
+            (item) =>
+              item.contentType === 'text' || (options?.includePaths && item.contentType === 'files')
+          );
+    const ids = selected.length ? items.map((item) => item.id) : [...selectionStore.selectedIds];
+    if (!sequence && kind === 'stitch') {
       const revision = selectionStore.beginUse();
       this.isUsing = true;
       let image: ImagePreview;
       try {
-        image = await this.prepareImage(ids, localStorage.getItem('action-option-stitch') === '1');
+        image = await this.prepareImage(ids, selectionOutput.horizontal);
       } catch (error) {
         if (selectionStore.isCurrentUse(revision)) toastStore.add(userError(error), 'error');
         return false;
@@ -325,10 +411,47 @@ class ClipActions {
       if (!used) this.discardImage(image.token);
       return used;
     }
-    const args = command === 'paste_clips' ? { ids, mode, ...options } : { ids };
-    const used = await this.performUse(command, args, mode, selected);
-    if (used && (command === 'start_paste_sequence' || !clipboardStore.keepOpen))
-      selectionStore.clearSelection();
+    const revision = selectionStore.beginUse();
+    if (
+      selected.some(canBeTemplate) &&
+      (!(await selectionOutput.check()) || !selectionStore.isCurrentUse(revision))
+    )
+      return false;
+    const templates = selectionOutput.replacements;
+    let used;
+    if (sequence) {
+      used = await this.performUse(command, templates ? { ids, templates } : { ids }, mode, items);
+      if (used) finishTip('sequence');
+    } else if (kind === 'bundle' && !options) {
+      used = await this.performUse(command, { ids, mode, bundleFiles: true }, mode, items);
+    } else if (templates) {
+      let lines = selectionOutput.lines;
+      if (options?.includePaths) {
+        if (!(await this.ensureRemoteFiles(items, revision))) return false;
+        try {
+          const values = await invoke<string[]>('preview_table_cells', { ids });
+          if (!selectionStore.isCurrentUse(revision)) return false;
+          lines = values.map((value, index) => templates[ids[index]] ?? value);
+        } catch (error) {
+          toastStore.add(userError(error), 'error');
+          return false;
+        }
+      }
+      used = options?.layout
+        ? await this.useCells(
+            options.layout === 'row' ? [lines] : lines.map((value) => [value]),
+            mode,
+            false,
+            false
+          )
+        : await this.useDraft(lines.join(selectionOutput.separator), mode);
+    } else {
+      const args: Record<string, unknown> = { ids, mode };
+      if (options?.layout) args.layout = options.layout;
+      else if (selectionOutput.option) args.separator = selectionOutput.separator;
+      used = await this.performUse(command, args, mode, items);
+    }
+    if (used && (sequence || !clipboardStore.keepOpen)) selectionStore.clearSelection();
     return used;
   }
 
