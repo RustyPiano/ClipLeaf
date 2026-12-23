@@ -5,7 +5,7 @@ export const deviceText = {
     add: '添加电脑',
     enter: '输入配对码',
     code: '配对码',
-    guide: '在另一台电脑打开「设置 → 设备」，选择「输入配对码」。',
+    guide: '在另一台电脑打开「设置 → 同步电脑」，选择「输入配对码」。',
     enterGuide: '输入另一台电脑上显示的配对码。',
     generating: '生成配对码…',
     waiting: '等待连接',

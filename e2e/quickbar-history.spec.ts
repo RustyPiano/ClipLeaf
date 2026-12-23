@@ -13,7 +13,7 @@ test('copy history centers the copy, keeps both page boundaries stable and resto
   expect(scroll).toBeGreaterThan(0);
   await showInHistory(page);
   await expect(page.locator('.qb-header')).toContainText('Clipboard entry 22');
-  await expect(page.locator('.qb-footer')).toContainText('Back to search results');
+  await expect(page.locator('.qb-hints')).toContainText('Back to search results');
   await expect(grid).toHaveAttribute('aria-multiselectable', 'false');
   const copied = await page.locator('aside dl dd[title]').first().innerText();
   await expect(page.locator('#clip-item-clip-22 .row-meta')).toContainText(copied);
@@ -123,7 +123,7 @@ test('copy history is available from filters and favorites, with no nested or un
     .click();
   await expect(page.getByRole('row')).toHaveCount(1);
   await showInHistory(page);
-  await expect(page.locator('.qb-footer')).toContainText('Back to list');
+  await expect(page.locator('.qb-hints')).toContainText('Back to list');
   await expect(page.locator('#clip-item-clip-4')).toHaveAttribute('data-pinned', 'true');
   await input.press('Control+p');
   await expect(page.locator('#clip-item-clip-4')).toHaveAttribute('data-pinned', 'false');

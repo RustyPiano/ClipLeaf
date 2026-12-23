@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Maximize, Minus, Plus } from 'lucide-svelte';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { onMount, tick } from 'svelte';
   import { i18n } from '$lib/i18n';
@@ -414,6 +415,10 @@
     );
   }
 
+  function zoomCenter(factor: number) {
+    custom = zoom(view, { x: width / 2, y: height / 2 }, factor, minimum);
+  }
+
   function key(event: KeyboardEvent) {
     const mod = event.metaKey || event.ctrlKey;
     const name = event.key.toLowerCase();
@@ -429,6 +434,7 @@
       event.preventDefault();
       return;
     } else if (action === 'resetZoom') custom = undefined;
+    else if (mod && ['=', '+', '-'].includes(name)) zoomCenter(name === '-' ? 1 / 1.5 : 1.5);
     else if (action === 'undo') step(false);
     else if (action === 'redo') step(true);
     else if (!mod && /^[1-6]$/.test(name)) choose(tools[Number(name) - 1]);
@@ -570,6 +576,41 @@
             Math.min(width - point.x, measure(editing).width * view.scale + 16)
           ) + 'px'}></textarea>
       {/if}
+      {#if image && !editing}
+        {@const zh = i18n.locale === 'zh-CN'}
+        <div
+          class="absolute right-3 bottom-3 grid gap-px rounded-[11px] bg-card p-[3px] text-[10px] tabular-nums shadow-md"
+        >
+          <button
+            type="button"
+            aria-label={zh ? '放大' : 'Zoom in'}
+            class="zoom"
+            disabled={view.scale >= Math.max(32, minimum.scale * 2)}
+            onclick={() => zoomCenter(1.5)}
+          >
+            <Plus size={16} />
+          </button>
+          <button
+            type="button"
+            aria-label={i18n.t.resetZoom}
+            class="zoom"
+            onclick={() => (custom = undefined)}
+          >
+            {#if view.scale === minimum.scale}<Maximize size={15} />{:else}{Math.round(
+                (view.scale / minimum.scale) * 100
+              )}%{/if}
+          </button>
+          <button
+            type="button"
+            aria-label={zh ? '缩小' : 'Zoom out'}
+            class="zoom"
+            disabled={view.scale === minimum.scale}
+            onclick={() => zoomCenter(1 / 1.5)}
+          >
+            <Minus size={16} />
+          </button>
+        </div>
+      {/if}
       {#if tool === 'mask' && synced}
         <p
           role="status"
@@ -587,7 +628,24 @@
       canUndo={timeline.past.length > 0}
       {choose}
       {paint}
-      undo={() => step()}
+      canRedo={timeline.future.length > 0}
+      {step}
     />
   {/snippet}
 </EditorShell>
+
+<style>
+  .zoom {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .zoom:enabled:hover {
+    background: var(--qb-hover);
+  }
+  .zoom:disabled {
+    opacity: 0.35;
+  }
+</style>

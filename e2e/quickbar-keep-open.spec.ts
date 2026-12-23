@@ -7,20 +7,23 @@ useQuickbarMock();
 test.describe('Keep open', () => {
   test.use({ userAgent: 'Windows NT 10.0' });
 
-  test('menu, drag regions, unpin and action search', async ({ page }) => {
+  test('pin, drag regions, unpin and action search', async ({ page }) => {
     const header = page.locator('.qb-header');
-    const footer = page.locator('.qb-footer');
+    const previewHeader = page.locator('.qb-preview header');
     const drag = 'plugin:window|start_dragging';
     await header.click({ position: { x: 24, y: 3 } });
     expect(await calls(page, drag)).toHaveLength(0);
     await keepQuickBarOpen(page);
     await header.click({ position: { x: 24, y: 3 } });
-    await footer.click({ position: { x: 24, y: 3 } });
+    await previewHeader.click({ position: { x: 8, y: 3 } });
     expect(await calls(page, drag)).toHaveLength(2);
     const unpin = page.getByRole('button', { name: 'Unpin window' });
     await unpin.click();
     await expect(unpin).toHaveCount(0);
-    await expect(footer).not.toContainText('PowerPoint');
+    await expect(header.getByRole('button', { name: 'Keep open' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
     expect(await calls(page, 'hide_quickbar')).toHaveLength(0);
     const search = page.getByRole('combobox');
     await search.press('Control+k');
@@ -28,13 +31,14 @@ test.describe('Keep open', () => {
     await page.keyboard.press('Escape');
     await keepQuickBarOpen(page);
     await expect(unpin).toBeVisible();
-    await page.getByRole('button', { name: 'Settings and more' }).click();
-    await expect(page.locator('#action-keepOpen svg')).toHaveCount(2);
-    await page.keyboard.press('Escape');
+    await expect(unpin).toHaveAttribute('aria-pressed', 'true');
     await search.press('Escape');
     await expect(unpin).toHaveCount(0);
     await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
-    await expect(footer).not.toContainText('PowerPoint');
+    await expect(header.getByRole('button', { name: 'Keep open' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
     await search.press('Enter');
     await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
     expect((await calls(page, 'set_quickbar_keep_open')).map((c) => c.args.enabled)).toEqual([
@@ -48,8 +52,8 @@ test.describe('Keep open', () => {
     page,
   }, info) => {
     await keepQuickBarOpen(page);
-    const footer = page.locator('.qb-footer');
-    await expect(footer).toContainText('Paste to PowerPoint');
+    const footer = page.locator('.qb-hints');
+    await expect(page.locator('aside footer')).toContainText('Paste to PowerPoint');
     await page.evaluate(() =>
       window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }))
     );
@@ -80,7 +84,7 @@ test.describe('Keep open', () => {
     });
     await change('Notes');
     await page.locator('#quickbar-search').press('Enter');
-    await expect(footer.locator('[aria-live]')).toHaveText('Copied');
+    await expect(footer).toHaveText('Copied');
     await expect(footer).not.toContainText('Notes');
     await expect(footer).not.toContainText('Copied');
   });
@@ -107,7 +111,7 @@ test.describe('Keep open', () => {
     await expect(grid).toHaveAttribute('aria-rowcount', '1000');
     await search.press('ArrowDown');
     const selected = await search.getAttribute('aria-activedescendant');
-    await page.locator('[data-actions] > button').focus();
+    await page.getByRole('button', { name: 'Settings', exact: true }).focus();
     await page.evaluate(() => {
       window.dispatchEvent(new Event('blur'));
       (window as any).emitTestEvent('quickbar-focus-search');
@@ -129,9 +133,11 @@ test.describe('Keep open', () => {
     await page.getByRole('combobox').press('Control+e');
     const text = page.locator('aside textarea');
     await text.fill('Still editing');
-    await page.locator('.qb-footer').getByRole('button', { name: 'Settings and more' }).click();
-    await page.locator('#action-settings').click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByPlaceholder('Search settings')).toBeFocused();
     await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.settings-shell')).toHaveCount(0);
     await expect(text).toHaveValue('Still editing');
     await text.press('Escape');
     const row = page.locator('#clip-item-clip-0');
@@ -186,10 +192,7 @@ test.describe('Keep open', () => {
 test.describe('Linux', () => {
   test.use({ userAgent: 'Linux' });
   test('does not offer Keep open', async ({ page }) => {
-    await page.locator('[data-actions] > button').click();
-    await expect(page.getByRole('menu')).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Keep open' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Keep open' })).toHaveCount(0);
     await page.getByRole('combobox').press('Control+k');
     await expect(page.locator('#action-delete')).toBeVisible();
     await expect(page.locator('#action-keepOpen')).toHaveCount(0);
@@ -200,7 +203,7 @@ test('favorite template fields, composition, multiline, escape and dark preview'
   page,
 }, testInfo) => {
   await showTemplate(page, 'Hi {{ Name }},\n{{Message}}\nThanks, {{Name}}');
-  await expect(page.locator('aside pre span').filter({ hasText: '{{' })).toHaveCount(3);
+  await expect(page.locator('aside pre button.slot')).toHaveCount(3);
   await page.keyboard.press('Enter');
   const name = page.getByRole('textbox', { name: 'Name', exact: true });
   const message = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -211,7 +214,7 @@ test('favorite template fields, composition, multiline, escape and dark preview'
     await expect(name).toBeFocused();
   }
   await name.fill('小叶');
-  await name.press('Tab');
+  await name.press('Enter');
   await expect(message).toBeFocused();
   await message.press('Shift+Tab');
   await expect(name).toBeFocused();
@@ -221,7 +224,9 @@ test('favorite template fields, composition, multiline, escape and dark preview'
   await message.press('Shift+Enter');
   await page.keyboard.insertText('明天见');
   await expect(message).toHaveValue('收到\n明天见');
-  await expect(page.locator('aside p')).toHaveText('Hi 小叶,\n收到\n明天见\nThanks, 小叶');
+  await expect(name).toHaveValue('小叶');
+  await expect(page.locator('aside p span')).toHaveText('小叶');
+  await expect(page.locator('aside p')).toContainText('Thanks, 小叶');
   await page.evaluate(() =>
     window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }))
   );

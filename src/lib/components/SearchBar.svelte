@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
-  import { onMount } from 'svelte';
+  import { appIconStore } from '$lib/stores/app-icons.svelte';
+  import { onMount, type Snippet } from 'svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { i18n } from '$lib/i18n';
   import { Loader2, Search, X } from 'lucide-svelte';
@@ -10,21 +10,21 @@
   import { isWindows } from '$lib/utils/platform';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
-  import { selectionStore, type QuickBarPanel } from '$lib/stores/selection.svelte';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import ClipTag, { clipTag } from './quickbar/ClipTag.svelte';
 
   let {
     activeId,
     expanded,
-    resetPanel,
-  }: { activeId?: string; expanded: boolean; resetPanel: (panel: QuickBarPanel) => void } =
-    $props();
+    controls,
+  }: { activeId?: string; expanded: boolean; controls: Snippet } = $props();
   const history = $derived(clipboardStore.copyHistory);
   const labels = $derived(quickbarLabels[i18n.locale]);
   const SEARCH_DEBOUNCE_MS = 30;
 
   const t = $derived(i18n.t);
+  const source = $derived(clipboardStore.sourceApp);
+  const icon = $derived(source && appIconStore.get(source));
 
   let slow = $state(false);
   $effect(() => {
@@ -131,7 +131,7 @@
 </script>
 
 {#if history}
-  <header class="qb-header flex flex-none items-center gap-2.5 px-4 py-1.5">
+  <header class="qb-header">
     <ClipTag
       tag={clipTag(history.anchor)}
       backLabel={clipboardStore.historyBackLabel}
@@ -150,84 +150,131 @@
       class="qb-search h-10 min-w-0 flex-1 truncate text-[14px] text-muted-foreground caret-transparent"
       {@attach (el) => el.focus({ preventScroll: true })}
     />
+    {@render controls()}
   </header>
 {:else}
-  <header
-    class="qb-header flex flex-none items-center gap-2 px-3 py-1.5"
-    inert={!clipboardStore.onboardingCompleted}
-  >
-    <div class="min-w-0 flex-1" class:mr-12={clipboardStore.keepOpen}>
-      <div class="relative flex w-full items-center">
-        <div
-          class="pointer-events-none flex flex-none items-center pl-1 pr-2.5 text-muted-foreground/70"
+  <header class="qb-header" inert={!clipboardStore.onboardingCompleted}>
+    {#if !source}
+      {#if slow}
+        <Loader2 class="size-4 shrink-0 animate-spin" />
+      {:else}
+        <Search class="size-4 shrink-0" />
+      {/if}
+    {/if}
+    <div class="query flex h-full items-center">
+      <input
+        id={SEARCH_INPUT_ID}
+        type="text"
+        role="combobox"
+        aria-haspopup="grid"
+        aria-label={t.searchPlaceholder}
+        aria-controls={expanded ? 'clipboard-results' : undefined}
+        aria-expanded={expanded}
+        aria-activedescendant={activeId ? `clip-item-${activeId}` : undefined}
+        aria-autocomplete="list"
+        placeholder={i18n.locale === 'en' ? 'Search' : '搜索'}
+        spellcheck={false}
+        autocomplete="off"
+        value={clipboardStore.searchQuery}
+        oninput={handleInput}
+        oncompositionstart={handleCompositionStart}
+        oncompositionend={handleCompositionEnd}
+        class="qb-search h-full min-w-0 flex-1 text-[16px]"
+      />
+
+      {#if clipboardStore.searchQuery}
+        <button
+          type="button"
+          class="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 hover:bg-accent hover:text-foreground"
+          onclick={clearSearch}
+          title={t.clear}
+          aria-label={t.clear}
         >
-          {#if slow}
-            <Loader2 class="h-4 w-4 animate-spin" />
-          {:else}
-            <Search class="h-4 w-4" />
-          {/if}
-        </div>
-
-        <input
-          id={SEARCH_INPUT_ID}
-          type="text"
-          role="combobox"
-          aria-haspopup="grid"
-          aria-label={t.searchPlaceholder}
-          aria-controls={expanded ? 'clipboard-results' : undefined}
-          aria-expanded={expanded}
-          aria-activedescendant={activeId ? `clip-item-${activeId}` : undefined}
-          aria-autocomplete="list"
-          placeholder={t.searchPlaceholder}
-          value={clipboardStore.searchQuery}
-          oninput={handleInput}
-          oncompositionstart={handleCompositionStart}
-          oncompositionend={handleCompositionEnd}
-          class="qb-search h-10 w-full pr-7 text-[14px]"
-        />
-
-        {#if clipboardStore.searchQuery}
-          <button
-            type="button"
-            class="absolute right-0.5 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 hover:bg-accent hover:text-foreground"
-            onclick={clearSearch}
-            title={t.clear}
-            aria-label={t.clear}
-          >
-            <X class="h-4 w-4" />
-          </button>
-        {/if}
-      </div>
+          <X class="h-4 w-4" />
+        </button>
+      {/if}
     </div>
-    <div
-      {@attach slidingIndicator}
-      class="qb-tabs flex h-8 flex-none gap-0.5 rounded-lg p-0.5"
-      aria-label={t.switchPanel}
-    >
+    {#if source}
       <button
         type="button"
-        class="rounded-md px-2.5 text-xs font-medium"
-        aria-pressed={selectionStore.panel === 'recent'}
-        onclick={() => resetPanel('recent')}
+        class="source"
+        class:has-icon={!!icon || slow}
+        aria-label={i18n.format(t.clearSourceFilter, { app: source })}
+        title={i18n.format(t.clearSourceFilter, { app: source })}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => clipboardStore.setFilter(clipboardStore.filter, null)}
       >
-        {t.history}
-      </button>
-      <button
-        type="button"
-        class="flex items-center gap-1.5 rounded-md px-2.5 text-xs font-medium"
-        aria-pressed={selectionStore.panel === 'pinned'}
-        onclick={() => resetPanel('pinned')}
-      >
-        <span>{t.pinned}</span>
-        {#if clipboardStore.pinnedItems.length > 0}
-          <span
-            class="text-[11px] font-normal tabular-nums text-muted-foreground"
-            data-pinned-count
-          >
-            {clipboardStore.pinnedItems.length}
-          </span>
+        {#if slow}
+          <Loader2 class="size-4 shrink-0 animate-spin" />
+        {:else if icon}
+          <img src={icon} alt="" draggable="false" class="size-4 shrink-0" />
         {/if}
+        <span class="truncate">{source}</span>
+        <X size={13} class="shrink-0 text-muted-foreground" />
       </button>
-    </div>
+    {/if}
+    {@render controls()}
   </header>
 {/if}
+
+<style>
+  .qb-header {
+    container-type: inline-size;
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 54px;
+    gap: 10px;
+    padding: 4px 8px 0 18px;
+    color: var(--muted-foreground);
+  }
+
+  .query {
+    flex: 1 1 100px;
+    min-width: 72px;
+  }
+
+  .source {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px 0 7px;
+    max-width: min(32%, 134px);
+    min-width: 54px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--qb-selection);
+    color: var(--foreground);
+    font-size: 13px;
+  }
+
+  :global([data-os='win']) .source {
+    border-radius: 4px;
+  }
+
+  .source:hover {
+    background: var(--qb-hover);
+  }
+  @media (width < 740px) {
+    .qb-header {
+      gap: 6px;
+      padding-inline: 12px 6px;
+    }
+  }
+  @container (width < 315px) {
+    .qb-header :global(.qb-control) {
+      width: 26px;
+    }
+    .source {
+      gap: 3px;
+      padding-inline: 5px;
+    }
+    .source.has-icon {
+      min-width: 0;
+      flex: none;
+    }
+    .source.has-icon span {
+      display: none;
+    }
+  }
+</style>

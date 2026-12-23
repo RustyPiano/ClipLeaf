@@ -1,3 +1,5 @@
+pub(crate) mod hold;
+
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -119,6 +121,15 @@ fn register_shortcut(
                 &app_clone,
                 "show_quickbar_from_shortcut",
                 move || {
+                    if panel == QuickBarPanel::Recent {
+                        return hold::press(
+                            &app_for_action,
+                            &foreground_store,
+                            &panel_store,
+                            parsed.mods,
+                        );
+                    }
+                    hold::cancel();
                     crate::window::toggle_quickbar_with_panel(
                         &app_for_action,
                         &foreground_store,

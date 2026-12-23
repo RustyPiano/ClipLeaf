@@ -68,14 +68,20 @@ useTauriMock('settings', () => {
       return structuredClone(w.settings);
     }
     if (cmd === 'check_accessibility_permission') return w.hasAccess ?? false;
+    if (cmd === 'recent_source_apps') return ['Browser', 'Editor'];
+    if (cmd === 'set_capture_paused') {
+      w.settings.capturePaused = args.paused;
+      w.emitTestEvent('settings-changed');
+      return;
+    }
     if (cmd === 'pick_ignored_app') return 'Notes';
     if (cmd === 'get_current_data_path') {
       if (w.failDataPath) throw new Error('data path unavailable');
       return '/qa/data';
     }
     if (cmd === 'open_folder' && w.failOpenFolder) throw new Error('folder unavailable');
-    if (cmd === 'plugin:dialog|open') return '/qa/new-data';
-    if (cmd === 'plugin:dialog|save') return '/qa/favorites.json';
+    if (cmd === 'choose_settings_path')
+      return args.purpose === 'location' ? '/qa/new-data' : '/qa/favorites.json';
     if (cmd === 'export_favorites') return { exported: 3, skipped: 2 };
     if (cmd === 'count_expired_clips') return 2;
     if (cmd === 'get_storage_usage') return structuredClone(w.storageUsage);
@@ -166,6 +172,7 @@ test('failed settings load cannot expose or save invented defaults; retry reads 
     (window as any).failLoad = false;
   });
   await page.getByRole('button', { name: '重新检查', exact: true }).click();
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await expect(page.getByRole('group', { name: 'Open favorites' })).toBeVisible();
   await page.waitForTimeout(500);
   expect(await calls(page, 'update_settings')).toEqual([]);
@@ -194,6 +201,7 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
   page,
 }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const shortcut = page.getByRole('group', { name: 'Open favorites' });
   await shortcut.getByRole('button').click();
   await page.keyboard.press('Control+Shift+f');
@@ -201,15 +209,21 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
   await page.evaluate(() => {
     (window as any).failSave = true;
   });
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
+
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(page.getByText('Failed to save', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await expect(shortcut.getByText('F', { exact: true })).toBeVisible();
   await page.evaluate(() => {
     (window as any).failSave = false;
   });
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
+
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await expect(shortcut.getByText('Not set')).toBeVisible();
   expect((await calls(page, 'update_settings'))[0].args.settings.pinnedShortcut).toMatch(
     /^(CommandOrControl|Control)\+Shift\+F$/
@@ -275,6 +289,16 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
       await expect
         .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
         .toEqual(['Mail', 'Notes']);
+      const browser = page.getByRole('switch', { name: 'Browser', exact: true });
+      await expect(browser).toBeChecked();
+      await browser.uncheck();
+      await expect
+        .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
+        .toEqual(['Mail', 'Notes', 'Browser']);
+      await browser.check();
+      await expect
+        .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
+        .toEqual(['Mail', 'Notes']);
     }
   });
 }
@@ -285,6 +309,10 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  await page
+    .locator('summary')
+    .filter({ hasText: /Size limits|容量限制/ })
+    .click();
   const textSize = page.locator('#max-text-bytes');
   const imageSize = page.locator('#max-image-dimension');
   await textSize.fill('51');
@@ -318,10 +346,14 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
 
 test('image size enforces the backend bounds and uses the app language', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByText('简体中文', { exact: true }).click();
-  await page.getByRole('button', { name: '剪贴板', exact: true }).click();
+  await page.getByRole('button', { name: '记录', exact: true }).click();
   await page.clock.install();
+  await page
+    .locator('summary')
+    .filter({ hasText: /Size limits|容量限制/ })
+    .click();
   const imageSize = page.locator('#max-image-dimension');
   const saves = () => calls(page, 'update_settings');
   const before = (await saves()).length;
@@ -360,6 +392,7 @@ test('sidebar changes without fading and only announces active saves', async ({ 
 
 test('shortcut buttons accept Space and Enter, Escape keeps the binding', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const open = page.locator('#globalShortcut-record');
   await expect(page.getByRole('button', { name: 'Clear', exact: true })).toHaveCount(0);
   for (const key of ['Space', 'Enter']) {
@@ -379,6 +412,7 @@ test('Open favorites rejects Command Shift P and restores the previous shortcut'
     (window as any).settings.pinnedShortcut = 'CommandOrControl+Shift+F';
   });
   await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const favorites = page.getByRole('group', { name: 'Open favorites' });
   const clear = favorites.getByRole('button', { name: 'Clear', exact: true });
   await expect(clear).toHaveAttribute('title', 'Clear');
@@ -402,6 +436,7 @@ test('Chinese recorders reject QuickBar settings and numbered slots without savi
     (window as any).settings.locale = 'zh-CN';
   });
   await page.goto('/');
+  await page.getByRole('button', { name: '快捷键', exact: true }).click();
   for (const [field, key, action] of [
     ['globalShortcut', 'Control+,', '设置'],
     ['previousShortcut', 'Control+9', '快速选择'],
@@ -417,6 +452,7 @@ test('Chinese recorders reject QuickBar settings and numbered slots without savi
 
 test('shortcut recording ignores a modifier alone and records the main key', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await page.locator('#globalShortcut-record').click();
   await page.keyboard.down('Control');
   await expect(page.locator('#globalShortcut-record')).toHaveText(/^(⌃|Ctrl)$/);
@@ -432,6 +468,7 @@ test('ordinary keys keep the recorder open and a function key works on its own',
   page,
 }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const favorites = page.getByRole('group', { name: 'Open favorites' });
   await favorites.getByRole('button').click();
   for (const key of ['a', 'Shift+Q', 'Space', 'Enter']) {
@@ -448,6 +485,7 @@ test('ordinary keys keep the recorder open and a function key works on its own',
 
 test('leaving settings restores shortcuts even while disable is pending', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await page.evaluate(() => {
     (window as any).holdDisable = true;
   });
@@ -470,6 +508,7 @@ test('leaving settings restores shortcuts even while disable is pending', async 
 
 test('native hidden event and blur restore a recording only once', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await page.locator('#globalShortcut-record').click();
   await page.evaluate(async () => {
     await (window as any).__TAURI_INTERNALS__.invoke('plugin:event|emit', {
@@ -518,7 +557,7 @@ test('segments slide on selection and snap on resize, theme reveal and reduced m
   await expect.poll(aligned).toBe(true);
   await page.locator('html').evaluate((el) => el.classList.remove('switching-theme'));
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('radio', { name: '简体中文' }).click();
   const language = page.locator('[aria-labelledby=lang-label] > span');
   await expect(language).not.toHaveCSS('transition-duration', /^0\.16s/);
@@ -528,7 +567,7 @@ test('native radios support arrow navigation and saved locale updates document l
   page,
 }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   const english = page.getByRole('radio', { name: 'English', exact: true });
   await english.focus();
   await page.keyboard.press('ArrowLeft');
@@ -605,6 +644,7 @@ test('retention changes confirm expiration before updating settings', async ({ p
 test('history limit validates on commit and confirms deletions before saving', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  await page.locator('summary').filter({ hasText: 'Size limits' }).click();
   const limit = page.locator('#max-items');
   for (const invalid of ['0', '10001', '1.5', '']) {
     await limit.fill(invalid);
@@ -710,11 +750,15 @@ test('tabs restore their own scroll position and a shortcut conflict opens the r
   await page.goto('/');
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   const content = page.locator('main');
-  await content.evaluate((main) => (main.scrollTop = 500));
+  const previousScroll = await content.evaluate((main) => {
+    main.scrollTop = 90;
+    return main.scrollTop;
+  });
+  expect(previousScroll).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await expect.poll(() => content.evaluate((main) => main.scrollTop)).toBe(0);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
-  await expect.poll(() => content.evaluate((main) => main.scrollTop)).toBe(500);
+  await expect.poll(() => content.evaluate((main) => main.scrollTop)).toBe(previousScroll);
   await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'pinnedShortcut'));
   await expect(page.locator('#pinnedShortcut-record')).toBeFocused();
   await expect(page.locator('#pinnedShortcut-record')).toHaveText('Press shortcut');
@@ -729,8 +773,8 @@ test('QuickBar privacy changes preserve local edits without enabling automatic p
     Object.defineProperty(navigator, 'userAgent', { get: () => 'Mac' })
   );
   await page.goto('/');
-  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Open System Settings' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   await page.clock.install();
   await page.locator('#skip-secrets').uncheck();
   await page.evaluate(() => {
@@ -740,8 +784,9 @@ test('QuickBar privacy changes preserve local edits without enabling automatic p
     w.emitTestEvent('settings-changed');
   });
   await expect(page.getByText('Notes', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0);
-  await expect(page.locator('#auto-paste')).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Copy', exact: true })).toBeChecked();
   await page.clock.runFor(500);
   await expect
     .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings)
@@ -800,6 +845,7 @@ test('a new shortcut saves before restoring shortcuts even if another save is pe
   const saving = page.locator('aside [role=status]');
   await expect(saving).toHaveText('Saving');
   await expect(saving.locator('svg')).toBeVisible();
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await page.locator('#globalShortcut-record').click();
   await page.keyboard.press('Control+Shift+K');
   await expect(
@@ -865,7 +911,7 @@ test.describe('Devices', () => {
   test('Chinese settings resume only the unanswered question and keep the saved choice', async ({
     page,
   }) => {
-    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.getByRole('button', { name: 'General', exact: true }).click();
     await page.getByText('简体中文', { exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
     await page.evaluate(() => {
@@ -877,7 +923,7 @@ test.describe('Devices', () => {
         keptFavorites: 1,
       });
     });
-    await page.getByRole('button', { name: '设备', exact: true }).click();
+    await page.getByRole('button', { name: '同步电脑', exact: true }).click();
     await expect(page.getByRole('radio')).toHaveCount(2);
     await expect(page.getByText('这台电脑的 8 条收藏')).toBeVisible();
     await page.getByRole('radio', { name: '同步', exact: true }).check();
@@ -1065,38 +1111,35 @@ test.describe('Devices', () => {
   }) => {
     const connect = page.getByRole('button', { name: 'Connect phone' });
     await expect(connect).toHaveCount(1);
-    await expect(page.getByText('Share with your phone')).toBeVisible();
     await connect.click();
-    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
+    const dialog = page.locator('main');
     await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
     await expect(dialog).toContainText('Scan with your phone camera');
     await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-    await expect(connect).toBeFocused();
+    await expect(dialog.getByRole('img')).toBeHidden();
+    await expect(page.getByRole('textbox', { name: 'Search settings' })).toBeFocused();
     await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(1);
     await connect.click();
     await expect(dialog.getByRole('img')).toBeVisible();
     await page.evaluate(() => (window as any).emitTestEvent('settings-hidden'));
-    await expect(dialog).toBeHidden();
+    await expect(dialog.getByRole('img')).toBeHidden();
     await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(2);
     await connect.click();
     await expect(dialog.getByRole('img')).toBeVisible();
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
-    await expect(dialog).toBeHidden();
+    await expect(dialog.getByRole('img')).toBeHidden();
     await expect(page.getByRole('status').filter({ hasText: 'Connected to iPhone' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Phone', exact: true })).toBeVisible();
-    await expect(page.getByText('iPhone', { exact: true })).toBeVisible();
     const disconnect = page.getByRole('button', { name: 'Disconnect', exact: true });
     await expect(disconnect).toBeFocused();
-    await expect(connect).toHaveCount(0);
+    await expect(connect).toHaveAttribute('aria-current', 'page');
     expect(await calls(page, 'cancel_phone_link')).toHaveLength(2);
     await disconnect.click();
-    await expect(connect).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Connect phone' })).toBeFocused();
     expect(await calls(page, 'disconnect_phone')).toHaveLength(1);
     await expect(page.getByText('iPhone', { exact: true })).toHaveCount(0);
   });
 
-  test('paired computers keep Add computer beside Connect phone and a failed code can retry', async ({
+  test('paired computers and phone have separate settings and a failed code can retry', async ({
     page,
   }) => {
     await page.evaluate(() => {
@@ -1112,20 +1155,18 @@ test.describe('Devices', () => {
     const add = page.getByRole('button', { name: 'Add computer' });
     const connect = page.getByRole('button', { name: 'Connect phone' });
     await expect(page.getByText('Share with your phone')).toHaveCount(0);
-    const [addBox, connectBox] = [(await add.boundingBox())!, (await connect.boundingBox())!];
-    expect(connectBox.y).toBe(addBox.y);
+    await expect(add).toBeVisible();
+    await expect(connect).toBeVisible();
     await connect.click();
-    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
+    const dialog = page.locator('main');
     await expect(dialog.getByRole('alert')).toHaveText('Couldn’t create the QR code. Try again.');
     await page.evaluate(() => ((window as any).phoneLinkError = null));
     await dialog.getByRole('button', { name: 'Try again' }).click();
     await expect(dialog.getByRole('img')).toBeVisible();
     await page.evaluate(() => (window as any).connectPhone('Android'));
-    await expect(dialog).toBeHidden();
-    const section = page.locator('section').filter({ hasText: 'Android' });
-    await expect(section).toContainText('Connected');
-    expect((await section.boundingBox())!.y).toBeLessThan((await add.boundingBox())!.y);
-    await expect(connect).toHaveCount(0);
+    await expect(dialog.getByRole('img')).toBeHidden();
+    await expect(dialog.getByRole('status')).toContainText('Connected to Android');
+    await expect(connect).toHaveAttribute('aria-current', 'page');
   });
 
   test('live status, keyboard menus, rename, remove and leave', async ({ page }) => {
@@ -1218,9 +1259,7 @@ test.describe('Devices', () => {
     await expect(page.getByRole('switch')).toHaveCount(0);
   });
 
-  test('offline computers last online over thirty days ago show a stale hint', async ({
-    page,
-  }) => {
+  test('offline computers last online over thirty days ago show a stale hint', async ({ page }) => {
     await page.evaluate(() => {
       const w = window as any;
       const now = Date.now() / 1000;
@@ -1260,19 +1299,21 @@ test('screenshots cover the devices page with a phone and the QR code', async ({
     w.settings.locale = 'zh-CN';
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '设备', exact: true }).click();
-  const connect = page.getByRole('button', { name: '连接手机' });
+  await page.getByRole('button', { name: '同步电脑', exact: true }).click();
+  const connect = page.locator('aside').getByRole('button', { name: '连接手机' });
   await expect(connect).toBeVisible();
   await page.screenshot({ path: info.outputPath('settings-devices-phone-empty.png') });
   await connect.click();
-  const dialog = page.getByRole('dialog', { name: '连接手机' });
+  const dialog = page.locator('main');
   await expect(dialog.getByRole('img', { name: '扫码连接手机' })).toBeVisible();
   await page.screenshot({
     path: info.outputPath('settings-devices-phone-qr.png'),
     animations: 'disabled',
   });
   await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: '同步电脑', exact: true }).click();
+  await expect(dialog.getByRole('img', { name: '扫码连接手机' })).toBeHidden();
+  await connect.click();
   await page.setViewportSize({ width: 820, height: 720 });
   await page.evaluate(() => {
     const w = window as any;
@@ -1319,6 +1360,7 @@ test('screenshots cover the devices page with a phone and the QR code', async ({
 
 test('paste previous shortcut records, rejects duplicates and clears', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const previous = page.getByRole('group', { name: 'Paste previous item' });
   await expect(previous.getByText('Not set')).toBeVisible();
   await page.locator('#pinnedShortcut-record').click();
@@ -1460,7 +1502,7 @@ test('screenshots cover storage totals and skipped file favorites', async ({ pag
 test('screenshots cover theme reveal from pointer and keyboard', async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   test.skip(!(await page.evaluate(() => typeof document.startViewTransition === 'function')));
   const root = page.locator('html');
   const dark = page.locator('label').filter({ has: page.getByRole('radio', { name: 'Dark' }) });
@@ -1470,7 +1512,7 @@ test('screenshots cover theme reveal from pointer and keyboard', async ({ page }
       'html.switching-theme::view-transition-new(root) { animation-play-state: paused; animation-delay: -100ms; }',
   });
   const x = Math.floor(box.x + 24);
-  const y = Math.floor(box.y + 30);
+  const y = Math.floor(box.y + box.height / 2);
   await page.mouse.click(x, y);
   await expect(root).toHaveClass(/switching-theme/);
   await expect(root).toHaveClass(/dark/);
@@ -1512,8 +1554,11 @@ test('theme changes from other windows apply without being written back', async 
       window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: value }));
   });
   await expect(root).not.toHaveClass(/dark|light-pink/);
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-  await page.getByText('System', { exact: true }).click();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+  await page
+    .getByRole('radiogroup', { name: 'Theme' })
+    .getByText('System', { exact: true })
+    .click();
   await expect(root).toHaveClass(/dark/);
   expect(await page.evaluate(() => (window as any).themeWrites)).toEqual(['system']);
 });
@@ -1523,7 +1568,7 @@ test('theme changes immediately with reduced motion or without View Transitions'
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
   const root = page.locator('html');
   await page.evaluate(() => {
     const w = window as any;
@@ -1604,9 +1649,9 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
 
   const tabs = [
     { id: 'general', label: '常规' },
-    { id: 'appearance', label: '外观' },
-    { id: 'clipboard', label: '剪贴板' },
-    { id: 'devices', label: '设备' },
+    { id: 'shortcuts', label: '快捷键' },
+    { id: 'clipboard', label: '记录' },
+    { id: 'devices', label: '同步电脑' },
     { id: 'storage', label: '存储' },
     { id: 'about', label: '关于' },
   ] as const;
@@ -1651,7 +1696,7 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
   await checkPalette();
   expect(palettes.size).toBe(3);
   await page.screenshot({ path: testInfo.outputPath('settings-storage-pink.png') });
-  await page.getByRole('button', { name: '剪贴板', exact: true }).click();
+  await page.getByRole('button', { name: '记录', exact: true }).click();
   await page.screenshot({ path: testInfo.outputPath('settings-clipboard-pink.png') });
 
   await setTheme('light');
@@ -1675,7 +1720,7 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
       true
     );
     await page.screenshot({ path: testInfo.outputPath(`settings-narrow-${tab.id}.png`) });
-    if (tab.id === 'general') {
+    if (tab.id === 'shortcuts') {
       for (const field of ['globalShortcut', 'pinnedShortcut', 'previousShortcut']) {
         const title = (await page.locator('#' + field + '-label').boundingBox())!;
         const frame = (await page.locator('#' + field + '-record').boundingBox())!;
@@ -1701,6 +1746,7 @@ for (const [platform, visible] of [
       Object.defineProperty(navigator, 'userAgent', { get: () => value });
     }, platform);
     await page.goto('/');
+    await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
     const toggle = page.locator('#win-v-opens-quickbar');
     if (visible) {
       await expect(page.getByText('Open with Win+V', { exact: true })).toBeVisible();
@@ -1712,7 +1758,9 @@ for (const [platform, visible] of [
       await expect(toggle).not.toBeChecked();
       await toggle.check();
       await expect
-        .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.winVOpensQuickbar)
+        .poll(
+          async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.winVOpensQuickbar
+        )
         .toBe(true);
     } else {
       await expect(page.getByText('Open with Win+V', { exact: true })).toHaveCount(0);
@@ -1727,6 +1775,41 @@ test('Win+V switch uses Chinese labels on Windows', async ({ page }) => {
     (window as any).settings.locale = 'zh-CN';
   });
   await page.goto('/');
+  await page.getByRole('button', { name: '快捷键', exact: true }).click();
   await expect(page.getByText('用 Win+V 打开', { exact: true })).toBeVisible();
   await expect(page.getByText('代替系统剪贴板历史，关闭后恢复', { exact: true })).toBeVisible();
+});
+
+test('settings search, capture pause and yearly expiration use the stored settings', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const search = page.getByRole('textbox', { name: 'Search settings' });
+  await search.press('ArrowDown');
+  await expect(page.locator('aside [aria-current]')).toHaveText('Shortcuts');
+  await search.press('Enter');
+  await expect(page.locator('aside [aria-current]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('aside [aria-current]')).toHaveText('Clipboard');
+  await expect(page.locator('aside [aria-current]')).toBeFocused();
+  await search.fill('retention');
+  await expect(page.locator('aside [aria-current]')).toHaveText('Clipboard');
+  const pause = page.locator('#pause-recording');
+  await expect(pause).toBeChecked();
+  await pause.uncheck();
+  await expect(pause).not.toBeChecked();
+  expect(await calls(page, 'set_capture_paused')).toEqual([
+    { cmd: 'set_capture_paused', args: { paused: false } },
+  ]);
+  await page.getByRole('radio', { name: '1 year' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+  await expect
+    .poll(
+      async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.historyRetentionDays
+    )
+    .toBe(365);
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await search.fill('max image');
+  await expect(page.locator('#max-image-dimension')).toBeVisible();
 });

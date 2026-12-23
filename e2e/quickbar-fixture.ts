@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import type { Settings } from '../src/lib/types';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { useTauriMock } from './tauri-mock';
 
@@ -318,9 +319,39 @@ export function useQuickbarMock() {
       originals.set('clip-2', source.toDataURL());
       imageSizes.set('clip-2', { width, height });
     };
-    let pasteFormat = 'original';
-    w.__setPasteFormat = (value: string) => {
-      pasteFormat = value;
+    const defaults: Settings = {
+      globalShortcut: 'CommandOrControl+Shift+V',
+      pinnedShortcut: null,
+      previousShortcut: null,
+      autoPaste: true,
+      pasteFormat: 'original',
+      ignoreConcealed: true,
+      maxHistoryItems: 10000,
+      historyRetentionDays: 0,
+      trayTextLength: 70,
+      trayLabelsOnly: false,
+      hideTrayRecent: false,
+      maxPinnedInTray: 5,
+      maxRecentInTray: 20,
+      customDataPath: null,
+      enableAutostart: false,
+      locale: 'en',
+      followSystemLocale: false,
+      ignoredApps: [],
+      skipSecrets: true,
+      maxTextBytes: 2000000,
+      maxImageDimension: 4096,
+      capturePaused: false,
+      onboardingCompleted: true,
+      autoCheckUpdates: true,
+      trayClickOpensQuickbar: false,
+      winVOpensQuickbar: false,
+      cleanTrackingLinks: false,
+      trackingExcludedDomains: [],
+    };
+    let settings = { ...defaults };
+    w.__setPasteFormat = (value: Settings['pasteFormat']) => {
+      settings.pasteFormat = value;
     };
     const favorites = () =>
       clips
@@ -335,6 +366,7 @@ export function useQuickbarMock() {
         keepOpen = args.enabled;
         return null;
       }
+      if (cmd === 'recent_source_apps') return ['Editor'];
       if (cmd === 'quickbar_target_name') return w.pasteTarget;
       if (cmd === 'read_clipboard_text') return w.clipboardText;
       if (cmd === 'shortcut_failures') return [];
@@ -346,15 +378,20 @@ export function useQuickbarMock() {
       }
       if (cmd === 'get_settings')
         return {
-          autoPaste: w.autoPaste ?? true,
-          maxHistoryItems: 10000,
-          capturePaused: w.paused ?? false,
-          ignoredApps: [],
-          pasteFormat,
-          locale: w.locale ?? 'en',
-          onboardingCompleted: true,
-          globalShortcut: 'CommandOrControl+Shift+V',
+          ...structuredClone(settings),
+          autoPaste: w.autoPaste ?? settings.autoPaste,
+          capturePaused: w.paused ?? settings.capturePaused,
+          locale: w.locale ?? settings.locale,
         };
+      if (cmd === 'get_current_data_path') return '/qa/data';
+      if (cmd === 'update_settings') {
+        settings = structuredClone(args.settings ?? defaults);
+        w.autoPaste = settings.autoPaste;
+        w.paused = settings.capturePaused;
+        w.locale = settings.locale;
+        w.emitTestEvent('settings-changed');
+        return { settings: structuredClone(settings), warning: null };
+      }
       if (cmd === 'get_update_status')
         return {
           available: false,
@@ -634,7 +671,7 @@ export function useQuickbarMock() {
               ? remoteFiles.map((file) => '/received/' + item.id + '/' + file.name).join('\n')
               : JSON.parse(value).join('\n');
           })
-          .join('\n');
+          .join(args.separator ?? '\n');
       }
       if (cmd === 'decode_qr_code')
         return args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null;
@@ -788,12 +825,15 @@ export function useQuickbarMock() {
           'paste_clips',
           'hide_quickbar',
           'use_draft',
+          'use_file_selection',
           'start_paste_sequence',
           'start_fragment_sequence',
           'use_image_result',
           'use_clip_file',
         ].includes(cmd)
       ) {
+        if ((cmd === 'use_file_selection' || cmd === 'use_draft') && args.mode === 'copy')
+          return 'copied';
         if (keepOpen && cmd !== 'hide_quickbar' && !cmd.startsWith('start_')) {
           if (cmd === 'paste_clip' || cmd === 'paste_clips') {
             const index = clips.findIndex((entry) => entry.id === (args.id ?? args.ids[0]));
@@ -832,6 +872,11 @@ export function useQuickbarMock() {
     });
     await page.goto('/');
     await expect(page.getByRole('row').first()).toBeVisible();
+    await page
+      .locator('.clip-row img')
+      .evaluateAll((images) =>
+        Promise.all(images.map((image) => (image as HTMLImageElement).decode()))
+      );
   });
 }
 
@@ -888,6 +933,16 @@ export async function openFavorites(page: Page, ids = ['clip-1', 'clip-2', 'clip
     'aria-rowcount',
     String(ids.length)
   );
+  await waitForRows(page);
+}
+
+export async function waitForRows(page: Page) {
+  await expect(page.locator('#clipboard-results')).toHaveAttribute('aria-busy', 'false');
+  await page
+    .locator('.clip-row')
+    .evaluateAll((rows) =>
+      Promise.all(rows.flatMap((row) => row.getAnimations().map((animation) => animation.finished)))
+    );
 }
 
 export async function dragFavorite(page: Page, source: number, destination: number) {
@@ -932,9 +987,11 @@ export async function showTemplate(page: Page, text: string, clipboard = '') {
 }
 
 export async function keepQuickBarOpen(page: Page) {
-  await page.locator('[data-actions] > button').click();
-  await page.getByRole('menuitem', { name: 'Keep open' }).click();
-  await expect(page.getByRole('button', { name: 'Unpin window' })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep open', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unpin window' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
 }
 
 export async function expectMenu(page: Page, groups: string[][]) {

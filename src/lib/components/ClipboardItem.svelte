@@ -13,6 +13,7 @@
     highlightSegments,
   } from '$lib/utils/clip-items';
   import { ROW_HEIGHT_REM, SEARCH_INPUT_ID } from '$lib/constants';
+  import { splitContent } from '$lib/split/model';
   import { getNow } from '$lib/utils/now.svelte';
   import {
     Copy,
@@ -35,6 +36,7 @@
   import { toastStore } from '$lib/stores/toast.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import Button from './ui/Button.svelte';
+  import FileBadge from './FileBadge.svelte';
   import ClipGlyph from './ClipGlyph.svelte';
   import TransferProgress from './TransferProgress.svelte';
 
@@ -42,6 +44,7 @@
 
   let {
     item,
+    gallery,
     selected = false,
     transferInPreview = false,
     multiSelected = false,
@@ -66,6 +69,7 @@
     onReorder,
   }: {
     item: ClipItem;
+    gallery: boolean;
     selected?: boolean;
     transferInPreview?: boolean;
     multiSelected?: boolean;
@@ -82,7 +86,7 @@
     position: number;
     menuOpen: boolean;
     suggestMenu: boolean;
-    onMenu: (button: HTMLButtonElement) => void;
+    onMenu: () => void;
     onSelect: () => void;
     onToggleSelect: () => void;
     onExtendSelect: () => void;
@@ -95,14 +99,20 @@
   const { paths, text } = $derived(clip);
   const visiblePaths = $derived(item.label ? paths.slice(0, 1) : paths.slice(0, 2));
   const history = $derived(clipboardStore.copyHistory);
+  const timestamp = $derived((history ? copyTime(item) : item.timestamp) * 1000);
   const time = $derived(
-    formatClipTime((history ? copyTime(item) : item.timestamp) * 1000, getNow(), i18n.locale, {
+    formatClipTime(timestamp, getNow(), i18n.locale, {
       justNow: t.justNow,
       minutesAgo: (n) => i18n.format(t.minutesAgo, { n }),
       yesterday: t.yesterday,
     })
   );
 
+  const clock = $derived(
+    history || selectionStore.panel === 'pinned' || getNow() - timestamp < 3600000
+      ? time
+      : new Date(timestamp).toTimeString().slice(0, 5)
+  );
   const meta = $derived(
     [
       item.sourceDevice ?? item.sourceApp,
@@ -115,10 +125,35 @@
   );
 
   const appIcon = $derived(
-    !item.sourceDevice && item.sourceApp ? appIconStore.get(item.sourceApp) : null
+    !item.sourceDevice && item.contentType !== 'files' && item.sourceApp
+      ? appIconStore.get(item.sourceApp)
+      : null
   );
   const marks = $derived(searchQuery ? item.highlights : undefined);
 
+  const link = $derived.by(() => {
+    if (clip.kind !== 'link' || item.label || searchQuery || !URL.canParse(text)) return;
+    const url = new URL(text);
+    return {
+      host: url.host.replace(/^www\./, ''),
+      path: url.pathname.slice(1) || (i18n.locale === 'en' ? 'Home' : '首页'),
+    };
+  });
+  const table = $derived.by(() => {
+    if (item.label || searchQuery || !text.includes('\t')) return;
+    if (new TextEncoder().encode(text).length < item.contentBytes) return;
+    const { cells, columns, text: value } = splitContent(text);
+    if (!columns) return;
+    const rows = cells.length / columns;
+    const separator = i18n.locale === 'en' ? ', ' : '、';
+    return {
+      title: cells
+        .slice(0, columns)
+        .map(({ start, end }) => value.slice(start, end))
+        .join(separator),
+      size: i18n.locale === 'en' ? `${rows} × ${columns}` : `${rows} 行 ${columns} 列`,
+    };
+  });
   const editing = $derived(clipboardStore.editingLabelId === item.id);
   const missing = $derived(clipDetails.fileMissing(item.id));
   const remoteStatus = $derived(item.sourceDevice ? clipDetails.remote.get(item.id) : undefined);
@@ -257,6 +292,54 @@
   {/each}
 {/snippet}
 
+{#snippet thumbnail()}
+  {#if item.imageVersion}
+    {#key item.imageVersion}
+      <img
+        class="shot"
+        src={clipImageUrl('thumb', item.id, item.imageVersion)}
+        onerror={(event) => event.currentTarget.setAttribute('hidden', '')}
+        draggable="false"
+        alt={item.label || t.image}
+        loading="lazy"
+      />
+    {/key}
+  {:else}
+    <ClipGlyph {clip} size={22} />
+  {/if}
+  {#if item.hasAnnotation}
+    <span class="annotated" title={t.annotated}><Pencil size={10} /></span>
+  {/if}
+{/snippet}
+
+{#snippet tile()}
+  <span class="tile">
+    {#if item.contentType === 'image'}
+      {@render thumbnail()}
+    {:else if clip.color}
+      <span class="swatch" style:background-color={clip.color.css}></span>
+    {:else if item.contentType === 'files' && clip.kind !== 'folder' && paths.length}
+      <FileBadge path={paths[0]} />
+    {:else if !appIcon}
+      <ClipGlyph {clip} size={22} />
+    {/if}
+    {#if item.sourceDevice}
+      <span class="badge">
+        {#if transferCompleted}<Check size={16} class="qb-success-text qb-transfer-enter" />
+        {:else if remoteOffline}<MonitorOff size={16} />
+        {:else}<Monitor size={16} />{/if}
+      </span>
+    {:else if appIcon}
+      <img
+        class={clip.color || item.contentType === 'image' ? 'badge' : 'app'}
+        src={appIcon}
+        draggable="false"
+        alt={item.sourceApp ?? ''}
+      />
+    {/if}
+  </span>
+{/snippet}
+
 <div
   role="row"
   tabindex="-1"
@@ -267,21 +350,24 @@
   data-multi={multiSelected}
   data-pinned={item.isPinned}
   class:reordering={dragTop !== undefined}
+  class:selecting={multiSelecting}
+  class:unavailable={missing}
+  class:photo={gallery}
   style:top={dragTop !== undefined ? dragTop + 'px' : undefined}
   style:translate={shift ? '0 ' + shift + 'px' : undefined}
-  style:height={`${ROW_HEIGHT_REM}rem`}
-  class="clip-row group relative flex w-full items-center gap-2.5 rounded-lg px-2.5"
+  style:height={gallery ? '110px' : `${ROW_HEIGHT_REM}rem`}
+  class="clip-row"
   onpointerdown={pointerDown}
   onpointermove={pointerMove}
   onlostpointercapture={() => (press = null)}
 >
-  <div role="gridcell" class="flex flex-none items-center">
+  <div role="gridcell" class="glyph-cell">
     {#if history}
-      <span class="clip-glyph flex h-6 w-6 items-center justify-center"><ClipGlyph {clip} /></span>
+      <span class="clip-glyph">{@render tile()}</span>
     {:else}
       <button
         type="button"
-        class="clip-glyph group/glyph flex h-6 w-6 items-center justify-center rounded-md"
+        class="clip-glyph"
         title={t.toggleSelection}
         aria-label={selectionPosition
           ? `${t.toggleSelection} · ${i18n.format(t.selectionPosition, { n: selectionPosition })}`
@@ -296,26 +382,16 @@
           onToggleSelect();
         }}
       >
-        <span
-          class="clip-check items-center justify-center rounded-full {multiSelected ||
-          multiSelecting
-            ? 'flex'
-            : 'hidden group-hover/glyph:flex'}"
-          aria-hidden="true"
-        >
-          {#if selectionPosition}<span class="px-0.5 text-[9px] font-semibold tabular-nums">
-              {selectionPosition}
-            </span>{:else if multiSelected}<Check class="h-2.5 w-2.5" strokeWidth={3} />{/if}
-        </span>
-        <span class={multiSelected || multiSelecting ? 'hidden' : 'group-hover/glyph:hidden'}>
-          <ClipGlyph {clip} size={16} />
+        {#if !gallery}{@render tile()}{/if}
+        <span class="clip-check" class:numbered={!!selectionPosition} aria-hidden="true">
+          {#if selectionPosition}{selectionPosition}{:else}<Check size={14} />{/if}
         </span>
       </button>
     {/if}
   </div>
 
   {#if editing}
-    <div role="gridcell" class="min-w-0 flex-1 self-stretch">
+    <div role="gridcell" class="min-w-0 flex-1 self-stretch" class:photo-editor={gallery}>
       <form data-row-editor class="flex h-full items-center gap-1" onsubmit={saveLabel}>
         <input
           aria-label={t.editLabel}
@@ -365,126 +441,118 @@
         type="button"
         tabindex="-1"
         class="clip-hit flex h-full w-full min-w-0 flex-col justify-center text-left"
-        class:pr-14={!showActions}
+        title={meta}
         class:pointer-events-none={missing && !multiSelecting}
         disabled={busy || (missing && !multiSelecting)}
         onmousedown={(event) => event.preventDefault()}
         onclick={use}
       >
-        <span class="flex min-w-0 flex-col justify-center">
-          {#if item.label}
-            <span class="truncate text-[13px] font-medium leading-[1.3] text-foreground">
-              {@render highlighted(item.label, marks?.label)}
-            </span>
-          {/if}
-          {#if item.contentType === 'text'}
-            <span
-              class="{item.label
-                ? 'truncate text-[12px] text-muted-foreground'
-                : 'truncate text-[13px] text-foreground'} leading-[1.35] {clip.kind === 'code'
-                ? 'font-mono text-[12px]'
-                : clip.kind === 'link'
-                  ? 'qb-link-text'
-                  : ''}"
-            >
-              {@render highlighted(text, marks?.title)}
-            </span>
-          {:else if item.contentType === 'files'}
-            <span class="flex min-w-0 items-center gap-1">
-              {#each visiblePaths as path, index (`${path}-${index}`)}
-                {#if index > 0}
-                  <span class="flex-none text-xs text-muted-foreground/50" aria-hidden="true">
-                    ·
-                  </span>
-                {/if}
-                <span class="truncate text-[13px] leading-[1.35] text-foreground">
-                  {@render highlighted(fileBasename(path) || path, marks?.filenames[index])}
+        {#if gallery}
+          {@render thumbnail()}
+          {#if slotLabel}<span class="photo-slot" aria-hidden="true">{position + 1}</span>{/if}
+        {:else}
+          <span class="summary" class:compact={!showActions} class:transferring={!!transfer}>
+            <span class="min-w-0 flex-1">
+              {#if item.label}
+                <span class="line">{@render highlighted(item.label, marks?.label)}</span>
+              {/if}
+              {#if item.contentType === 'files'}
+                <span class="flex min-w-0 items-center gap-1" class:secondary={!!item.label}>
+                  {#each visiblePaths as path, index (`${path}-${index}`)}
+                    {#if index > 0}<span class="text-muted-foreground" aria-hidden="true">
+                        ·
+                      </span>{/if}
+                    <span class="truncate">
+                      {@render highlighted(fileBasename(path) || path, marks?.filenames[index])}
+                    </span>
+                  {/each}
+                  {#if item.fileCount > visiblePaths.length}
+                    <span
+                      class="shrink-0 text-xs text-muted-foreground"
+                      title={i18n.fileCount(item.fileCount, clip.kind === 'folder')}
+                    >
+                      +{item.fileCount - visiblePaths.length}
+                    </span>
+                  {/if}
                 </span>
-              {/each}
-              {#if item.fileCount > visiblePaths.length}
-                <span
-                  class="flex-none text-[11px] font-medium text-muted-foreground"
-                  title={i18n.fileCount(item.fileCount, clip.kind === 'folder')}
-                >
-                  +{item.fileCount - visiblePaths.length}
+                {#if transfer}
+                  <span class="qb-transfer-enter mt-0.5 flex h-4 w-full min-w-0 items-center">
+                    <TransferProgress progress={transfer} variant="row" />
+                  </span>
+                {:else if !item.label}
+                  {#if missing && !remoteOffline}
+                    <span class="line secondary">{t.fileMissing}</span>
+                  {:else if item.sourceDevice}
+                    <span class="line secondary">
+                      {item.sourceDevice}
+                    </span>
+                  {:else if item.fileCount === 1 && paths.length && fileDirname(paths[0])}
+                    <span class="line secondary">
+                      {@render highlighted(fileDirname(paths[0]), marks?.directory)}
+                    </span>
+                  {/if}
+                {/if}
+              {:else if item.contentType === 'image'}
+                {#if marks?.imageExcerpt}
+                  <span class="line" class:secondary={!!item.label}>
+                    {@render highlighted(marks.imageExcerpt, marks.title)}
+                  </span>
+                {:else if !item.label}
+                  <span class="line">{t.image}</span>
+                {/if}
+                {#if item.imageWidth && item.imageHeight && !(item.label && marks?.imageExcerpt)}
+                  <span class="line secondary">{item.imageWidth} × {item.imageHeight}</span>
+                {/if}
+              {:else if link}
+                <span class="line">{link.host}</span>
+                <span class="line secondary">{link.path}</span>
+              {:else if table}
+                <span class="line">{table.title}</span>
+                <span class="line secondary">{table.size}</span>
+              {:else if clip.color && !item.label}
+                <span class="line">{@render highlighted(text, marks?.title)}</span>
+                <span class="line secondary">
+                  {text === clip.color.rgb ? clip.color.hex : clip.color.rgb}
+                </span>
+              {:else if item.label || marks?.sourceApp.length || item.sourceDevice}
+                <span class="line" class:secondary={!!item.label}>
+                  {@render highlighted(text, marks?.title)}
+                </span>
+                {#if !item.label}
+                  {#if item.sourceDevice}
+                    <span class="line secondary">{item.sourceDevice}</span>
+                  {:else if item.sourceApp}
+                    <span class="line secondary">
+                      {@render highlighted(item.sourceApp, marks?.sourceApp)}
+                    </span>
+                  {/if}
+                {/if}
+              {:else}
+                <span class="two" class:code={clip.kind === 'code'}>
+                  {@render highlighted(text, marks?.title)}
                 </span>
               {/if}
             </span>
-            {#if item.fileCount === 1 && !item.label && fileDirname(paths[0])}
-              <span class="truncate text-[11px] leading-[1.25] text-muted-foreground">
-                {@render highlighted(fileDirname(paths[0]), marks?.directory)}
+            {#if !showActions && !transfer}
+              <span class="row-meta">
+                <span class="at">
+                  {clock}
+                  {#if item.isPinned && (selectionStore.panel !== 'pinned' || history)}
+                    <span
+                      class="qb-pin-text animate-pin-pop ml-auto block w-fit"
+                      data-pin-badge
+                      title={t.pinnedBadge}
+                      aria-label={t.pinnedBadge}
+                    >
+                      <Star size={11} class="fill-current" />
+                    </span>
+                  {/if}
+                </span>
+                {#if slotLabel}
+                  <span class="slot-hint" aria-hidden="true" title={slotLabel}>{position + 1}</span>
+                {/if}
               </span>
             {/if}
-          {:else}
-            <span class="flex min-w-0 items-center gap-2">
-              {#if item.imageVersion}
-                {#key item.imageVersion}
-                  <span class="relative flex shrink-0">
-                    <img
-                      src={clipImageUrl('thumb', item.id, item.imageVersion)}
-                      onerror={(event) => event.currentTarget.setAttribute('hidden', '')}
-                      draggable="false"
-                      alt={item.label || t.image}
-                      class="{item.label
-                        ? 'h-4'
-                        : 'h-7'} w-auto max-w-[120px] rounded border border-border object-cover"
-                      loading="lazy"
-                    />
-                    {#if item.hasAnnotation}
-                      <span
-                        class="absolute -right-1 -bottom-0.5 rounded-full bg-primary p-0.5 text-primary-foreground"
-                        title={t.annotated}
-                      >
-                        <Pencil size={10} />
-                      </span>
-                    {/if}
-                  </span>
-                {/key}
-              {/if}
-              {#if marks?.imageExcerpt}
-                <span
-                  class="truncate {item.label
-                    ? 'text-[12px] text-muted-foreground'
-                    : 'text-[13px] text-foreground'} leading-[1.35]"
-                >
-                  {@render highlighted(marks.imageExcerpt, marks.title)}
-                </span>
-              {/if}
-            </span>
-          {/if}
-        </span>
-
-        {#if transfer}
-          <span class="qb-transfer-enter mt-0.5 flex h-4 w-full min-w-0 items-center">
-            <TransferProgress progress={transfer} variant="row" />
-          </span>
-        {:else}
-          <span class="row-meta mt-0.5 flex h-4 min-w-0 flex-none items-center gap-1.5">
-            {#if item.sourceDevice}
-              {#if transferCompleted}
-                <Check
-                  class="qb-success-text qb-transfer-enter h-3.5 w-3.5 flex-none"
-                  aria-hidden="true"
-                />
-              {:else if remoteOffline}
-                <MonitorOff
-                  class="h-3.5 w-3.5 flex-none text-muted-foreground/65"
-                  aria-hidden="true"
-                />
-              {:else}
-                <Monitor class="h-3.5 w-3.5 flex-none text-muted-foreground" aria-hidden="true" />
-              {/if}
-            {:else if appIcon}
-              <img
-                src={appIcon}
-                draggable="false"
-                alt=""
-                class="h-3.5 w-3.5 flex-none rounded-[3px]"
-              />
-            {/if}
-            <span class="truncate text-[12px] leading-4 text-muted-foreground">
-              {@render highlighted(meta, item.sourceDevice ? undefined : marks?.sourceApp)}
-            </span>
           </span>
         {/if}
       </button>
@@ -503,29 +571,6 @@
         >
           <X class="h-4 w-4" />
         </button>
-      </div>
-    {:else if !showActions}
-      <div
-        class="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5"
-      >
-        {#if item.isPinned}
-          <span
-            class="qb-pin-text animate-pin-pop inline-flex items-center"
-            data-pin-badge
-            title={t.pinnedBadge}
-            aria-label={t.pinnedBadge}
-          >
-            <Star class="h-3 w-3 fill-current" />
-          </span>
-        {/if}
-        {#if slotLabel}
-          <span
-            class="slot-hint text-[11px] font-medium tabular-nums text-muted-foreground"
-            aria-hidden="true"
-          >
-            {slotLabel}
-          </span>
-        {/if}
       </div>
     {/if}
     {#if showActions}
@@ -601,7 +646,7 @@
           aria-expanded={menuOpen}
           disabled={busy}
           onmousedown={(event) => event.preventDefault()}
-          onclick={(event) => onMenu(event.currentTarget)}
+          onclick={onMenu}
         >
           <MoreHorizontal class="h-4 w-4" />
         </button>
@@ -612,39 +657,268 @@
 
 <style>
   .clip-row {
-    --row-surface: var(--qb-surface);
-    background-color: var(--row-surface);
-    border-block: 1px solid transparent;
-    background-clip: padding-box;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    position: relative;
+    min-width: 0;
+    padding: 0 11px 0 9px;
+    border-radius: 11px;
   }
-  .clip-row:hover:not([data-active='true']) {
-    transition: background-color 70ms ease-out;
-    --row-surface: var(--qb-hover);
+
+  .glyph-cell {
+    flex: none;
+    display: flex;
   }
-  .clip-row[data-multi='true'] {
-    --row-surface: var(--qb-multi);
+
+  .clip-glyph,
+  .tile {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 40px;
+    position: relative;
+    color: var(--muted-foreground);
+    border-radius: 7px;
   }
-  .clip-row[data-active='true'] {
-    --row-surface: var(--qb-selection);
+
+  .tile {
+    transition: opacity 100ms;
   }
-  .clip-row[data-active='true'][data-multi='true'] {
-    --row-surface: color-mix(in srgb, var(--primary) 16%, var(--qb-surface));
+  .app {
+    width: 28px;
+    height: 28px;
   }
-  .clip-glyph {
-    color: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+  .shot {
+    width: 44px;
+    max-width: none;
+    height: 36px;
+    object-fit: cover;
+    object-position: left top;
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px var(--qb-divider);
   }
-  .clip-row[data-active='true'] .clip-glyph {
-    color: var(--foreground);
+
+  .annotated,
+  .badge {
+    position: absolute;
+    bottom: -1px;
+    width: 17px;
+    height: 17px;
+    display: grid;
+    place-items: center;
   }
-  .clip-check {
-    min-width: 15px;
-    height: 15px;
-    box-shadow: inset 0 0 0 1.3px color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+  .badge {
+    right: -3px;
   }
-  .clip-row[data-multi='true'] .clip-check {
+  .annotated {
+    left: -2px;
     color: var(--primary-foreground);
     background: var(--primary);
+    border-radius: 50%;
+  }
+  .swatch {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
+  }
+  .clip-check {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--qb-preview-surface);
+    color: var(--muted-foreground);
+    box-shadow: 0 0 0 1.5px var(--muted-foreground);
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 100ms,
+      visibility 100ms;
+  }
+  .clip-glyph:is(:hover, :focus-visible) .clip-check,
+  .clip-row:is(.selecting, .photo):hover .clip-check,
+  .clip-check.numbered {
+    opacity: 1;
+    visibility: visible;
+  }
+  .clip-glyph:is(:hover, :focus-visible) .tile,
+  .clip-row.selecting:hover .tile {
+    opacity: 0.18;
+  }
+  .clip-row.unavailable .tile,
+  .clip-row.unavailable .summary {
+    opacity: 0.55;
+  }
+  .clip-glyph[aria-pressed='true'] .tile {
+    opacity: 0;
+  }
+  .clip-check.numbered {
+    min-width: 30px;
+    height: 30px;
+    width: fit-content;
+    padding-inline: 4px;
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: white;
+    background: var(--pin-accent);
     box-shadow: none;
+    animation: number-in 160ms var(--qb-ease);
+  }
+  :global(.dark) .clip-check.numbered {
+    color: #1b1b1d;
+  }
+
+  @keyframes number-in {
+    from {
+      transform: scale(0.8);
+      opacity: 0;
+    }
+  }
+  .summary {
+    display: flex;
+    width: 100%;
+    font-size: 13.5px;
+    line-height: 19px;
+    overflow: hidden;
+    align-items: center;
+  }
+  .summary.compact {
+    gap: 11px;
+    height: 100%;
+  }
+  .summary.transferring {
+    padding-right: 26px;
+  }
+  .two {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    line-clamp: 2;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .two.code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .line {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .secondary {
+    color: var(--muted-foreground);
+    font-size: 12.5px;
+  }
+  .summary > .row-meta {
+    position: relative;
+    flex: none;
+    align-self: flex-start;
+    margin-top: 9px;
+    min-width: 24px;
+    text-align: right;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+  .slot-hint,
+  .at,
+  .photo-slot {
+    display: block;
+    transition: opacity 100ms;
+  }
+  .slot-hint {
+    position: absolute;
+    right: 0;
+    top: 0;
+    color: var(--foreground);
+    font-weight: 600;
+    font-size: 13px;
+    opacity: 0;
+  }
+  :global(.modifier) .at:has(+ .slot-hint) {
+    opacity: 0;
+  }
+  :global(.modifier) .slot-hint,
+  :global(.modifier) .photo-slot {
+    opacity: 1;
+  }
+  .photo {
+    margin-bottom: 10px;
+    padding: 0;
+  }
+  .photo .clip-hit {
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    background: var(--qb-hover);
+  }
+  .photo .shot {
+    width: 100%;
+    height: 110px;
+    border-radius: inherit;
+    transition: box-shadow 100ms;
+  }
+  .photo[data-active='true'] .clip-hit {
+    box-shadow:
+      0 0 0 2px var(--qb-surface),
+      0 0 0 4.5px var(--foreground);
+  }
+  .photo .glyph-cell {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    z-index: 1;
+  }
+  .photo .clip-glyph {
+    width: 36px;
+    height: 36px;
+  }
+  .photo .annotated {
+    top: 6px;
+    left: 6px;
+  }
+  .photo-slot {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 6px;
+    color: var(--qb-surface);
+    background: var(--foreground);
+    font-size: 12.5px;
+    line-height: 22px;
+    font-weight: 600;
+    text-align: center;
+    opacity: 0;
+  }
+  .photo-editor {
+    align-self: center;
+  }
+  :global([data-os='win']) :is(.clip-row, .photo .clip-hit) {
+    border-radius: 6px;
+  }
+  :global([data-os='win']) :is(.shot, .swatch, .photo-slot) {
+    border-radius: 4px;
+  }
+  @media (forced-colors: active) {
+    .photo[data-active='true'] .clip-hit {
+      outline: 2px solid Highlight;
+    }
+    .swatch {
+      forced-color-adjust: none;
+    }
   }
   .clip-row.reordering {
     position: absolute;

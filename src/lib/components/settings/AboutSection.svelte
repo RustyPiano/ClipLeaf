@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Card from '$lib/components/ui/Card.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import {
@@ -129,9 +128,7 @@
 </script>
 
 <div class="space-y-6">
-  <h2 class="text-lg font-semibold tracking-[-0.015em]">{t.settingsAbout}</h2>
-
-  <Card class="divide-y divide-border">
+  <div class="settings-rows divide-y divide-border">
     <div class="flex items-center gap-2 px-4 py-4 sm:gap-4 sm:px-5">
       <img src={appIcon} alt="" class="size-8 sm:size-12 shrink-0 rounded-xl shadow-xs" />
       <div class="min-w-0 flex-1 space-y-0.5">
@@ -241,7 +238,7 @@
       </div>
     {/if}
 
-    <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+    <label class="flex cursor-pointer items-center justify-between gap-4">
       <div class="min-w-0 space-y-0.5">
         <span class="block text-sm font-medium leading-snug text-foreground">
           {t.autoCheckUpdates}
@@ -250,13 +247,13 @@
       </div>
       <Switch id="auto-check-updates" bind:checked={settings.autoCheckUpdates} />
     </label>
-  </Card>
+  </div>
 
   <WhatsNew />
 
   <section class="space-y-2">
     <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.diagnostics}</h3>
-    <Card class="space-y-3 px-4 py-3.5 sm:px-5">
+    <div class="space-y-3">
       <p class="text-xs leading-relaxed text-muted-foreground">{t.diagnosticsDesc}</p>
       <div class="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" class="gap-1.5 rounded-lg" onclick={copyDiagnostics}>
@@ -274,6 +271,6 @@
           <ExternalLink class="size-3.5" aria-hidden="true" />{settingsText[i18n.locale].feedback}
         </Button>
       </div>
-    </Card>
+    </div>
   </section>
 </div>

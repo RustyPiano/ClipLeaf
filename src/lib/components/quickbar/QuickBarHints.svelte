@@ -7,14 +7,11 @@
   import { i18n } from '$lib/i18n';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { Lightbulb } from 'lucide-svelte';
-  import { takesPaste, type Action } from '$lib/actions';
   import type { ClipItem } from '$lib/types';
   import type { Tip } from '$lib/utils/quickbar-tips.svelte';
 
   let {
     pasteTarget,
-    template,
-    action,
     activeTip,
     onLearn,
     editing,
@@ -25,8 +22,6 @@
     backToList,
   }: {
     pasteTarget: string | null;
-    template: boolean;
-    action: Action | undefined;
     activeTip: Tip | null;
     onLearn: (tip: Tip) => void;
     editing: boolean;
@@ -57,33 +52,6 @@
     {t.loading}
   {:else if clipboardStore.keepOpen && clipActions.useNotice}
     {clipActions.useNotice}
-  {:else if clipActions.form}
-    <span class="inline-flex items-center gap-1">
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">{altEnterKey}</kbd>
-        {(clipActions.form.mode === 'default') === clipboardStore.autoPaste
-          ? t.pasteLiteral
-          : t.copyLiteral}
-      </span>
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">Esc</kbd>
-        {labels.backToList}
-      </span>
-    </span>
-  {:else if action}
-    <span class="inline-flex items-center gap-1">
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">{enterKey}</kbd>{action.take
-          ? takesPaste(action)
-            ? t.paste
-            : t.copy
-          : labels.done}
-      </span>
-      {#if action.take}<span class="qb-hint-text">
-          <kbd class="kbd-keycap">{modEnterKey}</kbd>{takesPaste(action) ? t.copy : t.paste}
-        </span>{/if}
-      <span class="qb-hint-text"><kbd class="kbd-keycap">Esc</kbd>{t.cancel}</span>
-    </span>
   {:else if activeTip}
     {@const tip = activeTip}
     <div class="flex items-center gap-2 text-xs text-foreground">
@@ -180,14 +148,10 @@
             {clipboardStore.autoPaste ? paste : t.copy}
           </span>
         </span>
-        {#if template || selectedItem.hasHtml}
+        {#if selectedItem.hasHtml}
           <span class="qb-hint-text">
             <kbd class="kbd-keycap">{altEnterKey}</kbd>
-            {template
-              ? clipboardStore.autoPaste
-                ? t.pasteLiteral
-                : t.copyLiteral
-              : clipActions.alternateFormatLabel}
+            {clipActions.alternateFormatLabel}
           </span>
         {:else}
           <span class="qb-hint-text">

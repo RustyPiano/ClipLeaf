@@ -132,7 +132,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
 
   await select('meta-cleaned');
   await expect(featured).toHaveText(['Open link', 'QR code']);
-  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(1).locator('dd')).toHaveText('Tracking removed');
   await expect(metadata.getByRole('button', { name: 'news.ycombinator.com' })).toHaveAttribute(
     'title',
     'https://news.ycombinator.com/item?id=42'
@@ -161,7 +161,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
   await page.setViewportSize({ width: 390, height: 480 });
   await select('meta-notes');
   await page.keyboard.press('Control+Shift+i');
-  expect((await preview.boundingBox())!.width).toBeGreaterThan(380);
+  expect((await preview.boundingBox())!.width).toBeGreaterThan(370);
   await expect(metadata.getByRole('button', { name: 'developer.apple.com' })).toBeVisible();
   await shot('metadata-narrow.png');
 
@@ -197,9 +197,10 @@ test('screenshots cover preview metadata for links, text, images and files', asy
     await row.hover();
     await row.getByRole('button', { name: 'Select / deselect' }).click();
   }
-  await expect(metadata.getByRole('button', { name: 'Editor' })).toBeDisabled();
+  await expect(preview.locator('[data-selection] .card')).toHaveCount(2);
+  await expect(metadata).toHaveCount(0);
   await shot('metadata-multi.png');
-  await page.locator('.qb-filter-bar').getByRole('button', { name: 'Cancel' }).click();
+  await page.keyboard.press('Escape');
 
   await page.evaluate(() => {
     const w = window as any;
@@ -215,8 +216,8 @@ test('screenshots cover preview metadata for links, text, images and files', asy
 });
 
 test('metadata starts with the source app icon and name', async ({ page }) => {
-  const meta = page.locator('#clip-item-clip-0 .row-meta');
+  const meta = page.locator('#clip-item-clip-0');
   await expect(meta.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
-  await expect(meta.locator('span.truncate')).toHaveText(/^Editor\u00a0·\u00a0/);
-  await expect(page.locator('#clip-item-clip-1 .row-meta img')).toHaveCount(0);
+  await expect(meta.locator('.clip-hit')).toHaveAttribute('title', /^Editor\u00a0·\u00a0/);
+  await expect(page.locator('#clip-item-clip-1 .clip-glyph img')).toHaveCount(0);
 });

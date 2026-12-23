@@ -5,6 +5,7 @@
   import { formatBytes } from '$lib/utils/format-bytes';
   import { i18n } from '$lib/i18n';
   import { previewLabels } from '$lib/i18n/preview';
+  import FileBadge from '../FileBadge.svelte';
   import { isMac } from '$lib/utils/platform';
   import {
     decodeFilePaths,
@@ -12,18 +13,18 @@
     fileDirname,
     looksLikeDirectory,
   } from '$lib/utils/clip-items';
-  import { Check, Copy, File as FileIcon, Folder, FolderOpen } from 'lucide-svelte';
+  import { Check, Copy, Folder, FolderOpen } from 'lucide-svelte';
 
   let {
     item,
     full,
-    multi,
+    selected,
     copied,
     onCopy,
   }: {
     item: ClipItem;
     full: ClipDetail | null;
-    multi: boolean;
+    selected: ReadonlySet<number>;
     copied: string | number | null;
     onCopy: (index: number) => void;
   } = $props();
@@ -37,39 +38,49 @@
   const missingFiles = $derived(clipDetails.missingIndices(item.id));
 </script>
 
-<ul class="divide-y divide-border">
+<ul class:solo={item.fileCount === 1}>
   {#each filePaths as name, index (`${name}-${index}`)}
     {@const info = full?.remoteFiles?.[index]}
     {@const path = full?.filePaths[index] ?? name}
     {@const isDir = info?.directory ?? looksLikeDirectory(name)}
     {@const unavailable = missingFiles.has(index)}
-    <li class="group flex items-center gap-2.5 py-2 first:pt-0">
-      {#if isDir}
-        <Folder class="h-4 w-4 flex-none text-muted-foreground" />
-      {:else}
-        <FileIcon class="h-4 w-4 flex-none text-muted-foreground" />
-      {/if}
-      <div class="min-w-0 flex-1 cursor-text select-text">
-        <div class="truncate text-[13px] font-medium text-foreground">
-          {info?.name ?? (fileBasename(path) || path)}
-        </div>
-        {#if unavailable}
-          <span class="text-xs text-destructive" title={path}>{labels.missing}</span>
-        {:else if info}
-          <span class="text-xs tabular-nums text-muted-foreground">
-            {isDir
-              ? info.bytes > 0
-                ? `${labels.folder} · ${formatBytes(info.bytes)}`
-                : labels.folder
-              : formatBytes(info.bytes)}
-          </span>
-        {:else if fileDirname(path)}
-          <div class="truncate font-mono text-[11px] text-muted-foreground/80">
-            {fileDirname(path)}
-          </div>
+    <li class="group flex items-center">
+      <button
+        type="button"
+        class="file flex min-w-0 flex-1 items-center gap-3.5 text-left"
+        data-part={index}
+        disabled={!full?.filePaths[index] || unavailable || !!clipDetails.needsDownload(item)}
+        aria-pressed={selected.has(index)}
+        title={path}
+        onmousedown={(event) => event.preventDefault()}
+      >
+        {#if isDir}
+          <Folder class="h-8 w-8 flex-none text-muted-foreground" strokeWidth={1.5} />
+        {:else}
+          <FileBadge {path} />
         {/if}
-      </div>
-      {#if !multi && (!remote || (!clipDetails.needsDownload(item) && full?.filePaths[index]))}
+        <span class="min-w-0 flex-1">
+          <span class="name block text-sm text-foreground">
+            {info?.name ?? (fileBasename(path) || path)}
+          </span>
+          {#if unavailable}
+            <span class="text-xs text-destructive" title={path}>{labels.missing}</span>
+          {:else if info}
+            <span class="text-xs tabular-nums text-muted-foreground">
+              {isDir
+                ? info.bytes > 0
+                  ? `${labels.folder} · ${formatBytes(info.bytes)}`
+                  : labels.folder
+                : formatBytes(info.bytes)}
+            </span>
+          {:else if fileDirname(path)}
+            <span class="block truncate text-[12.5px] text-muted-foreground">
+              {fileDirname(path)}
+            </span>
+          {/if}
+        </span>
+      </button>
+      {#if !remote || (!clipDetails.needsDownload(item) && full?.filePaths[index])}
         <button
           type="button"
           class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote
@@ -105,3 +116,54 @@
     </li>
   {/each}
 </ul>
+
+<style>
+  .file {
+    margin: 0 -8px;
+    padding: 12px 8px;
+    border-radius: 10px;
+    overflow-wrap: anywhere;
+  }
+  .file:enabled:hover {
+    background: var(--qb-hover);
+  }
+  .file[aria-pressed='true'] {
+    background: var(--qb-pick);
+  }
+  .file + button {
+    margin-left: 10px;
+  }
+  .solo {
+    display: grid;
+    place-content: center;
+    height: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .solo li {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .solo .file {
+    flex-direction: column;
+    max-width: 100%;
+    text-align: center;
+  }
+  .solo .file > span {
+    max-width: 100%;
+  }
+  .solo .file :global(.extension) {
+    scale: 2;
+    margin: 26px;
+  }
+  .solo .file :global(svg) {
+    width: 60px;
+    height: 60px;
+  }
+  .solo .name {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .solo .file + button {
+    margin: 0;
+  }
+</style>

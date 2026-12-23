@@ -4,25 +4,27 @@
   import { sequenceAction } from '$lib/actions';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { selectionStore } from '$lib/stores/selection.svelte';
+  import { selectionStore, type QuickBarPanel } from '$lib/stores/selection.svelte';
   import { i18n } from '$lib/i18n';
   import { shortcutLabel } from '$lib/utils/shortcut';
-  import { MoreHorizontal, Plus, Star, Trash2, X } from 'lucide-svelte';
+  import { MoreHorizontal, Star, Trash2 } from 'lucide-svelte';
   import type { ClipFilter, ClipItem } from '$lib/types';
 
   let {
     displayItems,
     mergeLabel,
-    openNewPinned,
+    showPreview,
+    resetPanel,
     onFilter,
     onMoreActions,
     onMerge,
   }: {
     displayItems: ClipItem[];
     mergeLabel: string;
-    openNewPinned: () => void;
+    showPreview: boolean;
+    resetPanel: (panel: QuickBarPanel) => void;
     onFilter: (filter: ClipFilter) => void;
-    onMoreActions: (button: HTMLButtonElement) => void;
+    onMoreActions: () => void;
     onMerge: () => void;
   } = $props();
 
@@ -39,16 +41,16 @@
     { id: 'all', label: t.filterAll },
     { id: 'text', label: t.filterText },
     { id: 'image', label: t.filterImage },
-    { id: 'files', label: t.filterFiles },
     { id: 'link', label: t.filterLink },
+    { id: 'files', label: t.filterFiles },
   ]);
 </script>
 
 <div
-  class="qb-filter-bar flex flex-none items-center justify-between gap-2 px-3 py-1.5"
+  class="qb-filter-bar flex h-[34px] flex-none items-center justify-between px-2.5"
   inert={onboardingOpen}
 >
-  {#if multiCount}
+  {#if multiCount && !showPreview}
     <div class="selection flex min-w-0 flex-1 items-center gap-1 text-xs whitespace-nowrap">
       <span class="mr-1 font-medium tabular-nums">
         {i18n.format(t.selectedCount, { n: multiCount })}
@@ -82,7 +84,7 @@
         aria-haspopup="menu"
         title={t.moreActions + ' · ' + quickbarLabel('moreActions')}
         onmousedown={(event) => event.preventDefault()}
-        onclick={(event) => onMoreActions(event.currentTarget)}
+        onclick={onMoreActions}
       >
         <span class="more-label">{t.moreActions}</span>
         <MoreHorizontal class="more-icon" size={16} />
@@ -121,14 +123,14 @@
   {:else}
     <div
       {@attach slidingIndicator}
-      class="qb-filters flex min-w-0 items-center gap-2"
+      class="qb-filters flex h-full min-w-0 items-center"
       role="group"
       aria-label={t.filterByType}
     >
       {#each filterOptions as opt (opt.id)}
         <button
           type="button"
-          class="qb-filter-pill px-1.5 py-0.5 text-[11px] font-medium"
+          class="qb-filter-pill"
           aria-pressed={clipboardStore.filter === opt.id}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => onFilter(opt.id)}
@@ -136,36 +138,81 @@
           {opt.label}
         </button>
       {/each}
-      {#if clipboardStore.sourceApp}
-        <button
-          type="button"
-          class="qb-filter-pill inline-flex min-w-0 items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium"
-          aria-label={i18n.format(t.clearSourceFilter, { app: clipboardStore.sourceApp })}
-          title={i18n.format(t.clearSourceFilter, { app: clipboardStore.sourceApp })}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => clipboardStore.setFilter(clipboardStore.filter, null)}
-        >
-          <span class="truncate">{clipboardStore.sourceApp}</span><X
-            class="h-3.5 w-3.5 flex-none"
-          />
-        </button>
-      {/if}
     </div>
-    {#if selectionStore.panel === 'pinned' && !clipboardStore.newFavoriteOpen && (displayItems.length || clipboardStore.hasFilter)}
-      <button
-        type="button"
-        class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={openNewPinned}
-      >
-        <Plus class="h-3.5 w-3.5" />
-        {t.newPinned}
-      </button>
-    {/if}
+    {@const pinned = selectionStore.panel === 'pinned'}
+    <button
+      type="button"
+      class="favorites"
+      aria-pressed={pinned}
+      title={t.pinned + ' · ' + quickbarLabel('switchPanel')}
+      onmousedown={(event) => event.preventDefault()}
+      onclick={() => resetPanel(pinned ? 'recent' : 'pinned')}
+    >
+      <Star size={14} class={pinned ? 'qb-pin-text fill-current' : ''} />
+      <span>{t.pinned}</span>
+      {#if clipboardStore.pinnedItems.length}
+        <span data-pinned-count class="sr-only">{clipboardStore.pinnedItems.length}</span>
+      {/if}
+    </button>
   {/if}
 </div>
 
 <style>
+  .qb-filter-pill,
+  .favorites {
+    height: 26px;
+    padding: 0 8.5px;
+    border-radius: 7px;
+    font-size: 13px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    transition: color 120ms;
+  }
+
+  :global([data-os='win']) :is(.qb-filter-pill, .favorites) {
+    border-radius: 4px;
+  }
+
+  :global([data-os='win']) .qb-filters::before {
+    border-radius: 4px;
+  }
+
+  .qb-filter-pill[aria-pressed='true'] {
+    font-weight: 600;
+    color: var(--foreground);
+  }
+
+  .favorites {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  .favorites:hover,
+  .qb-filter-pill:hover {
+    color: var(--foreground);
+  }
+
+  .favorites[aria-pressed='true'] {
+    color: var(--foreground);
+    background: var(--qb-selection);
+  }
+
+  @container (width < 315px) {
+    .qb-filter-pill,
+    .favorites {
+      padding-inline: 6px;
+    }
+  }
+
+  @container (width < 285px) {
+    .favorites span {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+  }
+
   .qb-filter-bar {
     container-type: inline-size;
   }

@@ -1,25 +1,43 @@
 <script lang="ts">
-  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
+  import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
   import { SEARCH_INPUT_ID } from '$lib/constants';
-  import { Check, X } from 'lucide-svelte';
-  import Button from '../ui/Button.svelte';
+  import { parseTemplate } from '$lib/utils/template';
 
   let {
     itemId,
-    suggested,
+    favorite,
     onSaved,
     onLearn,
   }: {
     itemId: string;
-    suggested: boolean;
+    favorite: boolean;
     onSaved: (id: string, content: string) => void;
     onLearn: (key: 'edit') => void;
   } = $props();
+
+  let editor: HTMLTextAreaElement;
+
+  function makeField() {
+    const start = editor.selectionStart;
+    const end = editor.selectionEnd;
+    const label = contentDraft.slice(start, end).trim();
+    const slot = '{{' + label + '}}';
+    if (parseTemplate(slot)?.fields[0]?.name !== label) {
+      toastStore.add(
+        i18n.locale === 'zh-CN' ? '先选中要设为填空的文字' : 'Select a field name first',
+        'info'
+      );
+      return;
+    }
+    editor.setRangeText(slot, start, end, 'end');
+    clipboardStore.setContentDraft(itemId, editor.value);
+    editor.focus();
+  }
 
   let savingContent = $state(false);
   const t = $derived(i18n.t);
@@ -67,10 +85,11 @@
   }
 </script>
 
-<div data-row-editor class="flex h-full flex-col gap-2">
+<div data-row-editor class="flex h-full flex-col">
   <textarea
+    bind:this={editor}
     aria-label={t.editContent}
-    class="min-h-[180px] flex-1 resize-none rounded-md border border-input bg-background p-3 font-mono text-xs leading-relaxed text-foreground focus-visible:outline-none"
+    class="min-h-0 flex-1 resize-none bg-transparent px-[22px] pt-1 pb-5 text-base leading-[1.8] text-foreground caret-[var(--pin-accent)] focus-visible:outline-none"
     value={contentDraft}
     disabled={savingContent}
     oninput={(event) => {
@@ -84,28 +103,44 @@
         cancelEditContent();
       } else if (quickbarAction(event) === 'oppositeAction') {
         event.preventDefault();
+        if (!event.repeat) void useDraftOnce();
+      } else if (quickbarAction(event) === 'save') {
+        event.preventDefault();
         void saveContent();
       }
     }}></textarea>
-  <div class="flex flex-wrap justify-end gap-1.5">
-    <Button variant="ghost" size="sm" disabled={savingContent} onclick={cancelEditContent}>
-      <X class="mr-1 h-3.5 w-3.5" />{t.cancel}
-    </Button>
-    <Button
-      size="sm"
-      variant="outline"
+  <footer class="qb-takebar">
+    <button type="button" class="qb-action" disabled={savingContent} onclick={cancelEditContent}>
+      {t.cancel}
+    </button>
+    {#if favorite}
+      <button
+        type="button"
+        class="qb-action"
+        disabled={savingContent}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={makeField}
+      >
+        {i18n.locale === 'zh-CN' ? '设为填空' : 'Make field'}
+      </button>
+    {/if}
+    <button
+      type="button"
+      class="qb-action ml-auto"
       disabled={savingContent || !contentDraft.trim()}
+      title={t.save + ' ' + quickbarLabel('save')}
       onclick={() => void saveContent()}
     >
-      <Check class="mr-1 h-3.5 w-3.5" />{t.save}
-    </Button>
-    <Button
-      size="sm"
-      class={suggested ? 'ring-2 ring-primary/25 ring-offset-2 ring-offset-card' : ''}
+      {t.save}
+    </button>
+    <button
+      type="button"
+      class="qb-go"
       disabled={savingContent || !contentDraft.trim()}
       onclick={() => void useDraftOnce()}
     >
-      {clipboardStore.autoPaste ? t.pasteOnce : t.copyOnce}
-    </Button>
-  </div>
+      <span>{clipboardStore.autoPaste ? t.pasteOnce : t.copyOnce}</span>
+      <kbd aria-hidden="true">{quickbarLabel('oppositeAction')}</kbd>
+    </button>
+  </footer>
 </div>

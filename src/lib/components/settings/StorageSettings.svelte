@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Card from '$lib/components/ui/Card.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     AlertCircle,
@@ -13,7 +12,6 @@
   } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { open, save } from '@tauri-apps/plugin-dialog';
   import { i18n } from '$lib/i18n';
   import { settingsText } from '$lib/i18n/settings';
   import { userError } from '$lib/utils/user-error';
@@ -48,7 +46,6 @@
 
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
-  const FAVORITES_FILTERS = [{ name: 'JSON', extensions: ['json'] }];
 
   const optionRequests = new RequestSequencer();
   let usage = $state<StorageUsage | null>(null);
@@ -184,10 +181,7 @@
 
   function exportFavorites() {
     return run(async () => {
-      const path = await save({
-        defaultPath: 'clipleaf-favorites.json',
-        filters: FAVORITES_FILTERS,
-      });
+      const path = await invoke<string | null>('choose_settings_path', { purpose: 'export' });
       if (!path) return;
       const { exported, skipped } = await invoke<ExportResult>('export_favorites', { path });
       toastStore.add(
@@ -199,7 +193,7 @@
 
   function importFavorites() {
     return run(async () => {
-      const path = await open({ multiple: false, directory: false, filters: FAVORITES_FILTERS });
+      const path = await invoke<string | null>('choose_settings_path', { purpose: 'import' });
       if (typeof path !== 'string') return;
       const result = await invoke<ImportResult>('import_favorites', {
         path,
@@ -235,12 +229,10 @@
 </script>
 
 <div class="space-y-6">
-  <h2 class="text-lg font-semibold tracking-[-0.015em]">{t.settingsStorage}</h2>
-
   <section class="space-y-2">
     <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.storageUsage}</h3>
-    <Card class="divide-y divide-border">
-      <div class="space-y-3 px-4 py-4 sm:px-5">
+    <div class="settings-rows divide-y divide-border">
+      <div class="space-y-3">
         {#if usage}
           <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <div class="flex items-baseline gap-2">
@@ -287,7 +279,7 @@
         {/if}
       </div>
 
-      <div class="px-4 py-3.5 sm:px-5">
+      <div>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0 flex-1 space-y-0.5">
             <span class="block text-sm font-medium leading-snug text-foreground">
@@ -460,7 +452,7 @@
         {/if}
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0 flex-1 space-y-0.5">
           <span class="block text-sm font-medium leading-snug text-foreground">
             {t.clearHistoryTitle}
@@ -479,12 +471,12 @@
           <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />{t.clearHistoryAction}
         </Button>
       </div>
-    </Card>
+    </div>
   </section>
 
   <section class="space-y-2">
     <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.currentLocation}</h3>
-    <Card class="space-y-3 px-4 py-3.5 sm:px-5">
+    <div class="space-y-3">
       {#if dataPathError}
         <p role="alert" class="cursor-text text-xs leading-relaxed text-destructive select-text">
           {dataPathError}
@@ -528,12 +520,12 @@
           </Button>
         {/if}
       </div>
-    </Card>
+    </div>
   </section>
 
   <section class="space-y-2">
     <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.favoritesBackup}</h3>
-    <Card class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <p class="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
         {t.favoritesBackupDesc}
       </p>
@@ -557,14 +549,14 @@
           <Download class="h-3.5 w-3.5" aria-hidden="true" />{t.importFavorites}
         </Button>
       </div>
-    </Card>
+    </div>
   </section>
 
   {#if backups.length}
     <section class="space-y-2">
       <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.oldBackups}</h3>
-      <Card class="divide-y divide-border">
-        <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+      <div class="settings-rows divide-y divide-border">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <p class="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
             {t.oldBackupsDesc}
           </p>
@@ -586,7 +578,7 @@
             </li>
           {/each}
         </ul>
-      </Card>
+      </div>
     </section>
   {/if}
 </div>

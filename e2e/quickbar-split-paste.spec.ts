@@ -77,7 +77,7 @@ test.describe('split paste', () => {
     await selectExample(page, sample.text, sample.html);
     const footer = page.locator('aside footer');
     await expect(footer.getByRole('button', { name: 'Split paste' })).toBeVisible();
-    await expect(footer.getByRole('button')).toHaveCount(4);
+    await expect(footer.getByRole('button')).toHaveCount(5);
     await expect(footer.getByRole('button', { name: 'Paste as plain text' })).toBeVisible();
     await expect(footer).not.toContainText('Join wrapped lines');
     await page.keyboard.press('Shift+F10');
@@ -374,6 +374,7 @@ test.describe('split paste', () => {
     await region.evaluate((el) =>
       Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished))
     );
+    await expect(region).toHaveCSS('transform', 'none');
     const metrics = await table.evaluate((el) => {
       const box = el.getBoundingClientRect();
       const scroller = el.closest('.reader')!;

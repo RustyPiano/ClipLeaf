@@ -6,11 +6,19 @@
   import { i18n } from '$lib/i18n';
   import { fillTemplate } from '$lib/utils/template';
   import { shortcutLabel } from '$lib/utils/shortcut';
-  import Button from '../ui/Button.svelte';
 
   let { form, close }: { form: TemplateForm; close: () => void } = $props();
   let values = $state(untrack(() => [...form.values]));
-  const empty = untrack(() => form.values.flatMap((value, index) => (value ? [] : [index])));
+  const inputsByStart = untrack(() => {
+    const positions = new Map<number, number>();
+    const fields = new Set<number>();
+    for (const { field, start } of form.template.parts) {
+      if (field === undefined || form.values[field] || fields.has(field)) continue;
+      positions.set(start, fields.size);
+      fields.add(field);
+    }
+    return positions;
+  });
   let inputs = $state<HTMLTextAreaElement[]>([]);
   const paste = $derived((form.mode === 'default') === clipboardStore.autoPaste);
   const t = $derived(i18n.t);
@@ -40,71 +48,51 @@
       if (event.repeat) return;
       const action = quickbarAction(event);
       const opposite = action === 'oppositeAction';
+      const index = inputs.indexOf(document.activeElement as HTMLTextAreaElement);
+      if (index >= 0 && index < inputs.length - 1 && !opposite && !event.altKey)
+        return inputs[index + 1].focus();
       submit(opposite, action === 'pasteFormat' || (opposite && event.altKey));
     }
   }
 </script>
 
 <div class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground">
-  <div class="flex min-h-0 flex-1 flex-col px-4 py-3">
-    <p
-      class="mb-3 max-h-[42%] shrink-0 overflow-auto overscroll-contain whitespace-pre-wrap text-[13px] leading-relaxed [overflow-wrap:anywhere] select-text"
-    >
-      {#each form.template.parts as part, index (index)}{#if part.field === undefined}{part.text}{:else}<span
-            class="rounded bg-primary/10 text-primary"
-          >
-            {values[part.field] || form.template.fields[part.field].name}
-          </span>{/if}{/each}
-    </p>
-    <div
-      class="-mx-1 min-h-0 space-y-3 overflow-auto overscroll-contain border-t border-border px-1 pt-3 pb-1"
-    >
-      {#each empty as field, index (field)}
-        <label class="block text-xs font-medium [overflow-wrap:anywhere]">
-          {form.template.fields[field].name}
-          <textarea
-            bind:this={inputs[index]}
-            bind:value={values[field]}
-            rows="1"
-            autocomplete="off"
-            class="mt-1.5 block max-h-32 min-h-8 w-full resize-none rounded-md border border-input bg-background px-2.5 py-1.5 text-[13px] font-normal leading-5 outline-none focus:border-ring focus:ring-2 focus:ring-ring/15 [field-sizing:content]"
-          ></textarea>
-        </label>
-      {/each}
-    </div>
-  </div>
-  <footer
-    class="flex flex-none items-center justify-between gap-2 border-t border-border px-3 py-2"
+  <p
+    class="min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap px-[22px] py-5 text-base leading-[2.2] [overflow-wrap:anywhere] select-text"
   >
-    <Button
-      variant="ghost"
-      size="sm"
+    {#each form.template.parts as part (part.start)}{#if part.field === undefined}{part.text}{:else if inputsByStart.has(part.start)}<textarea
+          aria-label={form.template.fields[part.field].name}
+          placeholder={form.template.fields[part.field].name}
+          bind:this={inputs[inputsByStart.get(part.start)!]}
+          bind:value={values[part.field]}
+          autocomplete="off"
+          rows="1"
+          class="max-h-36 min-h-7 w-auto max-w-full min-w-14 resize-none rounded-md bg-[var(--qb-pick)] px-1.5 align-middle leading-7 outline-none [field-sizing:content] placeholder:text-[var(--pin-accent)]"
+        ></textarea>{:else}<span class="rounded-md bg-[var(--qb-hover)] px-1.5 py-1">
+          {values[part.field] || form.template.fields[part.field].name}
+        </span>{/if}{/each}
+  </p>
+  <footer class="qb-takebar">
+    <button
+      type="button"
+      class="qb-action mr-auto"
       title={t.cancel + ' · Esc'}
       onclick={close}
       disabled={clipActions.isUsing}
     >
       {t.cancel}
-    </Button>
-    <div class="flex items-center gap-1">
-      <Button
-        variant="ghost"
-        size="sm"
-        title={(paste ? t.copy : t.paste) + ' · ' + quickbarLabel('oppositeAction')}
-        onclick={() => submit(true)}
-        disabled={clipActions.isUsing}
-      >
-        {paste ? t.copy : t.paste}
-      </Button>
-      <Button
-        size="sm"
-        class="h-7 gap-1.5"
-        title={(paste ? t.paste : t.copy) + ' · ' + shortcutLabel('Enter')}
-        onclick={() => submit()}
-        disabled={clipActions.isUsing}
-      >
-        {paste ? t.paste : t.copy}
-        <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
-      </Button>
-    </div>
+    </button>
+    <button
+      type="button"
+      class="qb-action"
+      title={(paste ? t.copy : t.paste) + ' · ' + quickbarLabel('oppositeAction')}
+      onclick={() => submit(true)}
+      disabled={clipActions.isUsing}
+    >
+      {paste ? t.copy : t.paste}
+    </button>
+    <button type="button" class="qb-go" onclick={() => submit()} disabled={clipActions.isUsing}>
+      {paste ? t.paste : t.copy}<kbd>{shortcutLabel('Enter')}</kbd>
+    </button>
   </footer>
 </div>

@@ -6,6 +6,7 @@ import {
   expectListOnReopen,
   pressCenter,
   openFavorites,
+  waitForRows,
   dragFavorite,
 } from './quickbar-fixture';
 
@@ -57,7 +58,8 @@ test('favorites move to first and last without pasting and screenshots cover dra
   await page.mouse.up();
   await expect(rows.first()).toHaveId('clip-item-clip-3');
   await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
-  await expect(rows.first().locator('[data-pin-badge]')).toBeVisible();
+  await expect(rows.first()).toHaveAttribute('data-pinned', 'true');
+  await expect(rows.first().locator('[data-pin-badge]')).toHaveCount(0);
   await page.evaluate(() =>
     window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'dark' }))
   );
@@ -126,6 +128,7 @@ test('filtered favorites drag out and only unfiltered favorites support keyboard
   await openFavorites(page);
   await page.getByRole('button', { name: 'Text', exact: true }).click();
   await expect(page.getByRole('row')).toHaveCount(2);
+  await waitForRows(page);
   const row = page.locator('#clip-item-clip-3');
   const { x, y } = await pressCenter(page, row.locator('.clip-hit'));
   await page.mouse.move(x, y - 60);
@@ -135,6 +138,7 @@ test('filtered favorites drag out and only unfiltered favorites support keyboard
   expect(await calls(page, 'reorder_pinned', 'move_pinned')).toHaveLength(0);
   await page.getByRole('button', { name: 'All', exact: true }).click();
   await expect(page.getByRole('row')).toHaveCount(3);
+  await waitForRows(page);
   await row.hover();
   await expect(row).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Meta+Shift+ArrowUp');
@@ -156,7 +160,7 @@ test('reorder discovery requires two favorites and stops after dismissal', async
   const text = 'Drag favorites up or down to reorder them';
   await page.clock.install();
   await page.clock.fastForward(1000);
-  await expect(hint).not.toContainText(text);
+  await expect(hint).toHaveCount(0);
   await page.evaluate(async () => {
     const path = '/src/lib/stores/clipboard.svelte.ts';
     const { clipboardStore } = await import(path);

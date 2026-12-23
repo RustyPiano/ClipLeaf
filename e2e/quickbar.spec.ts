@@ -20,7 +20,7 @@ test('row drag starts beyond five pixels and cancellation preserves focus and se
   await page.locator('#clip-item-clip-0 .clip-glyph').click();
   await page.locator('#clip-item-clip-2 .clip-glyph').click();
   await search.focus();
-  const image = page.locator('#clip-item-clip-2 .clip-hit img').first();
+  const image = page.locator('#clip-item-clip-2 .clip-hit');
   const { x, y } = await pressCenter(page, image);
   await page.mouse.move(x + 3, y + 4);
   expect(await calls(page, 'drag_clips')).toEqual([]);
@@ -232,7 +232,7 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
 }, testInfo) => {
   await page.getByRole('combobox').focus();
   await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
-  await expect(page.getByRole('button', { name: 'History', exact: true })).toBeFocused();
+  await expect(page.locator('.qb-header button:enabled').first()).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath('quickbar-wide.png') });
   const link = page.locator('#clip-item-clip-1');
   await link.hover();
@@ -253,7 +253,7 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
     path: testInfo.outputPath('quickbar-link-row.png'),
   });
   await page.keyboard.press('Control+Shift+i');
-  await page.locator('aside header').getByRole('button', { name: 'Item actions' }).click();
+  await page.locator('aside footer').getByRole('button', { name: 'Item actions' }).click();
   await expect(page.getByRole('menuitem', { name: 'Show QR code' })).toBeVisible();
   await page.screenshot({
     animations: 'disabled',
@@ -282,7 +282,7 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
   await page.screenshot({ path: testInfo.outputPath('quickbar-dark.png') });
   await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Split paste' })).toBeVisible();
-  await page.locator('#action-transform').hover();
+  await page.locator('#action-transform').click();
   await expect(page.locator('#action-upper')).toBeVisible();
   const cases = page.locator('#action-upper > svg, #action-lower > svg, #action-capitalize > svg');
   await expect(cases).toHaveCount(3);
@@ -307,11 +307,11 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
     path: testInfo.outputPath('quickbar-json-result.png'),
   });
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Settings and more' }).click();
-  await expect(page.locator('#action-settings')).toBeVisible();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.locator('.settings-shell h2')).toHaveText('General');
   await page.screenshot({
     animations: 'disabled',
-    path: testInfo.outputPath('quickbar-gear-menu.png'),
+    path: testInfo.outputPath('quickbar-settings.png'),
   });
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 560, height: 480 });
@@ -372,7 +372,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
     await row.hover();
     await row.getByRole('button', { name: 'Select / deselect' }).click();
   }
-  const bar = page.locator('.qb-filter-bar');
+  const bar = page.locator('[data-selection], .qb-filter-bar:has(.selection)');
   const sequence = bar.getByRole('button', { name: 'Paste in order' });
   const stitch = bar.getByRole('button', { name: 'Stitch images' });
   const cancel = bar.getByRole('button', { name: 'Cancel' });
@@ -383,7 +383,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
     await expect(button).toHaveText('');
     await expect(button.locator('svg')).toHaveCSS('width', '16px');
   }
-  await expect(page.locator('aside .img-checkerboard img:visible')).toBeVisible();
+  await expect(bar.locator('img:visible')).toBeVisible();
   await page.screenshot({
     path: info.outputPath('quickbar-multi-wide.png'),
     animations: 'disabled',
@@ -402,8 +402,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
   await expect(page.getByRole('menuitem', { name: 'Paste in order' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 820, height: 600 });
-  await stitch.click();
-  const result = page.locator('[data-result=stitch]');
+  const result = page.locator('[data-selection]');
   await expect(result).toHaveCSS('animation-duration', '0.12s');
   const tabs = result.locator('.qb-tabs');
   await expect(tabs.locator('button')).toHaveText(['Vertical', 'Horizontal']);
@@ -421,36 +420,40 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
 });
 
 for (const layout of ['split', 'hidden', 'narrow']) {
-  test('screenshots cover toast above status bar with layout ' + layout, async ({ page }, info) => {
-    if (layout === 'hidden') await page.keyboard.press('Control+Shift+i');
-    if (layout === 'narrow') await page.setViewportSize({ width: 520, height: 480 });
-    await expect(page.locator('aside')).toHaveCount(layout === 'split' ? 1 : 0);
-    await page.keyboard.press('Control+p');
-    const pill = page.locator('.qb-toast-pill');
-    await expect(pill).toHaveText('Added to Favorites');
-    await page.screenshot({
-      path: info.outputPath('quickbar-toast-' + layout + '.png'),
-      animations: 'disabled',
-    });
-    const toast = (await pill.boundingBox())!;
-    const list = (await page.locator('main').boundingBox())!;
-    const footer = (await page.locator('.qb-footer').boundingBox())!;
-    expect(Math.abs(toast.x + toast.width / 2 - list.x - list.width / 2)).toBeLessThan(1);
-    expect(toast.y + toast.height).toBeLessThan(footer.y);
-    expect(toast.y + toast.height).toBeLessThanOrEqual(list.y + list.height);
-    expect(toast.x + toast.width).toBeLessThanOrEqual(list.x + list.width);
-  });
+  test(
+    'screenshots cover toast near the bottom of the list with layout ' + layout,
+    async ({ page }, info) => {
+      if (layout === 'hidden') await page.keyboard.press('Control+Shift+i');
+      if (layout === 'narrow') await page.setViewportSize({ width: 520, height: 480 });
+      await expect(page.locator('aside')).toHaveCount(layout === 'split' ? 1 : 0);
+      await page.keyboard.press('Control+p');
+      const pill = page.locator('.qb-toast-pill');
+      await expect(pill).toHaveText('Added to Favorites');
+      await page.screenshot({
+        path: info.outputPath('quickbar-toast-' + layout + '.png'),
+        animations: 'disabled',
+      });
+      const toast = (await pill.boundingBox())!;
+      const list = (await page.locator('main').boundingBox())!;
+
+      expect(Math.abs(toast.x + toast.width / 2 - list.x - list.width / 2)).toBeLessThan(1);
+      expect(toast.y).toBeGreaterThan(list.y + list.height / 2);
+      expect(toast.y + toast.height).toBeLessThanOrEqual(list.y + list.height);
+      expect(toast.x + toast.width).toBeLessThanOrEqual(list.x + list.width);
+    }
+  );
 }
 
 test('preview titles match link and file counts while filters stay plural', async ({ page }) => {
-  const title = page.locator('aside header');
+  const title = page.locator('aside fieldset');
   await page.keyboard.press('ArrowDown');
-  await expect(title).toHaveText('Link');
+  await expect(title).toHaveAccessibleName('Link');
+  await expect(page.locator('aside strong')).toHaveText('developer.apple.com');
   await expect(page.locator('.qb-filters')).toContainText('Links');
   for (let i = 1; i < 4; i++) await page.keyboard.press('ArrowDown');
-  await expect(title).toHaveText('Files');
+  await expect(title).toHaveAccessibleName('Files');
   for (let i = 4; i < 8; i++) await page.keyboard.press('ArrowDown');
-  await expect(title).toHaveText('File');
+  await expect(title).toHaveAccessibleName('File');
   await expect(page.locator('aside dd').filter({ hasText: '1 file' })).toHaveText('1 file');
   await expect(page.locator('.qb-filters')).toContainText('Files');
 });
@@ -502,83 +505,87 @@ test('hiding QuickBar removes a narrow result without animation frames', async (
   await expect(page.locator('aside')).toHaveCount(0);
 });
 
-test('menu fades inert, restores focus and reopens without stale search or duplicate panels', async ({
+test('action list slides in, restores focus and resets its own search on reopen', async ({
   page,
 }) => {
-  await page.keyboard.press('Control+k');
   const query = page.getByPlaceholder('Search actions');
-  await query.fill('uppercase');
-  await expect(page.locator('#action-upper')).toBeVisible();
-  const closing = await query.evaluate(async (input) => {
-    const menu = input.closest('[role=menu]')!;
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    );
-    await Promise.resolve();
-    const layer = menu.closest('[inert]');
-    const focused = document.activeElement;
-    focused?.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })
-    );
-    return { inert: !!layer, focus: focused?.id };
-  });
-  expect(closing).toEqual({ inert: true, focus: 'quickbar-search' });
-  await expect(query).toBeFocused();
-  await expect(query).toHaveValue('');
-  await expect(page.locator('[role=menu]')).toHaveCount(1);
-  await expect(page.locator('#action-paste')).toBeVisible();
-  const duration = await query.evaluate(async (input) => {
-    const panel = input.closest('[role=menu]')!;
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    );
-    await Promise.resolve();
-    const layer = panel.closest('[inert]')!;
-    while (layer.isConnected) {
-      const active = layer.getAnimations().find((a) => a.effect?.getTiming().duration);
-      if (active) return active.effect!.getTiming().duration;
-      await new Promise(requestAnimationFrame);
-    }
-    return 0;
-  });
-  expect(duration).toBe(80);
-  await expect(page.locator('[role=menu]')).toHaveCount(0);
-  await expect(page.locator('#quickbar-search')).toBeFocused();
+  for (let index = 0; index < 2; index++) {
+    await page.keyboard.press('Control+k');
+    await expect(query).toBeFocused();
+    await expect(query).toHaveValue('');
+    await expect(page.locator('.qb-side-enter')).toHaveCSS('animation-duration', '0.18s');
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    await expect(page.locator('.qb-body').first()).toHaveJSProperty('inert', true);
+    await query.fill('uppercase');
+    await expect(page.locator('#action-upper')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(page.locator('#quickbar-search')).toBeFocused();
+  }
 });
 
-test('filters and tabs slide only when selection changes', async ({ page }) => {
-  for (const [selector, label] of [
-    ['.qb-filters', 'Links'],
-    ['.qb-header .qb-tabs', 'Favorites'],
-  ]) {
-    const group = page.locator(selector);
-    const indicator = () =>
-      group.evaluate((node) => {
-        const pressed = node.querySelector<HTMLElement>('[aria-pressed=true]')!;
-        const style = getComputedStyle(node, '::before');
-        return {
-          duration: style.transitionDuration,
-          easing: style.transitionTimingFunction,
-          offset: new DOMMatrixReadOnly(style.transform).m41,
-          target: pressed.offsetLeft,
-        };
-      });
-    expect((await indicator()).duration).toBe('0s');
-    await group.getByRole('button', { name: label, exact: true }).click();
-    await expect.poll(async () => (await indicator()).duration).toContain('0.16s');
-    expect((await indicator()).easing).toContain('ease-out');
-    await expect
-      .poll(async () => {
-        const { offset, target } = await indicator();
-        return Math.abs(offset - target);
-      })
-      .toBeLessThan(1);
-    await group.evaluate((node) =>
-      Promise.all(node.getAnimations().map((animation) => animation.finished))
-    );
-    await page.setViewportSize({ width: selector === '.qb-filters' ? 560 : 820, height: 490 });
-    expect(await group.evaluate((node) => node.getAnimations().length)).toBe(0);
-  }
+test('filter indicator slides and the Favorites toggle preserves the active filter', async ({
+  page,
+}) => {
+  const group = page.locator('.qb-filters');
+  const indicator = () =>
+    group.evaluate((node) => {
+      const pressed = node.querySelector<HTMLElement>('[aria-pressed=true]')!;
+      const style = getComputedStyle(node, '::before');
+      return {
+        duration: style.transitionDuration,
+        easing: style.transitionTimingFunction,
+        offset: new DOMMatrixReadOnly(style.transform).m41,
+        target: pressed.offsetLeft,
+      };
+    });
+  expect((await indicator()).duration).toBe('0s');
+  await group.getByRole('button', { name: 'Links', exact: true }).click();
+  await expect.poll(async () => (await indicator()).duration).toContain('0.18s');
+  expect((await indicator()).easing).toContain('cubic-bezier(0.2, 0.8, 0.2, 1)');
+  await expect
+    .poll(async () => {
+      const { offset, target } = await indicator();
+      return Math.abs(offset - target);
+    })
+    .toBeLessThan(1);
+  await group.evaluate((node) =>
+    Promise.all(node.getAnimations().map((animation) => animation.finished))
+  );
+  const favorites = page.getByRole('button', { name: /^Favorites/ }).first();
+  await favorites.click();
+  await expect(favorites).toHaveAttribute('aria-pressed', 'true');
+  await expect(group.getByRole('button', { name: 'Links' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await page.setViewportSize({ width: 560, height: 490 });
+  expect(await group.evaluate((node) => node.getAnimations().length)).toBe(0);
+});
+
+test('image filter uses two columns with keyboard focus and numbered selection', async ({
+  page,
+}) => {
+  await page.getByRole('combobox').focus();
+  await page.locator('.qb-filters').getByText('Images').click();
+  const grid = page.locator('#clipboard-results.gallery');
+  const first = grid.locator('#clip-item-clip-2');
+  const second = grid.locator('#clip-item-clip-9');
+  await expect(first).toHaveAttribute('data-active', 'true');
+  await expect(second).toBeVisible();
+  const a = (await first.boundingBox())!;
+  const b = (await second.boundingBox())!;
+  expect(a.y).toBe(b.y);
+  expect(b.x - a.x - a.width).toBeCloseTo(10);
+  await page.keyboard.press('ArrowRight');
+  await expect(second).toHaveAttribute('data-active', 'true');
+  await page.keyboard.press('ArrowLeft');
+  await expect(first).toHaveAttribute('data-active', 'true');
+  await first.hover();
+  await first.locator('.clip-glyph').click();
+  await expect(first.locator('.clip-check')).toHaveText('1');
+  await second.locator('.clip-hit').click();
+  await expect(second.locator('.clip-check')).toHaveText('2');
 });
 
 test('reduced motion skips image, result, menu and indicator animations', async ({ page }) => {
@@ -598,20 +605,20 @@ test('reduced motion skips image, result, menu and indicator animations', async 
   await expect(page.locator('[role=menu]')).toHaveCount(0);
 });
 
-test('QuickBar icon size follows whether the button shows text', async ({ page }) => {
+test('QuickBar actions keep 16px icons when labels collapse', async ({ page }) => {
   await page.keyboard.press('ArrowDown');
   const header = page.locator('aside header button svg');
-  await expect(header).toHaveCount(4);
+  await expect(header).toHaveCount(2);
   for (const icon of await header.all()) await expect(icon).toHaveCSS('width', '16px');
-  for (const icon of await page.locator('.qb-footer-icon svg').all())
+  for (const icon of await page.locator('.qb-control svg').all())
     await expect(icon).toHaveCSS('width', '16px');
   const featured = page.locator('aside .featured button svg');
   await expect(featured).toHaveCount(2);
-  await expect(featured.last()).toHaveCSS('width', '14px');
+  await expect(featured.last()).toHaveCSS('width', '16px');
   await page.setViewportSize({ width: 620, height: 480 });
   await expect(featured.last()).toHaveCSS('width', '16px');
   await page.keyboard.press('Control+k');
-  await expect(page.locator('#action-qr > svg')).toHaveCSS('width', '14px');
+  await expect(page.locator('#action-qr > svg')).toHaveCSS('width', '16px');
   await expect(page.locator('#action-qr')).toHaveAccessibleName('Show QR code');
 });
 
@@ -623,13 +630,22 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
     clipboardStore.recentItems = Array.from({ length: 10000 }, (_, index) => ({
       ...item,
       id: `scale-${index}`,
-      timestamp: item.timestamp - index,
+      timestamp: item.timestamp - index * 3600,
     }));
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     );
   });
   expect(await page.getByRole('row').count()).toBeLessThan(20);
+  const grid = page.locator('#clipboard-results');
+  const height = await grid.evaluate((node) => {
+    node.scrollTop = node.scrollHeight / 2;
+    return node.scrollHeight;
+  });
+  await expect(grid.locator('.day').first()).toBeInViewport();
+  await expect(grid.locator('#clip-item-scale-0')).toHaveCount(0);
+  expect(await grid.evaluate((node) => node.scrollHeight)).toBe(height);
+  expect(await grid.getByRole('row').count()).toBeLessThan(20);
 });
 
 test('screenshots cover QR content with the first visible image after recognition', async ({
@@ -775,15 +791,20 @@ test('Windows shortcut hints use the same key names in the footer and menu', asy
     Object.defineProperty(navigator, 'userAgent', { value: 'Windows NT 10.0' })
   );
   await page.reload();
-  const footer = page.locator('.quickbar-panel > footer');
+  await expect(page.getByRole('row').first()).toBeVisible();
+  await page.keyboard.press('Control+Shift+i');
+  const footer = page.locator('.qb-hints');
   await expect(footer).toContainText('Ctrl+Enter');
   await expect(footer).toContainText('Ctrl+K');
+  await page.keyboard.press('Control+Shift+i');
   await expect(
-    page.locator('aside footer').getByRole('button', { name: 'Paste Enter', exact: true })
+    page
+      .locator('aside footer')
+      .getByRole('button', { name: 'Paste to PowerPoint Enter', exact: true })
   ).toBeVisible();
-  await footer.getByRole('button', { name: 'Settings and more', exact: true }).click();
-  await page.locator('#action-shortcuts').click();
-  const menu = page.locator('#submenu');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('nav').getByRole('button', { name: 'Shortcuts' }).click();
+  const menu = page.locator('.settings-sheet');
   for (const shortcut of ['Ctrl+K', 'Ctrl+P', 'Alt+Enter', 'Ctrl+Shift+↑↓', 'Ctrl+Backspace']) {
     await expect(menu.getByText(shortcut, { exact: true })).toBeVisible();
   }
@@ -867,17 +888,19 @@ test('image-only selections enable merging and mixed selections skip images', as
     await row.hover();
     await row.getByRole('button', { name: 'Select / deselect' }).click();
   }
-  const merge = page.locator('.qb-filter-bar').getByRole('button', { name: 'Merge and copy' });
-  const stitch = page.locator('.qb-filter-bar').getByRole('button', { name: 'Stitch images' });
+  const merge = page.locator('[data-selection]').getByRole('button', { name: /Merge and copy/ });
+  const stitch = page.locator('[data-selection]').getByRole('button', { name: /Stitch and copy/ });
   await expect(stitch).toBeEnabled();
-  await expect(page.locator('.quickbar-panel > footer')).toContainText('Stitch images');
-  await expect(page.locator('.quickbar-panel > footer')).not.toContainText(/Merge|newline/);
+  await expect(page.locator('[data-selection]')).toContainText('Stitch and copy');
+  await expect(page.locator('[data-selection]')).not.toContainText(/Merge|newline/);
   const textRow = page.locator('#clip-item-clip-3');
   await textRow.hover();
   await textRow.getByRole('button', { name: 'Select / deselect' }).click();
-  await expect(page.locator('.quickbar-panel > footer')).toContainText('Merge skips 2 image(s)');
+  await expect(page.locator('[data-selection] small')).toHaveText([
+    'Skipped in merge',
+    'Skipped in merge',
+  ]);
   await merge.click();
-  await page.keyboard.press('Enter');
   await expect
     .poll(async () => (await calls(page, 'paste_clips')).at(-1)?.args)
     .toEqual({
@@ -904,8 +927,7 @@ for (const key of ['Enter', 'Control+Enter']) {
     await expect(page.locator('aside figcaption')).toHaveText('160 × 40');
     await page.screenshot({ path: testInfo.outputPath('stitch.png') });
     await input.press('Escape');
-    await input.press('Enter');
-    await expect(page.locator('aside header .qb-tabs [aria-pressed=true]')).toHaveText(
+    await expect(page.locator('[data-selection] .qb-tabs [aria-pressed=true]')).toHaveText(
       'Horizontal'
     );
     await input.press(key);
@@ -1051,7 +1073,7 @@ test('multi-selection is distinct from keyboard focus and exposes image skipping
     .locator('#clip-item-clip-2')
     .getByRole('button', { name: 'Select / deselect' })
     .click();
-  await expect(page.locator('.quickbar-panel > footer')).toContainText('Merge skips 1 image(s)');
+  await expect(page.locator('[data-selection] small')).toHaveText('Skipped in merge');
   await page
     .locator('#clip-item-clip-1')
     .getByRole('button', { name: 'Select / deselect' })
@@ -1067,9 +1089,8 @@ test('multi-selection works from the keyboard and Enter pastes it after mouse to
   const pasted = async () => (await calls(page, 'paste_clips')).map((c) => c.args.ids);
   await page.getByRole('combobox').focus();
   await page.keyboard.press('Shift+ArrowDown');
-  await expect(page.locator('.quickbar-panel > footer')).toContainText('2 selected');
-  await page.keyboard.press('Enter');
-  await expect(page.locator('[data-result=merge]')).toBeVisible();
+  await expect(page.locator('[data-selection]')).toContainText('2 selected');
+  await expect(page.locator('[data-selection] .qb-go')).toContainText('Merge paste');
   await page.keyboard.press('Enter');
   await expect.poll(pasted).toEqual([['clip-0', 'clip-1']]);
 
@@ -1080,8 +1101,7 @@ test('multi-selection works from the keyboard and Enter pastes it after mouse to
     await row.getByRole('button', { name: 'Select / deselect' }).click();
   }
   await expect(page.getByRole('combobox')).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.locator('[data-result=merge]')).toBeVisible();
+  await expect(page.locator('[data-selection] .qb-go')).toContainText('Merge paste');
   await page.keyboard.press('Enter');
   await expect.poll(pasted).toEqual([
     ['clip-0', 'clip-1'],
@@ -1090,7 +1110,7 @@ test('multi-selection works from the keyboard and Enter pastes it after mouse to
 });
 
 test('shift-click selects a range and Enter uses a single checked row', async ({ page }) => {
-  const footer = page.locator('.quickbar-panel > footer');
+  const footer = page.locator('[data-selection]');
   const body = (id: string) =>
     page.locator(`#clip-item-${id} [role=gridcell]`).nth(1).getByRole('button');
   await body('clip-1').click({ modifiers: ['Shift'] });
@@ -1235,7 +1255,7 @@ test('row mouse actions show immediate pin badge, pinned count, and keep row hei
   await editRowLabel(page, row);
   const input = row.getByRole('textbox', { name: 'Edit label' });
   await input.fill('Mouse label');
-  expect((await row.boundingBox())?.height).toBe(60);
+  expect((await row.boundingBox())?.height).toBe(56);
   await page.locator('#clip-item-clip-3').hover();
   await input.press('Enter');
   await expect(row).toContainText('Mouse label');
@@ -1298,12 +1318,11 @@ test('Escape cancels row editing without closing QuickBar or saving', async ({ p
 test('row content preserves full width before and during hover', async ({ page }) => {
   const row = page.locator('#clip-item-clip-1');
   const content = row.locator('[role=gridcell]').nth(1);
-  const rowBox = (await row.boundingBox())!;
-  const before = (await content.boundingBox())!;
-  expect(before.width).toBeGreaterThan(rowBox.width - 70);
+  const rowWidth = await row.evaluate((node) => node.clientWidth);
+  const before = await content.evaluate((node) => node.clientWidth);
+  expect(before).toBe(rowWidth - 9 - 42 - 11 - 11);
   await row.hover();
-  const after = (await content.boundingBox())!;
-  expect(after.width).toBe(before.width);
+  expect(await content.evaluate((node) => node.clientWidth)).toBe(before);
   await expect(row.locator('.row-actions')).toHaveCount(0);
 });
 
@@ -1315,7 +1334,7 @@ test('file rows show basenames with +N badge and Windows paths split correctly',
   await expect(multi).toContainText('budget.xlsx');
   await expect(multi.getByText('+1')).toBeVisible();
   await expect(multi).not.toContainText('/tmp/');
-  expect(await multi.locator('.row-meta > span.truncate').textContent()).not.toMatch(/\s{2}/);
+  expect(await multi.locator('.clip-hit').getAttribute('title')).not.toMatch(/\s{2}/);
 
   const windows = page.locator('#clip-item-clip-8');
   await expect(windows).toContainText('report.docx');
@@ -1412,7 +1431,10 @@ test('preview scrolls to a late match and previews joined lines before pasting',
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
   await expect(preview.locator('mark')).toBeInViewport();
   const join = preview.getByRole('button', { name: 'Join wrapped lines' });
-  await expect(preview.locator('footer button')).toHaveCount(3);
+  await expect(preview.locator('footer button')).toHaveCount(5);
+  await expect(
+    preview.locator('footer').getByRole('button', { name: 'Edit content' })
+  ).toBeVisible();
   await expect(
     preview.locator('footer').getByRole('button', { name: 'Copy', exact: true })
   ).toHaveCount(1);
@@ -1474,14 +1496,13 @@ for (const [dwell, expected] of [
     const from = await start.boundingBox();
     const to = await page.locator('aside footer button').last().boundingBox();
     if (!from || !to) throw new Error('Missing clip or paste button');
-    const x = from.x + from.width / 2;
-    const y = from.y + from.height / 2;
     const endX = to.x + to.width / 2;
     const endY = to.y + to.height / 2;
     const now = Date.now();
     await page.clock.install({ time: now });
     await page.clock.pauseAt(now + 1000);
-    await page.mouse.move(x + (endX - x) / 3, y + (endY - y) / 3, { steps: 9 });
+    const stop = (await page.locator('#clip-item-clip-3').boundingBox())!;
+    await page.mouse.move(stop.x + stop.width - 18, stop.y + stop.height / 2, { steps: 9 });
     await expect(page.locator('.clip-row:hover')).toHaveId('clip-item-clip-3');
     await page.clock.runFor(dwell);
     await expect(active).toHaveId(`clip-item-${expected}`);
@@ -1498,13 +1519,12 @@ test('multi-select body toggles and preview submits the entire selection', async
   await page.locator('#clip-item-clip-1 .clip-glyph').click();
   await page.locator('#clip-item-clip-2 .clip-hit').click();
   await page.locator('#clip-item-clip-3 .clip-hit').click();
-  await expect(page.locator('aside footer button')).toHaveCount(1);
-  await expect(page.locator('aside footer')).toContainText('Merge paste · 2');
-  await page.locator('aside footer button').click();
-  await page.keyboard.press('Enter');
-  expect((await calls(page, 'paste_clip', 'paste_clips')).map((c) => c.args.ids)).toEqual([
-    ['clip-1', 'clip-2', 'clip-3'],
-  ]);
+  await expect(page.locator('[data-selection] .card')).toHaveCount(3);
+  await expect(page.locator('[data-selection] small')).toHaveText('Skipped in merge');
+  await page.locator('aside footer .qb-go').click();
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip', 'paste_clips')).map((c) => c.args.ids))
+    .toEqual([['clip-1', 'clip-2', 'clip-3']]);
 });
 
 test('pending search blocks stale preview actions and clearing it discards hidden selections', async ({
@@ -1526,7 +1546,7 @@ test('pending search blocks stale preview actions and clearing it discards hidde
   await page.evaluate(() => (window as any).release());
   const grid = page.getByRole('grid');
   await expect(grid).toHaveAttribute('aria-rowcount', '1000');
-  await grid.evaluate((el) => (el.scrollTop = 601 * 60));
+  await grid.evaluate((el) => (el.scrollTop = 601 * 56));
   await page.locator('#clip-item-clip-602 .clip-glyph').click();
   const lastGlyph = page.locator('#clip-item-clip-603 .clip-glyph');
   await lastGlyph.click();
@@ -1598,7 +1618,7 @@ test('release highlights can be dismissed and restart supersedes the available b
     (window as any).emitTestEvent('update-status', { latestVersion: '3.0.0', readyToRestart: true })
   );
   await page.getByRole('button', { name: 'Restart to finish update' }).click();
-  expect((await calls(page, 'open_settings_window'))[0].args.tab).toBe('about');
+  await expect(page.locator('.settings-sheet h2')).toHaveText('About');
 });
 
 test('upgrades show completed 3.0 features without phone transfer', async ({ page }) => {
@@ -1625,7 +1645,7 @@ test('tips count only sustained views and stop after three views', async ({ page
     await page.clock.runFor(750);
   };
   const hide = () => page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
-  const tip = page.locator('.qb-footer').getByRole('button', { name: 'Got it' });
+  const tip = page.locator('.qb-hints').getByRole('button', { name: 'Got it' });
   await hide();
   await show();
   await expect(tip).toBeVisible();
@@ -1751,7 +1771,7 @@ test('label save stays pending across a virtual row remount without stealing foc
   await expect(row).toHaveCount(0);
   await grid.evaluate((el) => (el.scrollTop = 0));
   await expect(row.getByRole('textbox')).toBeDisabled();
-  const history = page.getByRole('button', { name: 'History', exact: true });
+  const history = page.getByRole('button', { name: 'All', exact: true });
   await history.focus();
   await page.evaluate(() => (window as any).release());
   await expect(row).toContainText('Label A');
@@ -1808,4 +1828,60 @@ test('backend key events move selection, take the item and close QuickBar', asyn
   await expect(page.getByRole('row').first()).toBeVisible();
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-key', { key: 'Escape' }));
   await expect.poll(() => calls(page, 'hide_quickbar')).toHaveLength(1);
+});
+
+test('holding the shortcut cycles without taking the initial item and releases exactly once', async ({
+  page,
+}) => {
+  const signal = (phase: string, id: number) =>
+    page.evaluate(
+      ([phase, id]) => (window as any).emitTestEvent('quickbar-hold', [phase, id]),
+      [phase, id]
+    );
+  await signal('start', 1);
+  await signal('release', 1);
+  expect(await calls(page, 'paste_clip')).toEqual([]);
+  await signal('start', 2);
+  await signal('next', 2);
+  await expect(page.locator('aside .qb-go')).toContainText('Release to paste');
+  await signal('release', 1);
+  await signal('release', 2);
+  await signal('release', 2);
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip')).map((c) => c.args.id))
+    .toEqual(['clip-1']);
+});
+
+test('manual input cancels taking an item on modifier release', async ({ page }) => {
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-hold', ['start', 42]));
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('aside .qb-go')).toContainText('Release to paste');
+  await page.keyboard.press('a');
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-hold', ['release', 42]));
+  await expect(page.getByRole('combobox')).toHaveValue('a');
+  expect(await calls(page, 'paste_clip')).toHaveLength(0);
+});
+
+test('selection cards set the order and separator for the preview and the paste', async ({
+  page,
+}) => {
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowDown');
+  const panel = page.locator('[data-selection]');
+  const cards = panel.locator('.card');
+  await expect(cards).toHaveCount(4);
+  const start = await cards.first().locator('.grip').boundingBox();
+  const end = await cards.last().boundingBox();
+  await page.mouse.move(start!.x + 15, start!.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(start!.x + 15, end!.y + 14, { steps: 12 });
+  await page.mouse.up();
+  await expect(cards.last()).toContainText('Keep common actions');
+  await panel.getByRole('button', { name: 'Comma', exact: true }).click();
+  await expect(panel.locator('[aria-busy]')).toContainText('guidelines/, { "theme"');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clips')).map((c) => c.args))
+    .toEqual([{ ids: ['clip-1', 'clip-2', 'clip-3', 'clip-0'], mode: 'default', separator: ', ' }]);
 });

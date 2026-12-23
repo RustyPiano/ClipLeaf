@@ -6,21 +6,44 @@
     runQuickAction,
     editAction,
     type ActionHost,
+    type Action,
   } from '$lib/actions';
   import { actionIcons } from './quickbar/action-icons';
   import { favoriteTemplate, MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
-  import { CODE_PREVIEW_CLASS } from '$lib/constants';
-  import { onDestroy, untrack } from 'svelte';
+  import { SEARCH_INPUT_ID } from '$lib/constants';
+  import CellGrid from '$lib/split/CellGrid.svelte';
+  import { appIconStore } from '$lib/stores/app-icons.svelte';
+  import { quickbarLabels } from '$lib/i18n/quickbar';
+  import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
+  import TextPreview from './preview/TextPreview.svelte';
+  import {
+    colorInk,
+    selectedRows,
+    selectionLabel,
+    selectionRange,
+    textParts,
+    type Unit,
+  } from './preview/parts';
+  import { onDestroy, untrack, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import type { ClipItem, ClipDetail, PreviewHighlights, RemoteFilesProgress } from '$lib/types';
+  import type {
+    ClipItem,
+    ClipDetail,
+    PasteMode,
+    PreviewHighlights,
+    RemoteFilesProgress,
+  } from '$lib/types';
   import { RequestSequencer } from '$lib/utils/request-sequencer';
   import { userError } from '$lib/utils/user-error';
   import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { clipDetails, isRemoteFileClip, trackSplitTable } from '$lib/stores/clip-details.svelte';
+  import {
+    clipDetails,
+    isRemoteFileClip,
+    trackSplitContent,
+  } from '$lib/stores/clip-details.svelte';
   import TransferProgress from './TransferProgress.svelte';
-  import { selectionStore } from '$lib/stores/selection.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
   import { previewLabels } from '$lib/i18n/preview';
@@ -49,7 +72,8 @@
     HardDrive,
     Loader2,
     MoreHorizontal,
-    Pencil,
+    X,
+    ListOrdered,
     Star,
     Trash2,
     WifiOff,
@@ -61,9 +85,8 @@
     host,
     menuOpen,
     onMenu,
-    multiCount,
-    mergeCount,
-    mergeLabel,
+    pasteTarget,
+    cyclingLabel,
     previewTransfer,
     onUseSelection,
     narrow,
@@ -75,10 +98,9 @@
     item: ClipItem | undefined;
     host: ActionHost;
     menuOpen: boolean;
-    onMenu: (button: HTMLButtonElement) => void;
-    multiCount: number;
-    mergeCount: number;
-    mergeLabel: string;
+    onMenu: () => void;
+    pasteTarget?: string | null;
+    cyclingLabel?: string | null;
     previewTransfer?: RemoteFilesProgress;
     onUseSelection: () => void;
     narrow: boolean;
@@ -89,16 +111,12 @@
   } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(previewLabels[i18n.locale]);
-  const multi = $derived(multiCount > 0);
-  const selectionAction = $derived.by(() => {
-    if (multiCount === 1)
-      return clipboardStore.autoPaste ? labels.pasteSelection : labels.copySelection;
-    return i18n.format(labels.merge, { action: mergeLabel, n: mergeCount });
-  });
   let detail = $state.raw<ClipDetail | null>(null);
+  let flipFormat = $state(false);
   let loading = $state(false);
   let slowLoad = $state(false);
   let body: HTMLDivElement | undefined = $state();
+  let actionWidth = $state(0);
   let imagePreview = $state<ImagePreview>();
   let copied = $state<string | number | null>(null);
   let copyTimer: ReturnType<typeof setTimeout>;
@@ -172,7 +190,7 @@
   });
   const showRemoteChanged = $derived(remoteChanged && remoteNotice?.kind !== 'deleted');
   const statusKey = $derived(`${remoteNotice?.kind ?? ''}:${showRemoteChanged ? 1 : 0}`);
-  const editingContent = $derived(!multi && !!itemId && itemId === clipboardStore.editingClipId);
+  const editingContent = $derived(!!itemId && itemId === clipboardStore.editingClipId);
   const fileMissing = $derived(itemId !== null && clipDetails.fileMissing(itemId));
 
   $effect(() => {
@@ -199,15 +217,6 @@
       }
     }
   });
-  const canUseSelection = $derived.by(() => {
-    if (multiCount > 1) return true;
-    if (multiCount === 1) {
-      const id = selectionStore.selectedIds.values().next().value;
-      return !!id && !clipDetails.fileMissing(id);
-    }
-    return !fileMissing;
-  });
-
   $effect.pre(() => {
     const id = itemId;
     const type = itemType;
@@ -345,36 +354,65 @@
     full && !showExcerpt ? full.truncated : new TextEncoder().encode(text).length < itemBytes
   );
   const template = $derived(item && favoriteTemplate(item, full));
-  export function isTemplate() {
-    return !!template;
-  }
-  const splitTable = trackSplitTable(
-    () => (multi ? null : full),
+  const splitTable = trackSplitContent(
+    () => full,
     () => !!item?.hasHtml
   );
-  const table = $derived(splitTable());
+  const split = $derived(splitTable());
+  const sourceTable = $derived(split && split.columns && !showExcerpt && !template ? split : null);
+  const plain = $derived(flipFormat !== clipActions.takesPlainText);
+  const table = $derived(flipFormat && plain ? null : sourceTable);
   const content = $derived(
-    !multi && item && ready && !editingContent && table != null
-      ? contentActions(item, actionDetail, host, { table })
+    item && ready && !editingContent && split != null
+      ? contentActions(item, actionDetail, host, { table: !!sourceTable })
       : []
   );
   export function hasContent() {
     return content.length > 0;
   }
-  let featuredWidth = $state(0);
-  let featuredNeeded = $state(0);
-  const compact = $derived(featuredWidth < featuredNeeded);
-  const featured = $derived(
-    item ? featuredActions(item, actionDetail, host, content, !!table) : []
+  const restore = $derived(
+    content.find((action): action is Action => action.id === 'restoreImage' && 'run' in action)
   );
+  const featured = $derived.by(() => {
+    if (!item) return [];
+    const actions = featuredActions(item, actionDetail, host, content, !!sourceTable);
+    if (itemType !== 'text' || isUrl || sourceTable) return actions;
+    const edit = { ...editAction(item, host.detail), disabled: !canEdit };
+    const second =
+      actions.find((action) => action.id === 'sendToPhone') ??
+      actions.find((action) => action.id === 'format') ??
+      actions[0];
+    return second ? [edit, second] : [edit];
+  });
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
-  const isCode = $derived(item?.contentType === 'text' && !color && looksLikeCode(text));
+  const isCode = $derived(
+    item?.contentType === 'text' && !color && !template && looksLikeCode(text)
+  );
+  const tint = $derived(!editingContent && color?.hex.length === 7 ? color.hex : undefined);
+  const targetIcon = $derived(
+    clipboardStore.autoPaste && pasteTarget && appIconStore.get(pasteTarget)
+  );
+  const primary = $derived.by(() => {
+    if (cyclingLabel) return cyclingLabel;
+    if (remote && remoteResumable) return labels.resume;
+    if (remote && !ready)
+      return clipboardStore.autoPaste
+        ? chinese
+          ? '接收并粘贴'
+          : 'Receive and paste'
+        : chinese
+          ? '接收并复制'
+          : 'Receive and copy';
+    if (!clipboardStore.autoPaste) return copied === 'item' ? t.copied : t.copy;
+    if (pasteTarget) return i18n.format(quickbarLabels[i18n.locale].pasteTo, { app: pasteTarget });
+    return t.paste;
+  });
   const tip = $derived.by((): PreviewTip | null => {
-    if (multi || clipboardStore.interactionPending) return null;
+    if (clipboardStore.interactionPending) return null;
     if (editingContent) return 'edit';
     if (full?.cleanedText && !full.originalText) return 'clean';
-    if (featured[0]?.id === 'joinLines') return 'join';
+    if (featured.some((action) => action.id === 'joinLines')) return 'join';
     return null;
   });
   $effect(() => {
@@ -410,14 +448,14 @@
   }
 
   export async function startEditContent() {
-    if (!item || item.contentType !== 'text' || multi || clipboardStore.interactionPending) return;
+    if (!item || item.contentType !== 'text' || clipboardStore.interactionPending) return;
     if (item.contentBytes > MAX_TEXT_DETAIL_BYTES || full?.truncated) {
       toastStore.add(t.cannotEditTruncated, 'error');
       return;
     }
     const targetId = item.id;
     const loaded = full ?? (await load(targetId));
-    if (!item || item.id !== targetId || multi || clipboardStore.interactionPending) return;
+    if (!item || item.id !== targetId || clipboardStore.interactionPending) return;
     if (!loaded) {
       toastStore.add(t.loadContentFailed, 'error');
       return;
@@ -470,24 +508,244 @@
     if (await clipActions.copyToClipboard(item)) markCopied(id, 'item');
   }
 
-  export function clearImageSelection() {
-    return imagePreview?.clearSelection();
+  const chinese = $derived(i18n.locale === 'zh-CN');
+  const unit = $derived.by((): Unit => {
+    if (table) return 'cell';
+    if (itemType === 'image') return 'area';
+    if (itemType === 'files') return 'file';
+    if (color) return 'format';
+    if (isCode) return 'line';
+    if (item?.hasHtml) return 'paragraph';
+    return /[\n\r\u2028\u2029]/.test(text) ? 'line' : 'sentence';
+  });
+  const parts = $derived(
+    itemType === 'text' &&
+      !isUrl &&
+      !template &&
+      !color &&
+      !table &&
+      !showExcerpt &&
+      !textIsPartial &&
+      split != null
+      ? textParts(text, unit === 'sentence')
+      : []
+  );
+  const lines = $derived(imagePreview?.actionDetail()?.imageText ?? []);
+  const count = $derived.by(() => {
+    if (table) return table.cells.length;
+    if (color) return 3;
+    if (itemType === 'files') return ready ? (full?.filePaths.length ?? 0) : 0;
+    if (itemType === 'image') return lines.length;
+    return parts.length;
+  });
+  let grid = $state<CellGrid>();
+  let selected = $state.raw(new Set<number>());
+  let cursor = -1;
+  let anchor = -1;
+  let native = $state('');
+  const exact = $derived(native || imagePreview?.selectedText() || '');
+  const ordered = $derived([...selected].sort((a, b) => a - b));
+  const fragments = $derived.by(() => {
+    if (exact) return [exact];
+    return ordered.map((index) => {
+      if (table) {
+        const cell = table.cells[index];
+        return table.text.slice(cell.start, cell.end);
+      }
+      if (color) return [color.hex, color.rgb, color.hsl][index];
+      if (itemType === 'image') return lines[index].text;
+      if (itemType === 'files') return full!.filePaths[index];
+      const span = parts[index];
+      return text.slice(span.start, span.end).replace(/[\r\n\u2028\u2029]+$/u, '');
+    });
+  });
+  const active = $derived(!!exact || !!selected.size);
+  const selectedLabel = $derived(
+    exact
+      ? selectionLabel('character', [...exact].length, chinese)
+      : selectionLabel(unit, selected.size, chinese)
+  );
+  const blocked = $derived(
+    active
+      ? itemType === 'files' && itemId
+        ? ordered.some((index) => clipDetails.missingIndices(itemId).has(index))
+        : fragments.length === 1 && !fragments[0].trim()
+      : !!fileMissing
+  );
+
+  export function hasSelection() {
+    return active;
   }
 
-  export function copyImage() {
-    const text = imagePreview?.selectedText();
-    if (text) {
-      void copyText(text, 'item');
-    } else {
-      const input = document.activeElement;
-      if (
-        multi ||
-        !window.getSelection()?.isCollapsed ||
-        (input instanceof HTMLInputElement && input.selectionStart !== input.selectionEnd)
-      )
-        return false;
-      void handleCopy();
+  export function clearSelection() {
+    const had = active;
+    const image = imagePreview?.clearSelection();
+    if (native) window.getSelection()?.removeAllRanges();
+    native = '';
+    anchor = cursor = -1;
+    selected = new Set();
+    if (!had && flipFormat) {
+      flipFormat = false;
+      return true;
     }
+    return had || image;
+  }
+
+  $effect.pre(() => {
+    void itemId;
+    void itemTimestamp;
+    void item?.imageVersion;
+    void clipboardStore.quickbarOpen;
+    void clipboardStore.displayQuery;
+    void clipboardStore.interactionPending;
+    void editingContent;
+    untrack(() => {
+      clearSelection();
+      flipFormat = false;
+    });
+  });
+
+  function readSelection() {
+    const range = window.getSelection();
+    const pre = body?.querySelector('[data-select-text]');
+    native =
+      pre &&
+      range &&
+      !range.isCollapsed &&
+      pre.contains(range.anchorNode) &&
+      pre.contains(range.focusNode)
+        ? range.toString()
+        : '';
+    if (native && selected.size) selected = new Set();
+  }
+
+  function togglePart(index: number | null) {
+    if (index === null) {
+      selected = new Set();
+      return;
+    }
+    const next = new Set(color ? [] : selected);
+    if (selected.has(index)) next.delete(index);
+    else next.add(index);
+    selected = next;
+    cursor = anchor = index;
+  }
+
+  function hitPart(event: MouseEvent) {
+    if (clipboardStore.interactionPending || !body?.contains(event.target as Node)) return;
+    const target = (event.target as Element).closest<HTMLElement>('[data-part]');
+    if (target && !target.matches(':disabled')) return Number(target.dataset.part);
+  }
+
+  function clickPart(event: MouseEvent) {
+    const index = hitPart(event);
+    if (index === undefined || table) return;
+    readSelection();
+    if (!native) togglePart(index);
+  }
+
+  let dragging: number | undefined;
+  function startCell(event: PointerEvent) {
+    if (!table || event.button !== 0) return;
+    const index = hitPart(event);
+    if (index === undefined) return;
+    event.preventDefault();
+    dragging = event.pointerId;
+    togglePart(index);
+  }
+
+  function dragCell(event: PointerEvent) {
+    if (!table || event.pointerId !== dragging) return;
+    const index = hitPart(event);
+    if (index === undefined || index === cursor) return;
+    cursor = index;
+    selected = selectionRange(anchor, cursor, table.columns);
+  }
+
+  async function movePart(key: string, extend: boolean) {
+    const columns = table?.columns ?? 1;
+    let next = cursor;
+    if (!selected.size) next = 0;
+    else if (key === 'ArrowLeft') {
+      if (cursor % columns === 0) return clearSelection();
+      next--;
+    } else if (key === 'ArrowRight') {
+      if ((cursor + 1) % columns === 0) return;
+      next++;
+    } else next += key === 'ArrowDown' ? columns : -columns;
+    if (next < 0 || next >= count) return;
+    if (!selected.size || !extend || color) anchor = next;
+    cursor = next;
+    selected = selectionRange(anchor, cursor, columns);
+    grid?.reveal(cursor);
+    await tick();
+    body
+      ?.querySelector(`[data-part="${cursor}"],[data-line="${cursor}"]`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  async function take(mode: PasteMode, alternate = false, copyOnly = false) {
+    if (!item || blocked || clipboardStore.interactionPending || clipActions.isUsing) return;
+    if (!active) {
+      if (flipFormat && !alternate) {
+        if (copyOnly && plain) return copyText(text, 'item');
+        await clipActions.useClip(item, mode, { plain });
+      } else if (copyOnly) await handleCopy();
+      else if (mode === 'default') onUseSelection();
+      else await clipActions.useClip(item, mode);
+      return;
+    }
+    const id = item.id;
+    let used: boolean;
+    if (itemType === 'files') {
+      used = await clipActions.useFiles(item, ordered, mode, copyOnly);
+    } else if (table && selected.size > 1) {
+      const rows = selectedRows(table, ordered);
+      used = await clipActions.useCells(rows, mode, alternate !== plain, copyOnly);
+    } else {
+      const value = fragments.join(unit === 'sentence' ? '' : '\n');
+      if (copyOnly) return copyText(value, 'item');
+      return clipActions.useDraft(value, mode);
+    }
+    if (copyOnly && used) markCopied(id, 'item');
+  }
+
+  export function handleKey(event: KeyboardEvent) {
+    if (!item || editingContent || clipboardStore.interactionPending || event.defaultPrevented)
+      return false;
+    const target = event.target as HTMLElement;
+    const search = target.id === SEARCH_INPUT_ID ? (target as HTMLInputElement) : null;
+    if (!search && target.closest('button,a,summary,input,textarea,select,[contenteditable]'))
+      return false;
+    const action = quickbarAction(event);
+    const plainKey = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (action === 'copy') {
+      if (search && search.selectionStart !== search.selectionEnd) return false;
+      if (!active && !window.getSelection()?.isCollapsed) return false;
+      if (!event.repeat) void take(clipboardStore.autoPaste ? 'opposite' : 'default', false, true);
+    } else if ((active || flipFormat) && event.key === 'Enter') {
+      if (!event.repeat)
+        void take(action === 'oppositeAction' ? 'opposite' : 'default', event.altKey);
+    } else if (
+      plainKey &&
+      event.key.startsWith('Arrow') &&
+      count &&
+      !exact &&
+      (selected.size ||
+        (event.key === 'ArrowRight' &&
+          !event.shiftKey &&
+          (!search || search.selectionStart === search.value.length)))
+    ) {
+      void movePart(event.key, event.shiftKey);
+    } else if (
+      plainKey &&
+      event.key === ' ' &&
+      !clipboardStore.searchQuery &&
+      itemType === 'image'
+    ) {
+      if (!event.repeat) host.detail('edit');
+    } else return false;
+    event.preventDefault();
     return true;
   }
 
@@ -495,7 +753,7 @@
     if (!item) return;
     const id = item.id;
     const loaded = full ?? (await load(id));
-    if (item?.id !== id || !loaded || multi || clipboardStore.interactionPending) return;
+    if (item?.id !== id || !loaded || clipboardStore.interactionPending) return;
     await copyText(loaded.filePaths[index], index);
   }
 
@@ -505,51 +763,73 @@
   }
 </script>
 
+<svelte:window
+  onclick={clickPart}
+  onpointerdown={startCell}
+  onpointermove={dragCell}
+  onpointerup={() => (dragging = undefined)}
+  onpointercancel={() => (dragging = undefined)}
+/>
+<svelte:document onselectionchange={readSelection} />
+
 {#if item}
   <fieldset
     class="flex h-full min-w-0 flex-col text-foreground"
+    class:tinted={!!tint}
+    style:--tint={tint}
+    style:--ink={tint ? colorInk(tint) : undefined}
     disabled={clipboardStore.interactionPending}
     aria-label={typeTitle}
   >
     <span class="sr-only" aria-live="polite">{copied !== null ? t.copied : ''}</span>
     <header
-      class="flex flex-none items-center justify-between gap-2 border-b border-border px-4 py-2.5"
+      class="flex h-[46px] flex-none items-center gap-2 pr-2 pl-[22px] text-[12.5px] text-muted-foreground"
     >
-      <div class="flex min-w-0 items-center gap-1.5">
-        {#if narrow}
+      {#if narrow}
+        <button
+          type="button"
+          class="preview-icon-btn"
+          title={labels.back}
+          aria-label={labels.back}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={onBack}
+        >
+          <ArrowLeft size={16} />
+        </button>
+      {/if}
+      <ClipMetadata
+        {item}
+        {full}
+        {text}
+        {textIsPartial}
+        {singleFolder}
+        {table}
+        imageDimensions={imagePreview?.size() ?? null}
+        {host}
+      />
+      {#if transferCompleted}
+        <Check class="qb-success-text qb-transfer-enter h-3.5 w-3.5 flex-none" aria-hidden="true" />
+      {:else if slowLoad}
+        <Loader2 class="h-3.5 w-3.5 flex-none animate-spin" aria-label={t.loading} />
+      {/if}
+      {#if !editingContent}
+        {#if restore}
           <button
+            class="qb-action"
             type="button"
-            class="preview-icon-btn flex-none"
-            title={labels.back}
-            aria-label={labels.back}
+            disabled={clipActions.isUsing}
             onmousedown={(event) => event.preventDefault()}
-            onclick={onBack}
+            onclick={() => restore && runQuickAction(restore, host)}
           >
-            <ArrowLeft class="h-4 w-4" />
+            {restore.label}
           </button>
         {/if}
-        {#if item.isPinned}
-          <Star class="qb-pin-text h-3 w-3 flex-none fill-current" aria-hidden="true" />
-        {/if}
-        <span class="truncate text-[12px] font-medium text-muted-foreground">{typeTitle}</span>
-        {#if transferCompleted}
-          <Check
-            class="qb-success-text qb-transfer-enter h-3.5 w-3.5 flex-none"
-            aria-hidden="true"
-          />
-        {:else if slowLoad}
-          <Loader2
-            class="h-3.5 w-3.5 flex-none animate-spin text-muted-foreground"
-            aria-label={t.loading}
-          />
-        {/if}
-      </div>
-      {#if !editingContent && !multi}
-        <div class="flex flex-none items-center gap-0.5">
+        <div class="flex flex-none gap-0.5">
           <button
             type="button"
-            class="preview-icon-btn {item.isPinned ? 'is-pinned animate-pin-pop' : ''}"
-            title={item.isPinned ? t.unpin : t.pin}
+            class="preview-icon-btn"
+            class:pinned={item.isPinned}
+            title={(item.isPinned ? t.unpin : t.pin) + ' ' + quickbarLabel('pin')}
             aria-label={item.isPinned ? t.unpin : t.pin}
             aria-pressed={item.isPinned}
             onmousedown={(event) => event.preventDefault()}
@@ -557,110 +837,104 @@
           >
             <Star class="h-4 w-4 {item.isPinned ? 'fill-current' : ''}" />
           </button>
-          {#if item.contentType === 'text'}
-            {@const action = editAction(item, host.detail)}
-            {@const disabled = !canEdit}
-            <button
-              type="button"
-              class="preview-icon-btn"
-              title={disabled
-                ? t.cannotEditTruncated
-                : action.label + ' · ' + shortcutLabel(action.shortcut!)}
-              aria-label={action.label}
-              {disabled}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => action.run('default', '')}
-            >
-              <Pencil class="h-4 w-4" />
-            </button>
-          {/if}
           <button
             type="button"
             class="preview-icon-btn is-danger"
-            title={t.delete}
+            title={t.delete + ' ' + quickbarLabel('delete')}
             aria-label={t.delete}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => void clipboardStore.deleteItem(item.id)}
           >
             <Trash2 class="h-4 w-4" />
           </button>
-          <button
-            type="button"
-            class="preview-icon-btn"
-            class:suggested={activeTip === 'menu'}
-            title={t.actions}
-            aria-label={t.actions}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            disabled={clipActions.isUsing}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={(event) => onMenu(event.currentTarget)}
-          >
-            <MoreHorizontal class="h-4 w-4" />
-          </button>
         </div>
       {/if}
     </header>
 
-    <div
-      bind:this={body}
-      class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-4"
-      aria-busy={loading}
-    >
-      {#if editingContent}
-        <ClipEditor
-          itemId={item.id}
-          suggested={activeTip === 'edit'}
-          onSaved={showSavedContent}
-          {onLearn}
-        />
-      {:else if item.contentType === 'image'}
-        {#key item.id + ':' + item.imageVersion}
-          <ImagePreview
-            bind:this={imagePreview}
-            loadTextOnly={itemBytes > AUTO_LOAD_IMAGE_BYTES}
-            imageRanges={highlights?.imageRanges}
-            {item}
-            {full}
-            {loading}
-            {multi}
-            copied={copied === 'qr'}
-            onCopy={(value) => void copyText(value, 'qr')}
-          />
-        {/key}
-      {:else if color}
-        <ColorPreview {color} {multi} {copied} onCopy={copyText} />
-      {:else if item.contentType === 'files'}
-        <FilePreview {item} {full} {multi} {copied} onCopy={copyFilePath} />
-      {:else}
-        <pre
-          class="m-0 cursor-text whitespace-pre-wrap [overflow-wrap:anywhere] select-text selection:bg-foreground/15 {isCode
-            ? CODE_PREVIEW_CLASS
-            : isUrl
-              ? 'qb-link-text font-sans text-[13px] leading-[1.6]'
-              : 'font-sans text-[13px] leading-[1.65]'}">{#each (showExcerpt ? null : template?.parts) ?? [{ text, start: 0, field: undefined }] as part, index (index)}<span
-              class={part.field !== undefined ? 'rounded bg-primary/10 text-primary' : undefined}
-              >{#each highlightSegments( part.text, matches, { offset: part.start } ) as segment}{#if segment.match}<mark
-                    class="qb-mark">{segment.text}</mark
-                  >{:else}{segment.text}{/if}{/each}</span
-            >{/each}</pre>
-      {/if}
-
-      {#if !editingContent && !loading && (!full || full.truncated)}
-        <div class="mt-3 flex flex-col gap-2 text-[11px] text-muted-foreground">
-          {#if !full}
-            <Button variant="outline" size="sm" onclick={expand}>
-              {t.fullPreview}
-            </Button>
-            <span>{t.previewTruncated}</span>
+    {#if editingContent}
+      <ClipEditor itemId={item.id} favorite={item.isPinned} onSaved={showSavedContent} {onLearn} />
+    {:else}
+      {#key item.id}
+        <div
+          bind:this={body}
+          class="preview-body min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] pt-1 pb-5"
+          aria-busy={loading}
+        >
+          {#if item.contentType === 'image'}
+            {#key item.imageVersion}
+              <ImagePreview
+                bind:this={imagePreview}
+                loadTextOnly={itemBytes > AUTO_LOAD_IMAGE_BYTES}
+                imageRanges={highlights?.imageRanges}
+                {item}
+                {full}
+                {loading}
+                {selected}
+                onSelect={togglePart}
+                onOpen={() => host.detail('edit')}
+                copied={copied === 'qr'}
+                onCopy={(value) => void copyText(value, 'qr')}
+              />
+            {/key}
+          {:else if color}
+            <ColorPreview {color} {selected} {copied} onCopy={copyText} />
+          {:else if item.contentType === 'files'}
+            <FilePreview {item} {full} {selected} {copied} onCopy={copyFilePath} />
+          {:else if table}
+            {@const data = table}
+            <CellGrid bind:this={grid} content={table} scroller={body}>
+              {#snippet render(index: number)}
+                {@const cell = data.cells[index]}
+                <button
+                  type="button"
+                  data-part={index}
+                  class="cell-value"
+                  class:first={index % data.columns === 0}
+                  class:heading={index < data.columns}
+                  aria-pressed={selected.has(index)}
+                  title={data.text.slice(cell.start, cell.end)}
+                  onmousedown={(event) => event.preventDefault()}
+                  onclick={(event) => {
+                    if (event.detail === 0) togglePart(index);
+                  }}
+                >
+                  {#each highlightSegments( data.text.slice(cell.start, cell.end), matches, { offset: cell.start } ) as segment (segment)}{#if segment.match}<mark
+                        class="qb-mark"
+                      >
+                        {segment.text}
+                      </mark>{:else}{segment.text}{/if}{/each}
+                </button>
+              {/snippet}
+            </CellGrid>
           {:else}
-            <span>{t.previewLimited}</span>
+            <TextPreview
+              {text}
+              {parts}
+              {selected}
+              {matches}
+              template={showExcerpt ? null : template}
+              code={isCode}
+              blocks={split ? split.blocks : undefined}
+              rich={!!item.hasHtml && !plain && !isCode && !isUrl && !template}
+              link={isUrl}
+              onFill={onUseSelection}
+            />
+          {/if}
+
+          {#if !loading && (!full || full.truncated)}
+            <div class="mt-3 flex flex-col gap-2 text-[11px] text-muted-foreground">
+              {#if !full}
+                <Button variant="outline" size="sm" onclick={expand}>
+                  {t.fullPreview}
+                </Button>
+                <span>{t.previewTruncated}</span>
+              {:else}
+                <span>{t.previewLimited}</span>
+              {/if}
+            </div>
           {/if}
         </div>
-      {/if}
-    </div>
-
-    {#if !editingContent}
+      {/key}
       {#if remoteNotice || showRemoteChanged}
         {@const stripTone = remoteNotice?.tone ?? 'warn'}
         {#key statusKey}
@@ -741,28 +1015,13 @@
         {/key}
       {/if}
 
-      <div class="flex-none border-t border-border px-4 py-2 text-xs">
-        <ClipMetadata
-          {item}
-          {full}
-          {text}
-          {textIsPartial}
-          {singleFolder}
-          imageDimensions={imagePreview?.size() ?? null}
-          {multi}
-          {host}
-        />
-      </div>
-
-      <footer
-        class="flex min-h-[45px] flex-none items-center justify-end gap-2 border-t border-border px-3 py-2"
-      >
+      <footer class="qb-takebar">
         {#if previewTransfer}
           <div class="qb-transfer-enter flex min-w-0 flex-1 items-center gap-2 pl-1">
             <TransferProgress progress={previewTransfer} variant="preview" />
             <button
               type="button"
-              class="preview-ghost-btn flex-none"
+              class="qb-action shrink-0"
               onmousedown={(event) => event.preventDefault()}
               onclick={() => previewTransfer && clipDetails.cancel(previewTransfer.id)}
             >
@@ -770,77 +1029,108 @@
             </button>
           </div>
         {:else}
-          <div class="qb-fade-enter flex min-w-0 flex-1 items-center justify-end gap-1.5">
-            {#if !multi}
-              <div
-                class="featured relative flex min-w-0 flex-1 items-center gap-0.5"
-                class:compact
-                bind:clientWidth={featuredWidth}
+          <div
+            class="flex min-w-0 flex-1 items-center gap-0.5"
+            bind:clientWidth={actionWidth}
+            class:compact={actionWidth < (chinese || isUrl ? 207 : 240)}
+            class:icons={actionWidth < 158}
+          >
+            {#if active}
+              <button
+                type="button"
+                class="qb-action"
+                title={selectedLabel + ' Esc'}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={clearSelection}
               >
-                {#each featured as action, index (action.id)}
+                <X size={15} class="shrink-0" /><span class="truncate" aria-live="polite">
+                  {selectedLabel}
+                </span>
+              </button>
+              {#if fragments.length > 1 && itemType !== 'files' && clipboardStore.autoPaste}
+                <button
+                  type="button"
+                  class="qb-action shrink-0"
+                  aria-label={t.sequence}
+                  title={t.sequence}
+                  disabled={clipActions.isUsing || fragments.length > 10000}
+                  onmousedown={(event) => event.preventDefault()}
+                  onclick={() => clipActions.startFragments(fragments)}
+                >
+                  {#if actionWidth < 207}
+                    <ListOrdered size={16} />
+                  {:else}
+                    {chinese ? '逐条粘贴' : t.sequence}
+                  {/if}
+                </button>
+              {/if}
+            {:else}
+              <div class="featured flex min-w-0 gap-0.5">
+                {#each featured as action (action.id)}
                   {@const Icon = actionIcons[action.id]}
                   <button
                     type="button"
-                    class="preview-ghost-btn min-w-0 gap-1"
-                    title={action.label}
+                    class="qb-action"
+                    title={action.disabled ? t.cannotEditTruncated : action.label}
                     aria-label={action.label}
-                    disabled={clipActions.isUsing}
+                    aria-pressed={action.id === 'format' ? flipFormat : undefined}
+                    disabled={clipActions.isUsing || action.disabled}
                     onmousedown={(event) => event.preventDefault()}
                     class:suggested={(activeTip === 'join' && action.id === 'joinLines') ||
                       (activeTip === 'clean' && action.id === 'cleanLinks')}
-                    onclick={() => runQuickAction(action, host, full?.text)}
+                    onclick={() => {
+                      if (action.id === 'format') flipFormat = !flipFormat;
+                      else void runQuickAction(action, host, full?.text);
+                    }}
                   >
-                    <Icon size={compact && index > 0 ? 16 : 14} class="shrink-0" />
-                    <span class="featured-label truncate">{featuredLabel(action)}</span>
+                    <Icon size={16} class="shrink-0" />
+                    <span class="featured-label truncate">
+                      {action.id === 'edit' ? (chinese ? '编辑' : 'Edit') : featuredLabel(action)}
+                    </span>
                   </button>
                 {/each}
-                <div aria-hidden="true" class="featured-measure" bind:clientWidth={featuredNeeded}>
-                  {#each featured as action (action.id)}
-                    {@const Icon = actionIcons[action.id]}
-                    <span class="preview-ghost-btn gap-1">
-                      <Icon class="h-3.5 w-3.5 shrink-0" />{featuredLabel(action)}
-                    </span>
-                  {/each}
-                </div>
               </div>
               <button
                 type="button"
-                class="preview-ghost-btn gap-1 transition-opacity duration-150 {clipboardStore.autoPaste &&
-                copied === 'item'
-                  ? 'qb-success-text'
-                  : ''}"
-                disabled={clipActions.isUsing || fileMissing}
+                class="qb-action shrink-0"
+                class:suggested={activeTip === 'menu'}
+                title={t.actions + ' ' + quickbarLabel('moreActions')}
+                aria-label={t.actions}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                disabled={clipActions.isUsing}
                 onmousedown={(event) => event.preventDefault()}
-                onclick={() =>
-                  clipboardStore.autoPaste
-                    ? void handleCopy()
-                    : void clipActions.useClip(item, 'opposite')}
+                onclick={onMenu}
               >
-                {#if clipboardStore.autoPaste && copied === 'item'}
-                  <Check class="h-3.5 w-3.5" />
-                  {t.copied}
-                {:else}
-                  {clipboardStore.autoPaste ? t.copy : t.paste}
-                {/if}
+                <MoreHorizontal size={16} />
               </button>
             {/if}
+          </div>
+          <div class="take flex min-w-0 items-center gap-1">
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:opacity-45"
-              disabled={clipActions.isUsing || !canUseSelection}
+              class="qb-action shrink-0"
+              disabled={clipActions.isUsing || blocked}
               onmousedown={(event) => event.preventDefault()}
-              onclick={() => onUseSelection()}
+              onclick={() => take('opposite', false, clipboardStore.autoPaste)}
             >
-              {copied === 'item' && (!clipboardStore.autoPaste || multi)
-                ? t.copied
-                : multi
-                  ? selectionAction
-                  : remote && remoteResumable
-                    ? labels.resume
-                    : clipboardStore.autoPaste
-                      ? t.paste
-                      : t.copy}
-              <span class="text-[10px] opacity-65">{shortcutLabel('Enter')}</span>
+              {#if clipboardStore.autoPaste && copied === 'item'}
+                <Check size={14} />{t.copied}
+              {:else}
+                {clipboardStore.autoPaste ? t.copy : t.paste}
+              {/if}
+            </button>
+            <button
+              type="button"
+              class="qb-go"
+              title={primary}
+              disabled={clipActions.isUsing || blocked}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => take('default')}
+            >
+              {#if targetIcon}<img src={targetIcon} alt="" width="18" height="18" />{/if}
+              <span>{primary}</span>
+              {#if !cyclingLabel}<kbd>{shortcutLabel('Enter')}</kbd>{/if}
             </button>
           </div>
         {/if}
@@ -853,78 +1143,109 @@
   fieldset:disabled :global(button) {
     pointer-events: none;
   }
-  .featured {
-    container-type: inline-size;
+  .tinted {
+    background: var(--tint);
+    --foreground: rgb(var(--ink));
+    --muted-foreground: rgb(var(--ink)/0.74);
+    --pin-accent: var(--foreground);
+    --qb-hover: rgb(var(--ink)/0.1);
+    --qb-pick: rgb(var(--ink)/0.18);
+    --primary: var(--foreground);
+    --primary-foreground: var(--tint);
+  }
+  .preview-body {
+    scrollbar-width: thin;
+    scrollbar-color: var(--qb-divider) transparent;
+  }
+  .preview-body :global(.cells) {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    min-width: 100%;
+  }
+  .preview-body :global(.cell) {
+    border-right: 0;
+    padding: 0;
+  }
+  .cell-value {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0 10px;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
+    cursor: cell;
+    text-align: right;
   }
-  .featured .preview-ghost-btn {
-    padding-inline: 0.375rem;
+  .cell-value.first {
+    text-align: left;
   }
-  .featured button + button {
-    flex-shrink: 0;
+  .cell-value.heading {
+    color: var(--muted-foreground);
+    font-size: 12.5px;
   }
-  .featured-measure {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    display: flex;
-    gap: 0.125rem;
-    visibility: hidden;
-    pointer-events: none;
+  .cell-value:hover {
+    background: var(--qb-hover);
   }
-  .compact button + button .featured-label {
-    display: none;
+  .cell-value[aria-pressed='true'] {
+    background: var(--qb-pick);
   }
-  @container (width < 11rem) {
-    .featured .preview-ghost-btn {
-      padding-inline: 0.25rem;
-    }
-  }
-  button.suggested,
-  button.preview-icon-btn.suggested {
-    color: var(--primary);
-    background: var(--qb-selection);
+  .preview-body :global(.last-row .cell-value) {
+    font-weight: 600;
   }
   :global(.qb-preview .preview-icon-btn) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.625rem;
-    height: 1.625rem;
-    border-radius: 5px;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
     color: var(--muted-foreground);
   }
   :global(.qb-preview .preview-icon-btn:hover:not(:disabled)) {
     background: var(--qb-hover);
     color: var(--foreground);
   }
-  :global(.qb-preview .preview-icon-btn:disabled) {
-    opacity: 0.35;
-    pointer-events: none;
-  }
-  .preview-icon-btn.is-pinned {
-    color: var(--pin-accent);
-  }
-  .preview-icon-btn.is-pinned:hover {
+  .preview-icon-btn.pinned {
     color: var(--pin-accent);
   }
   .preview-icon-btn.is-danger:hover {
     color: var(--destructive);
   }
-  .preview-ghost-btn {
-    display: inline-flex;
-    align-items: center;
-    height: 1.75rem;
-    padding: 0 0.5rem;
-    border-radius: 5px;
-    font-size: 12px;
-    color: var(--muted-foreground);
+  button.suggested {
+    color: var(--primary);
+    background: var(--qb-selection);
   }
-  .preview-ghost-btn:hover:not(:disabled) {
-    background: var(--qb-hover);
-    color: var(--foreground);
+  .take {
+    max-width: 62%;
   }
-  .preview-ghost-btn:disabled {
-    opacity: 0.4;
+  .compact .featured button:nth-child(2) span,
+  .icons .featured button span {
+    display: none;
+  }
+  .icons .featured .qb-action {
+    padding-inline: 5px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .preview-body {
+      animation: preview-show 110ms ease-out;
+    }
+    .pinned :global(svg) {
+      animation: preview-pop 220ms var(--qb-ease);
+    }
+    @keyframes preview-show {
+      from {
+        opacity: 0.2;
+      }
+    }
+    @keyframes preview-pop {
+      from {
+        scale: 0.6;
+      }
+    }
   }
 </style>

@@ -1,7 +1,12 @@
 import Papa from 'papaparse';
 
 export type Span = { start: number; end: number };
-export type Content = { text: string; cells: Span[]; columns: number };
+export type Content = {
+  text: string;
+  cells: Span[];
+  columns: number;
+  blocks?: ReadonlyMap<string, 'heading' | 'bullet'>;
+};
 
 const blocks = new Set([
   'DIV',
@@ -76,6 +81,13 @@ function htmlRows(html: string) {
   const tables = [...template.content.querySelectorAll('table')].filter(
     (table) => !table.parentElement?.closest('table')
   );
+  const blocks = new Map<string, 'heading' | 'bullet'>();
+  if (!tables.length) {
+    for (const node of template.content.querySelectorAll('h1,h2,h3,h4,h5,h6,li')) {
+      const value = node.textContent?.trim();
+      if (value) blocks.set(value, node.tagName === 'LI' ? 'bullet' : 'heading');
+    }
+  }
   const rows: (HTMLTableCellElement | null)[][] = [];
   let width = 0;
   for (const table of tables) {
@@ -99,7 +111,7 @@ function htmlRows(html: string) {
     }
     for (const row of grid) rows.push(row);
   }
-  return { rows, width, count: tables.length };
+  return { rows, width, count: tables.length, blocks };
 }
 
 export function tableContent(values: string[], columns: number): Content {
@@ -114,8 +126,8 @@ export function tableContent(values: string[], columns: number): Content {
 }
 
 export function splitContent(text: string, html: string | null = null): Content {
-  const plain = { text, cells: [], columns: 0 };
   const table = html ? htmlRows(html) : null;
+  const plain: Content = { text, cells: [], columns: 0, blocks: table?.blocks };
   if (!table?.count && !text.includes('\t')) return plain;
   if (table?.count && table.rows.length * table.width <= 1) return plain;
   const { data, errors } = Papa.parse<string[]>(text, { delimiter: '\t' });

@@ -406,7 +406,15 @@ class ClipDetails {
 export const clipDetails = new ClipDetails();
 
 export function trackSplitTable(detail: () => ClipDetail | null, hasHtml: () => boolean) {
-  let resolved = $state.raw<{ source: ClipDetail; table: boolean | null }>();
+  const content = trackSplitContent(detail, hasHtml);
+  return () => {
+    const value = content();
+    return value ? !!value.columns : value;
+  };
+}
+
+export function trackSplitContent(detail: () => ClipDetail | null, hasHtml: () => boolean) {
+  let resolved = $state.raw<{ source: ClipDetail; content: Content | null }>();
   const candidate = $derived.by(() => {
     const source = detail();
     if (
@@ -426,13 +434,13 @@ export function trackSplitTable(detail: () => ClipDetail | null, hasHtml: () => 
     void clipDetails
       .forSplit(source, hasHtml())
       .then((content) => {
-        if (!signal.aborted) resolved = { source, table: !!content.columns };
+        if (!signal.aborted) resolved = { source, content };
       })
       .catch((error) => {
         if (signal.aborted) return;
-        resolved = { source, table: null };
+        resolved = { source, content: null };
         toastStore.add(userError(error, 'loadContentFailed'), 'error');
       });
   });
-  return () => (!candidate ? false : resolved?.source === candidate ? resolved.table : undefined);
+  return () => (!candidate ? false : resolved?.source === candidate ? resolved.content : undefined);
 }

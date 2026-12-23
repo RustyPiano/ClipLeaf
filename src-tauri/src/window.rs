@@ -198,6 +198,14 @@ pub fn toggle_quickbar_with_panel(
         }
     };
     if visible && (focused || no_focus_open) {
+        if !app
+            .state::<crate::AppState>()
+            .settings
+            .get()
+            .onboarding_completed
+        {
+            return quickbar.emit("onboarding-open", ()).map_err(to_string);
+        }
         if window_pinned() || *panel_store.lock().unwrap() == panel {
             return hide_quickbar_and_restore(app, foreground_store);
         }
@@ -466,6 +474,7 @@ fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bo
             }
         }
     }
+    crate::shortcuts::hold::cancel();
     window.hide().map_err(to_string)?;
     WINDOW_PINNED.store(false, Ordering::SeqCst);
     window.emit(QUICKBAR_HIDDEN_EVENT, ()).map_err(to_string)?;
@@ -485,7 +494,7 @@ fn register_settings_events(window: &WebviewWindow) {
     });
 }
 
-fn get_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
+pub(crate) fn get_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
     app.get_webview_window(label)
         .ok_or_else(|| format!("Window '{label}' is not available"))
 }

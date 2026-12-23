@@ -33,7 +33,8 @@ test.describe('remote files', () => {
     await expect(preview).toContainText('Changed since copying');
     await expect(preview).toContainText('Office PC is offline');
     await expect(page.locator('#clip-item-remote-0')).not.toContainText('Office PC is offline');
-    await expect(preview.locator('footer button:enabled')).toHaveCount(0);
+    await expect(preview.locator('footer .take button:enabled')).toHaveCount(0);
+    await expect(preview.getByRole('button', { name: 'Item actions' })).toBeEnabled();
     await input.press('Shift+F10');
     await expect(page.getByRole('menuitem').first()).toBeDisabled();
     await page.keyboard.press('Escape');
@@ -266,8 +267,7 @@ test.describe('remote files', () => {
       await expect.poll(() => fetched(page)).toEqual(['remote-0', 'remote-1', 'remote-1']);
       await finish(page, 'remote-1');
       if (command === 'paste_clips') {
-        await expect(page.locator('[data-result=merge]')).toBeVisible();
-        await page.keyboard.press('Enter');
+        await expect.poll(async () => (await calls(page, command))[0]?.args.bundleFiles).toBe(true);
       }
       await expect
         .poll(async () => (await calls(page, command))[0]?.args.ids)
@@ -289,7 +289,7 @@ test('remote clips show the computer in the list and keep the source filter in t
       sourceDevice: w.peer.name,
     });
   });
-  const row = page.getByRole('row').first().locator('.row-meta');
+  const row = page.getByRole('row').first().locator('.clip-hit');
   await expect(row).toContainText('Office PC');
   await expect(row).not.toContainText('Editor');
   const metadata = page.locator('aside dl');

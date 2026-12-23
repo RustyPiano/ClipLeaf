@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { fade } from 'svelte/transition';
   import Toast from './Toast.svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
@@ -26,7 +25,7 @@
   import { i18n } from '$lib/i18n';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { shortcutLabel } from '$lib/utils/shortcut';
-  import { isWindows } from '$lib/utils/platform';
+  import { isWindows, isLinux } from '$lib/utils/platform';
   import {
     selectionActions,
     contentActions,
@@ -42,7 +41,6 @@
   import { createQuickbarHover } from '$lib/utils/quickbar-hover';
   import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
   import QuickBarHints from './quickbar/QuickBarHints.svelte';
-  import QuickBarMenu, { type FooterMenu } from './quickbar/QuickBarMenu.svelte';
   import TemplateEditor from './quickbar/TemplateEditor.svelte';
   import ActionResult from './quickbar/ActionResult.svelte';
   import ClipList from './quickbar/ClipList.svelte';
@@ -51,7 +49,9 @@
   import PermissionCheck from '$lib/components/PermissionCheck.svelte';
   import Onboarding from '$lib/components/Onboarding.svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import { PanelRight, Pin, Settings, Smartphone } from 'lucide-svelte';
+  import SettingsPage from '../../routes/settings/+page.svelte';
+  import SelectionPreview from './quickbar/SelectionPreview.svelte';
+  import { ArrowDownCircle, PanelRight, Pin, Settings, Smartphone, Sparkles } from 'lucide-svelte';
 
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted);
@@ -74,8 +74,6 @@
   let splitEditor = $state<SplitEditor>();
   const editorOpen = $derived(!!annotation || !!splitting || !!editor || !!splitEditor);
   const selectedClips = $derived(selectionStore.selectedItems(displayItems));
-  let footerMenu = $state.raw<FooterMenu>();
-  const actionsOpen = $derived(!!footerMenu);
 
   let viewportWidth = $state(window.innerWidth);
   let resizing = $state(false);
@@ -86,7 +84,7 @@
   const form = $derived(clipActions.form);
   let templateEditor = $state<TemplateEditor>();
   const showPreview = $derived(
-    !!form || !!result || (!!selectedItem && (narrow ? narrowOpen : previewEnabled))
+    !!form || !!result || (narrow ? narrowOpen && !!selectedItem : previewEnabled)
   );
   const labelEditorVisible = $derived(list?.isVisible(clipboardStore.editingLabelId) ?? false);
   const editing = $derived(
@@ -112,7 +110,6 @@
   );
   const stitching = $derived(multiCount >= 2 && multiCount === selectedImageCount);
   const skippedImages = $derived(stitching ? 0 : selectedImageCount);
-  const mergeCount = $derived(multiCount - skippedImages);
   const mergeAction = $derived(
     multiCount >= 2 && selectedClips.length === multiCount
       ? selectionActions(selectedClips)[0][0]
@@ -155,7 +152,9 @@
 
   function requestQuickbarFocus() {
     if (!isWindows || document.hasFocus()) return;
-    void invoke('request_quickbar_focus').catch((error) => toastStore.add(userError(error), 'error'));
+    void invoke('request_quickbar_focus').catch((error) =>
+      toastStore.add(userError(error), 'error')
+    );
   }
 
   type BackendKeyEvent = {
@@ -181,13 +180,29 @@
     );
   }
 
-  function openSettings(tab?: string) {
+  let settingsTab = $state<string>();
+  let selectionView = $state<SelectionPreview>();
+
+  function closeSettings() {
+    settingsTab = undefined;
+    hover.disarm();
+    void tick().then(focusSearch);
+  }
+
+  function openSettings(tab = 'general') {
+    if (!onboardingOpen) {
+      requestQuickbarFocus();
+      hover.disarm();
+      menu = undefined;
+      settingsTab = tab;
+      return;
+    }
     invoke('open_settings_window', { tab }).catch((error) =>
       toastStore.add(userError(error), 'error')
     );
   }
 
-  function resetPanel(panel: QuickBarPanel, unfocused = false) {
+  function resetPanel(panel: QuickBarPanel, unfocused = false, preserveFilter = false) {
     clipActions.form = null;
     clipboardStore.leaveCopyHistory();
     result = null;
@@ -196,8 +211,9 @@
     const changed = selectionStore.panel !== panel;
     selectionStore.reset(panel);
     clipboardStore.syncQuickbarPanel(panel);
-    clipboardStore.setFilter('all', null, changed);
-    footerMenu = undefined;
+    if (preserveFilter)
+      clipboardStore.setFilter(clipboardStore.filter, clipboardStore.sourceApp, changed);
+    else clipboardStore.setFilter('all', null, changed);
     if (panel === 'recent') clipboardStore.resetRecentPagination();
     list?.scrollToTop();
     if (unfocused) (document.activeElement as HTMLElement | null)?.blur();
@@ -212,18 +228,7 @@
     })
   );
   let preview = $state<ClipPreview>();
-  let menu = $state<{
-    id: string;
-    x: number;
-    y: number;
-    anchor?: 'row' | 'preview' | 'selection';
-    search?: boolean;
-    keyboard?: boolean;
-  } | null>(null);
-  const menuShown = $derived(
-    actionsOpen || (!!menu && menu.id === selectedItem?.id && !clipboardStore.interactionPending)
-  );
-  let menuLayer: HTMLElement | undefined;
+  let menu = $state<{ id: string; anchor?: 'row' | 'preview' }>();
   let quickbar: HTMLDivElement;
   let newsOpen = $state(false);
   let showNews = $state(false);
@@ -235,19 +240,12 @@
   let pasteTarget = $state<string | null>(null);
 
   $effect(() => {
-    if (
-      form ||
-      annotation ||
-      splitting ||
-      confirmStore.open ||
-      phoneLink.dialog ||
-      newsOpen
-    )
+    if (form || annotation || splitting || confirmStore.open || phoneLink.dialog || newsOpen)
       requestQuickbarFocus();
   });
 
   $effect(() => {
-    if (!clipboardStore.keepOpen || !clipboardStore.autoPaste) {
+    if (!quickbarOpen || !clipboardStore.autoPaste || isLinux) {
       pasteTarget = null;
       return;
     }
@@ -323,7 +321,7 @@
       !clipboardStore.interactionPending &&
       !!selectedItem &&
       !menu &&
-      !actionsOpen &&
+      settingsTab === undefined &&
       !result &&
       !editorOpen &&
       !labelEditorVisible &&
@@ -409,7 +407,6 @@
 
   async function changeRecording(paused: boolean) {
     if (recordingBusy) return;
-    footerMenu = undefined;
     recordingBusy = true;
     try {
       await invoke('set_capture_paused', { paused });
@@ -422,63 +419,16 @@
   }
 
   $effect(() => {
-    if (menu && (clipboardStore.interactionPending || selectedItem?.id !== menu.id)) menu = null;
-  });
-
-  $effect(() => {
-    if (footerMenu?.kind === 'phone' && !phoneLink.connected) closeMenu();
-  });
-
-  function retireMenu(layer: HTMLElement) {
-    for (const panel of layer.querySelectorAll('.qb-popover-panel')) {
-      panel.setAttribute('aria-hidden', 'true');
-    }
-    for (const node of layer.querySelectorAll(
-      '.qb-popover-panel [id], .qb-popover-panel[id], [data-active]'
-    )) {
-      node.removeAttribute('id');
-      node.removeAttribute('data-active');
-    }
-  }
-
-  function fadeMenu(layer: HTMLElement) {
-    return fade(layer, { duration: prefersReducedMotion.current ? 0 : 80 });
-  }
-
-  $effect.pre(() => {
-    if (!menuShown && menuLayer) retireMenu(menuLayer);
+    if (menu && (clipboardStore.interactionPending || selectedItem?.id !== menu.id))
+      menu = undefined;
   });
 
   function closeMenu() {
     hover.disarm();
-    menu = null;
-    footerMenu = undefined;
-    focusSearch();
-  }
-
-  function toggleFooterMenu(
-    kind: FooterMenu['kind'],
-    event: MouseEvent & { currentTarget: HTMLButtonElement }
-  ) {
-    if (footerMenu?.kind === kind) return closeMenu();
-    requestQuickbarFocus();
-    if (result) closeResult();
-    hover.disarm();
-    menu = null;
-    footerMenu = { kind, button: event.currentTarget, keyboard: event.detail === 0 };
-  }
-
-  async function openRowMenu(search: boolean) {
-    if (!selectedItem || editing || clipboardStore.interactionPending || clipActions.isUsing)
-      return;
-    if (!list?.rowInView(selectedIndex)) {
-      list?.revealSelection();
-      await tick();
-    }
-    const bounds = document
-      .getElementById('clip-item-' + selectedItem?.id)
-      ?.getBoundingClientRect();
-    openMenu(selectedIndex, bounds?.left ?? 16, bounds?.bottom ?? 90, undefined, search, true);
+    menu = undefined;
+    void tick().then(() => {
+      if (!editing && !editorOpen && !phoneLink.dialog && !confirmStore.open) focusSearch();
+    });
   }
 
   async function showResult(action: Action, original: string) {
@@ -511,7 +461,7 @@
     if (!form) return;
     hover.disarm();
     result = null;
-    menu = null;
+    menu = undefined;
     if (!displayItems.some((item) => item.id === form.item.id && item.isPinned)) closeTemplate();
   });
 
@@ -533,13 +483,7 @@
     if (selectedItem?.id === result?.id) selectionStore.cancelUse();
     result = null;
     void tick().then(() => {
-      if (
-        !editorOpen &&
-        !menu &&
-        !actionsOpen &&
-        !editing &&
-        !document.activeElement?.closest('[data-row-editor]')
-      )
+      if (!editorOpen && !menu && !editing && !document.activeElement?.closest('[data-row-editor]'))
         focusSearch();
     });
   }
@@ -593,39 +537,19 @@
     if (multiCount || !row || target.closest('[data-row-editor]')) return;
     event.preventDefault();
     const idx = Number(row.getAttribute('aria-rowindex')) - 1;
-    openMenu(idx, event.clientX, event.clientY);
+    openMenu(idx);
   }
 
-  function openButtonMenu(index: number, button: HTMLButtonElement) {
-    const bounds = button.getBoundingClientRect();
-    openMenu(
-      index,
-      multiCount ? bounds.left : bounds.right,
-      bounds.bottom + 4,
-      multiCount ? 'selection' : button.closest('.clip-row') ? 'row' : 'preview',
-      false,
-      document.activeElement === button
-    );
-  }
-
-  function openMenu(
-    index: number,
-    x: number,
-    y: number,
-    anchor?: 'row' | 'preview' | 'selection',
-    search = false,
-    keyboard = false
-  ) {
+  function openMenu(index: number, anchor?: 'row' | 'preview') {
     if (clipboardStore.interactionPending || editing || clipActions.isUsing) return;
     requestQuickbarFocus();
     const item = displayItems[index];
     if (!item) return;
-    footerMenu = undefined;
     hover.disarm();
     selectionStore.setSelectedIndex(index, displayItems);
     if (result) closeResult();
     if (!multiCount) tips.learn('menu');
-    menu = { id: item.id, x, y, anchor, search, keyboard };
+    menu = { id: item.id, anchor };
     fileRefresh++;
   }
 
@@ -681,8 +605,9 @@
       displayItems,
       selectedIndex,
       showPreview,
-      menuOpen: actionsOpen || !!menu,
+      menuOpen: settingsTab !== undefined || !!menu,
       blocked:
+        !!cyclingId ||
         clipboardStore.interactionPending ||
         editing ||
         editorOpen ||
@@ -724,7 +649,8 @@
     }
     const selected = [...selectionStore.selectedIds];
     if (slot === undefined && selected.length >= 2) {
-      if (mergeAction) await runQuickAction(mergeAction, host);
+      if (selectionView) await selectionView.take(mode);
+      else if (mergeAction) await runQuickAction(mergeAction, host);
     } else {
       const item =
         slot === undefined && selected.length === 1
@@ -742,14 +668,12 @@
   }
 
   async function clearHistory() {
-    footerMenu = undefined;
     await clipboardStore.clearNonPinned();
     focusSearch();
   }
 
   function openNewPinned() {
     requestQuickbarFocus();
-    footerMenu = undefined;
     if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
     resetPanel('pinned');
     clipboardStore.newFavoriteOpen = true;
@@ -761,7 +685,7 @@
     if (
       clipboardStore.keepOpen &&
       event.button === 0 &&
-      target.closest('.qb-header, .qb-footer') &&
+      target.closest('.qb-header, .qb-preview header') &&
       !target.closest('button, input, [role=menu], kbd, span')
     ) {
       event.preventDefault();
@@ -771,17 +695,9 @@
     }
   }
 
-  function handleWindowFocusIn(event: FocusEvent) {
-    if (!menu && !actionsOpen) return;
-    const target = event.target as HTMLElement;
-    if (target.closest('[role=menu], .qb-footer [aria-haspopup="menu"]')) return;
-    menu = null;
-    footerMenu = undefined;
-  }
-
   function handleEscape() {
     if (
-      preview?.clearImageSelection() ||
+      preview?.clearSelection() ||
       clipDetails.cancelActive(previewTransfer?.id ?? selectedItem?.id)
     )
       return;
@@ -803,8 +719,82 @@
     }
   }
 
+  let holdId = 0;
+  let cyclingId = $state<string>();
+  const cyclingLabel = $derived(
+    cyclingId
+      ? i18n.locale === 'zh-CN'
+        ? clipboardStore.autoPaste
+          ? '松开粘贴'
+          : '松开复制'
+        : clipboardStore.autoPaste
+          ? 'Release to paste'
+          : 'Release to copy'
+      : null
+  );
+
+  function cancelHold() {
+    holdId = 0;
+    cyclingId = undefined;
+  }
+
+  function canCycle() {
+    return (
+      quickbarOpen &&
+      !!selectedItem &&
+      !editing &&
+      !menu &&
+      !form &&
+      !multiCount &&
+      !result &&
+      !settingsTab &&
+      !editorOpen &&
+      !newsOpen &&
+      !phoneLink.dialog &&
+      !confirmStore.open &&
+      !clipboardStore.interactionPending &&
+      !clipActions.isUsing
+    );
+  }
+
+  function cycle(delta: number) {
+    if (!canCycle()) return cancelHold();
+    hover.disarm();
+    selectionStore.move(delta, displayItems);
+    cyclingId = selectionStore.selectedId ?? undefined;
+    list?.revealSelection();
+  }
+
+  function handleHold([phase, id]: [string, number]) {
+    if (phase === 'start') {
+      if (canCycle()) holdId = id;
+      return;
+    }
+    if (id !== holdId) return;
+    if (phase === 'next') return cycle(1);
+    const take =
+      phase === 'release' &&
+      cyclingId !== undefined &&
+      cyclingId === selectedItem?.id &&
+      canCycle();
+    cancelHold();
+    if (take) void useSelection();
+  }
+
   function handleKey(event: KeyboardEvent) {
-    if (editorOpen || clipActions.dragging || phoneLink.dialog) return;
+    if (holdId && !['Shift', 'Meta', 'Control', 'Alt'].includes(event.key)) {
+      if (
+        ['ArrowUp', 'ArrowDown'].includes(event.key) &&
+        !event.isComposing &&
+        event.keyCode !== 229
+      ) {
+        event.preventDefault();
+        cycle(event.key === 'ArrowUp' ? -1 : 1);
+        return;
+      }
+      cancelHold();
+    }
+    if (settingsTab !== undefined || editorOpen || clipActions.dragging || phoneLink.dialog) return;
     if (form) return templateEditor?.handleKey(event);
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (list?.isReordering()) {
@@ -812,10 +802,10 @@
       if (event.key === 'Escape') list.cancelReorder();
       return;
     }
-    if (menu || actionsOpen) return;
+    if (menu) return;
     if (
       event.key === 'Escape' &&
-      (preview?.clearImageSelection() ||
+      (preview?.clearSelection() ||
         clipDetails.cancelActive(previewTransfer?.id ?? selectedItem?.id))
     ) {
       event.preventDefault();
@@ -851,7 +841,7 @@
     }
     if (action === 'moreActions') {
       event.preventDefault();
-      if (!event.repeat) openRowMenu(true);
+      if (!event.repeat) openMenu(selectedIndex);
       return;
     }
     if (
@@ -870,20 +860,42 @@
     }
     if (event.key === 'ContextMenu' || action === 'actions') {
       event.preventDefault();
-      openRowMenu(false);
+      openMenu(selectedIndex);
       return;
     }
     if (result) {
       resultView?.handleKey(event);
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     }
+    const horizontal = event.key === 'ArrowRight' || event.key === 'ArrowLeft';
+    if (
+      horizontal &&
+      !event.shiftKey &&
+      !mod &&
+      !event.altKey &&
+      !editing &&
+      !clipboardStore.interactionPending &&
+      target.id === SEARCH_INPUT_ID &&
+      !clipboardStore.searchQuery &&
+      !preview?.hasSelection() &&
+      (selectionView?.cycle(event.key === 'ArrowRight' ? 1 : -1) ||
+        list?.moveHorizontal(event.key === 'ArrowRight' ? 1 : -1))
+    ) {
+      hover.disarm();
+      event.preventDefault();
+      return;
+    }
+    if (preview?.handleKey(event)) return;
     if (
       action === 'copy' &&
-      selectedItem?.contentType === 'image' &&
+      !preview &&
+      !editing &&
       !clipboardStore.interactionPending &&
-      !editing
+      !window.getSelection()?.toString() &&
+      (!(target instanceof HTMLInputElement) || target.selectionStart === target.selectionEnd)
     ) {
-      if (event.repeat || preview?.copyImage()) event.preventDefault();
+      event.preventDefault();
+      if (!event.repeat) void useSelection(clipboardStore.autoPaste ? 'opposite' : 'default');
       return;
     }
     if (event.key === 'Escape') {
@@ -896,7 +908,7 @@
     if (clipboardStore.interactionPending && event.key !== 'Enter' && action !== 'slot') return;
     if (action === 'switchPanel' && !(event.altKey && clipboardStore.searchQuery)) {
       event.preventDefault();
-      resetPanel(selectionStore.panel === 'recent' ? 'pinned' : 'recent');
+      resetPanel(selectionStore.panel === 'recent' ? 'pinned' : 'recent', false, true);
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       hover.disarm();
@@ -990,20 +1002,28 @@
       }),
       listen('shortcut-failed', () => void checkShortcuts(true)),
       listen<{ panel?: QuickBarPanel; unfocused?: boolean }>('quickbar-opened', (event) => {
+        cancelHold();
         if (!quickbarOpen) finishHiddenAnimations();
         clipboardStore.leaveCopyHistory();
         clipActions.form = null;
         clipboardStore.quickbarOpen = true;
+        settingsTab = undefined;
         result = null;
-        menu = null;
+        menu = undefined;
         void checkShortcuts();
         hover.disarm();
         if (!prefersReducedMotion.current) {
           openAnimation?.cancel();
-          openAnimation = quickbar.animate([{ opacity: 0.82 }, { opacity: 1 }], {
-            duration: 90,
-            easing: 'ease-out',
-          });
+          openAnimation = quickbar.animate(
+            [
+              { opacity: 0, scale: '0.985' },
+              { opacity: 1, scale: '1' },
+            ],
+            {
+              duration: 130,
+              easing: 'cubic-bezier(.2,.8,.2,1)',
+            }
+          );
         }
         const panel = event.payload?.panel === 'pinned' ? 'pinned' : 'recent';
         const unfocused = event.payload?.unfocused === true;
@@ -1018,14 +1038,12 @@
             selectionStore.selectedId = targetId;
             list?.revealSelection();
             clipboardStore.syncQuickbarPanel(panel);
-            footerMenu = undefined;
             return;
           }
         }
         if (clipboardStore.newFavoriteOpen && panel === 'pinned') {
           selectionStore.panel = 'pinned';
           clipboardStore.syncQuickbarPanel('pinned');
-          footerMenu = undefined;
           return;
         }
         resetPanel(panel, unfocused);
@@ -1035,8 +1053,11 @@
       listen('quickbar-focus-search', focusSearch),
       listen<BackendKeyEvent>('quickbar-key', ({ payload }) => handleBackendKey(payload)),
       listen('quickbar-target-changed', () => targetRevision++, { target: 'main' }),
+      listen<[string, number]>('quickbar-hold', ({ payload }) => handleHold(payload)),
       listen('quickbar-hidden', () => {
+        cancelHold();
         clipboardStore.quickbarOpen = false;
+        settingsTab = undefined;
         openAnimation?.cancel();
         clearTimeout(previewTimer);
         resizing = false;
@@ -1044,19 +1065,18 @@
         clipActions.form = null;
         splitting = undefined;
         editor?.hide();
-        preview?.clearImageSelection();
+        preview?.clearSelection();
         selectionStore.cancelUse();
         confirmStore.cancel();
         hover.disarm();
         list?.cancelReorder();
         result = null;
         tips.reset();
-        menu = null;
+        menu = undefined;
         newsOpen = false;
         phoneLink.closeDialog();
         narrowOpen = false;
         list?.scrollToTop();
-        footerMenu = undefined;
         flushSync();
         finishHiddenAnimations();
       }),
@@ -1078,6 +1098,7 @@
   onresize={() => (viewportWidth = window.innerWidth)}
   onpointermove={hover.pointerMove}
   onpointerdowncapture={(event) => {
+    cancelHold();
     const target = event.target as Element | null;
     if (target?.closest('input, textarea, select, [contenteditable], dialog'))
       requestQuickbarFocus();
@@ -1088,13 +1109,14 @@
     targetRevision++;
   }}
   onblur={() => {
+    cancelHold();
     if (!clipboardStore.keepOpen) selectionStore.cancelUse();
   }}
-  onfocusin={handleWindowFocusIn}
 />
 
 <div
   bind:this={quickbar}
+  data-os={isWindows ? 'win' : isLinux ? 'linux' : 'mac'}
   inert={editorOpen}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
@@ -1124,59 +1146,140 @@
         onDone={() => void tick().then(focusSearch)}
       />
     {/if}
-
-    <SearchBar
-      {resetPanel}
-      activeId={selectedVisible ? selectedItem?.id : undefined}
-      expanded={displayItems.length > 0}
-    />
-    {#if !history}
-      <QuickBarToolbar
-        {displayItems}
-        {mergeLabel}
-        {openNewPinned}
-        onMoreActions={(button) => openButtonMenu(selectedIndex, button)}
-        onMerge={() => void useSelection()}
-        onFilter={(filter) => {
-          clipboardStore.setFilter(filter);
-          list?.scrollToTop();
-        }}
-      />
-    {/if}
-    {#if clipboardStore.capturePaused}
-      <div
-        class="flex items-center justify-between border-b px-4 py-1 text-xs"
-        inert={onboardingOpen}
-        role="status"
-      >
-        {t.capturePausedNotice}
+  </div>
+  {#snippet controls()}
+    <div class="qb-controls flex shrink-0 items-center text-[12px]" inert={!!form}>
+      {#if clipboardStore.update?.latestVersion}
         <button
           type="button"
-          class="px-2 py-1 font-medium text-primary hover:underline"
-          disabled={recordingBusy}
-          onclick={() => changeRecording(false)}
+          class="qb-control text-primary"
+          onmousedown={(event) => event.preventDefault()}
+          aria-label={clipboardStore.update.readyToRestart
+            ? labels.restart
+            : i18n.format(t.newVersionBadge, { version: clipboardStore.update.latestVersion })}
+          onclick={() => openSettings('about')}
         >
-          {labels.resume}
+          <ArrowDownCircle class="size-4" />
         </button>
-      </div>
-    {/if}
-    {#if clipActions.useNotice && !clipboardStore.keepOpen}
-      <p
-        class="border-b border-border px-4 py-1.5 text-xs text-muted-foreground"
-        role="status"
-        inert={onboardingOpen}
+      {:else if showNews && !clipboardStore.keepOpen}
+        <button
+          type="button"
+          class="qb-control"
+          aria-label={guideText.whatsNew}
+          title={guideText.whatsNew}
+          onclick={() => (newsOpen = true)}
+        >
+          <Sparkles class="size-4" />
+        </button>
+      {/if}
+      {#if phoneLink.connected}
+        <button
+          type="button"
+          class="qb-control relative"
+          title={phoneTitle}
+          aria-label={phoneTitle}
+          onclick={() => openSettings('phone')}
+        >
+          <Smartphone class="h-4 w-4" />
+          <span
+            class={[
+              'qb-phone-dot absolute top-[5px] right-[7px] h-[7px] w-[7px] rounded-full bg-[var(--success-accent)]',
+              phoneLink.sending && 'qb-pulse',
+            ]}
+            aria-hidden="true"
+          ></span>
+        </button>
+      {/if}
+
+      {#if !isLinux}
+        <button
+          type="button"
+          class="qb-control"
+          aria-pressed={clipboardStore.keepOpen}
+          title={clipboardStore.keepOpen ? labels.unpinWindow : labels.keepOpen}
+          aria-label={clipboardStore.keepOpen ? labels.unpinWindow : labels.keepOpen}
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => clipboardStore.setKeepOpen(!clipboardStore.keepOpen)}
+        >
+          <Pin class={clipboardStore.keepOpen ? 'size-4 fill-current' : 'size-4'} />
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="qb-control"
+        title={t.settings}
+        aria-label={t.settings}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => openSettings()}
       >
-        {clipActions.useNotice}
-      </p>
-    {/if}
-  </div>
+        <Settings class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="qb-control"
+        title={t.previewToggle}
+        aria-label={t.previewToggle}
+        disabled={!selectedItem}
+        aria-pressed={showPreview}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={togglePreview}
+      >
+        <PanelRight class="h-4 w-4" />
+      </button>
+    </div>
+  {/snippet}
   <div
     class="qb-body relative grid min-h-0 flex-1"
     class:resizing
     class:split={showPreview && !narrow}
-    inert={onboardingOpen}
+    inert={onboardingOpen || settingsTab !== undefined || !!menu}
   >
-    <main inert={!!form || (narrow && showPreview)} class="flex min-w-0 flex-1 flex-col py-1.5">
+    <main inert={!!form || (narrow && showPreview)} class="flex min-w-0 min-h-0 flex-1 flex-col">
+      <SearchBar
+        {controls}
+        activeId={selectedVisible ? selectedItem?.id : undefined}
+        expanded={displayItems.length > 0}
+      />
+      {#if !history}
+        <QuickBarToolbar
+          {displayItems}
+          {mergeLabel}
+          {showPreview}
+          resetPanel={(panel) => resetPanel(panel, false, true)}
+          onMoreActions={() => openMenu(selectedIndex, 'preview')}
+          onMerge={() => void useSelection()}
+          onFilter={(filter) => {
+            clipboardStore.setFilter(filter);
+            list?.scrollToTop();
+          }}
+        />
+      {/if}
+      {#if clipboardStore.capturePaused}
+        <div
+          class="mx-2 mt-0.5 mb-1 flex h-9 shrink-0 items-center justify-between rounded-[9px] bg-[var(--qb-pick)] pl-3 pr-1.5 text-[13px]"
+          inert={onboardingOpen}
+          role="status"
+        >
+          {t.capturePausedNotice}
+          <button
+            type="button"
+            class="px-2 py-1 font-medium text-primary hover:underline"
+            disabled={recordingBusy}
+            onclick={() => changeRecording(false)}
+          >
+            {labels.resume}
+          </button>
+        </div>
+      {/if}
+      {#if clipActions.useNotice && !clipboardStore.keepOpen}
+        <p
+          class="border-b border-border px-4 py-1.5 text-xs text-muted-foreground"
+          role="status"
+          inert={onboardingOpen}
+        >
+          {clipActions.useNotice}
+        </p>
+      {/if}
       <ClipList
         bind:this={list}
         {displayItems}
@@ -1187,7 +1290,6 @@
         {focusSearch}
         {openNewPinned}
         onShowRecent={() => resetPanel('recent')}
-        onScroll={hover.cancel}
         {showPreview}
         featured={rowFeatured}
         onAction={(action) =>
@@ -1200,8 +1302,23 @@
         onReordered={() => tips.learn('reorder')}
         suggestMenu={!showPreview && activeTip === 'menu'}
         menuId={menu?.anchor === 'row' ? menu.id : undefined}
-        onMenu={openButtonMenu}
+        onMenu={(index) => openMenu(index, 'row')}
       />
+      {#if !showPreview || history || activeTip || (clipboardStore.keepOpen && clipActions.useNotice)}
+        <div class="shrink-0 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <QuickBarHints
+            {pasteTarget}
+            {activeTip}
+            onLearn={tips.learn}
+            {editing}
+            {labelEditorVisible}
+            {selectedItem}
+            counts={{ selected: multiCount, skippedImages }}
+            stitchLabel={stitching ? mergeLabel : undefined}
+            backToList={narrow && showPreview}
+          />
+        </div>
+      {/if}
     </main>
 
     {#if showPreview}
@@ -1220,13 +1337,21 @@
               {narrow}
               close={closeResult}
             />{/key}
+        {:else if multiCount > 0 && selectedClips.length === multiCount}
+          <SelectionPreview
+            bind:this={selectionView}
+            items={selectedClips}
+            {mergeAction}
+            {narrow}
+            onBack={togglePreview}
+            onMenu={() => openMenu(selectedIndex, 'preview')}
+          />
         {:else}
           <ClipPreview
+            {cyclingLabel}
+            {pasteTarget}
             bind:this={preview}
             {narrow}
-            {multiCount}
-            {mergeCount}
-            {mergeLabel}
             {activeTip}
             {previewTransfer}
             onLearn={tips.learn}
@@ -1236,166 +1361,23 @@
             item={selectedItem}
             {host}
             menuOpen={menu?.anchor === 'preview'}
-            onMenu={(button) => openButtonMenu(selectedIndex, button)}
+            onMenu={() => openMenu(selectedIndex, 'preview')}
           />
         {/if}
       </aside>
     {/if}
-    {#if quickbarOpen && !editorOpen}<Toast inline />{/if}
+    {#if quickbarOpen && !editorOpen && settingsTab === undefined}<Toast inline />{/if}
   </div>
 
-  {#key quickbarOpen}
-    {#if menuShown}
-      <div
-        class="fixed inset-0 z-40"
-        out:fadeMenu
-        {@attach (node) => {
-          menuLayer = node;
-        }}
-      >
-        <button
-          type="button"
-          class="absolute inset-0"
-          tabindex="-1"
-          aria-label={t.close}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={closeMenu}
-        ></button>
-        {#key footerMenu ?? menu}
-          {#if footerMenu}
-            <QuickBarMenu
-              trigger={footerMenu}
-              close={closeMenu}
-              openSettings={() => openSettings()}
-              {openNewPinned}
-              {changeRecording}
-              {clearHistory}
-              {recordingBusy}
-            />
-          {:else if menu && selectedItem}
-            <ItemMenu
-              selected={selectedClips}
-              item={selectedItem}
-              position={menu}
-              close={closeMenu}
-              {host}
-            />
-          {/if}
-        {/key}
-      </div>
-    {/if}
-  {/key}
+  {#if menu && selectedItem}
+    <ItemMenu selected={selectedClips} item={selectedItem} close={closeMenu} {host} {narrow} />
+  {/if}
+  {#if settingsTab !== undefined}
+    <SettingsPage initialTab={settingsTab} onBack={closeSettings} />
+    <Toast />
+  {/if}
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   {#if phoneLink.dialog}<PhoneLinkDialog restoreFocus={focusSearch} />{/if}
-  <footer
-    class="qb-footer relative flex flex-none items-center justify-between gap-3 px-3.5 py-2 text-[11px] text-muted-foreground"
-    inert={onboardingOpen}
-  >
-    <QuickBarHints
-      {pasteTarget}
-      template={!!preview?.isTemplate()}
-      action={result?.action}
-      {activeTip}
-      onLearn={tips.learn}
-      {editing}
-      {labelEditorVisible}
-      {selectedItem}
-      counts={{ selected: multiCount, skippedImages }}
-      stitchLabel={stitching ? mergeLabel : undefined}
-      backToList={narrow && showPreview}
-    />
-
-    <div class="flex flex-none items-center gap-1" inert={!!form}>
-      {#if clipboardStore.update?.latestVersion}
-        <button
-          type="button"
-          class="rounded-md px-1.5 py-0.5 font-medium text-primary hover:bg-accent"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => openSettings('about')}
-        >
-          {clipboardStore.update.readyToRestart
-            ? labels.restart
-            : clipboardStore.update.progress != null
-              ? t.installing
-              : i18n.format(t.newVersionBadge, { version: clipboardStore.update.latestVersion })}
-        </button>
-      {:else if showNews && !clipboardStore.keepOpen}
-        <button
-          type="button"
-          class="px-1.5 py-1 font-medium text-primary hover:underline"
-          onclick={() => (newsOpen = true)}
-        >
-          {guideText.whatsNew}
-        </button>
-      {/if}
-      <span class="px-1.5 tabular-nums">
-        {i18n.format(labels.count, {
-          n: displayItems.length + (clipboardStore.hasMoreDisplayItems ? '+' : ''),
-        })}
-      </span>
-      {#if phoneLink.connected}
-        <button
-          type="button"
-          class="qb-footer-icon relative flex h-7 w-7 items-center justify-center rounded-md"
-          class:z-40={actionsOpen}
-          title={phoneTitle}
-          aria-label={phoneTitle}
-          aria-expanded={footerMenu?.kind === 'phone'}
-          aria-haspopup="menu"
-          onclick={(event) => toggleFooterMenu('phone', event)}
-        >
-          <Smartphone class="h-4 w-4" />
-          <span
-            class={[
-              'qb-phone-dot absolute top-[5px] right-[7px] h-[7px] w-[7px] rounded-full bg-[var(--success-accent)]',
-              phoneLink.sending && 'qb-pulse',
-            ]}
-            aria-hidden="true"
-          ></span>
-        </button>
-      {/if}
-      {#if clipboardStore.keepOpen}
-        <button
-          type="button"
-          class="qb-footer-icon flex h-7 w-7 items-center justify-center rounded-md"
-          title={labels.unpinWindow}
-          aria-label={labels.unpinWindow}
-          aria-pressed="true"
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => clipboardStore.setKeepOpen(false)}
-        >
-          <Pin class="h-4 w-4" />
-        </button>
-      {/if}
-      <button
-        type="button"
-        class="qb-footer-icon flex h-7 w-7 items-center justify-center rounded-md"
-        title={t.previewToggle}
-        aria-label={t.previewToggle}
-        disabled={!selectedItem}
-        aria-pressed={showPreview}
-        onmousedown={(event) => event.preventDefault()}
-        onclick={togglePreview}
-      >
-        <PanelRight class="h-4 w-4" />
-      </button>
-
-      <div data-actions>
-        <button
-          type="button"
-          class="qb-footer-icon relative flex h-7 w-7 items-center justify-center rounded-md"
-          class:z-40={actionsOpen}
-          title={labels.more}
-          aria-label={labels.more}
-          aria-expanded={footerMenu?.kind === 'gear'}
-          aria-haspopup="menu"
-          onclick={(event) => toggleFooterMenu('gear', event)}
-        >
-          <Settings class="h-4 w-4" />
-        </button>
-      </div>
-    </div>
-  </footer>
 </div>
 {#key quickbarOpen || !!annotation}
   {#if splitting}

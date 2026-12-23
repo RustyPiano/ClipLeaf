@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
-  import { Square, Pencil, Type, Crop, Undo2 } from 'lucide-svelte';
+  import { Square, Pencil, Type, Crop, Redo2, Undo2 } from 'lucide-svelte';
   import ArrowIcon from './ArrowIcon.svelte';
   import CoverIcon from './CoverIcon.svelte';
   import { i18n } from '$lib/i18n';
@@ -14,16 +14,18 @@
     tool,
     color,
     canUndo,
+    canRedo,
     choose,
     paint,
-    undo,
+    step,
   }: {
     tool: Tool;
     color: Color;
     canUndo: boolean;
+    canRedo: boolean;
     choose: (tool: Tool) => void;
     paint: (color: Color) => void;
-    undo: () => void;
+    step: (forward: boolean) => void;
   } = $props();
   const zh = $derived(i18n.locale === 'zh-CN');
   const icons = [Square, ArrowIcon, Pencil, Type, CoverIcon, Crop];
@@ -37,7 +39,7 @@
   );
 </script>
 
-{#each tools as name, i}
+{#each tools as name, i (name)}
   {@const Icon = icons[i]}
   <button
     type="button"
@@ -48,10 +50,11 @@
     onclick={() => choose(name)}
   >
     <Icon size={18} />
+    {#if tool === name}<span class="name">{labels[i]}</span>{/if}
   </button>
 {/each}
 <span class="divider"></span>
-{#each Object.keys(colors) as key, i}
+{#each Object.keys(colors) as key, i (key)}
   {@const name = key as Color}
   <button
     type="button"
@@ -74,12 +77,37 @@
   title={i18n.t.undo + ' · ' + quickbarLabel('undo')}
   disabled={!canUndo}
   onmousedown={(e) => e.preventDefault()}
-  onclick={undo}
+  onclick={() => step(false)}
 >
   <Undo2 size={18} />
 </button>
+<button
+  type="button"
+  aria-label={i18n.t.redo}
+  title={i18n.t.redo + ' · ' + quickbarLabel('redo')}
+  disabled={!canRedo}
+  onmousedown={(event) => event.preventDefault()}
+  onclick={() => step(true)}
+>
+  <Redo2 size={18} />
+</button>
 
 <style>
+  .name {
+    display: none;
+  }
+  @media (min-width: 795px) {
+    button:not(.swatch)[aria-pressed='true'] {
+      width: auto;
+      display: flex;
+      gap: 6px;
+      padding: 0 9px;
+    }
+    .name {
+      display: inline;
+      font-size: 13px;
+    }
+  }
   button :global(svg) {
     stroke-width: 2;
   }
@@ -87,7 +115,7 @@
     display: grid;
     place-items: center;
     width: 34px;
-    height: 32px;
+    height: 34px;
     border-radius: 7px;
     color: var(--muted-foreground);
   }
@@ -102,11 +130,11 @@
     color: var(--foreground);
   }
   .swatch {
-    width: 24px;
+    width: 28px;
   }
   .swatch span {
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     border-radius: 50%;
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent);
   }

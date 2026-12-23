@@ -1,10 +1,7 @@
 const zh = {
-  shortcuts: '键盘快捷键',
-  more: '设置和更多',
   searchActions: '搜索操作',
   from: '来自 {app}',
   done: '完成',
-  count: '{n} 条',
   drag: '把这一行拖到桌面或聊天窗口，就是一个文件',
   menu: '右键或点「…」查看这一条能做的所有事',
   keepOpen: '保持窗口打开',
@@ -38,12 +35,9 @@ const zh = {
   nextOption: '下一个选项',
 };
 const en: typeof zh = {
-  shortcuts: 'Keyboard shortcuts',
-  more: 'Settings and more',
   searchActions: 'Search actions',
   from: 'From {app}',
   done: 'Done',
-  count: '{n} items',
   drag: 'Drag this row to the desktop or a chat to drop it as a file',
   menu: 'Right-click or click … to see everything you can do with this item',
   keepOpen: 'Keep open',

@@ -602,7 +602,7 @@ impl ClipStorage {
         Ok(())
     }
 
-    pub fn count_expired(&self, days: u8) -> Result<usize> {
+    pub fn count_expired(&self, days: u16) -> Result<usize> {
         if days == 0 {
             return Ok(0);
         }
@@ -613,7 +613,7 @@ impl ClipStorage {
         )
     }
 
-    pub fn trim_history(&self, limit: usize, days: u8) -> Result<Vec<String>> {
+    pub fn trim_history(&self, limit: usize, days: u16) -> Result<Vec<String>> {
         let cutoff = (days != 0).then(|| current_timestamp() - f64::from(days) * 86400.0);
         let tx = self.conn.unchecked_transaction()?;
         let removed = self.prune_history_with_conn(&tx, limit, cutoff)?;

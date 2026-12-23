@@ -162,9 +162,9 @@
 
 <div class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground" data-result={current.id}>
   <header
-    class="flex min-h-11 items-center justify-between border-b text-xs text-muted-foreground {tabs
+    class="flex min-h-[46px] items-center justify-between text-[13px] text-muted-foreground {tabs
       ? 'shrink-0 flex-wrap gap-y-1 px-3 py-1'
-      : 'px-4'}"
+      : 'px-[22px]'}"
   >
     {#if narrow}<button
         type="button"
@@ -182,7 +182,7 @@
         role="group"
         aria-label={current.label}
       >
-        {#each tabs as label, index}
+        {#each tabs as label, index (label)}
           <button
             type="button"
             class="rounded-md px-2 py-1.5 font-medium disabled:pointer-events-none disabled:opacity-40"
@@ -224,7 +224,7 @@
     {/if}
   </header>
   <div
-    class="min-h-0 flex-1 overflow-auto overscroll-contain p-4 text-[13px] leading-relaxed [overflow-wrap:anywhere] select-text"
+    class="min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] pt-1 pb-5 text-[14px] leading-relaxed [overflow-wrap:anywhere] select-text"
     aria-busy={pending}
   >
     {#if errorMessage}<p role="status">{errorMessage}</p>
@@ -242,7 +242,7 @@
       <pre
         class="m-0 whitespace-pre-wrap {code
           ? CODE_PREVIEW_CLASS
-          : 'font-sans text-[15px] font-medium'}">{result.slice(0, previewLimit)}</pre>
+          : 'font-sans text-base leading-[1.8]'}">{result.slice(0, previewLimit)}</pre>
       {#if result.length > previewLimit}<p class="mt-2 text-xs text-muted-foreground">
           {t.previewTruncated}
         </p>{/if}
@@ -255,11 +255,11 @@
       {/if}
     {/if}
   </div>
-  <footer class="flex flex-none items-center justify-end gap-3 border-t px-3 py-2 text-xs">
+  <footer class="qb-takebar">
     {#if current.take}
       <button
         type="button"
-        class="mr-auto text-muted-foreground hover:text-foreground"
+        class="qb-action mr-auto"
         onmousedown={(event) => event.preventDefault()}
         onclick={close}
       >
@@ -267,7 +267,7 @@
       </button>
       <button
         type="button"
-        class="text-muted-foreground hover:text-foreground"
+        class="qb-action"
         title={alternate + ' · ' + quickbarLabel('oppositeAction')}
         disabled={pending || !!errorMessage || clipActions.isUsing}
         onmousedown={(e) => e.preventDefault()}
@@ -278,16 +278,15 @@
     {/if}
     <button
       type="button"
-      class="inline-flex min-w-0 h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 font-medium text-primary-foreground disabled:opacity-45"
+      class="qb-go"
+      class:ml-auto={!current.take}
       disabled={pending || !!errorMessage || clipActions.isUsing}
       onmousedown={(e) => e.preventDefault()}
       onclick={() => execute(current)}
     >
-      <span class="truncate">{current.take ? primary : labels.done}</span><span
-        class="text-[10px] opacity-65"
-      >
+      <span class="truncate">{current.take ? primary : labels.done}</span><kbd>
         {shortcutLabel('Enter')}
-      </span>
+      </kbd>
     </button>
   </footer>
 </div>

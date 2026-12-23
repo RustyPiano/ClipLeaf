@@ -10,6 +10,7 @@ useTauriMock('main', () => {
     if (cmd === 'get_settings')
       return {
         autoPaste: w.autoPaste,
+        autoCheckUpdates: true,
         maxHistoryItems: 100,
         capturePaused: false,
         pasteFormat: 'original',
@@ -60,7 +61,7 @@ useTauriMock('main', () => {
 
 test('first launch shows the welcome page until the user starts', async ({ page }) => {
   await page.goto('/');
-  const welcome = page.getByRole('region', { name: 'Welcome to ClipLeaf' });
+  const welcome = page.getByRole('region', { name: 'Try pasting with ClipLeaf' });
   await expect(welcome).toBeVisible();
   const start = welcome.getByRole('button', { name: 'Get started', exact: true });
   await expect(start).toBeFocused();
@@ -78,7 +79,7 @@ test('welcome offers to change an unavailable shortcut instead of showing its ke
   page,
 }) => {
   await page.goto('/?shortcut=failed');
-  const welcome = page.getByRole('region', { name: 'Welcome to ClipLeaf' });
+  const welcome = page.getByRole('region', { name: 'Try pasting with ClipLeaf' });
   await expect(welcome.getByText('Shortcut unavailable')).toBeVisible();
   await expect(welcome.locator('kbd')).toHaveCount(0);
   await welcome.getByRole('button', { name: 'Change shortcut' }).click();
@@ -138,7 +139,7 @@ test.describe('macOS Accessibility', () => {
 
 test('keyboard focus cannot reach QuickBar controls behind the welcome page', async ({ page }) => {
   await page.goto('/');
-  const welcome = page.getByRole('region', { name: 'Welcome to ClipLeaf' });
+  const welcome = page.getByRole('region', { name: 'Try pasting with ClipLeaf' });
   await expect(welcome.getByRole('button', { name: 'Get started', exact: true })).toBeFocused();
   for (let step = 0; step < 4; step++) {
     await page.keyboard.press('Tab');
@@ -161,13 +162,17 @@ test('Escape hides QuickBar without finishing the welcome page', async ({ page }
   expect(await calls(page, 'complete_onboarding')).toEqual([]);
 });
 
-test('an available update shows in the footer and opens the About page', async ({ page }) => {
+test('an available update opens About in QuickBar and Escape returns to search', async ({
+  page,
+}) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Get started', exact: true }).click();
   await page.getByRole('button', { name: 'Version 2.6.0 available', exact: true }).click();
-  expect((await calls(page, 'open_settings_window')).map((c) => c.args)).toEqual([
-    { tab: 'about' },
-  ]);
+  await expect(page.getByRole('heading', { name: 'About', exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Search settings' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#quickbar-search')).toBeFocused();
+  expect(await calls(page, 'open_settings_window')).toEqual([]);
 });
 
 test('a first sample teaches taking an item without showing upgrade news', async ({ page }) => {
@@ -175,8 +180,34 @@ test('a first sample teaches taking an item without showing upgrade news', async
   await page.getByRole('button', { name: 'Get started' }).click();
   await page.getByRole('button', { name: 'Copy sample text' }).click();
   await expect(page.getByRole('row')).toContainText('sample');
-  await expect(page.locator('.qb-footer')).toContainText('Click a row to paste');
+  await expect(page.getByText('Click a row to paste', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'What’s new' })).toHaveCount(0);
   await page.keyboard.press('Enter');
   expect((await calls(page, 'paste_clip'))[0].args.id).toBe('example');
+});
+
+test('welcome practices copying and taking a real sample without sending keys outside ClipLeaf', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'developer.apple.com' }).click();
+  await expect(page.getByRole('region').getByText('Copied', { exact: true })).toBeVisible();
+  await page.evaluate(() => (window as any).emitTestEvent('onboarding-open'));
+  const item = page.getByRole('button', { name: 'sample', exact: true });
+  await expect(item).toBeFocused();
+  await item.press('Enter');
+  await expect(page.getByText('Pasted', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region').getByText('sample', { exact: true })).toBeVisible();
+  expect(
+    await calls(
+      page,
+      'copy_example',
+      'copy_to_system_clipboard',
+      'paste_clip',
+      'complete_onboarding'
+    )
+  ).toEqual([
+    { cmd: 'copy_example', args: { sample: 'link' } },
+    { cmd: 'copy_to_system_clipboard', args: { clipId: 'example', action: 'copy' } },
+  ]);
 });

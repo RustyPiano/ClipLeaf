@@ -1,6 +1,12 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { Check, Keyboard, MousePointerClick } from 'lucide-svelte';
+  import { onMount, tick } from 'svelte';
+  import { listen } from '@tauri-apps/api/event';
+  import { Check, ArrowDownLeft } from 'lucide-svelte';
+  import { settingsText } from '$lib/i18n/settings';
+  import { clipImageUrl } from '$lib/utils/clip-image';
+  import picture from '../../assets/practice.jpg';
+  import type { ClipItem } from '$lib/types';
   import Button from './ui/Button.svelte';
   import { i18n } from '$lib/i18n';
   import { guide } from '$lib/i18n/guide';
@@ -27,6 +33,58 @@
 
   let hasAccessibility = $state<boolean | null>(isMac ? null : true);
   let saving = $state(false);
+  type Sample = 'address' | 'link' | 'image';
+  const examples = ['address', 'link', 'image'] as const;
+  const practice = $derived(settingsText[i18n.locale]);
+  const items = $derived(
+    clipboardStore.recentItems
+      .filter((item) => item.sourceApp === 'ClipLeaf' && item.contentType !== 'files')
+      .slice(0, 3)
+  );
+  let copied = $state<Sample>();
+  let choosing = $state(false);
+  let pasted = $state.raw<ClipItem>();
+  let first: HTMLButtonElement;
+
+  async function copy(sample: Sample) {
+    saving = true;
+    try {
+      await invoke('copy_example', { sample });
+      choosing = false;
+      pasted = undefined;
+      copied = sample;
+    } catch (error) {
+      toastStore.add(userError(error, 'copyFailed'), 'error');
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function showRecent() {
+    if (!copied || saving) return;
+    choosing = true;
+    await tick();
+    first?.focus();
+  }
+
+  async function paste(item: ClipItem) {
+    saving = true;
+    try {
+      await invoke('copy_to_system_clipboard', { clipId: item.id, action: 'copy' });
+      pasted = item;
+      choosing = false;
+      copied = undefined;
+    } catch (error) {
+      toastStore.add(userError(error, 'copyFailed'), 'error');
+    } finally {
+      saving = false;
+    }
+  }
+
+  onMount(() => {
+    const subscription = listen('onboarding-open', showRecent);
+    return () => void subscription.then((stop) => stop());
+  });
 
   async function checkAccessibility() {
     if (!isMac) return;
@@ -65,86 +123,261 @@
 
 <svelte:window onfocus={checkAccessibility} />
 
-<section
-  class="absolute inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain rounded-xl bg-card text-card-foreground"
-  aria-labelledby="onboarding-title"
->
-  <div class="m-auto w-full max-w-md px-8 py-8">
-    <h1 id="onboarding-title" class="text-lg font-semibold">{t.welcomeTitle}</h1>
-    <p class="mt-1.5 text-sm text-muted-foreground">{t.welcomeIntro}</p>
-
-    <ol class="mt-6 space-y-5">
-      <li class="flex gap-3">
-        <Keyboard class="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
-        <div class="min-w-0 flex-1">
-          <h2 class="text-sm font-medium">{t.openClipLeaf}</h2>
-          {#if shortcutFailed}
-            <div class="mt-2 flex flex-wrap items-center gap-2">
-              <span role="alert" class="text-xs text-destructive">{labels.shortcutFailed}</span>
-              <Button size="sm" variant="outline" onclick={onChangeShortcut}>
-                {labels.changeShortcut}
-              </Button>
-            </div>
-          {:else}
-            <div class="mt-2 flex flex-wrap items-center gap-1.5">
-              {#each shortcutKeys as key (key)}
-                <kbd class="kbd-keycap">{key}</kbd>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      </li>
-
-      {#if isMac}
-        <li class="flex gap-3">
-          <MousePointerClick class="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
-          <div class="min-w-0 flex-1">
-            <h2 class="text-sm font-medium">{t.autoPaste}</h2>
-            {#if !hasAccessibility}
-              <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                {t.welcomeAccessibilityDesc}
-              </p>
-            {/if}
-          </div>
-          <div class="flex-none self-center">
-            {#if hasAccessibility}
-              <span
-                class="inline-flex items-center gap-1 text-xs text-muted-foreground"
-                role="status"
-              >
-                <Check class="h-3.5 w-3.5" />{t.welcomeAccessibilityGranted}
-              </span>
-            {/if}
-          </div>
-        </li>
+<section aria-labelledby="onboarding-title" class="welcome">
+  <div class="practice">
+    <h1 id="onboarding-title">{practice.practice}</h1>
+    <p class="step" role="status">
+      {#if choosing}
+        {practice.chooseRecent}
+      {:else if copied}
+        {#if !shortcutFailed}
+          {#each shortcutKeys as key (key)}<kbd class="kbd-keycap">{key}</kbd>{/each}
+        {/if}
+        <button type="button" class="open" onclick={showRecent}>{practice.openRecent}</button>
+      {:else if pasted}
+        <Check class="inline size-4" />{practice.pasted}
+      {:else}
+        {practice.choose}
       {/if}
-    </ol>
+    </p>
 
-    <Button
-      id={ONBOARDING_START_ID}
-      class="mt-7 w-full"
-      onclick={start}
-      disabled={saving}
-      aria-disabled={hasAccessibility === null || saving}
-      {@attach focusOnMount}
-    >
-      {hasAccessibility === null
-        ? t.checking
-        : hasAccessibility
-          ? t.getStarted
-          : labels.enablePaste}
-    </Button>
-    {#if isMac && hasAccessibility !== null}
-      <Button class="mt-1.5 w-full" variant="ghost" disabled={saving} onclick={() => finish(false)}>
-        {labels.copyOnly}
-      </Button>
+    <div class="samples">
+      {#each examples as sample (sample)}
+        <button type="button" disabled={saving} onclick={() => copy(sample)}>
+          {#if sample === 'image'}
+            <img src={picture} alt={t.image} />
+          {:else}
+            <span>{sample === 'link' ? 'developer.apple.com' : practice.sampleText}</span>
+          {/if}
+          {#if copied === sample}<b>{t.copied}</b>{/if}
+        </button>
+      {/each}
+    </div>
+
+    <div class="paper" class:filled={!!pasted} aria-live="polite">
+      {#if choosing}
+        <div class="recent">
+          {#each items as item, index (item.id)}
+            <button
+              type="button"
+              disabled={saving}
+              onclick={() => paste(item)}
+              {@attach (node) => {
+                if (index === 0) first = node;
+              }}
+            >
+              {#if item.contentType === 'image' && item.imageVersion}
+                <img src={clipImageUrl('thumb', item.id, item.imageVersion)} alt={t.image} />
+              {:else}<span class="truncate">{item.content}</span>{/if}
+              <ArrowDownLeft class="ml-auto size-4 shrink-0" />
+            </button>
+          {/each}
+        </div>
+      {:else if pasted}
+        {#if pasted.contentType === 'image' && pasted.imageVersion}
+          <img src={clipImageUrl('thumb', pasted.id, pasted.imageVersion)} alt={t.image} />
+        {:else}
+          {pasted.content}
+        {/if}
+      {:else}
+        {practice.pasteHere}
+      {/if}
+    </div>
+
+    {#if shortcutFailed}
+      <div class="flex items-center gap-2 text-xs">
+        <span role="alert" class="text-destructive">{labels.shortcutFailed}</span>
+        <Button size="sm" variant="outline" onclick={onChangeShortcut}>
+          {labels.changeShortcut}
+        </Button>
+      </div>
     {/if}
+
+    <div class="flex w-full flex-wrap items-center justify-end gap-3">
+      {#if isMac && hasAccessibility !== null}
+        {#if !hasAccessibility}
+          <span class="min-w-40 flex-1 text-xs text-muted-foreground">
+            {t.welcomeAccessibilityDesc}
+          </span>
+        {/if}
+        <Button variant="ghost" disabled={saving} onclick={() => finish(false)}>
+          {labels.copyOnly}
+        </Button>
+      {/if}
+      <Button
+        id={ONBOARDING_START_ID}
+        class="rounded-[9px]"
+        onclick={start}
+        disabled={saving}
+        aria-disabled={hasAccessibility === null || saving}
+        {@attach focusOnMount}
+      >
+        {hasAccessibility === null
+          ? t.checking
+          : hasAccessibility
+            ? t.getStarted
+            : labels.enablePaste}
+      </Button>
+    </div>
   </div>
 </section>
 
 <style>
-  .kbd-keycap {
-    font-size: 0.875rem;
-    padding: 0.3rem 0.5rem;
+  .welcome {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--qb-surface);
+    padding: clamp(20px, 6vh, 48px) 20px;
+  }
+  .practice {
+    width: min(680px, 100%);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: auto;
+  }
+  h1 {
+    text-align: center;
+    font-size: clamp(26px, 4vw, 38px);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+  .step {
+    font-size: 16px;
+    color: var(--muted-foreground);
+    text-align: center;
+    margin-bottom: 14px;
+  }
+  .step kbd {
+    background: var(--qb-preview-surface);
+    font-size: 14px;
+    padding: 4px 8px;
+    margin-right: 4px;
+  }
+  .open:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .samples {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .samples button {
+    position: relative;
+    display: flex;
+    height: 112px;
+    padding: 16px;
+    border-radius: 14px;
+    background: var(--qb-preview-surface);
+    text-align: left;
+    font-size: 14px;
+    overflow: hidden;
+    box-shadow:
+      0 1px 2px rgb(0 0 0/0.06),
+      0 0 0 0.5px var(--border);
+    overflow-wrap: anywhere;
+  }
+  .samples img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: left top;
+  }
+  .samples b {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    background: var(--foreground);
+    color: var(--qb-surface);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .paper {
+    min-height: 130px;
+    margin: 6px 0 10px;
+    border-radius: 14px;
+    padding: 16px;
+    border: 1.5px dashed color-mix(in srgb, var(--foreground) 25%, transparent);
+    color: var(--muted-foreground);
+    font-size: 15px;
+  }
+  .paper.filled {
+    border-color: transparent;
+    background: var(--qb-preview-surface);
+    color: var(--foreground);
+    user-select: text;
+  }
+  .paper > img {
+    height: 98px;
+    max-width: 100%;
+    border-radius: 6px;
+    object-fit: contain;
+  }
+  .recent {
+    background: var(--qb-preview-surface);
+    border-radius: 11px;
+    padding: 5px;
+  }
+  .recent button {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    color: var(--foreground);
+  }
+  .recent button:hover,
+  .recent button:focus-visible {
+    background: var(--qb-selection);
+  }
+  .recent img {
+    max-height: 36px;
+  }
+  @media (max-width: 620px) {
+    .samples {
+      gap: 8px;
+    }
+    .samples button {
+      padding: 10px;
+      font-size: 12px;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .samples button {
+      transition:
+        translate 160ms var(--qb-ease),
+        box-shadow 160ms;
+    }
+    .samples button:hover {
+      translate: 0 -2px;
+      box-shadow:
+        0 8px 22px rgb(0 0 0/0.12),
+        0 0 0 0.5px var(--border);
+    }
+    .samples b,
+    .recent,
+    .paper.filled {
+      animation: enter 180ms var(--qb-ease);
+    }
+    @keyframes enter {
+      from {
+        opacity: 0.2;
+        scale: 0.96;
+      }
+    }
   }
 </style>

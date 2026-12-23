@@ -5,17 +5,21 @@ import { useQuickbarMock } from './quickbar-fixture';
 useQuickbarMock();
 
 test.describe('phone', () => {
-  async function openPhoneLink(page: Page) {
-    await page.getByRole('button', { name: 'Settings and more' }).click();
-    await page.getByRole('menuitem', { name: 'Connect phone' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
-    await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
-    return dialog;
+  async function openPhoneSettings(page: Page) {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.locator('#settings-tabs').getByRole('button', { name: 'Connect phone' }).click();
+    return page.locator('.settings-sheet');
   }
 
-  function footerPhone(page: Page, name = 'iPhone') {
+  async function openPhoneLink(page: Page) {
+    const sheet = await openPhoneSettings(page);
+    await expect(sheet.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    return sheet;
+  }
+
+  function headerPhone(page: Page, name = 'iPhone') {
     return page
-      .locator('.qb-footer')
+      .locator('.qb-header')
       .getByRole('button', { name: `Connected to ${name}`, exact: true });
   }
 
@@ -23,38 +27,38 @@ test.describe('phone', () => {
     return page.locator('.qb-toast-pill').filter({ hasText: text });
   }
 
-  test('the gear menu shows a QR code and closing it cancels the code', async ({ page }) => {
-    const dialog = await openPhoneLink(page);
-    await expect(dialog).toContainText('Scan with your phone camera');
-    await expect(dialog.getByRole('status')).toHaveText('Waiting for your phone');
+  test('opening phone settings issues a QR code and leaving cancels it', async ({ page }) => {
+    const sheet = await openPhoneLink(page);
+    await expect(sheet).toContainText('Scan with your phone camera');
+    await expect(sheet.getByRole('status')).toHaveText('Waiting for your phone');
     expect(await calls(page, 'start_phone_link')).toHaveLength(1);
     await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
     await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(1);
     await expect(page.getByRole('combobox')).toBeFocused();
     await openPhoneLink(page);
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dialog).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(sheet).toHaveCount(0);
     await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(2);
     expect(await calls(page, 'start_phone_link')).toHaveLength(2);
+    expect(await calls(page, 'open_settings_window')).toHaveLength(0);
   });
 
   test('hiding QuickBar closes the QR code and cancels it, also while it is created', async ({
     page,
   }) => {
-    const dialog = await openPhoneLink(page);
+    const sheet = await openPhoneLink(page);
     await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
-    await expect(dialog).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
     await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(1);
     await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
     await expect(page.getByRole('row').first()).toBeVisible();
-    await expect(dialog).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
     await page.evaluate(() => ((window as any).holdPhoneLink = true));
-    await page.getByRole('button', { name: 'Settings and more' }).click();
-    await page.getByRole('menuitem', { name: 'Connect phone' }).click();
-    await expect(dialog.getByRole('status')).toHaveText('Creating QR code…');
+    await openPhoneSettings(page);
+    await expect(sheet.getByRole('status')).toHaveText('Creating QR code…');
     await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
     expect(await calls(page, 'cancel_phone_link')).toHaveLength(1);
     await page.evaluate(() => (window as any).releasePhoneLink());
     await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(2);
@@ -62,118 +66,96 @@ test.describe('phone', () => {
 
   test('a failed QR code shows the reason and can be retried', async ({ page }) => {
     await page.evaluate(() => ((window as any).phoneLinkError = 'Relay unavailable'));
-    await page.getByRole('button', { name: 'Settings and more' }).click();
-    await page.getByRole('menuitem', { name: 'Connect phone' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Connect phone' });
-    await expect(dialog.getByRole('alert')).toHaveText('Couldn’t create the QR code. Try again.');
-    await expect(dialog.getByRole('img')).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: 'Close' })).toBeVisible();
+    const sheet = await openPhoneSettings(page);
+    await expect(sheet.getByRole('alert')).toHaveText('Couldn’t create the QR code. Try again.');
+    await expect(sheet.getByRole('img')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
     await page.evaluate(() => ((window as any).phoneLinkError = null));
-    await dialog.getByRole('button', { name: 'Try again' }).click();
-    await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
-    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await sheet.getByRole('button', { name: 'Try again' }).click();
+    await expect(sheet.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    await expect(sheet.getByRole('alert')).toHaveCount(0);
     await page.evaluate(() => (window as any).endPhoneLink());
-    await expect(dialog.getByRole('status')).toHaveText('QR code expired');
-    await expect(dialog.getByRole('img')).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'New QR code' }).click();
-    await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    await expect(sheet.getByRole('status')).toHaveText('QR code expired');
+    await expect(sheet.getByRole('img')).toHaveCount(0);
+    await sheet.getByRole('button', { name: 'New QR code' }).click();
+    await expect(sheet.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
     expect(await calls(page, 'start_phone_link')).toHaveLength(3);
   });
 
-  test('the footer phone disconnects only when its menu item is chosen', async ({ page }) => {
-    const dialog = await openPhoneLink(page);
+  test('the phone button opens settings and disconnects only on request', async ({ page }) => {
+    const sheet = await openPhoneLink(page);
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
-    await expect(dialog).toHaveCount(0);
-    await expect(toast(page, 'Connected to iPhone')).toBeVisible();
+    await expect(sheet).toContainText('Connected to iPhone');
+    await expect(sheet.getByRole('img')).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(page.getByRole('combobox')).toBeFocused();
-    const phone = footerPhone(page);
+    const phone = headerPhone(page);
     await expect(phone).toHaveAttribute('title', 'Connected to iPhone');
-    await expect(phone).toHaveAttribute('aria-haspopup', 'menu');
-    await expect(phone).toHaveAttribute('aria-expanded', 'false');
     expect(await calls(page, 'cancel_phone_link')).toEqual([]);
     await phone.click();
-    await expect(phone).toHaveAttribute('aria-expanded', 'true');
-    const menu = page.getByRole('menu', { name: 'Phone' });
-    await expect(menu).toBeFocused();
-    await expect(menu.getByRole('menuitem')).toHaveText(['Disconnect iPhone']);
-    await expect(menu.locator('#action-disconnectPhone svg')).toBeVisible();
+    await expect(sheet).toContainText('Connected to iPhone');
+    const disconnect = sheet.getByRole('button', { name: 'Disconnect', exact: true });
+    await expect(disconnect).toBeFocused();
     await page.setViewportSize({ width: 420, height: 480 });
-    await expect(menu).toBeInViewport({ ratio: 1 });
-    const icon = (await phone.boundingBox())!;
-    const panel = (await menu.boundingBox())!;
-    expect(panel.y + panel.height).toBeLessThanOrEqual(icon.y);
-    expect(panel.x + panel.width).toBeCloseTo(icon.x + icon.width, 0);
+    await expect(disconnect).toBeInViewport({ ratio: 1 });
     expect(await calls(page, 'disconnect_phone')).toEqual([]);
-    await menu.getByRole('menuitem').click();
-    await expect(menu).toHaveCount(0);
+    await disconnect.click();
+    await expect(sheet.getByRole('button', { name: 'Connect phone' })).toBeFocused();
+    expect(await calls(page, 'start_phone_link')).toHaveLength(1);
+    await page.keyboard.press('Escape');
     await expect(phone).toHaveCount(0);
     await expect(page.getByRole('combobox')).toBeFocused();
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
     expect(await calls(page, 'disconnect_phone')).toHaveLength(1);
-    await page.getByRole('button', { name: 'Settings and more' }).click();
-    await expect(page.getByRole('menuitem', { name: 'Connect phone' })).toBeVisible();
   });
 
-  test('the phone menu closes on Escape, a second click, an outside click or hiding QuickBar', async ({
-    page,
-  }) => {
+  test('Escape, Back and hiding QuickBar preserve a connected phone', async ({ page }) => {
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
-    const phone = footerPhone(page);
-    const menu = page.getByRole('menu');
+    const phone = headerPhone(page);
+    const sheet = page.locator('.settings-sheet');
     await phone.press('Enter');
-    await expect(menu).toHaveAttribute('aria-activedescendant', 'action-disconnectPhone');
+    await expect(sheet).toContainText('Connected to iPhone');
     await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
-    await expect(phone).toHaveAttribute('aria-expanded', 'false');
+    await expect(sheet).toHaveCount(0);
     await expect(page.getByRole('combobox')).toBeFocused();
     await phone.click();
-    await expect(menu).toBeFocused();
-    await phone.click();
-    await expect(menu).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(sheet).toHaveCount(0);
     await expect(page.getByRole('combobox')).toBeFocused();
     await phone.click();
-    await expect(menu).toBeFocused();
-    await page.mouse.click(30, 30);
-    await expect(menu).toHaveCount(0);
-    await expect(page.getByRole('combobox')).toBeFocused();
-    await phone.click();
-    await expect(menu).toBeFocused();
+    await expect(sheet).toContainText('Connected to iPhone');
     await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
-    await expect(page.locator('[role=menu]')).toHaveCount(0);
-    await expect(phone).toHaveAttribute('aria-expanded', 'false');
-    expect(await calls(page, 'disconnect_phone')).toEqual([]);
+    await expect(sheet).toHaveCount(0);
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+    await expect(phone).toBeVisible();
+    expect(await calls(page, 'disconnect_phone', 'start_phone_link')).toEqual([]);
   });
 
-  test('the phone and gear buttons switch menus without disconnecting', async ({ page }) => {
+  test('switching settings pages leaves phone transfer connected', async ({ page }) => {
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
-    const phone = footerPhone(page);
-    const gear = page.getByRole('button', { name: 'Settings and more' });
-    const menu = page.getByRole('menu');
-    await phone.click();
-    await expect(menu).toHaveAccessibleName('Phone');
-    await gear.click();
-    await expect(menu).toHaveAccessibleName('Settings and more');
-    await expect(phone).toHaveAttribute('aria-expanded', 'false');
-    await expect(gear).toHaveAttribute('aria-expanded', 'true');
-    await expect(menu.getByRole('menuitem', { name: 'Disconnect iPhone' })).toBeVisible();
-    await expect(menu.getByRole('menuitem', { name: 'Connect phone' })).toHaveCount(0);
-    await phone.click();
-    await expect(menu).toHaveAccessibleName('Phone');
-    await expect(menu).toBeFocused();
-    await expect(gear).toHaveAttribute('aria-expanded', 'false');
-    await expect(phone).toHaveAttribute('aria-expanded', 'true');
-    expect(await calls(page, 'disconnect_phone')).toEqual([]);
+    const sheet = await openPhoneSettings(page);
+    await expect(sheet).toContainText('Connected to iPhone');
+    const tabs = page.locator('#settings-tabs');
+    await tabs.getByRole('button', { name: 'General' }).click();
+    await expect(sheet.getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
+    await tabs.getByRole('button', { name: 'Connect phone' }).click();
+    await expect(sheet.getByRole('button', { name: 'Disconnect' })).toBeVisible();
+    await expect(sheet).toContainText('Connected to iPhone');
+    expect(await calls(page, 'disconnect_phone', 'start_phone_link')).toEqual([]);
   });
 
   test('a phone connected elsewhere appears without a QR code or a message', async ({ page }) => {
     await page.evaluate(() => (window as any).connectPhone('Android'));
-    await expect(footerPhone(page, 'Android')).toBeVisible();
+    const phone = headerPhone(page, 'Android');
+    await expect(phone).toBeVisible();
     await expect(page.locator('.qb-toast-pill')).toHaveCount(0);
-    await footerPhone(page, 'Android').click();
-    await expect(page.getByRole('menuitem', { name: 'Disconnect Android' })).toBeVisible();
+    await phone.click();
+    await expect(page.locator('.settings-sheet')).toContainText('Connected to Android');
+    expect(await calls(page, 'start_phone_link')).toEqual([]);
     await page.evaluate(() => (window as any).endPhoneLink());
-    await expect(footerPhone(page, 'Android')).toHaveCount(0);
-    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(page.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(phone).toHaveCount(0);
     await expect(page.getByRole('combobox')).toBeFocused();
     expect(await calls(page, 'disconnect_phone')).toEqual([]);
   });
@@ -202,7 +184,7 @@ test.describe('phone', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
-    await expect(footerPhone(page)).toBeVisible();
+    await expect(headerPhone(page)).toBeVisible();
     expect(await calls(page, 'send_to_phone')).toEqual([]);
   });
 
@@ -210,21 +192,21 @@ test.describe('phone', () => {
     page,
   }) => {
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
-    await expect(footerPhone(page)).toBeVisible();
+    await expect(headerPhone(page)).toBeVisible();
     const send = page.locator('aside footer').getByRole('button', { name: 'Send to phone' });
     await expect(page.locator('aside footer .featured button')).toHaveCount(2);
     await expect(send).toBeVisible();
     await page.evaluate(() => ((window as any).holdSend = true));
     await send.click();
-    await expect(footerPhone(page)).toHaveCount(0);
+    await expect(headerPhone(page)).toHaveCount(0);
     const sending = page
-      .locator('.qb-footer')
+      .locator('.qb-header')
       .getByRole('button', { name: 'Sending to iPhone', exact: true });
     await expect(sending).toHaveAttribute('title', 'Sending to iPhone');
     await expect(sending.locator('.qb-phone-dot')).toHaveClass(/qb-pulse/);
     await page.evaluate(() => (window as any).finishSend());
     await expect(toast(page, 'Sent to iPhone')).toBeVisible();
-    await expect(footerPhone(page).locator('.qb-phone-dot')).not.toHaveClass(/qb-pulse/);
+    await expect(headerPhone(page).locator('.qb-phone-dot')).not.toHaveClass(/qb-pulse/);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.evaluate(() => ((window as any).holdSend = false));
     for (const [error, message] of [
@@ -267,7 +249,7 @@ test.describe('phone', () => {
     ).toHaveCount(0);
   });
 
-  test('screenshots cover the QR code in light, dark and Chinese, and the footer phone', async ({
+  test('screenshots cover the QR code in light, dark and Chinese, and the header phone', async ({
     page,
   }, info) => {
     const dialog = await openPhoneLink(page);
@@ -299,7 +281,7 @@ test.describe('phone', () => {
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
     await expect(zh).toHaveCount(0);
     const phone = page
-      .locator('.qb-footer')
+      .locator('.qb-header')
       .getByRole('button', { name: '已连接 iPhone', exact: true });
     await expect(phone).toBeVisible();
     await expect(page.locator('.qb-toast-pill').filter({ hasText: '已发到 iPhone' })).toBeVisible();
@@ -307,16 +289,16 @@ test.describe('phone', () => {
     await expect(
       page.locator('aside footer').getByRole('button', { name: '发到手机' })
     ).toBeVisible();
-    await page.screenshot({ path: info.outputPath('phone-footer.png'), animations: 'disabled' });
+    await page.screenshot({ path: info.outputPath('phone-header.png'), animations: 'disabled' });
     await phone.hover();
     await expect(phone).toHaveAttribute('title', '已连接 iPhone');
-    await page.locator('.qb-footer').screenshot({
-      path: info.outputPath('phone-footer-hover.png'),
+    await page.locator('.qb-header').screenshot({
+      path: info.outputPath('phone-header-hover.png'),
       animations: 'disabled',
     });
     await phone.click();
-    await expect(page.getByRole('menuitem', { name: '断开 iPhone' })).toBeVisible();
-    await page.screenshot({ path: info.outputPath('phone-menu.png'), animations: 'disabled' });
+    await expect(page.getByRole('button', { name: '断开', exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('phone-settings.png'), animations: 'disabled' });
     await page.keyboard.press('Escape');
     await page.evaluate(() => {
       localStorage.setItem('theme', 'dark');
@@ -325,7 +307,7 @@ test.describe('phone', () => {
     await expect(page.locator('html')).toHaveClass(/dark/);
     await page.mouse.move(10, 10);
     await page.screenshot({
-      path: info.outputPath('phone-footer-dark.png'),
+      path: info.outputPath('phone-header-dark.png'),
       animations: 'disabled',
     });
   });

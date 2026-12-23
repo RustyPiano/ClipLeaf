@@ -74,7 +74,7 @@
 <svelte:window onkeydown={handleKey} />
 <section
   bind:this={panel}
-  in:scale|global={{ start: 0.98, duration: prefersReducedMotion.current ? 0 : 140 }}
+  in:scale|global={{ start: 0.98, duration: prefersReducedMotion.current ? 0 : 180 }}
   out:scale|global={{
     start: 0.98,
     duration: clipboardStore.quickbarOpen && !prefersReducedMotion.current ? 100 : 0,
@@ -83,7 +83,7 @@
   class="quickbar-panel fixed inset-0 z-40 flex flex-col overflow-hidden rounded-xl"
   aria-busy={busy}
 >
-  <div class="relative min-h-0 flex-1 overflow-hidden bg-[var(--qb-selection)]" inert={busy}>
+  <div class="relative min-h-0 flex-1 overflow-hidden" inert={busy}>
     {@render children()}
   </div>
   {#if error}<div
@@ -94,7 +94,7 @@
     </div>{/if}
   {#if clipboardStore.quickbarOpen}<Toast inline />{/if}
   <footer
-    class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t text-xs whitespace-nowrap"
+    class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs whitespace-nowrap"
     inert={busy || !ready}
   >
     <div class="flex min-w-0 items-center">
@@ -136,7 +136,7 @@
       <button
         type="button"
         {disabled}
-        class="disabled:opacity-55 flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90"
+        class="qb-go"
         title={primary + ' · ' + shortcutLabel('Enter')}
         onmousedown={(e) => e.preventDefault()}
         onclick={() => onUse('default')}

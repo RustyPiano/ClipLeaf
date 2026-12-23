@@ -70,6 +70,16 @@ impl ClipFilter {
 }
 
 impl ClipStorage {
+    pub fn recent_source_apps(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT source_app FROM clips
+             WHERE source_device IS NULL AND length(trim(source_app)) > 0
+             GROUP BY source_app COLLATE NOCASE ORDER BY max(timestamp) DESC LIMIT 12",
+        )?;
+        let names = stmt.query_map([], |row| row.get(0))?;
+        names.collect()
+    }
+
     pub fn get_recent_clip_previews(&self, limit: usize) -> Result<Vec<ClipPreviewItem>> {
         self.get_recent_clip_previews_filtered(limit, ClipFilter::All, None)
     }

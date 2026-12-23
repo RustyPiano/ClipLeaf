@@ -697,34 +697,38 @@ fn process_image_change(
     tauri::async_runtime::spawn_blocking(move || {
         match process_clipboard_image(width, height, rgba_bytes, max_image_dimension) {
             Ok(processed) => {
-                let item = ClipItem {
-                    annotation: None,
-                    id: Uuid::new_v4().to_string(),
-                    content: processed.content_png,
-                    thumbnail: Some(processed.thumbnail_png),
-                    content_type: ContentType::Image,
-                    timestamp: captured_at,
-                    copied_at: Some(captured_at),
-                    source_url: source.url,
-                    local_only: Some(source.concealed),
-                    is_pinned: false,
-                    pin_order: None,
-                    label: None,
-                    source_app: source.app,
-                    html: None,
-                    original_text: None,
-                };
-                save_to_storage(
-                    &app_handle,
-                    item,
-                    generation,
-                    source.sequence,
-                    source.universal,
-                );
+                save_image(&app_handle, processed, source, captured_at, generation);
             }
             Err(e) => log::error!("Failed to process clipboard image: {}", e),
         }
     });
+}
+
+fn save_image(
+    app: &AppHandle,
+    processed: ProcessedClipboardImage,
+    source: CaptureSource,
+    captured_at: f64,
+    generation: u64,
+) -> bool {
+    let item = ClipItem {
+        annotation: None,
+        id: Uuid::new_v4().to_string(),
+        content: processed.content_png,
+        thumbnail: Some(processed.thumbnail_png),
+        content_type: ContentType::Image,
+        timestamp: captured_at,
+        copied_at: Some(captured_at),
+        source_url: source.url,
+        local_only: Some(source.concealed),
+        is_pinned: false,
+        pin_order: None,
+        label: None,
+        source_app: source.app,
+        html: None,
+        original_text: None,
+    };
+    save_to_storage(app, item, generation, source.sequence, source.universal)
 }
 
 fn is_self_copied(
@@ -897,7 +901,11 @@ fn downscale_if_oversized(image: DynamicImage, max_dimension: u32) -> DynamicIma
 }
 
 #[tauri::command]
-pub async fn copy_example(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+pub async fn copy_example(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    sample: Option<String>,
+) -> Result<(), String> {
     let _operation = state
         .clipboard_use_lock
         .try_lock()
@@ -911,27 +919,47 @@ pub async fn copy_example(app: AppHandle, state: tauri::State<'_, AppState>) -> 
         {
             return Err("Recording disabled".into());
         }
-        let text = if settings.locale == "zh-CN" {
-            "这是我用 ClipLeaf 复制的第一段文字。"
-        } else {
-            "This is my first clip in ClipLeaf."
+        let source = CaptureSource {
+            app: Some("ClipLeaf".into()),
+            ..Default::default()
+        };
+        let text = match sample.as_deref() {
+            Some("image") => {
+                let image =
+                    image::load_from_memory(include_bytes!("../../src/assets/practice.jpg"))
+                        .map_err(|error| error.to_string())?
+                        .into_rgba8();
+                let processed = process_clipboard_image(
+                    image.width() as usize,
+                    image.height() as usize,
+                    image.as_raw().clone(),
+                    settings.max_image_dimension,
+                )?;
+                crate::paste::PreparedClip::image(image).write(&marker, false, || Ok(()))?;
+                if !save_image(
+                    &app,
+                    processed,
+                    source,
+                    crate::storage::current_timestamp(),
+                    generation,
+                ) {
+                    return Err("Failed to save sample".into());
+                }
+                return Ok(());
+            }
+            Some("address") if settings.locale == "zh-CN" => "北京市海淀区中关村大街 27 号 1105 室",
+            Some("address") => "1105, 27 Zhongguancun Street, Haidian, Beijing",
+            Some("link") => "https://developer.apple.com/",
+            Some(_) => return Err("Unknown sample".into()),
+            None if settings.locale == "zh-CN" => "这是我用 ClipLeaf 复制的第一段文字。",
+            None => "This is my first clip in ClipLeaf.",
         };
         crate::paste::write_plain_text_to_system_clipboard(text, &marker)?;
         let mut saved = false;
-        capture_text(
-            text,
-            None,
-            None,
-            CaptureSource {
-                app: Some("ClipLeaf".into()),
-                ..Default::default()
-            },
-            &settings,
-            |item| {
-                saved = save_to_storage(&app, item, generation, None, false);
-                saved
-            },
-        );
+        capture_text(text, None, None, source, &settings, |item| {
+            saved = save_to_storage(&app, item, generation, None, false);
+            saved
+        });
         if !saved {
             return Err("Failed to save sample".into());
         }
@@ -1597,17 +1625,23 @@ fn application_identity(
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-pub async fn pick_ignored_app(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_ignored_app(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Option<String>, String> {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::{NSFileManager, NSString};
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = app
-            .dialog()
-            .file()
-            .set_directory("/Applications")
-            .add_filter("Application", &["app"])
-            .blocking_pick_file()
+        let Some(file) = crate::commands::settings_dialog(&window, |parent| {
+            Ok(app
+                .dialog()
+                .file()
+                .set_parent(parent)
+                .set_directory("/Applications")
+                .add_filter("Application", &["app"])
+                .blocking_pick_file())
+        })?
         else {
             return Ok(None);
         };
@@ -1630,14 +1664,20 @@ pub async fn pick_ignored_app(app: AppHandle) -> Result<Option<String>, String> 
 
 #[cfg(windows)]
 #[tauri::command]
-pub async fn pick_ignored_app(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_ignored_app(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
-        let Some(file) = app
-            .dialog()
-            .file()
-            .add_filter("Application", &["exe"])
-            .blocking_pick_file()
+        let Some(file) = crate::commands::settings_dialog(&window, |parent| {
+            Ok(app
+                .dialog()
+                .file()
+                .set_parent(parent)
+                .add_filter("Application", &["exe"])
+                .blocking_pick_file())
+        })?
         else {
             return Ok(None);
         };

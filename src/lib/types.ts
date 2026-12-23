@@ -54,4 +54,5 @@ export interface Toast {
   undo?: () => void;
 }
 
-export type SettingsTab = 'general' | 'clipboard' | 'devices' | 'storage' | 'about' | 'appearance';
+export type SettingsTab =
+  'general' | 'clipboard' | 'devices' | 'storage' | 'about' | 'shortcuts' | 'phone';

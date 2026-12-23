@@ -564,6 +564,21 @@ test.describe('image annotation', () => {
     await page.screenshot({ path: info.outputPath('annotation-text-stroke.png') });
   });
 
+  test('toolbar zoom and redo respect the drawing history', async ({ page }) => {
+    await page.keyboard.press('Control+e');
+    await ready(page);
+    const button = (name: string) => editor(page).getByRole('button', { name, exact: true });
+    await button('Zoom in').click();
+    await expect(button('Reset zoom')).toHaveText('150%');
+    await button('Reset zoom').click();
+    await expect(button('Zoom out')).toBeDisabled();
+    await drag(page, 260, 190, 430, 375);
+    await button('Undo').click();
+    await expect(button('Save')).toBeDisabled();
+    await button('Redo').click();
+    await expect(button('Save')).toBeEnabled();
+  });
+
   test('screenshots cover light, dark, pink and 520px toolbar', async ({ page }, info) => {
     await page.keyboard.press('Control+e');
     await ready(page);
@@ -573,7 +588,7 @@ test.describe('image annotation', () => {
     await page.keyboard.press('1');
     await expect(editor(page).getByRole('button', { name: 'Pen', exact: true })).toBeVisible();
     const icons = editor(page).locator('footer > div:first-child svg');
-    await expect(icons).toHaveCount(7);
+    await expect(icons).toHaveCount(8);
     for (const theme of ['light', 'dark', 'light-pink', 'narrow']) {
       if (theme === 'narrow') await page.setViewportSize({ width: 520, height: 420 });
       else

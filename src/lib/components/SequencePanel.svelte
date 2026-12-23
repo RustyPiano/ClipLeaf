@@ -90,6 +90,8 @@
     aria-atomic="true"
     class="overlay grid h-screen grid-cols-1 grid-rows-1 place-items-center"
     class:avoiding
+    class:stack={active && progress.total - progress.completed > 1}
+    class:deep={active && progress.total - progress.completed > 2}
   >
     <div
       class={[
@@ -175,6 +177,30 @@
     width: 100%;
     height: 100%;
   }
+  .stack {
+    position: relative;
+    align-items: end;
+  }
+  .stack .panel {
+    height: calc(100% - 16px);
+  }
+  .stack::before,
+  .deep::after {
+    content: '';
+    position: absolute;
+    inset: 8px 9px 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+  }
+  .deep::after {
+    inset: 1px 18px 20px;
+    z-index: -1;
+  }
+  .panel.quickbar-panel {
+    background: var(--card);
+    border-radius: 14px;
+  }
   .panel.finished {
     width: 192px;
     height: 34px;
@@ -194,7 +220,7 @@
       animation: arrive 120ms ease-out;
     }
     .item {
-      animation: arrive 120ms ease-out;
+      animation: next-item 130ms ease-out;
     }
     .fill {
       transition: transform 150ms ease-out;
@@ -212,6 +238,12 @@
     }
     .confirmation {
       animation: arrive 120ms 60ms ease-out backwards;
+    }
+    @keyframes next-item {
+      from {
+        opacity: 0;
+        transform: translate(10px, -5px) scale(0.95);
+      }
     }
     @keyframes arrive {
       from {

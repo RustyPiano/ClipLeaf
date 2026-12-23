@@ -385,7 +385,7 @@ describe('clipboard store races', () => {
     for (const layout of ['row', 'column'] as const) {
       selectionStore.toggleSelected('second');
       selectionStore.toggleSelected('first');
-      await clipActions.useSelectedClips('opposite', layout);
+      await clipActions.useSelectedClips('opposite', { layout });
       expect(calls.at(-1)).toEqual({
         cmd: 'paste_clips',
         args: { ids: ['second', 'first'], mode: 'opposite', layout },

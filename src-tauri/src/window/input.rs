@@ -975,11 +975,11 @@ fn toggle_win_v(app: &AppHandle) {
                 state.quickbar_panel.clone(),
             )
         };
-        crate::window::toggle_quickbar_with_panel(
+        crate::shortcuts::hold::press(
             &app_for_action,
             &foreground_store,
             &panel_store,
-            crate::window::QuickBarPanel::Recent,
+            tauri_plugin_global_shortcut::Modifiers::SUPER,
         )
     }) {
         log::error!("Failed to toggle QuickBar with Win+V: {error}");

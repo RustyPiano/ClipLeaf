@@ -30,6 +30,8 @@ export interface TemplateForm {
   values: string[];
 }
 
+type SelectionOutput = { layout: TableLayout } | { separator: string } | { bundleFiles: true };
+
 type TakeOptions = { plain?: boolean; action?: CopyAction; literal?: boolean; copyOnly?: boolean };
 
 class ClipActions {
@@ -204,6 +206,19 @@ class ClipActions {
     return this.performUse('use_draft', { text, mode }, mode);
   }
 
+  useCells(cells: string[][], mode: PasteMode, plain: boolean, copyOnly: boolean) {
+    return this.performUse('use_draft', { cells, mode: copyOnly ? 'copy' : mode, plain }, mode);
+  }
+
+  useFiles(item: ClipItem, indices: number[], mode: PasteMode, copyOnly: boolean) {
+    return this.performUse(
+      'use_file_selection',
+      { id: item.id, indices, mode: copyOnly ? 'copy' : mode },
+      mode,
+      [item]
+    );
+  }
+
   useFile(id: string, mode: PasteMode, name?: string) {
     return this.performUse('use_clip_file', { id, mode, name }, mode);
   }
@@ -273,14 +288,14 @@ class ClipActions {
     return this.performUse('start_fragment_sequence', { fragments }, 'default');
   }
 
-  useSelectedClips(mode: PasteMode = 'default', layout?: TableLayout) {
-    return this.useSelection('paste_clips', mode, layout);
+  useSelectedClips(mode: PasteMode = 'default', output?: SelectionOutput) {
+    return this.useSelection('paste_clips', mode, output);
   }
 
   private async useSelection(
     command: 'start_paste_sequence' | 'paste_clips',
     mode: PasteMode,
-    layout?: TableLayout
+    options?: SelectionOutput
   ) {
     const ids = [...selectionStore.selectedIds];
     if (!ids.length || clipboardStore.interactionPending) return;
@@ -310,7 +325,7 @@ class ClipActions {
       if (!used) this.discardImage(image.token);
       return used;
     }
-    const args = command === 'paste_clips' ? { ids, mode, ...(layout && { layout }) } : { ids };
+    const args = command === 'paste_clips' ? { ids, mode, ...options } : { ids };
     const used = await this.performUse(command, args, mode, selected);
     if (used && (command === 'start_paste_sequence' || !clipboardStore.keepOpen))
       selectionStore.clearSelection();

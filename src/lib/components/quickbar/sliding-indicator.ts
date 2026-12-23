@@ -4,11 +4,17 @@ export function slidingIndicator(group: HTMLElement) {
   function position(animate: boolean) {
     const button = group.querySelector<HTMLElement>('button[aria-pressed="true"]');
     if (!button) return;
-    const left = button.offsetLeft;
-    const width = button.offsetWidth;
+    const left = button.offsetLeft + 'px';
+    const width = button.offsetWidth + 'px';
+    if (
+      button === selected &&
+      group.style.getPropertyValue('--indicator-x') === left &&
+      group.style.getPropertyValue('--indicator-width') === width
+    )
+      return;
     group.toggleAttribute('data-sliding', animate && !!selected && button !== selected);
-    group.style.setProperty('--indicator-x', left + 'px');
-    group.style.setProperty('--indicator-width', width + 'px');
+    group.style.setProperty('--indicator-x', left);
+    group.style.setProperty('--indicator-width', width);
     selected = button;
   }
 

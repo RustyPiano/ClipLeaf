@@ -2,6 +2,8 @@
   import type { ActionHost } from '$lib/actions';
   import type { ClipItem, ClipDetail } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import type { Content } from '$lib/split/model';
   import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { i18n } from '$lib/i18n';
@@ -10,25 +12,25 @@
   import { formatBytes as formatFileSize } from '$lib/utils/format-bytes';
   import { Monitor } from 'lucide-svelte';
 
-  const LONG_TEXT_CHARS = 100;
+  const LONG_TEXT_CHARS = 40;
 
   let {
     item,
     full,
     text,
     textIsPartial,
+    table,
     singleFolder,
     imageDimensions,
-    multi,
     host,
   }: {
     item: ClipItem;
     full: ClipDetail | null;
     text: string;
     textIsPartial: boolean;
+    table: Content | null;
     singleFolder: boolean;
     imageDimensions: { width: number; height: number } | null;
-    multi: boolean;
     host: ActionHost;
   } = $props();
 
@@ -45,6 +47,7 @@
   }
 
   const t = $derived(i18n.t);
+  const filtered = $derived(!!item.sourceApp && clipboardStore.sourceApp === item.sourceApp);
   const device = $derived(item.sourceDevice);
   const appIcon = $derived(!device && item.sourceApp ? appIconStore.get(item.sourceApp) : null);
   const isLink = $derived(item.contentType === 'text' && (item.isLink || isSingleUrl(text)));
@@ -97,6 +100,18 @@
       facts.push({ label: t.files, value: i18n.fileCount(item.fileCount, singleFolder) });
       if (remoteTotalBytes !== null)
         facts.push({ label: t.infoSize, value: formatFileSize(remoteTotalBytes) });
+    } else if (table) {
+      const rows = table.cells.length / table.columns;
+      facts.push({
+        label: t.infoDimensions,
+        value:
+          i18n.locale === 'zh-CN' ? `${rows} 行 ${table.columns} 列` : `${rows} × ${table.columns}`,
+      });
+    } else if (full?.originalText) {
+      facts.push({
+        label: t.infoFormat,
+        value: i18n.locale === 'zh-CN' ? '已去掉跟踪参数' : 'Tracking removed',
+      });
     } else if (!isLink) {
       if (textIsPartial) {
         facts.push({ label: t.infoSize, value: formatBytes(item.contentBytes) });
@@ -120,8 +135,8 @@
   });
 </script>
 
-<dl class="space-y-1 text-muted-foreground">
-  <div class="flex min-w-0 items-center gap-1.5">
+<dl class="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap text-muted-foreground">
+  <div class="flex min-w-0 items-center gap-2">
     {#if item.sourceApp || device}
       <dt class="sr-only">{t.infoSource}</dt>
       <dd class="flex min-w-0 items-center gap-1.5">
@@ -133,19 +148,20 @@
         {#if item.sourceApp}
           <button
             type="button"
-            class="flex min-w-[3em] shrink-[100000] items-center gap-1.5 text-foreground/90 enabled:hover:underline"
-            disabled={multi}
-            title={multi ? item.sourceApp : i18n.format(t.filterSource, { app: item.sourceApp })}
-            aria-label={multi
-              ? item.sourceApp
-              : i18n.format(t.filterSource, { app: item.sourceApp })}
+            class="flex min-w-0 shrink-[100000] items-center gap-1.5 enabled:hover:underline"
+            title={i18n.format(filtered ? t.clearSourceFilter : t.filterSource, {
+              app: item.sourceApp,
+            })}
+            aria-pressed={filtered}
+            aria-label={i18n.format(t.filterSource, { app: item.sourceApp })}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => {
-              if (item.sourceApp) host.filter(item.sourceApp);
+              if (filtered) clipboardStore.setFilter(clipboardStore.filter, null);
+              else if (item.sourceApp) host.filter(item.sourceApp);
             }}
           >
             {#if appIcon}
-              <img src={appIcon} alt="" class="h-3.5 w-3.5 flex-none rounded-[3px]" />
+              <img src={appIcon} alt="" class="h-4 w-4 flex-none rounded-[3px]" />
             {/if}
             <span class="truncate">{item.sourceApp}</span>
           </button>
@@ -168,12 +184,15 @@
       </dd>
     {/if}
     <dt class="sr-only">{timeLabel}</dt>
-    <dd class="ml-auto flex-none pl-2 tabular-nums" title={timeLabel + ' ' + formattedDate}>
+    <dd class="flex-none tabular-nums" title={timeLabel + ' ' + formattedDate}>
       {shortDate}
     </dd>
   </div>
   {#if details.length}
-    <div class="flex min-w-0 items-center gap-1.5 tabular-nums">
+    <div
+      class="flex min-w-0 shrink-[100000] items-center gap-1.5 overflow-hidden tabular-nums"
+      title={details.map((d) => d.value).join(' · ')}
+    >
       {#each details as detail, index (detail.label)}
         <dt class="sr-only">{detail.label}</dt>
         <dd class="flex min-w-0 items-center gap-1.5">

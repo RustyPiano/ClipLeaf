@@ -1,7 +1,12 @@
 <script lang="ts">
-  import { getAbortSignal } from 'svelte';
+  import { getAbortSignal, onMount, tick } from 'svelte';
   import { selectionActions, actionGroups, runQuickAction, type ActionHost } from '$lib/actions';
-  import ClipMenu from '../ClipMenu.svelte';
+  import { ArrowLeft, ChevronRight, Search } from 'lucide-svelte';
+  import { actionIcons } from './action-icons';
+  import { quickbarLabels } from '$lib/i18n/quickbar';
+  import { shortcutLabel } from '$lib/utils/shortcut';
+  import { matchesAction, type MenuEntry } from '$lib/actions';
+  import ActionResult from './ActionResult.svelte';
   import { canBeTemplate } from '$lib/utils/template';
   import { userError } from '$lib/utils/user-error';
   import { i18n } from '$lib/i18n';
@@ -10,13 +15,13 @@
   let {
     item,
     selected,
-    position,
+    narrow,
     close,
     host,
   }: {
     item: ClipItem;
     selected: ClipItem[];
-    position: { x: number; y: number; anchor?: string; search?: boolean };
+    narrow: boolean;
     close: () => void;
     host: ActionHost;
   } = $props();
@@ -67,13 +72,267 @@
       ? selectionActions(selected, full)
       : actionGroups(item, table == null ? null : full, host, { table: !!table, imageText })
   );
+  let input: HTMLInputElement;
+  let query = $state('');
+  let composing = false;
+  let selectedId = $state('');
+  let parentId = $state('');
+  let preview = $state<ActionResult>();
+  const labels = $derived(quickbarLabels[i18n.locale]);
+  const parent = $derived(groups.flat().find((entry) => entry.id === parentId));
+  const visible = $derived.by((): MenuEntry[][] => {
+    if (parent && 'children' in parent) return [parent.children];
+    if (!query.trim()) return groups;
+    const filtered = groups.flat().flatMap((entry) => {
+      if (!('children' in entry)) return matchesAction(entry, query) ? [entry] : [];
+      return matchesAction(entry, query)
+        ? entry.children
+        : entry.children.filter((child) => matchesAction(child, query));
+    });
+    return filtered.length ? [filtered] : [];
+  });
+  const options = $derived(visible.flat().filter((entry) => !entry.disabled));
+  const active = $derived(options.find((entry) => entry.id === selectedId) ?? options[0]);
+  const result = $derived(
+    active &&
+      !('children' in active) &&
+      (active.preview || active.tablePreview) &&
+      !selected.some((clip) => clipDetails.needsDownload(clip))
+      ? active
+      : null
+  );
+  const message = $derived(
+    table === null ? t.loadContentFailed : table === undefined ? t.loading : status
+  );
+  const subject = $derived(
+    selected.length
+      ? i18n.format(t.selectedCount, { n: selected.length })
+      : item.label ||
+          (item.contentType === 'text'
+            ? item.content
+            : item.contentType === 'image'
+              ? t.image
+              : i18n.format(t.fileCount, { n: item.fileCount }))
+  );
+
+  onMount(() => input.focus({ preventScroll: true }));
+
+  function filter() {
+    query = input.value;
+    parentId = selectedId = '';
+    reveal();
+  }
+
+  function reveal() {
+    const id = active?.id;
+    void tick().then(() => {
+      document.getElementById('action-' + id)?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function back() {
+    if (!parentId) return close();
+    selectedId = parentId;
+    parentId = '';
+    reveal();
+    input.focus();
+  }
+
+  function activate(entry: MenuEntry) {
+    if ('children' in entry) {
+      parentId = entry.id;
+      selectedId = '';
+      reveal();
+      input.focus();
+      return;
+    }
+    close();
+    void runQuickAction(entry, host, full?.text);
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (composing || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    const key = event.key;
+    if (
+      key === 'Escape' ||
+      (key === 'Backspace' && !query) ||
+      (key === 'ArrowLeft' && parentId && !query)
+    )
+      back();
+    else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'k') close();
+    else if (key === 'Enter' && event.target === input) {
+      if (!event.repeat && active) activate(active);
+    } else if (key === 'ArrowRight' && active && 'children' in active && !query) activate(active);
+    else if (
+      ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key) &&
+      options.length &&
+      (!query || key.startsWith('Arrow'))
+    ) {
+      const index = options.indexOf(active);
+      const next =
+        key === 'Home'
+          ? 0
+          : key === 'End'
+            ? options.length - 1
+            : (index + (key === 'ArrowUp' ? -1 : 1) + options.length) % options.length;
+      selectedId = options[next].id;
+      reveal();
+    } else if (!query && (key === 'ArrowLeft' || key === 'ArrowRight'))
+      return preview?.handleKey(event);
+    else return;
+    event.preventDefault();
+  }
 </script>
 
-<ClipMenu
-  {position}
-  {groups}
-  status={table === null ? t.loadContentFailed : table === undefined ? t.loading : status}
-  label={selected.length ? t.moreActions : t.actions}
-  {close}
-  execute={(action) => runQuickAction(action, host, full?.text)}
-/>
+<svelte:window onkeydown={keydown} />
+
+<div class="qb-body absolute inset-0 z-40 grid" class:split={!narrow}>
+  <div class="qb-side-enter flex min-h-0 flex-col bg-[var(--qb-surface)]">
+    <div class="flex h-[54px] shrink-0 items-center gap-2 px-3 pt-1">
+      <button
+        type="button"
+        class="qb-action"
+        aria-label={labels.backToList}
+        title={labels.backToList + ' Esc'}
+        onclick={back}
+      >
+        <ArrowLeft size={16} />
+      </button>
+      <Search size={16} class="shrink-0 text-muted-foreground" />
+      <input
+        bind:this={input}
+        class="qb-search h-full min-w-0 flex-1 text-base"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder={labels.searchActions}
+        aria-label={labels.searchActions}
+        role="combobox"
+        aria-expanded="true"
+        aria-haspopup="menu"
+        aria-controls="menu-entries"
+        aria-activedescendant={active ? 'action-' + active.id : undefined}
+        oninput={() => {
+          if (!composing) filter();
+        }}
+        oncompositionstart={() => (composing = true)}
+        oncompositionend={() => {
+          composing = false;
+          filter();
+        }}
+      />
+    </div>
+    <div
+      class="h-[34px] shrink-0 truncate px-[18px] text-[13px] leading-[34px] text-muted-foreground"
+    >
+      {parent?.label ?? subject}
+    </div>
+    <div
+      id="menu-entries"
+      class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-1 pb-2 [scrollbar-width:none]"
+      role="menu"
+      tabindex="-1"
+      aria-label={selected.length ? t.moreActions : t.actions}
+      aria-activedescendant={active ? 'action-' + active.id : undefined}
+    >
+      {#each visible as group, i (group[0].id)}
+        {#if i}<hr class="mx-3 my-1.5" />{/if}
+        {#each group as entry (entry.id)}
+          {@const Icon = actionIcons[entry.id]}
+          <button
+            type="button"
+            role="menuitem"
+            id={'action-' + entry.id}
+            tabindex="-1"
+            disabled={entry.disabled}
+            title={entry.label}
+            aria-label={entry.label}
+            data-active={entry === active}
+            aria-haspopup={'children' in entry ? 'menu' : undefined}
+            class="op"
+            class:danger={entry.id === 'delete'}
+            onpointermove={() => {
+              if (!entry.disabled) selectedId = entry.id;
+            }}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => activate(entry)}
+          >
+            {#if Icon}<Icon size={16} class="shrink-0" />{:else}<span
+                class="size-4 shrink-0"
+                aria-hidden="true"
+              ></span>{/if}
+            <span class="min-w-0 flex-1 truncate text-left">{entry.label}</span>
+            {#if 'children' in entry}<ChevronRight size={16} />{:else if entry.shortcut}<kbd>
+                {shortcutLabel(entry.shortcut)}
+              </kbd>{/if}
+          </button>
+        {/each}
+      {/each}
+      {#if message || !visible.length}<p
+          role="status"
+          class="p-3 text-center text-sm text-muted-foreground"
+        >
+          {message || t.noSearchResults}
+        </p>{/if}
+    </div>
+  </div>
+  {#if !narrow}
+    <aside class="qb-preview flex min-w-0 flex-col overflow-hidden">
+      {#if result}
+        {#key result.id}
+          <ActionResult
+            bind:this={preview}
+            current={result}
+            original={full?.text ?? ''}
+            {narrow}
+            {close}
+          />
+        {/key}
+      {:else if active}
+        {@const Icon = actionIcons[active.id]}
+        <div
+          class="qb-fade-enter flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-8 text-center"
+        >
+          {#if Icon}<Icon size={36} class="text-muted-foreground" />{/if}
+          <strong class="max-w-full truncate text-base font-semibold">{active.label}</strong>
+          <p class="line-clamp-4 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {subject}
+          </p>
+        </div>
+        <footer class="qb-takebar">
+          <button type="button" class="qb-go ml-auto" onclick={() => activate(active)}>
+            <span>{active.label}</span><kbd>{shortcutLabel('Enter')}</kbd>
+          </button>
+        </footer>
+      {/if}
+    </aside>
+  {/if}
+</div>
+
+<style>
+  .op {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+  .op kbd {
+    color: var(--muted-foreground);
+    font: 500 12px var(--font-sans);
+  }
+  .op:disabled {
+    opacity: 0.45;
+  }
+  .op[data-active='true'] {
+    background: var(--qb-selection);
+  }
+  .op.danger {
+    color: var(--destructive);
+  }
+  :global([data-os='win']) .op {
+    border-radius: 6px;
+  }
+</style>

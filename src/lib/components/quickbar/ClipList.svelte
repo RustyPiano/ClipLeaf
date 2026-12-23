@@ -12,6 +12,7 @@
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { i18n } from '$lib/i18n';
+  import { getNow } from '$lib/utils/now.svelte';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
@@ -36,7 +37,6 @@
     menuId,
     onMenu,
     suggestMenu,
-    onScroll,
   }: {
     displayItems: ClipItem[];
     selectedIndex: number;
@@ -53,8 +53,7 @@
     onShowRecent: () => void;
     menuId?: string;
     suggestMenu: boolean;
-    onMenu: (position: number, button: HTMLButtonElement) => void;
-    onScroll: () => void;
+    onMenu: (position: number) => void;
   } = $props();
 
   const t = $derived(i18n.t);
@@ -72,14 +71,78 @@
   let viewportWidth = $state(0);
   let viewportHeight = $state(440);
   let rowHeight = $state(ROW_HEIGHT_REM * 16);
-  const OVERSCAN = 5;
+  const OVERSCAN = 4;
+  const DAY_HEIGHT = 30;
+  const gallery = $derived(
+    !history &&
+      showPreview &&
+      clipboardStore.filter === 'image' &&
+      (!clipboardStore.interactionPending ||
+        displayItems.every((item) => item.contentType === 'image'))
+  );
+  const itemHeight = $derived(gallery ? 120 : rowHeight);
+  const today = $derived(new Date(getNow()).setHours(0, 0, 0, 0));
+  const dayByRow = $derived.by(() => {
+    if (gallery || history || selectionStore.panel === 'pinned') return [];
+    const dates: { start: number; midnight: number; number: number }[] = [];
+    let midnight = today;
+    let section;
+    let number = 0;
+    for (let index = 0; index < displayItems.length; index++) {
+      const ms = displayItems[index].timestamp * 1000;
+      if (ms < midnight) {
+        midnight = new Date(ms).setHours(0, 0, 0, 0);
+        section = { start: index, midnight, number: ++number };
+      }
+      if (section) dates[index] = section;
+    }
+    return dates;
+  });
+
+  function dayLabel(midnight: number) {
+    const current = new Date(today);
+    const year = current.getFullYear();
+    if (midnight === current.setDate(current.getDate() - 1)) return t.yesterday;
+    const date = new Date(midnight);
+    return date.toLocaleDateString(i18n.locale, {
+      month: 'short',
+      day: 'numeric',
+      year: date.getFullYear() === year ? undefined : 'numeric',
+    });
+  }
+
+  function rowTop(index: number) {
+    if (gallery) return Math.floor(index / 2) * itemHeight;
+    return index * rowHeight + (dayByRow[index]?.number ?? 0) * DAY_HEIGHT;
+  }
+
+  function firstRow(offset: number) {
+    if (gallery) return 2 * Math.floor(offset / itemHeight);
+    if (!dayByRow.length) return Math.floor(offset / rowHeight);
+    let low = 0;
+    let high = displayItems.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (rowTop(mid) + rowHeight <= offset) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
   const startIndex = $derived(
-    Math.max(0, Math.min(displayItems.length - 1, Math.floor(scrollTop / rowHeight) - OVERSCAN))
+    Math.max(0, Math.min(displayItems.length, firstRow(scrollTop)) - OVERSCAN)
   );
   const endIndex = $derived(
-    Math.min(displayItems.length, Math.ceil((scrollTop + viewportHeight) / rowHeight) + OVERSCAN)
+    Math.min(
+      displayItems.length,
+      firstRow(scrollTop + viewportHeight) + OVERSCAN + (gallery ? 2 : 1)
+    )
   );
+  const firstDay = $derived(dayByRow[startIndex]);
+  const leadingSpace = $derived(rowTop(startIndex) - (firstDay ? DAY_HEIGHT : 0));
+  const trailingSpace = $derived(rowTop(displayItems.length - 1) - rowTop(endIndex - 1));
   const visibleItems = $derived(displayItems.slice(startIndex, endIndex));
+  let modifier = $state(false);
   let drag = $state.raw<{
     item: ClipItem;
     pointer: number;
@@ -213,16 +276,15 @@
 
   const selectionOrder = $derived.by(() => {
     const positions = new Map<string, number>();
-    if (multiCount > 1) {
-      for (const id of selectionStore.selectedIds) {
-        positions.set(id, positions.size + 1);
-      }
+    for (const id of selectionStore.selectedIds) {
+      positions.set(id, positions.size + 1);
     }
     return positions;
   });
 
   export function rowInView(index: number) {
-    return index * rowHeight < scrollTop + viewportHeight && (index + 1) * rowHeight > scrollTop;
+    const top = rowTop(index);
+    return top < scrollTop + viewportHeight && top + itemHeight > scrollTop;
   }
 
   export function isVisible(id: string | null | undefined) {
@@ -258,10 +320,12 @@
 
   export function revealSelection() {
     if (!resultsScroller) return;
-    const top = selectionStore.index(displayItems) * rowHeight;
-    const next = Math.max(top + rowHeight - viewportHeight, Math.min(scrollTop, top));
+    const index = selectionStore.index(displayItems);
+    const top = rowTop(index);
+    const inset = dayByRow[index] ? DAY_HEIGHT : 0;
+    const next = Math.max(top + itemHeight - viewportHeight, Math.min(scrollTop, top - inset));
     resultsScroller.scrollTop = next;
-    scrollTop = next;
+    scrollTop = resultsScroller.scrollTop;
   }
 
   async function loadNewer() {
@@ -275,6 +339,20 @@
     resultsScroller.scrollTop = scrollTop;
   }
 
+  export function moveHorizontal(delta: number) {
+    if (!gallery || !displayItems.length) return false;
+    const next = selectedIndex + delta;
+    if (
+      next < 0 ||
+      next >= displayItems.length ||
+      Math.floor(next / 2) !== Math.floor(selectedIndex / 2)
+    )
+      return false;
+    selectionStore.setSelectedIndex(next, displayItems);
+    revealSelection();
+    return true;
+  }
+
   export function move(delta: number, extend: boolean) {
     if (history) {
       const next = selectedIndex + delta;
@@ -285,6 +363,11 @@
       selectionStore.move(delta, displayItems);
     } else {
       if (extend) selectionStore.extendSelection(delta, displayItems);
+      else if (gallery) {
+        const next = selectedIndex + 2 * delta;
+        if (next >= 0 && next < displayItems.length)
+          selectionStore.setSelectedIndex(next, displayItems);
+      } else if (multiCount) selectionStore.setSelectedIndex(selectedIndex + delta, displayItems);
       else selectionStore.move(delta, displayItems);
       if (
         selectionStore.panel === 'recent' &&
@@ -308,7 +391,6 @@
   }
 
   function handleScroll() {
-    onScroll();
     if (!resultsScroller?.clientHeight) return;
     scrollTop = resultsScroller.scrollTop;
     const nearEnd = resultsScroller.scrollHeight - scrollTop < viewportHeight * 3;
@@ -320,27 +402,44 @@
     }
   }
 
+  let previousFilter = '';
+  let previousDelete = clipboardStore.lastDeleted;
+  let oldPositions: Map<string, DOMRect> | null = null;
   $effect.pre(() => {
+    const next = [clipboardStore.filter, clipboardStore.sourceApp, selectionStore.panel].join('/');
     const removed = clipboardStore.lastDeleted;
-    if (!removed || prefersReducedMotion.current || !resultsScroller) return;
-    const row = document.getElementById('clip-item-' + removed.id);
-    if (!row) return;
-    const following: Element[] = [];
-    for (
-      let node = row.nextElementSibling;
-      node?.matches('.clip-row');
-      node = node.nextElementSibling
-    )
-      following.push(node);
-    const height = row.offsetHeight;
+    const changed =
+      (previousFilter && next !== previousFilter) || (removed && removed !== previousDelete);
+    previousFilter = next;
+    previousDelete = removed;
+    if (!clipboardStore.quickbarOpen || prefersReducedMotion.current || !resultsScroller) {
+      oldPositions = null;
+      modifier = false;
+      return;
+    }
+    if (changed) {
+      const rows = resultsScroller.querySelectorAll('.clip-row');
+      oldPositions = new Map(Array.from(rows, (row) => [row.id, row.getBoundingClientRect()]));
+    }
+    if (clipboardStore.interactionPending || !oldPositions) return;
+    const positions = oldPositions;
+    oldPositions = null;
     void tick().then(() => {
-      if (!clipboardStore.quickbarOpen) return;
-      for (const node of following) {
-        if (!node.isConnected) continue;
-        node.getAnimations().forEach((animation) => animation.cancel());
-        node.animate([{ transform: `translateY(${height}px)` }, { transform: 'translateY(0)' }], {
-          duration: 130,
-          easing: 'ease-out',
+      if (!clipboardStore.quickbarOpen || !resultsScroller) return;
+      for (const row of resultsScroller.querySelectorAll('.clip-row')) {
+        const before = positions.get(row.id);
+        const after = row.getBoundingClientRect();
+        if (before && Math.abs(before.top - after.top) > viewportHeight + rowHeight) continue;
+        const moved = before && after.height === before.height;
+        const from = moved
+          ? {
+              transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`,
+            }
+          : { opacity: before ? 0.35 : 0 };
+        row.getAnimations().forEach((a) => a.cancel());
+        row.animate([from, {}], {
+          duration: moved ? 220 : 160,
+          easing: 'cubic-bezier(.2,.8,.2,1)',
         });
       }
     });
@@ -356,6 +455,16 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === 'Meta' || event.key === 'Control') modifier = true;
+  }}
+  onkeyup={(event) => {
+    if (event.key === 'Meta' || event.key === 'Control') modifier = false;
+  }}
+  onblur={() => (modifier = false)}
+/>
+
 {#if clipboardStore.newFavoriteOpen}
   <NewFavoriteForm
     onCreated={(id) => {
@@ -364,6 +473,15 @@
     }}
     onCancel={focusSearch}
   />
+{:else if !history && selectionStore.panel === 'pinned' && displayItems.length && !clipboardStore.hasFilter && !clipboardStore.searchQuery}
+  <button
+    type="button"
+    class="new-favorite"
+    onmousedown={(event) => event.preventDefault()}
+    onclick={openNewPinned}
+  >
+    <Plus size={16} />{t.newPinned}
+  </button>
 {/if}
 
 {#if (clipboardStore.isLoading || clipboardStore.interactionPending) && !displayItems.length}
@@ -450,6 +568,9 @@
     {@attach observeScroller}
     class="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2"
     class:ordering={!!drag}
+    class:modifier
+    class:gallery
+    style:--row-height={rowHeight + 'px'}
     onpointermove={moveReorder}
     onpointerup={dropReorder}
     onpointercancel={cancelReorder}
@@ -458,14 +579,29 @@
     }}
     onscroll={handleScroll}
   >
-    <div style:height={`${startIndex * rowHeight}px`} aria-hidden="true"></div>
+    {#if !gallery && !drag && selectedIndex >= 0 && selectedIndex < displayItems.length}
+      <div
+        class="row-indicator"
+        aria-hidden="true"
+        style:transform={`translateY(${rowTop(selectedIndex)}px)`}
+      ></div>
+    {/if}
+    <div style:height={leadingSpace + 'px'} aria-hidden="true"></div>
+    {#if firstDay}
+      <div class="day" aria-hidden="true">{dayLabel(firstDay.midnight)}</div>
+    {/if}
     {#each rows as { item, position } (item.id)}
       {@const dragged = drag?.item.id === item.id}
+      {@const day = dayByRow[position]}
+      {#if position > startIndex && day?.start === position}
+        <div class="day" aria-hidden="true">{dayLabel(day.midnight)}</div>
+      {/if}
       {#if dragged && position >= startIndex && position < endIndex}
         <div aria-hidden="true" style:height={rowHeight + 'px'}></div>
       {/if}
       <ClipboardItem
         {item}
+        {gallery}
         selected={position === selectedIndex}
         transferInPreview={item.id === previewTransferId}
         multiSelected={selectionStore.selectedIds.has(item.id)}
@@ -484,7 +620,7 @@
         {position}
         suggestMenu={suggestMenu && position === selectedIndex}
         menuOpen={menuId === item.id}
-        onMenu={(button) => onMenu(position, button)}
+        onMenu={() => onMenu(position)}
         onSelect={() => selectionStore.setSelectedIndex(position, displayItems)}
         onToggleSelect={() => selectionStore.toggleSelected(item.id)}
         onExtendSelect={() => selectionStore.extendTo(item.id, displayItems)}
@@ -494,10 +630,7 @@
           : undefined}
       />
     {/each}
-    <div
-      style:height={`${(displayItems.length - endIndex) * rowHeight}px`}
-      aria-hidden="true"
-    ></div>
+    <div style:height={trailingSpace + 'px'} aria-hidden="true"></div>
   </div>
 {/if}
 {#if !history && clipboardStore.searchHasMore}
@@ -505,10 +638,78 @@
 {/if}
 
 <style>
+  #clipboard-results {
+    margin-block: 4px 8px;
+    scrollbar-width: none;
+  }
+  #clipboard-results.gallery {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    column-gap: 10px;
+    padding: 4px 11px;
+  }
+  .gallery > div {
+    grid-column: 1 / -1;
+  }
+  .day {
+    position: sticky;
+    top: 0;
+    height: 30px;
+    padding: 0 12px;
+    z-index: 3;
+    color: var(--muted-foreground);
+    background: var(--qb-surface);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 32px;
+  }
+  .new-favorite {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 11px;
+    height: 44px;
+    margin-inline: 8px;
+    padding: 0 20px;
+    border-radius: 11px;
+    color: var(--muted-foreground);
+    font-size: 13.5px;
+  }
+  .new-favorite:hover {
+    background: var(--qb-hover);
+    color: var(--foreground);
+  }
+  .row-indicator {
+    position: absolute;
+    inset: 0 8px auto;
+    height: var(--row-height);
+    border-radius: 11px;
+    background: var(--qb-preview-surface);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.1),
+      0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent);
+    pointer-events: none;
+  }
+  :global(.dark) .row-indicator {
+    background: #303034;
+  }
+  :global([data-os='win']) :is(.row-indicator, .new-favorite) {
+    border-radius: 6px;
+  }
+  @media (forced-colors: active) {
+    .row-indicator {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
   .ordering {
     cursor: grabbing;
   }
   @media (prefers-reduced-motion: no-preference) {
+    .row-indicator {
+      transition: transform 120ms var(--qb-ease);
+    }
     .ordering :global(.clip-row:not(.reordering)) {
       transition: translate 130ms ease-out;
     }

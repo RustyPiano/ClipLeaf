@@ -73,7 +73,7 @@ pub struct Settings {
     pub pinned_shortcut: Option<String>,
     pub previous_shortcut: Option<String>,
     pub max_history_items: usize,
-    pub history_retention_days: u8,
+    pub history_retention_days: u16,
     pub tray_text_length: usize,
     pub tray_labels_only: bool,
     pub hide_tray_recent: bool,
@@ -83,6 +83,7 @@ pub struct Settings {
     pub enable_autostart: bool,
     #[ts(type = "\"zh-CN\" | \"en\"")]
     pub locale: String,
+    pub follow_system_locale: bool,
     pub max_text_bytes: usize,
     pub max_image_dimension: u32,
     pub skip_secrets: bool,
@@ -115,6 +116,7 @@ impl Default for Settings {
             custom_data_path: None,
             enable_autostart: false,
             locale: system_locale(),
+            follow_system_locale: false,
             max_text_bytes: 2_000_000,
             max_image_dimension: 4096,
             skip_secrets: true,
@@ -143,7 +145,7 @@ impl Settings {
         }
         self.normalize_common();
         self.validate_shortcuts(false)?;
-        if !matches!(self.history_retention_days, 0 | 1 | 7 | 30) {
+        if !matches!(self.history_retention_days, 0 | 1 | 7 | 30 | 365) {
             return Err("Invalid history retention period".into());
         }
 
@@ -190,7 +192,7 @@ impl Settings {
         self.validate_shortcuts(true).unwrap();
 
         self.max_history_items = self.max_history_items.clamp(1, 10_000);
-        if !matches!(self.history_retention_days, 0 | 1 | 7 | 30) {
+        if !matches!(self.history_retention_days, 0 | 1 | 7 | 30 | 365) {
             self.history_retention_days = 0;
         }
         self.tray_text_length = self.tray_text_length.clamp(10, 200);
@@ -247,7 +249,11 @@ impl Settings {
         self.ignored_apps = normalize_ignored_apps(std::mem::take(&mut self.ignored_apps));
         self.tracking_excluded_domains =
             normalize_domains(std::mem::take(&mut self.tracking_excluded_domains));
-        self.locale = self.locale.trim().to_string();
+        self.locale = if self.follow_system_locale {
+            system_locale()
+        } else {
+            self.locale.trim().to_string()
+        };
         self.paste_format = self.paste_format.trim().to_string();
     }
 
@@ -354,6 +360,7 @@ fn settings_from_store(
             .map_err(|e| format!("Failed to parse settings store: {e}")),
         None if store.is_empty() && !has_history_database => Ok(Settings {
             onboarding_completed: false,
+            follow_system_locale: true,
             max_history_items: 5000,
             ..Settings::default()
         }),
@@ -842,6 +849,11 @@ mod tests {
 
     #[test]
     fn only_a_fresh_install_starts_onboarding() {
+        assert!(
+            settings_from_store(&HashMap::new(), false)
+                .unwrap()
+                .follow_system_locale
+        );
         assert_eq!(
             settings_from_store(&HashMap::new(), false)
                 .unwrap()
@@ -879,6 +891,7 @@ mod tests {
         let loaded = settings_from_store(&saved_before_onboarding, true).unwrap();
         assert!(loaded.onboarding_completed);
         assert!(loaded.auto_check_updates);
+        assert!(!loaded.follow_system_locale);
 
         let first_run_saved = HashMap::from([(
             SETTINGS_KEY.to_string(),

@@ -39,7 +39,7 @@ export function createQuickbarHover(context: () => HoverContext, select: (index:
     pointerY = event.clientY;
     cancel();
     const { displayItems, selectedIndex, showPreview, menuOpen, blocked } = context();
-    if (event.pointerType !== 'mouse' || menuOpen || blocked) return;
+    if (event.pointerType !== 'mouse' || event.buttons || menuOpen || blocked) return;
     if (!hoverSelectArmed) {
       if (Math.hypot(pointerX - disarmedX, pointerY - disarmedY) <= 6) return;
       hoverSelectArmed = true;
@@ -50,9 +50,17 @@ export function createQuickbarHover(context: () => HoverContext, select: (index:
     if (index === selectedIndex) return;
     if (showPreview && directionX > 0 && directionX >= Math.abs(directionY) * 0.3) {
       const id = displayItems[index]?.id;
+      const list = row.parentElement!;
+      const scroll = list.scrollTop;
       hoverTimer = setTimeout(() => {
         const current = context();
-        if (row.matches(':hover') && id === current.displayItems[index]?.id && !current.blocked)
+        if (
+          list.scrollTop === scroll &&
+          row.matches(':hover') &&
+          id === current.displayItems[index]?.id &&
+          !current.blocked &&
+          !current.menuOpen
+        )
           select(index);
       }, 140);
     } else select(index);

@@ -141,7 +141,10 @@ test('late QR preview cannot take a result after canceling the result', async ({
 test('reveal lists each available basename', async ({ page }) => {
   await page.locator('#clip-item-clip-4 .clip-hit').click({ button: 'right' });
   await page.locator('#action-reveal').click();
-  await expect(page.locator('#submenu [role=menuitem]')).toHaveText(['report.pdf', 'budget.xlsx']);
+  await expect(page.locator('#menu-entries [role=menuitem]')).toHaveText([
+    'report.pdf',
+    'budget.xlsx',
+  ]);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect
@@ -202,9 +205,9 @@ test('pointer and keyboard share exactly one highlight without focus outlines', 
 }) => {
   await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
   const menu = page.getByRole('menu');
-  await expect(menu).toBeFocused();
+  await expect(page.getByPlaceholder('Search actions')).toBeFocused();
   const active = menu.locator('[data-active=true]');
-  await expect(active).toHaveCount(0);
+  await expect(active).toHaveId('action-paste');
   await page.locator('#action-copy').hover();
   await expect(active).toHaveId('action-copy');
   await page.keyboard.press('ArrowDown');
@@ -217,13 +220,11 @@ test('pointer and keyboard share exactly one highlight without focus outlines', 
   ).toBe(true);
 });
 
-test('screenshots cover the text submenu with arrows, hover and diagonal movement', async ({
-  page,
-}, info) => {
+test('the text action list supports keyboard and pointer navigation', async ({ page }, info) => {
   await page.keyboard.press('Shift+F10');
   const transform = page.locator('#action-transform');
-  await transform.hover();
-  const submenu = page.locator('#submenu');
+  await transform.click();
+  const submenu = page.locator('#menu-entries');
   await expect(submenu).toBeVisible();
   await expect(submenu.getByRole('menuitem')).toHaveText([
     'Remove duplicate lines',
@@ -244,7 +245,7 @@ test('screenshots cover the text submenu with arrows, hover and diagonal movemen
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
   await expect(page.locator('#action-filename')).toHaveAttribute('data-active', 'true');
   await page.keyboard.press('ArrowLeft');
-  await expect(submenu).toHaveCount(0);
+  await expect(page.locator('#action-filename')).toHaveCount(0);
   await expect(transform).toHaveAttribute('data-active', 'true');
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#action-unique')).toHaveAttribute('data-active', 'true');
@@ -254,25 +255,19 @@ test('screenshots cover the text submenu with arrows, hover and diagonal movemen
   await expect(page.getByRole('menu')).toHaveCount(0);
 });
 
-test('gear groups window commands and the count has a unit', async ({ page }) => {
-  const footer = page.locator('.qb-footer');
-  await expect(footer).toContainText(/\d+\+ items/);
-  await expect(footer.getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
-  const gear = footer.getByRole('button', { name: 'Settings and more' });
-  await expect(gear).toHaveAttribute('title', 'Settings and more');
-  await gear.click();
-  const linux = await page.evaluate(() => /linux/i.test(navigator.userAgent));
-  await expectMenu(page, [
-    linux ? ['newPinned', 'phone', 'pause'] : ['newPinned', 'phone', 'keepOpen', 'pause'],
-    ['delete'],
-    ['shortcuts'],
-    ['settings'],
-  ]);
-  await page.locator('#action-shortcuts').click();
-  await expect(page.locator('#submenu')).toContainText('More actions');
+test('settings replaces the list and restores the current query on return', async ({ page }) => {
+  const search = page.getByRole('combobox');
+  await search.fill('many');
+  await expect(page.getByRole('grid')).toHaveAttribute('aria-rowcount', '1000');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settings = page.locator('.settings-shell');
+  await expect(settings.locator('h2')).toHaveText('General');
+  await expect(settings.locator('nav button')).toHaveCount(7);
+  await expect(page.locator('.qb-body').first()).toHaveJSProperty('inert', true);
   await page.keyboard.press('Escape');
-  await page.getByRole('menuitem', { name: 'Settings…' }).click();
-  await expect.poll(() => calls(page, 'open_settings_window')).toHaveLength(1);
+  await expect(search).toHaveValue('many');
+  await expect(search).toBeFocused();
+  expect(await calls(page, 'open_settings_window', 'paste_clip')).toHaveLength(0);
 });
 
 for (const [platform, visible] of [
@@ -286,7 +281,7 @@ for (const [platform, visible] of [
     await page.reload();
     await expect(page.getByRole('row').first()).toBeVisible();
     await page.locator('#clip-item-clip-1 .clip-hit').click({ button: 'right' });
-    await page.locator('#action-source').hover();
+    await page.locator('#action-source').click();
     await expect(page.locator('#action-filter')).toBeVisible();
     await expect(page.locator('#action-exclude')).toHaveCount(visible ? 1 : 0);
     if (visible) await expect(page.locator('#action-exclude')).toContainText('Stop recording from');
@@ -299,7 +294,7 @@ test('featured actions and fixed controls follow selection only with the preview
   const controls = page.locator('.row-actions');
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('aside footer .featured button')).toHaveText(['Open link', 'QR code']);
-  await expect(page.locator('aside footer .featured-label:visible')).toHaveCount(2);
+  await expect(page.locator('aside footer .featured button span:visible')).toHaveCount(2);
   await expect(controls).toHaveCount(0);
   await page.keyboard.press('Control+Shift+i');
   const row = page.locator('#clip-item-clip-1');
@@ -399,12 +394,12 @@ for (const id of [2, 4]) {
     await page.clock.install({ time: now });
     await page.clock.pauseAt(now + 1000);
     await page.clock.runFor(900);
-    await expect(page.locator('.qb-hints')).not.toContainText('Drag this row');
+    await expect(page.locator('.qb-hints').filter({ hasText: 'Drag this row' })).toHaveCount(0);
     for (let i = 0; i < id; i++) await page.keyboard.press('ArrowDown');
     await page.clock.runFor(900);
     await expect(page.locator('.qb-hints')).toContainText('Drag this row');
     await page.keyboard.press('ArrowDown');
-    await expect(page.locator('.qb-hints')).not.toContainText('Drag this row');
+    await expect(page.locator('.qb-hints').filter({ hasText: 'Drag this row' })).toHaveCount(0);
   });
 }
 
@@ -422,9 +417,9 @@ test('menu discovery follows the first use tip and points at the preview menu', 
   });
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
   await expect(hint).toContainText('Right-click or click …');
-  await expect(page.locator('aside header .suggested')).toHaveAccessibleName('Item actions');
-  await page.locator('aside header .suggested').click();
-  await expect(hint).not.toContainText('Right-click');
+  await expect(page.locator('aside footer .suggested')).toHaveAccessibleName('Item actions');
+  await page.locator('aside footer .suggested').click();
+  await expect(hint.filter({ hasText: 'Right-click' })).toHaveCount(0);
 });
 
 test('result closes on keyboard selection, menu and edit without changing history', async ({
@@ -460,9 +455,7 @@ test('right-click opens the stored link directly with preview hidden', async ({ 
   await expect(page.locator('aside, [role=menu]')).toHaveCount(0);
 });
 
-test('row and preview menus match right-click, align to the button and work from the keyboard', async ({
-  page,
-}) => {
+test('row, preview and right-click open the same actions in the left column', async ({ page }) => {
   const row = page.locator('#clip-item-clip-1');
   const menu = page.getByRole('menu');
   const items = menu.getByRole('menuitem');
@@ -486,7 +479,7 @@ test('row and preview menus match right-click, align to the button and work from
   const commands = await items.allTextContents();
   await page.keyboard.press('Escape');
   await row.hover();
-  for (const container of [page.locator('aside header'), row]) {
+  for (const container of [page.locator('aside footer'), row]) {
     if (container === row) {
       await page.keyboard.press('Control+Shift+i');
       await expect(row.getByRole('button', { name: 'Show QR code' })).toBeVisible();
@@ -500,23 +493,12 @@ test('row and preview menus match right-click, align to the button and work from
       );
     }
     const button = container.getByRole('button', { name: 'Item actions' });
-    const bounds = (await button.boundingBox())!;
     await button.click();
-    await expect(button).toHaveAttribute('aria-expanded', 'true');
     await expect(items).toHaveText(commands);
-    await expect
-      .poll(async () => {
-        const box = (await menu.boundingBox())!;
-        return Math.abs(box.x + box.width - bounds.x - bounds.width);
-      })
-      .toBeLessThan(2);
-    await menu.evaluate((el) =>
-      Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished))
-    );
-    const box = (await menu.boundingBox())!;
-    const fitsBelow = box.y >= bounds.y + bounds.height;
-    const keptInWindow = Math.abs(box.y + box.height - (page.viewportSize()!.height - 6)) < 1;
-    expect(fitsBelow || keptInWindow).toBe(true);
+    await expect(page.getByPlaceholder('Search actions')).toBeFocused();
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(menu).toHaveCSS('width', '352px');
+    await expect(page.locator('.qb-body').first()).toHaveJSProperty('inert', true);
     await page.keyboard.press('Escape');
   }
   await page.keyboard.press('Shift+F10');
@@ -575,10 +557,7 @@ test('a narrow preview keeps the featured icon and a menu near the bottom stays 
   await expect(open).toHaveAttribute('title', 'Open link');
   await expect(open.locator('svg')).toBeVisible();
   await expect(
-    page
-      .locator('aside footer')
-      .getByRole('button', { name: 'Show QR code' })
-      .locator('.featured-label')
+    page.locator('aside footer').getByRole('button', { name: 'Show QR code' }).locator('span')
   ).toBeHidden();
   await page.keyboard.press('Control+Shift+i');
   const row = page.locator('#clip-item-clip-3');
@@ -598,7 +577,8 @@ test('only hovering the glyph shows the selection circle and footer shortcuts ar
   await expect(row.locator('.row-actions button')).toHaveCount(0);
   await row.locator('.clip-glyph').hover();
   await expect(row.locator('.clip-check')).toBeVisible();
-  const hints = page.locator('.qb-footer [aria-live]');
+  await page.keyboard.press('Control+Shift+i');
+  const hints = page.locator('.qb-hints');
   await expect(hints).toContainText('More actions');
   await expect(hints.locator('button')).toHaveCount(0);
 });
@@ -606,7 +586,7 @@ test('only hovering the glyph shows the selection circle and footer shortcuts ar
 test('the menu starts multiple selection and the second item enables paste in order', async ({
   page,
 }) => {
-  const bar = page.locator('.qb-filter-bar');
+  const bar = page.locator('[data-selection]');
   const sequence = bar.getByRole('button', { name: 'Paste in order' });
   await page.locator('#clip-item-clip-1').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Select multiple' }).click();

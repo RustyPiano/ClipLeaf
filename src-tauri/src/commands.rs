@@ -277,6 +277,14 @@ fn clean_qr(content: Option<String>, settings: &Settings, rules: &LinkRules) -> 
 }
 
 #[tauri::command]
+pub async fn recent_source_apps(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    with_reader(&state, |storage| {
+        storage.recent_source_apps().map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_app_icon(
     state: State<'_, AppState>,
     name: String,
@@ -382,8 +390,55 @@ pub async fn undo_delete_clip(
     Ok(())
 }
 
+pub(crate) fn settings_dialog<T>(
+    window: &tauri::WebviewWindow,
+    action: impl FnOnce(&tauri::WebviewWindow) -> Result<T, String>,
+) -> Result<T, String> {
+    if window.label() == crate::window::QUICKBAR_WINDOW_LABEL {
+        crate::window::with_quickbar_open(window.app_handle(), action, |_| false)
+    } else {
+        action(window)
+    }
+}
+
 #[tauri::command]
-pub async fn count_expired_clips(state: State<'_, AppState>, days: u8) -> Result<usize, String> {
+pub async fn choose_settings_path(
+    window: tauri::WebviewWindow,
+    purpose: String,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        settings_dialog(&window, |parent| {
+            let builder = parent.dialog().file().set_parent(parent);
+            let selected = match purpose.as_str() {
+                "location" => builder
+                    .set_title(title.ok_or("Missing dialog title")?)
+                    .blocking_pick_folder(),
+                "export" => builder
+                    .set_file_name("clipleaf-favorites.json")
+                    .add_filter("JSON", &["json"])
+                    .blocking_save_file(),
+                "import" => builder.add_filter("JSON", &["json"]).blocking_pick_file(),
+                _ => return Err("Invalid dialog purpose".into()),
+            };
+            selected
+                .map(|file| {
+                    file.into_path()
+                        .map_err(|error| error.to_string())?
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| "Invalid path encoding".to_string())
+                })
+                .transpose()
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn count_expired_clips(state: State<'_, AppState>, days: u16) -> Result<usize, String> {
     with_reader(&state, move |storage| {
         storage.count_expired(days).map_err(|e| e.to_string())
     })
@@ -505,18 +560,51 @@ pub async fn preview_clip_text(
     state: State<'_, AppState>,
     ids: Vec<String>,
     join_lines: bool,
+    separator: Option<String>,
 ) -> Result<String, String> {
-    crate::paste::preview_clip_text(state.inner(), ids, join_lines).await
+    crate::paste::preview_clip_text(state.inner(), ids, join_lines, separator).await
 }
 
 #[tauri::command]
 pub async fn use_draft(
     app: AppHandle,
     state: State<'_, AppState>,
-    text: String,
+    text: Option<String>,
     mode: String,
+    cells: Option<Vec<Vec<String>>>,
+    plain: Option<bool>,
 ) -> Result<crate::paste::UseOutcome, String> {
-    crate::paste::use_draft(&app, state.inner(), text, &mode).await
+    crate::paste::use_draft(
+        &app,
+        state.inner(),
+        text,
+        &mode,
+        cells,
+        plain.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn use_file_selection(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    mode: String,
+    indices: Vec<usize>,
+) -> Result<crate::paste::UseOutcome, String> {
+    crate::paste::use_clips(
+        &app,
+        state.inner(),
+        crate::paste::UseRequest {
+            ids: vec![id],
+            hide: mode != "copy",
+            mode,
+            plain: false,
+            action: crate::paste::ClipAction::Files(Some(indices)),
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -561,6 +649,8 @@ pub async fn paste_clips(
     ids: Vec<String>,
     mode: String,
     layout: Option<crate::paste::TableLayout>,
+    separator: Option<String>,
+    bundle_files: Option<bool>,
 ) -> Result<crate::paste::UseOutcome, String> {
     crate::paste::use_clips(
         &app,
@@ -569,7 +659,11 @@ pub async fn paste_clips(
             ids,
             mode,
             plain: true,
-            action: crate::paste::ClipAction::Merge(layout),
+            action: if bundle_files == Some(true) {
+                crate::paste::ClipAction::Files(None)
+            } else {
+                crate::paste::ClipAction::Merge(layout, separator)
+            },
             hide: true,
         },
     )
@@ -854,16 +948,14 @@ pub async fn complete_onboarding(app: AppHandle, auto_paste: bool) -> Result<(),
 pub async fn update_settings(
     app: AppHandle,
     settings: Option<Settings>,
-    previous_ignored_apps: Option<Vec<String>>,
-    previous_auto_paste: Option<bool>,
+    previous: Option<Settings>,
 ) -> Result<crate::settings_update::SettingsUpdateResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::settings_update::update_settings_blocking(
             &app,
             app.state::<AppState>().inner(),
             settings,
-            previous_ignored_apps,
-            previous_auto_paste,
+            previous,
         )
     })
     .await

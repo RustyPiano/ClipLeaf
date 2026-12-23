@@ -777,7 +777,7 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
           pinyin: row ? 'zhan tie wei yi hang' : 'zhan tie wei yi lie',
           take: 'default',
           tablePreview: () => invoke<string[]>('preview_table_cells', { ids }),
-          run: (mode) => clipActions.useSelectedClips(mode, layout),
+          run: (mode) => clipActions.useSelectedClips(mode, { layout }),
         });
       }
     }

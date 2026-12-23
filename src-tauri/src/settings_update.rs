@@ -101,29 +101,47 @@ fn requested_settings(old: &Settings, settings: Option<Settings>) -> Result<Sett
         .validate_and_normalize()
 }
 
+fn merge_changes(
+    current: &Settings,
+    previous: Settings,
+    mut next: Settings,
+) -> Result<Settings, String> {
+    if next.ignored_apps != previous.ignored_apps {
+        next.ignored_apps.extend(
+            current
+                .ignored_apps
+                .iter()
+                .filter(|name| !previous.ignored_apps.contains(name))
+                .cloned(),
+        );
+    }
+    let saved = serde_json::to_value(current).map_err(|error| error.to_string())?;
+    let before = serde_json::to_value(previous).map_err(|error| error.to_string())?;
+    let mut updated = serde_json::to_value(next).map_err(|error| error.to_string())?;
+    for (key, value) in updated.as_object_mut().unwrap() {
+        if *value == before[key] {
+            *value = saved[key].clone();
+        }
+    }
+    serde_json::from_value(updated).map_err(|error| error.to_string())
+}
+
 pub fn update_settings_blocking(
     app: &AppHandle,
     state: &AppState,
-    mut settings: Option<Settings>,
-    previous_ignored_apps: Option<Vec<String>>,
-    previous_auto_paste: Option<bool>,
+    settings: Option<Settings>,
+    previous: Option<Settings>,
 ) -> Result<SettingsUpdateResult, String> {
     let _settings_write_guard = state.settings_write_lock.lock().unwrap();
-
     let old = state.settings.get();
-    if let Some(next) = &mut settings {
-        if let Some(previous) = previous_ignored_apps {
-            next.ignored_apps.extend(
-                old.ignored_apps
-                    .iter()
-                    .filter(|name| !previous.contains(name))
-                    .cloned(),
-            );
-        }
-        if previous_auto_paste == Some(next.auto_paste) {
-            next.auto_paste = old.auto_paste;
-        }
-    }
+    let settings = match settings {
+        Some(next) => Some(merge_changes(
+            &old,
+            previous.ok_or("Missing previous settings")?,
+            next,
+        )?),
+        None => None,
+    };
     let settings = requested_settings(&old, settings)?;
     let settings = apply_settings_update(&old, settings, &AppSettingsEffects { app, state })?;
 
@@ -310,6 +328,31 @@ mod tests {
             enable_autostart,
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn embedded_and_standalone_settings_preserve_independent_changes() {
+        let previous = Settings::default();
+        let current = Settings {
+            history_retention_days: 365,
+            auto_paste: false,
+            ignored_apps: vec!["Mail".into()],
+            ..previous.clone()
+        };
+        let next = Settings {
+            enable_autostart: true,
+            ignored_apps: vec!["Notes".into()],
+            ..previous.clone()
+        };
+        let merged = merge_changes(&current, previous, next)
+            .unwrap()
+            .validate_and_normalize()
+            .unwrap();
+        assert_eq!(merged.history_retention_days, 365);
+        assert!(!merged.auto_paste);
+        assert!(merged.enable_autostart);
+        assert!(merged.ignored_apps.contains(&"Notes".to_string()));
+        assert!(merged.ignored_apps.contains(&"Mail".to_string()));
     }
 
     #[test]
