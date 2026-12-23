@@ -1799,7 +1799,7 @@ test('preview and menu share a file check and reflect a restored file', async ({
   await page.locator('#clip-item-clip-4 .clip-hit').click({ button: 'right' });
   await expect(page.getByText('File unavailable')).toBeVisible();
   await expect(page.getByRole('menuitem').first()).toBeDisabled();
-  expect(await calls(page, 'missing_file_indices')).toHaveLength(1);
+  expect(await calls(page, 'file_info')).toHaveLength(1);
   await page.keyboard.press('Escape');
   await page.evaluate(() => {
     (window as any).missingFiles = [];
@@ -1957,7 +1957,7 @@ test('hidden preview pastes file bundles as files with a single Enter', async ({
     .toEqual([
       {
         cmd: 'paste_clips',
-        args: { ids: ['clip-4', 'clip-7'], mode: 'default', bundleFiles: true },
+        args: { ids: ['clip-4', 'clip-7'], mode: 'default', bundleFiles: { withoutLocation: [] } },
       },
     ]);
 });

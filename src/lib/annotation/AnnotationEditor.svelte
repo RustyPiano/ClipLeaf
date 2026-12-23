@@ -6,6 +6,7 @@
   import { cubicOut } from 'svelte/easing';
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import ImageTextLayer from '../components/preview/ImageTextLayer.svelte';
+  import type { imageSelection } from '$lib/utils/image-text';
   import { selectionLabel } from '../components/preview/parts';
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
@@ -61,8 +62,13 @@
     item,
     close,
     selectText,
-    initialLines = [],
-  }: { item: ClipItem; close: () => void; selectText: boolean; initialLines?: number[] } = $props();
+    initialSelection,
+  }: {
+    item: ClipItem;
+    close: () => void;
+    selectText: boolean;
+    initialSelection?: { rows: number[]; range: ReturnType<typeof imageSelection> | null };
+  } = $props();
   const sourceId = untrack(() => item.id);
   let image = $state.raw<HTMLImageElement>();
   const empty: AnnotationDocument = { shapes: [], crop: null };
@@ -74,7 +80,9 @@
   let tool = $state<Tool>(untrack(() => (selectText ? 'select' : 'rect')));
   let ocr = $state<ImageTextLayer>();
   let recognized = $state.raw<ImageTextLine[]>([]);
-  let chosen = $state.raw(untrack(() => new Set(selectText ? initialLines : [])));
+  const initial = untrack(() => (selectText ? initialSelection : undefined));
+  let chosen = $state.raw(new Set(initial?.rows));
+  let range = $state.raw(initial?.range ?? null);
   let selected = $state(-1);
   let editing = $state<TextShape>();
   const changed = $derived(
@@ -135,7 +143,7 @@
     });
   });
   const selectedText = $derived(
-    ocr?.selectedText() ??
+    range?.text ??
       [...chosen]
         .sort((a, b) => a - b)
         .map((row) => lines[row]?.text)
@@ -219,9 +227,14 @@
   let drag:
     { pointer: number; start: Point; handle: number; pan?: View; points: Point[] } | undefined;
 
+  $effect(() => {
+    void clipboardStore.imageRevision;
+    return clipDetails.watchImageText(item.id, true, (lines) => (recognized = lines));
+  });
+
   onMount(() => {
     const surface = overlay;
-    const unwatch = clipDetails.watchImageText(item.id, true, (lines) => (recognized = lines));
+
     let disposed = false;
     let pinchScale = 1;
     function pinch(event: Event) {
@@ -249,7 +262,6 @@
       });
     return () => {
       disposed = true;
-      unwatch();
       surface.removeEventListener('gesturestart', pinch);
       surface.removeEventListener('gesturechange', pinch);
     };
@@ -406,7 +418,7 @@
     const screen = position(event);
     const point = toImage(screen, view);
     if (space || tool === 'select') {
-      if (tool === 'select') clearText();
+      if (!space && tool === 'select') clearText();
       drag = { pointer: event.pointerId, start: screen, handle: -1, pan: view, points: [] };
     } else {
       const outside = !inside(point, area);
@@ -600,6 +612,9 @@
       const current = timeline.current;
       if (changed) {
         const patch = await saveAnnotation(item.id, image, current);
+        recognized = [];
+        clearText();
+        range = null;
         saved = current;
         clipboardStore.annotationChanged(item.id, patch);
       }
@@ -691,16 +706,23 @@
         }}
         ondblclick={doubleClick}
       ></canvas>
-      {#if image && tool === 'select' && !space}
+      {#if image && tool === 'select'}
         {@const origin = toScreen(area, view)}
         <div
           class="pointer-events-none absolute"
+          inert={space}
           style:left={origin.x + 'px'}
           style:top={origin.y + 'px'}
           style:width={area.width * view.scale + 'px'}
           style:height={area.height * view.scale + 'px'}
         >
-          <ImageTextLayer bind:this={ocr} {lines} selected={chosen} onSelect={selectLine} />
+          <ImageTextLayer
+            bind:this={ocr}
+            bind:selection={range}
+            {lines}
+            selected={chosen}
+            onSelect={selectLine}
+          />
         </div>
       {/if}
       {#if editing}

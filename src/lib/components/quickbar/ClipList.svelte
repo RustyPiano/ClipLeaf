@@ -442,13 +442,17 @@
   }
 
   let previousFilter = '';
+  let previousOrder = '';
   let previousDelete = clipboardStore.lastDeleted;
   let oldPositions: Map<string, DOMRect> | null = null;
   $effect.pre(() => {
     const next = [clipboardStore.filter, clipboardStore.sourceApp, selectionStore.panel].join('/');
     const removed = clipboardStore.lastDeleted;
     const deleting = !!removed && removed !== previousDelete && !gallery;
-    const changed = (previousFilter && next !== previousFilter) || deleting;
+    const order = canReorder ? displayItems.map((item) => item.id).join('/') : '';
+    const reordered = previousOrder && order && order !== previousOrder && !drag;
+    previousOrder = order;
+    const changed = (previousFilter && next !== previousFilter) || deleting || reordered;
     previousFilter = next;
     previousDelete = removed;
     if (!clipboardStore.quickbarOpen || prefersReducedMotion.current || !resultsScroller) {
@@ -473,6 +477,7 @@
         const before = positions.get(row.id);
         const after = row.getBoundingClientRect();
         if (before && Math.abs(before.top - after.top) > viewportHeight + rowHeight) continue;
+        if (reordered && before && before.top === after.top) continue;
         const moved = before && after.height === before.height;
         const from = moved
           ? {

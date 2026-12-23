@@ -14,6 +14,9 @@ export const phoneText = {
     regenerate: '重新生成',
     retry: '重试',
     connected: '已连接 {phone}',
+    reconnecting: '等待 {phone} 重新连接',
+    sentFiles: (phone: string, files: number, folders: number) =>
+      `已向 ${phone} 发送 ${files} 个文件，跳过 ${folders} 个文件夹`,
     sent: '已发到 {phone}',
     sending: '正在发到 {phone}',
     disconnect: '断开',
@@ -37,6 +40,9 @@ export const phoneText = {
     regenerate: 'New QR code',
     retry: 'Try again',
     connected: 'Connected to {phone}',
+    reconnecting: 'Waiting for {phone} to reconnect',
+    sentFiles: (phone: string, files: number, folders: number) =>
+      `Sent ${files} ${files === 1 ? 'file' : 'files'} to ${phone}. Skipped ${folders} ${folders === 1 ? 'folder' : 'folders'}.`,
     sent: 'Sent to {phone}',
     sending: 'Sending to {phone}',
     disconnect: 'Disconnect',

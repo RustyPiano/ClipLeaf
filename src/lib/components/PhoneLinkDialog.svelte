@@ -4,12 +4,12 @@
   import Button from './ui/Button.svelte';
   import { i18n } from '$lib/i18n';
   import { phoneText } from '$lib/i18n/phone';
-  import { phoneLink } from '$lib/stores/phone.svelte';
+  import { phoneLink, sendSummary } from '$lib/stores/phone.svelte';
   let { restoreFocus }: { restoreFocus: () => void } = $props();
 
   const labels = $derived(phoneText[i18n.locale]);
   const t = $derived(i18n.t);
-  const pending = $derived(!!phoneLink.dialog?.pending);
+  const pending = $derived(phoneLink.dialog?.pending);
   let dialog: HTMLDialogElement;
   let panel = $state<ReturnType<typeof PhonePairPanel>>();
   onMount(() => {
@@ -35,9 +35,12 @@
     <div class="space-y-1">
       <h3 id="phone-link-title" class="text-base font-semibold">{labels.connect}</h3>
       <p id="phone-link-guide" class="text-sm text-muted-foreground">
-        {pending ? labels.scanToSend : labels.scan}
+        {labels.scanToSend}
       </p>
     </div>
+    {#if pending}
+      <p class="truncate text-sm font-medium">{sendSummary(pending.item)}</p>
+    {/if}
     <PhonePairPanel bind:this={panel} />
     <div class="flex justify-end">
       <Button variant="outline" size="sm" onclick={() => phoneLink.closeDialog()}>

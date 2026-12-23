@@ -191,3 +191,27 @@ test('a nonmatching capture removes an evicted link from the filtered view', asy
   });
   await expect(page.getByRole('row')).toHaveCount(0);
 });
+
+test('keyboard reordering animates changed rows for 220 ms and honors reduced motion', async ({
+  page,
+}) => {
+  await openFavorites(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.moves = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const result = animate.apply(this, args);
+      if (this.matches('.clip-row')) w.moves.push(result.effect?.getTiming().duration);
+      return result;
+    };
+  });
+  const input = page.getByRole('combobox');
+  await input.press('Control+Shift+ArrowDown');
+  await expect.poll(() => page.evaluate(() => (window as any).moves)).toContain(220);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => ((window as any).moves = []));
+  await input.press('Control+Shift+ArrowUp');
+  await expect(page.getByRole('row').first()).toHaveAttribute('id', 'clip-item-clip-1');
+  expect(await page.evaluate(() => (window as any).moves)).toEqual([]);
+});

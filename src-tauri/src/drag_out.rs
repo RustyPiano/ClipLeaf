@@ -8,7 +8,7 @@ use std::{
 };
 
 use drag::DragResult;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::{
     output,
@@ -42,6 +42,8 @@ fn prepare(
     storage: &Mutex<ClipStorage>,
     source_id: &str,
     items: Vec<(String, Option<String>)>,
+    without_location: &HashSet<String>,
+    cache: &std::path::Path,
 ) -> Result<DragFiles, String> {
     if !items.iter().any(|(id, _)| id == source_id) {
         return Err("Missing drag source".into());
@@ -56,9 +58,12 @@ fn prepare(
         if item.content_type != ContentType::Files {
             return Err("Expected a file list".into());
         }
-        let paths = storage::split_file_paths(
+        let mut paths = storage::split_file_paths(
             std::str::from_utf8(&item.content).map_err(|e| e.to_string())?,
         );
+        if without_location.contains(id) {
+            paths = crate::photos::copies_without_location(&paths, cache)?;
+        }
         for path in paths {
             let path = PathBuf::from(path);
             if !path.is_absolute() || !path.try_exists().map_err(|e| e.to_string())? {
@@ -139,13 +144,16 @@ pub async fn drag_clips(
     state: State<'_, AppState>,
     source_id: String,
     items: Vec<(String, Option<String>)>,
+    without_location: Option<HashSet<String>>,
 ) -> Result<(), String> {
     let storage = state.storage.clone();
+    let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    let without_location = without_location.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         window::with_quickbar_open(
             &app,
             |window| {
-                let files = prepare(&storage, &source_id, items)?;
+                let files = prepare(&storage, &source_id, items, &without_location, &cache)?;
                 let (send, receive) = mpsc::channel();
                 let source = window.clone();
                 window
@@ -224,7 +232,7 @@ mod tests {
             (files.id, None),
             (image.id.clone(), Some("image.png".into())),
         ];
-        let drag = prepare(&storage, &image.id, items.clone()).unwrap();
+        let drag = prepare(&storage, &image.id, items.clone(), &HashSet::new(), &cache).unwrap();
         assert_eq!(drag.paths[0].file_name().unwrap(), "notes 2.txt");
         assert_eq!(fs::read_to_string(&drag.paths[0]).unwrap(), "文字");
         assert_eq!(drag.paths[1], original);
@@ -233,7 +241,9 @@ mod tests {
         assert_eq!(output::source(&storage, &text.id).unwrap().timestamp, 2.0);
         fs::remove_file(original).unwrap();
         assert_eq!(
-            prepare(&storage, &image.id, items).err().unwrap(),
+            prepare(&storage, &image.id, items, &HashSet::new(), &cache)
+                .err()
+                .unwrap(),
             "File or folder no longer exists"
         );
         fs::remove_dir_all(cache).unwrap();

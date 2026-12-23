@@ -44,7 +44,8 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
     publish();
     w.emitTestEvent('pairing-finished', { device: peer });
   };
-  const phone: PhoneStatus = { state: 'idle', phone: null, url: null };
+  const phone: PhoneStatus = { state: 'idle', phone: null, url: null, sessionId: null };
+  let session = 0;
   let phoneLinks = 0;
   const outgoing = new Map<string, (error?: string) => void>();
   const publishPhone = (next: PhoneStatus) => {
@@ -52,8 +53,14 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
     w.emitTestEvent('phone-status', structuredClone(phone));
   };
   w.connectPhone = (name = 'iPhone') =>
-    publishPhone({ state: 'connected', phone: name, url: null });
-  w.endPhoneLink = () => publishPhone({ state: 'idle', phone: null, url: null });
+    publishPhone({
+      state: 'connected',
+      phone: name,
+      url: null,
+      sessionId: phone.sessionId ?? String(++session),
+    });
+  w.phoneOffline = () => publishPhone({ ...phone, state: 'reconnecting' });
+  w.endPhoneLink = () => publishPhone({ state: 'idle', phone: null, url: null, sessionId: null });
   w.emitTestEvent = (event: string, payload: unknown = {}) => {
     for (const handler of listeners.get(event) ?? [])
       callbacks.get(handler)?.({ event, payload, id: handler });
@@ -101,22 +108,30 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
       if (cmd === 'start_phone_link') {
         if (w.holdPhoneLink) await new Promise<void>((resolve) => (w.releasePhoneLink = resolve));
         if (w.phoneLinkError) throw w.phoneLinkError;
-        if (phone.state === 'connected') throw 'Already connected';
+        if (phone.state === 'connected' || phone.state === 'reconnecting')
+          throw 'Already connected';
         const secret = Array.from({ length: 150 }, (_, i) =>
           'k7Qz2LmX9pRvT4bWc8NdYh3sJf6GaE5u'.charAt((i * 7 + ++phoneLinks) % 32)
         ).join('');
-        publishPhone({ state: 'waiting', phone: null, url: 'https://clipleaf.app/m/#' + secret });
+        publishPhone({
+          state: 'waiting',
+          phone: null,
+          url: 'https://clipleaf.app/m/#' + secret,
+          sessionId: String(++session),
+        });
         return structuredClone(phone);
       }
       if (cmd === 'cancel_phone_link') {
-        if (phone.state === 'waiting') w.endPhoneLink();
+        if (phone.state === 'waiting' && phone.sessionId === args.sessionId) w.endPhoneLink();
         return null;
       }
       if (cmd === 'disconnect_phone') {
+        if (args.sessionId !== phone.sessionId) throw 'Phone disconnected';
         w.endPhoneLink();
         return null;
       }
       if (cmd === 'cancel_phone_send') {
+        if (args.sessionId !== phone.sessionId) throw 'Phone disconnected';
         outgoing.get(args.id)?.('Phone send cancelled');
         return null;
       }
@@ -131,9 +146,10 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
             outgoing.set(args.id, finish);
             w.finishSend = finish;
           });
-        if (phone.state !== 'connected') throw 'Phone disconnected';
+        if (phone.state !== 'connected' || args.sessionId !== phone.sessionId)
+          throw 'Phone disconnected';
         if (w.sendError) throw w.sendError;
-        return null;
+        return w.sentItems ?? 1;
       }
       if (cmd === 'get_remote_file_status') {
         if (w.statusError) throw w.statusError;

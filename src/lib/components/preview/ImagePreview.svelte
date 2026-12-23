@@ -72,8 +72,8 @@
   onMount(() => clipDetails.watchImageText(item.id, loadTextOnly, (lines) => (recognized = lines)));
   const lines = $derived(full?.imageText.length ? full.imageText : (recognized ?? []));
   let layer = $state<ImageTextLayer>();
-  export function selectedText() {
-    return layer?.selectedText();
+  export function range() {
+    return layer?.range();
   }
   export function clearSelection() {
     return layer?.clearSelection();

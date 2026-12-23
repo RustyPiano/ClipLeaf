@@ -18,6 +18,7 @@ export type { PreviewHighlights } from './bindings/PreviewHighlights';
 export type { ExportResult } from './bindings/ExportResult';
 export type { ImportResult } from './bindings/ImportResult';
 export type { PasteProgress } from './bindings/PasteProgress';
+export type { FileBundle } from './bindings/FileBundle';
 export type { FileInfo } from './bindings/FileInfo';
 export type { RemoteFileInfo } from './bindings/RemoteFileInfo';
 export type { RemoteFileStatus } from './bindings/RemoteFileStatus';
@@ -50,6 +51,8 @@ export type Theme = 'light' | 'dark' | 'light-pink' | 'system';
 export type ToastType = 'success' | 'error' | 'info' | 'pin';
 
 export interface Toast {
+  dismiss: () => void;
+  hold: (paused: boolean) => void;
   id: number;
   message: string;
   type: ToastType;

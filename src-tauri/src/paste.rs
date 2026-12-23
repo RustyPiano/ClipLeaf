@@ -2,7 +2,7 @@
 use std::thread;
 use std::{
     borrow::Cow,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -16,8 +16,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     storage::{
-        encode_file_paths, join_file_paths, split_file_paths, ClipItem, ContentType, CopyMarker,
-        PreviousCandidate,
+        encode_file_paths, join_file_paths, split_file_paths, ClipItem, ClipStorage, ContentType,
+        CopyMarker, PreviousCandidate,
     },
     tray::update_tray_menu,
     AppState,
@@ -87,17 +87,26 @@ pub enum TableLayout {
     Column,
 }
 
+#[derive(PartialEq, Eq, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FileBundle {
+    without_location: std::collections::HashSet<String>,
+}
+
 #[derive(PartialEq, Eq)]
 pub enum ClipAction {
     Template(String),
     Single,
-    Next(Option<isize>),
+    Next(Option<isize>, bool),
     Merge(Option<TableLayout>, Option<String>),
-    Files(Option<Vec<usize>>),
-    PhotoSelection(Vec<usize>),
+    Bundle(FileBundle),
+    Files {
+        indices: Option<Vec<usize>>,
+        strip: bool,
+    },
     JoinLines,
     CleanLinks,
-    WithoutLocation,
 }
 
 impl TryFrom<&str> for ClipAction {
@@ -108,7 +117,10 @@ impl TryFrom<&str> for ClipAction {
             "copy" => Ok(Self::Single),
             "joinLines" => Ok(Self::JoinLines),
             "cleanLinks" => Ok(Self::CleanLinks),
-            "withoutLocation" => Ok(Self::WithoutLocation),
+            "withoutLocation" => Ok(Self::Files {
+                indices: None,
+                strip: true,
+            }),
             _ => Err(format!("Invalid copy action '{action}'")),
         }
     }
@@ -123,18 +135,19 @@ pub struct UseRequest {
 }
 
 async fn load_items(
-    state: &AppState,
+    storage: Arc<Mutex<ClipStorage>>,
     ids: Vec<String>,
     merge: bool,
 ) -> Result<Vec<ClipItem>, String> {
     if ids.is_empty() || ids.len() > 10_000 {
         return Err("Select between 1 and 10000 clips".to_string());
     }
-    let storage = state.storage.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let storage = storage.lock().unwrap();
+        let tx = storage.read_transaction().map_err(|e| e.to_string())?;
         let mut remaining = MAX_MERGE_BYTES;
-        ids.iter()
+        let items = ids
+            .iter()
             .map(|id| {
                 let item = (if merge {
                     storage.get_for_merge(id, remaining)
@@ -150,7 +163,9 @@ async fn load_items(
                 }
                 Ok::<_, String>(item)
             })
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<Result<Vec<_>, _>>()?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(items)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -218,31 +233,17 @@ pub async fn preview_table_cells(
     state: &AppState,
     ids: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    let mut items = load_items(state, ids, true).await?;
+    let mut items = load_items(state.query_reader.clone(), ids, true).await?;
     tauri::async_runtime::spawn_blocking(move || table_cells(&mut items))
         .await
         .map_err(|e| e.to_string())?
 }
 
-pub async fn preview_clip_text(
-    state: &AppState,
-    ids: Vec<String>,
-    join_lines: bool,
-    separator: Option<String>,
-) -> Result<String, String> {
-    let mut items = load_items(state, ids, !join_lines).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        if join_lines {
-            let [item] = items.as_slice() else {
-                return Err("Joining lines requires one clip".into());
-            };
-            Ok(join_wrapped_lines(clip_text(item)?))
-        } else {
-            merge_items(&mut items, separator)
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+pub async fn preview_clip_text(state: &AppState, id: String) -> Result<String, String> {
+    let items = load_items(state.query_reader.clone(), vec![id], true).await?;
+    tauri::async_runtime::spawn_blocking(move || Ok(join_wrapped_lines(clip_text(&items[0])?)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 pub async fn use_clips(
@@ -406,7 +407,7 @@ async fn use_if_current(
     } = request;
     let mode = PasteMode::try_from(mode.as_str())?;
     let (source, simulate, foreground) = match action {
-        ClipAction::Next(target) => (PasteSource::Sequence, true, target),
+        ClipAction::Next(target, _) => (PasteSource::Sequence, true, target),
         _ => (
             PasteSource::Regular,
             should_simulate_paste(mode, state.settings.get().auto_paste),
@@ -416,26 +417,27 @@ async fn use_if_current(
     if simulate && !hide {
         check_target(app, source, foreground)?;
     }
-    let merge = matches!(action, ClipAction::Merge(..) | ClipAction::Files(_));
-    let mut items = load_items(state, ids, merge).await?;
+    let merge = matches!(
+        action,
+        ClipAction::Merge(..) | ClipAction::Files { .. } | ClipAction::Bundle(_)
+    );
+    let mut items = load_items(state.storage.clone(), ids, merge).await?;
 
     let marker = state.last_copied_by_us.clone();
     let rules = state.link_rules.lock().unwrap().clone();
-    let cache_dir = if matches!(
-        action,
-        ClipAction::WithoutLocation | ClipAction::PhotoSelection(_)
-    ) {
-        Some(
-            app.path()
-                .app_cache_dir()
-                .map_err(|e| format!("Failed to resolve the cache directory: {e}"))?,
-        )
-    } else {
-        None
-    };
+    let output = app.clone();
     let Some(ids) = tauri::async_runtime::spawn_blocking(move || {
-        if let ClipAction::Files(indices) = action {
-            let paths = selected_files(&items, indices)?;
+        let cache = || output.path().app_cache_dir().map_err(|e| e.to_string());
+        if let ClipAction::Bundle(bundle) = action {
+            let mut paths = Vec::new();
+            for item in &items {
+                let group = selected_files(std::slice::from_ref(item), None)?;
+                if bundle.without_location.contains(&item.id) {
+                    paths.extend(crate::photos::copies_without_location(&group, &cache()?)?);
+                } else {
+                    paths.extend(group);
+                }
+            }
             with_write_clipboard(|cb| write_file_paths(cb, paths, &marker, None))?;
         } else if let ClipAction::Merge(layout, separator) = action {
             if let Some(layout) = layout {
@@ -472,27 +474,24 @@ async fn use_if_current(
                     }
                     write_plain_text_to_system_clipboard(&cleaned, &marker)?;
                 }
-                ClipAction::WithoutLocation | ClipAction::PhotoSelection(_) => {
-                    let indices = match action {
-                        ClipAction::PhotoSelection(indices) => Some(indices),
-                        _ => None,
-                    };
-                    let paths = selected_files(&items, indices)?;
-                    let cache_dir =
-                        cache_dir.expect("the cache directory is resolved for photo copies");
-                    let copies = crate::photos::copies_without_location(&paths, &cache_dir)?;
+                ClipAction::Files { indices, strip } => {
+                    let mut paths = selected_files(&items, indices)?;
+                    if strip {
+                        paths = crate::photos::copies_without_location(&paths, &cache()?)?;
+                    }
                     with_write_clipboard(|clipboard| {
-                        write_file_paths(clipboard, copies, &marker, None)
+                        write_file_paths(clipboard, paths, &marker, None)
                     })?;
                 }
                 ClipAction::Single
                 | ClipAction::Merge(..)
-                | ClipAction::Files(_)
-                | ClipAction::Next(_) => {
+                | ClipAction::Bundle(_)
+                | ClipAction::Next(..) => {
                     if item.content_type == ContentType::Files {
-                        let paths = split_file_paths(
-                            std::str::from_utf8(&item.content).map_err(|e| e.to_string())?,
-                        );
+                        let mut paths = selected_files(&items, None)?;
+                        if matches!(action, ClipAction::Next(_, true)) {
+                            paths = crate::photos::copies_without_location(&paths, &cache()?)?;
+                        }
                         if !with_write_clipboard(|cb| {
                             write_file_paths(cb, paths, &marker, expected)
                         })? {
@@ -636,6 +635,8 @@ async fn finish_copy(
                 return Err("Paste target changed".into());
             }
             result
+        } else if cfg!(windows) && simulate && source == PasteSource::Regular {
+            wait_for_modifiers().await
         } else {
             Ok(())
         };

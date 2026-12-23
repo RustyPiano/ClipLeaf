@@ -82,8 +82,9 @@ export async function transfer(pipe: Pipe, job: Job, progress: () => void) {
   if (!blob) {
     const contents = new Blob(parts, { type: mime });
     if (kind === 'text') entry.text = decoder.decode(await contents.arrayBuffer());
-    await pipe.write(Uint8Array.of(1));
-    if (kind !== 'text') entry.url = URL.createObjectURL(contents);
+    else entry.url = URL.createObjectURL(contents);
+    entry.status = 'done';
     parts.length = 0;
+    await pipe.write(Uint8Array.of(1));
   }
 }

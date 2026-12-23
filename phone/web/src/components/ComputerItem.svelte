@@ -119,6 +119,8 @@
       {:else}
         <button type="button" class="action" onclick={download}>{t.download}</button>
       {/if}
+    {:else if entry.status === 'unavailable'}
+      <p class="px-2 pb-1 text-sm text-danger">{t.resendFromComputer}</p>
     {:else if entry.status === 'failed'}
       <div class="flex h-11 items-center justify-between gap-3 pr-1 pl-2">
         <span class="text-sm text-danger">{t.receiveFailed}</span>

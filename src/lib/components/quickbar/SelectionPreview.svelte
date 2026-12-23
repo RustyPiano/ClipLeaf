@@ -3,6 +3,7 @@
   import { flip } from 'svelte/animate';
   import { prefersReducedMotion } from 'svelte/motion';
   import TemplateFields from './TemplateFields.svelte';
+  import TransferProgress from '../TransferProgress.svelte';
   import { selectionKind, selectionOutput } from '$lib/stores/selection-output.svelte';
   import { ChevronLeft, Ellipsis, GripVertical, ListOrdered, Star, Trash2, X } from 'lucide-svelte';
   import { type Action, sequenceAction } from '$lib/actions';
@@ -16,13 +17,14 @@
   import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { decodeFilePaths, fileBasename } from '$lib/utils/clip-items';
   import { userError } from '$lib/utils/user-error';
-  import type { ClipItem, ImagePreview, PasteMode } from '$lib/types';
+  import type { ClipItem, ImagePreview, PasteMode, RemoteFilesProgress } from '$lib/types';
   import { growButton } from './grow-button';
   import { slidingIndicator } from './sliding-indicator';
 
   let {
     items,
     mergeAction,
+    previewTransfer,
     menuOpen,
     narrow,
     onBack,
@@ -30,6 +32,7 @@
   }: {
     items: ClipItem[];
     mergeAction: Action | undefined;
+    previewTransfer?: RemoteFilesProgress;
     menuOpen: boolean;
     narrow: boolean;
     onBack: () => void;
@@ -53,12 +56,10 @@
   const template = $derived(selectionOutput.template);
   const option = $derived(stitch ? Number(selectionOutput.horizontal) : selectionOutput.option);
   const text = $derived(sequential ? '' : selectionOutput.text);
-  $effect(() => {
-    selectionOutput.warnEmpty = fields?.warnEmpty;
-    return () => {
-      selectionOutput.warnEmpty = undefined;
-    };
-  });
+  export function warnEmpty() {
+    return !fields || fields.warnEmpty();
+  }
+
   const options = $derived(
     stitch
       ? mergeAction?.options
@@ -105,7 +106,8 @@
     return item.content || t.emptyContent;
   }
 
-  $effect(() => {
+  let prepare: (() => Promise<ImagePreview | undefined>) | undefined;
+  $effect.pre(() => {
     imageError = '';
     image = undefined;
     loadingImage = false;
@@ -115,35 +117,39 @@
     const side = selectionOutput.horizontal;
     void retry;
     loadingImage = true;
-    const timer = setTimeout(async () => {
+    async function generate() {
       try {
         const result = await clipActions.prepareImage(order, side);
         const discard = () => clipActions.discardImage(result.token);
-        if (signal.aborted) return discard();
+        if (signal.aborted) {
+          discard();
+          return;
+        }
         signal.addEventListener('abort', discard, { once: true });
         image = result;
+        return result;
       } catch (reason) {
         if (!signal.aborted) imageError = userError(reason);
       } finally {
         if (!signal.aborted) loadingImage = false;
       }
-    }, 90);
-    return () => clearTimeout(timer);
+    }
+    let request: Promise<ImagePreview | undefined> | undefined;
+    prepare = () => (request ??= generate());
+    const timer = setTimeout(prepare, 90);
+    return () => {
+      clearTimeout(timer);
+      prepare = undefined;
+    };
   });
 
   export async function take(mode: PasteMode = 'default') {
     if (busy || dragging || error) return;
-    if (items.length === 1) {
-      const item = items[0];
+    if (stitch) {
       const revision = selectionStore.beginUse();
-      if (!(await selectionOutput.check()) || !selectionStore.isCurrentUse(revision)) return;
-      const replacement = selectionOutput.replacements?.[item.id];
-      if (replacement !== undefined) await clipActions.useTemplate(item, mode, replacement);
-      else await clipActions.useClip(item, mode);
-      return;
-    }
-    if (stitch && image) {
-      const used = await clipActions.useImage(image.token, mode);
+      const result = await prepare?.();
+      if (!result || !selectionStore.isCurrentUse(revision)) return;
+      const used = await clipActions.useImage(result.token, mode);
       if (!used || clipboardStore.keepOpen) retry++;
     } else await clipActions.useSelectedClips(mode);
   }
@@ -328,7 +334,7 @@
             bind:this={fields}
             {template}
             bind:values={selectionOutput.values}
-            onSubmit={(opposite) => take(opposite ? 'opposite' : 'default')}
+            onSubmit={(opposite) => clipActions.submitSelection(opposite)}
           />
         {/key}
       {:else}{text.slice(0, 1048576)}{#if text.length > 1048576}<p>
@@ -337,51 +343,65 @@
     </div>
   </div>
   <footer class="qb-takebar">
-    {#if items.length > 1 && !sequential}
+    {#if previewTransfer}
+      <div class="qb-transfer-enter flex min-w-0 flex-1 items-center gap-2 pl-1">
+        <TransferProgress progress={previewTransfer} />
+        <button
+          type="button"
+          class="qb-action shrink-0"
+          onmousedown={(event) => event.preventDefault()}
+          onclick={() => previewTransfer && clipDetails.cancel(previewTransfer.id)}
+        >
+          {t.cancel}
+        </button>
+      </div>
+    {:else}
+      {#if items.length > 1 && !sequential}
+        <button
+          type="button"
+          class="qb-action"
+          aria-label={sequence.label}
+          disabled={busy}
+          onclick={sequence.run}
+          title={i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })}
+        >
+          <ListOrdered size={16} /><span>{sequence.label}</span>
+        </button>
+      {/if}
       <button
         type="button"
-        class="qb-action"
-        aria-label={sequence.label}
+        class="qb-action mr-auto"
         disabled={busy}
-        onclick={sequence.run}
-        title={i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })}
+        aria-haspopup="menu"
+        aria-label={t.moreActions}
+        title={t.moreActions + ' · ' + quickbarLabel('moreActions')}
+        onclick={onMenu}
       >
-        <ListOrdered size={16} /><span>{sequence.label}</span>
+        <Ellipsis size={16} />
       </button>
-    {/if}
-    <button
-      type="button"
-      class="qb-action mr-auto"
-      disabled={busy}
-      aria-haspopup="menu"
-      aria-label={t.moreActions}
-      title={t.moreActions + ' · ' + quickbarLabel('moreActions')}
-      onclick={onMenu}
-    >
-      <Ellipsis size={16} />
-    </button>
-    {#if !sequential}
+      {#if !sequential}
+        <button
+          type="button"
+          class="qb-action"
+          onmousedown={(event) => event.preventDefault()}
+          disabled={busy || !!error}
+          onclick={() => take('opposite')}
+        >
+          {paste ? t.copy : t.paste}
+        </button>
+      {/if}
       <button
         type="button"
-        class="qb-action"
-        onmousedown={(event) => event.preventDefault()}
+        class="qb-go"
+        {@attach growButton}
         disabled={busy || !!error}
-        onclick={() => take('opposite')}
+        onclick={() => take()}
       >
-        {paste ? t.copy : t.paste}
+        {#if sequential}<ListOrdered size={16} />{/if}<span>
+          {clipActions.feedback || primary}
+        </span><kbd>{shortcutLabel('Enter')}</kbd>
       </button>
     {/if}
-    <button
-      type="button"
-      class="qb-go"
-      {@attach growButton}
-      disabled={busy || !!error}
-      onclick={() => take()}
-    >
-      {#if sequential}<ListOrdered size={16} />{/if}<span>
-        {clipActions.feedback || primary}
-      </span><kbd>{shortcutLabel('Enter')}</kbd>
-    </button>
   </footer>
 </div>
 

@@ -20,6 +20,13 @@ pub(crate) mod target;
 mod win_focus;
 
 static WINDOW_PINNED: AtomicBool = AtomicBool::new(false);
+static EMBEDDED_SETTINGS: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn set_embedded_settings(open: bool) {
+    EMBEDDED_SETTINGS.store(open, Ordering::SeqCst);
+}
+
 static TEMPORARY_HOLD: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn window_pinned() -> bool {
@@ -209,11 +216,12 @@ pub fn toggle_quickbar_with_panel(
         if window_pinned() || *panel_store.lock().unwrap() == panel {
             return hide_quickbar_and_restore(app, foreground_store);
         }
+        EMBEDDED_SETTINGS.store(false, Ordering::SeqCst);
         *panel_store.lock().unwrap() = panel;
         return app
             .emit(
                 "quickbar-opened",
-                serde_json::json!({ "panel": panel, "unfocused": no_focus_open }),
+                serde_json::json!({ "panel": panel, "unfocused": no_focus_open, "captureFailed": app.state::<crate::AppState>().capture_failed.load(Ordering::SeqCst) }),
             )
             .map_err(to_string);
     }
@@ -260,7 +268,7 @@ fn show_quickbar_internal(
     panel: QuickBarPanel,
     force_focus: bool,
 ) -> Result<(), String> {
-    app.state::<crate::AppState>().sequence.cancel();
+    app.state::<crate::AppState>().sequence.pause();
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
     if window_pinned() && quickbar.is_visible().map_err(to_string)? {
@@ -313,10 +321,11 @@ fn show_quickbar_internal(
     if geometry_changed {
         invalidate_panel_shadow(&quickbar);
     }
+    EMBEDDED_SETTINGS.store(false, Ordering::SeqCst);
     *panel_store.lock().unwrap() = panel;
     app.emit(
         "quickbar-opened",
-        serde_json::json!({ "panel": panel, "unfocused": opened_unfocused }),
+        serde_json::json!({ "panel": panel, "unfocused": opened_unfocused, "captureFailed": app.state::<crate::AppState>().capture_failed.load(Ordering::SeqCst) }),
     )
     .map_err(to_string)
 }
@@ -475,8 +484,10 @@ fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bo
         }
     }
     crate::shortcuts::hold::cancel();
+    window.state::<crate::AppState>().sequence.discard_paused();
     window.hide().map_err(to_string)?;
     WINDOW_PINNED.store(false, Ordering::SeqCst);
+    EMBEDDED_SETTINGS.store(false, Ordering::SeqCst);
     window.emit(QUICKBAR_HIDDEN_EVENT, ()).map_err(to_string)?;
     Ok(true)
 }
@@ -731,6 +742,7 @@ fn setup_quickbar_windows(_window: &WebviewWindow) -> Result<(), String> {
 
 pub fn previous_quickbar_focused(app: &AppHandle) -> Result<Option<bool>, String> {
     if TEMPORARY_HOLD.load(Ordering::SeqCst)
+        || EMBEDDED_SETTINGS.load(Ordering::SeqCst)
         || get_window(app, SETTINGS_WINDOW_LABEL)?
             .is_focused()
             .map_err(to_string)?

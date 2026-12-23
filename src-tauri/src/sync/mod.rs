@@ -197,6 +197,7 @@ impl Service {
     pub async fn migrate(
         &self,
         app: &AppHandle,
+        source_path: String,
         new_path: String,
         delete_old: bool,
     ) -> Result<Option<String>, String> {
@@ -212,6 +213,7 @@ impl Service {
             crate::migration::migrate_data_location(
                 &handle,
                 &handle.state::<AppState>(),
+                source_path,
                 new_path,
                 delete_old,
             )

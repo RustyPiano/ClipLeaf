@@ -75,13 +75,16 @@ impl ClipStorage {
         id: &str,
         expected: &str,
         previous: Option<&str>,
+        pinned: bool,
+        label: Option<&str>,
     ) -> std::result::Result<(), String> {
         let matches: bool = self
             .conn
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM clips WHERE id=?1 AND content_type='text'
-             AND content=?2 AND html IS NULL AND original_text IS NULL)",
-                params![id, expected.as_bytes()],
+             AND content=?2 AND html IS NULL AND original_text IS NULL
+             AND (?3 OR (is_pinned=?4 AND label IS ?5)))",
+                params![id, expected.as_bytes(), previous.is_some(), pinned, label],
                 |row| row.get(0),
             )
             .map_err(|e| e.to_string())?;
@@ -122,8 +125,15 @@ mod tests {
         assert!(saved.html.is_none());
         assert_eq!(saved.label, item.label);
         assert_eq!(saved.local_only, Some(true));
-        assert!(db.undo_text_edit(&id, "wrong", None).is_err());
-        db.undo_text_edit(&id, "after", None).unwrap();
+        assert!(db
+            .undo_text_edit(&id, "wrong", None, false, Some("Label"))
+            .is_err());
+        assert!(db.undo_text_edit(&id, "after", None, false, None).is_err());
+        assert!(db
+            .undo_text_edit(&id, "after", None, true, Some("Label"))
+            .is_err());
+        db.undo_text_edit(&id, "after", None, false, Some("Label"))
+            .unwrap();
         assert!(db.get_by_id(&id).unwrap().is_none());
         assert!(db.deleted.is_none());
     }

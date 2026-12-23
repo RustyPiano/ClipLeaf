@@ -279,7 +279,7 @@
           </div>
 
           {#if apps.length}
-            <h3 class="pt-2 text-xs font-medium text-muted-foreground">{labels.recordApps}</h3>
+            <h3 class="pt-2 text-xs font-medium text-muted-foreground">{labels.exclusionRules}</h3>
             <ul class="divide-y divide-border">
               {#each apps as app (app)}
                 {@const icon = appIconStore.get(app)}
@@ -288,9 +288,9 @@
                     {#if icon}<img class="size-[26px] shrink-0" src={icon} alt="" />{/if}
                     <span class="min-w-0 flex-1 truncate text-sm">{app}</span>
                     <Switch
-                      checked={!settings.ignoredApps.includes(app)}
+                      checked={settings.ignoredApps.includes(app)}
                       onchange={(event) =>
-                        event.currentTarget.checked ? removeIgnoredApp(app) : addIgnoredApp(app)}
+                        event.currentTarget.checked ? addIgnoredApp(app) : removeIgnoredApp(app)}
                     />
                   </label>
                 </li>

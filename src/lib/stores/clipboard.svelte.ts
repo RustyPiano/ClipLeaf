@@ -2,6 +2,8 @@ import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { selectionStore, type QuickBarPanel } from './selection.svelte';
+import { phoneLink } from './phone.svelte';
+import { selectionOutput } from './selection-output.svelte';
 import { userError } from '$lib/utils/user-error';
 import { toastStore } from './toast.svelte';
 import { confirmStore } from './confirm.svelte';
@@ -26,6 +28,7 @@ import {
   getPinnedDisplayItems,
   getRecentDisplayItems,
   matchesClipFilter,
+  isSingleUrl,
 } from '$lib/utils/clip-items';
 import { RequestSequencer } from '$lib/utils/request-sequencer';
 
@@ -196,10 +199,16 @@ class ClipboardStore {
       }
       if (payload) {
         clipDetails.clear(true);
+        if (payload.changed)
+          for (const id of selectionStore.selectedIds) selectionOutput.invalidate(id);
         if (payload.removed.length) this.removeClipsLocally(payload.removed, false);
         this.syncChanges += payload.changed;
       }
       void this.reloadFromBackend();
+    });
+    await listen('received-moved', () => {
+      this.dismissDelete?.();
+      this.dismissDelete = undefined;
     });
     await listen('settings-changed', () => {
       void this.refreshSettings();
@@ -207,6 +216,7 @@ class ClipboardStore {
     await listen<ClipItem>('clipboard-changed', async (event) => {
       selectionStore.cancelUse();
       clipDetails.invalidate(event.payload.id);
+      selectionOutput.invalidate(event.payload.id);
       this.copyHistory?.capture(event.payload);
       if (this.orderChanged || this.searchQuery.trim()) {
         await this.reloadFromBackend();
@@ -221,13 +231,8 @@ class ClipboardStore {
       if (this.searchHasMore) await this.reloadFromBackend();
     });
 
-    await listen('history-cleared', async () => {
-      selectionStore.cancelUse();
-      this.leaveCopyHistory();
-      clipDetails.clear();
-      toastStore.clearUndo();
-      this.clearUnpinnedDrafts();
-      selectionStore.clearSelection();
+    await listen<string[]>('history-cleared', async ({ payload }) => {
+      this.removeClipsLocally(payload);
       await this.reloadFromBackend();
     });
 
@@ -454,7 +459,11 @@ class ClipboardStore {
     return !this.historyError && !this.interactionPending;
   }
 
+  dismissDiscard?: () => void;
+
   setContentDraft(id: string, value: string) {
+    this.dismissDiscard?.();
+    this.dismissDiscard = undefined;
     this.contentDrafts = { ...this.contentDrafts, [id]: value };
   }
 
@@ -591,14 +600,22 @@ class ClipboardStore {
     });
   }
 
+  private removalTimer(token: string) {
+    const signal = (action: 'pause' | 'resume' | 'undo') =>
+      void emit('removal-' + token, action).catch((error) =>
+        toastStore.add(userError(error), 'error')
+      );
+    return {
+      hold: (paused: boolean) => signal(paused ? 'pause' : 'resume'),
+      undo: () => signal('undo'),
+    };
+  }
+
   private async awaitRemoval<T>(message: string, command: string, ids?: string[]) {
     const token = crypto.randomUUID();
     const request = invoke<T>(command, { token, ids });
-    const dismiss = toastStore.add(message, 'info', () => {
-      void emit('undo-removal-' + token).catch((error) =>
-        toastStore.add(userError(error), 'error')
-      );
-    });
+    const timer = this.removalTimer(token);
+    const dismiss = toastStore.add(message, 'info', timer.undo, timer);
     return request.finally(dismiss);
   }
 
@@ -712,24 +729,27 @@ class ClipboardStore {
   async deleteItem(id: string) {
     if (this.interactionPending) return;
     try {
-      await invoke('delete_clip', { id });
+      const token = await invoke<string>('delete_clip', { id });
       this.copyHistory?.rememberDeleted(id);
       this.lastDeleted = { id };
+      const withoutLocation = clipDetails.withoutLocation.has(id);
       this.removeClipsLocally([id]);
       this.dismissDelete?.();
       this.dismissDelete = toastStore.add(
         i18n.t.deletedToast,
         'info',
-        () => void this.undoDelete(id)
+        () => void this.undoDelete(id, withoutLocation),
+        this.removalTimer(token)
       );
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
   }
 
-  private async undoDelete(id: string) {
+  private async undoDelete(id: string, withoutLocation: boolean) {
     try {
       await invoke('undo_delete_clip', { id });
+      if (withoutLocation) clipDetails.withoutLocation.add(id);
       this.copyHistory?.restore(id);
       await this.reloadFromBackend();
     } catch (error) {
@@ -779,36 +799,65 @@ class ClipboardStore {
   }
 
   imageRevision = $state(0);
+  textRevision = $state.raw<{ id: string }>();
 
   annotationChanged(id: string, patch: AnnotationUpdate) {
     this.imageRevision++;
+    phoneLink.invalidate(id);
     clipDetails.remove(id);
     this.patchItem(id, { ...patch, highlights: undefined, hasQr: undefined });
     if (this.historyRead) void this.loadHistory({ showLoading: false });
     if (this.searchQuery.trim()) void this.search(this.searchQuery, { silent: true });
   }
 
+  private readonly labelUndos = new Map<string, () => void>();
   async setClipLabel(id: string, label: string) {
     this.savingLabelIds.add(id);
     try {
       const previous = this.findItem(id)?.label ?? null;
       const normalized = label.trim() || null;
       await invoke('set_clip_label', { id, label });
+      phoneLink.invalidate(id);
       this.patchItem(id, { label: normalized });
-      if (previous !== normalized)
-        toastStore.add(i18n.t.labelSavedToast, 'success', async () => {
-          try {
-            await invoke('set_clip_label', { id, label: previous });
-            this.patchItem(id, { label: previous });
-            await this.reloadFromBackend();
-          } catch (error) {
-            toastStore.add(userError(error), 'error');
-          }
-        });
+      if (previous !== normalized) {
+        this.labelUndos.get(id)?.();
+        const dismiss = toastStore.add(
+          i18n.t.labelSavedToast,
+          'success',
+          async () => {
+            this.labelUndos.delete(id);
+            if (this.findItem(id)?.label !== normalized) return;
+            try {
+              await invoke('set_clip_label', { id, label: previous });
+              phoneLink.invalidate(id);
+              this.patchItem(id, { label: previous });
+              await this.reloadFromBackend();
+            } catch (error) {
+              toastStore.add(userError(error), 'error');
+            }
+          },
+          { expire: () => this.labelUndos.delete(id) }
+        );
+        this.labelUndos.set(id, dismiss);
+      }
       await this.reloadFromBackend();
     } finally {
       this.savingLabelIds.delete(id);
     }
+  }
+
+  private textChanged(id: string, content: string) {
+    clipDetails.invalidate(id);
+    selectionOutput.invalidate(id);
+    phoneLink.invalidate(id);
+    selectionStore.cancelUse();
+    this.textRevision = { id };
+    this.patchItem(id, {
+      content: clipTextPreview(content),
+      contentBytes: new TextEncoder().encode(content).length,
+      isLink: isSingleUrl(content),
+      highlights: undefined,
+    });
   }
 
   async updateClipContent(item: ClipItem, content: string) {
@@ -825,9 +874,7 @@ class ClipboardStore {
       selectionStore.selectedId = id;
     } else {
       await invoke('update_clip_content', { id, content });
-      const contentBytes = new TextEncoder().encode(content).length;
-      this.patchItem(id, { content: clipTextPreview(content), contentBytes });
-      clipDetails.invalidate(id);
+      this.textChanged(id, content);
       await this.reloadFromBackend();
     }
     const message = copy
@@ -837,8 +884,15 @@ class ClipboardStore {
       : i18n.t.contentSavedToast;
     toastStore.add(message, 'success', async () => {
       try {
-        await invoke('undo_text_edit', { id, expected: content, previous });
-        clipDetails.invalidate(id);
+        await invoke('undo_text_edit', {
+          id,
+          expected: content,
+          previous,
+          pinned: item.isPinned,
+          label: item.label,
+        });
+        if (previous === undefined) this.removeClipsLocally([id]);
+        else this.textChanged(id, previous);
         await this.reloadFromBackend();
         if (this.panelItems.some((row) => row.id === item.id)) selectionStore.selectedId = item.id;
       } catch (error) {
@@ -1016,6 +1070,9 @@ class ClipboardStore {
       clipDetails.remove(id);
       this.historyRead?.removed.add(id);
       this.searchRead?.removed.add(id);
+      this.labelUndos.get(id)?.();
+      this.labelUndos.delete(id);
+      phoneLink.invalidate(id);
       delete this.labelDrafts[id];
       this.clearContentDraft(id);
       if (this.editingClipId === id) this.editingClipId = null;
@@ -1028,23 +1085,6 @@ class ClipboardStore {
     this.searchResults = this.searchResults.filter((item) => !idSet.has(item.id));
     if (this.pendingFilterItems)
       this.pendingFilterItems = this.pendingFilterItems.filter((item) => !idSet.has(item.id));
-  }
-
-  private clearUnpinnedDrafts() {
-    const pinnedIds = new Set(this.pinnedItems.map((item) => item.id));
-    for (const id of Object.keys(this.labelDrafts))
-      if (!pinnedIds.has(id)) delete this.labelDrafts[id];
-    const nextDrafts: Record<string, string> = {};
-    for (const [id, value] of Object.entries(this.contentDrafts)) {
-      if (pinnedIds.has(id)) nextDrafts[id] = value;
-    }
-    this.contentDrafts = nextDrafts;
-    if (this.editingClipId && !pinnedIds.has(this.editingClipId)) {
-      this.editingClipId = null;
-    }
-    if (this.editingLabelId && !pinnedIds.has(this.editingLabelId)) {
-      this.editingLabelId = null;
-    }
   }
 
   private findItem(id: string) {

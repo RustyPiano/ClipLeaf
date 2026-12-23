@@ -73,7 +73,7 @@ pub struct Outgoing {
     pub source: Source,
 }
 
-pub fn outgoing(item: ClipItem) -> Result<Vec<Outgoing>> {
+pub fn outgoing(item: ClipItem, strip_location_in: Option<&Path>) -> Result<Vec<Outgoing>> {
     let mut result = vec![];
     let mut add = |kind, name: String, mime: &str, size, source| -> Result<()> {
         let header = Header {
@@ -111,7 +111,13 @@ pub fn outgoing(item: ClipItem) -> Result<Vec<Outgoing>> {
             )?;
         }
         ContentType::Files => {
-            for path in storage::split_file_paths(std::str::from_utf8(&item.content)?) {
+            let paths = storage::split_file_paths(std::str::from_utf8(&item.content)?);
+            let paths = match strip_location_in {
+                Some(dir) => crate::photos::copies_without_location(&paths, dir)
+                    .map_err(anyhow::Error::msg)?,
+                None => paths,
+            };
+            for path in paths {
                 let path = PathBuf::from(path);
                 let info = path.metadata()?;
                 if info.is_dir() {

@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { i18n } from '$lib/i18n';
   import { toastStore } from '$lib/stores/toast.svelte';
-  import type { Template } from '$lib/utils/template';
+  import { templateFits, type Template } from '$lib/utils/template';
 
   let {
     template,
@@ -87,12 +87,21 @@
         data-start={part.start}
         bind:value={values[part.field]}
         onkeydown={key}
-        oninput={() => (warned = false)}
+        oninput={(event) => {
+          const index = Number(event.currentTarget.dataset.field);
+          const next = [...values];
+          next[index] = event.currentTarget.value;
+          if (!templateFits(template, next)) {
+            event.currentTarget.value = values[index];
+            toastStore.add(i18n.t.mergeTooLarge, 'error');
+          }
+          warned = false;
+        }}
         autocomplete="off"
         rows="1"
         style:width={Math.min(
           24,
-          Array.from(values[part.field] || label).reduce(
+          Array.from((values[part.field] || label).slice(0, 42)).reduce(
             (width, c) => width + (c.charCodeAt(0) > 255 ? 1 : 0.6),
             1.6
           )

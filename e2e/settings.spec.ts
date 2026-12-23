@@ -77,7 +77,7 @@ useTauriMock('settings', () => {
     if (cmd === 'pick_ignored_app') return 'Notes';
     if (cmd === 'get_current_data_path') {
       if (w.failDataPath) throw new Error('data path unavailable');
-      return '/qa/data';
+      return w.path ?? '/qa/data';
     }
     if (cmd === 'open_folder' && w.failOpenFolder) throw new Error('folder unavailable');
     if (cmd === 'choose_settings_path')
@@ -97,6 +97,7 @@ useTauriMock('settings', () => {
       return Array.from({ length: range.images }, (_, index) => ({
         id: 'photo-' + index,
         imageVersion: 'v1',
+        label: null,
         timestamp: String(index + 1),
         bytes:
           Math.floor((range.bytes * (index + 1)) / range.images) -
@@ -305,12 +306,12 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
         .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
         .toEqual(['Mail', 'Notes']);
       const browser = page.getByRole('switch', { name: 'Browser', exact: true });
-      await expect(browser).toBeChecked();
-      await browser.uncheck();
+      await expect(browser).not.toBeChecked();
+      await browser.check();
       await expect
         .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
         .toEqual(['Mail', 'Notes', 'Browser']);
-      await browser.check();
+      await browser.uncheck();
       await expect
         .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.ignoredApps)
         .toEqual(['Mail', 'Notes']);
@@ -1887,4 +1888,25 @@ test('cleanup keeps unchecked photos, supports undo and survives switching pages
   expect(request.args.selected.map((image: any) => image.id)).toEqual(['photo-0', 'photo-2']);
   await storage.click();
   await expect(page.getByText(/Cleaned 2 images/)).toBeVisible();
+});
+
+test('migration invalidates a stale source and opens the current directory', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  await page.getByRole('button', { name: 'Change location', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Confirm data migration' });
+  await expect(dialog).toContainText('/qa/data');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.path = '/qa/moved';
+    w.emitTestEvent('received-moved');
+  });
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#data-path')).toContainText('/qa/moved');
+  await page.getByRole('button', { name: 'Change location', exact: true }).click();
+  await expect(dialog).toContainText('/qa/moved');
+  await dialog.getByRole('button').last().click();
+  await expect
+    .poll(async () => (await calls(page, 'migrate_data_location'))[0]?.args)
+    .toEqual({ sourcePath: '/qa/moved', newPath: '/qa/new-data', deleteOld: false });
 });

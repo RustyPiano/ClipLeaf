@@ -14,7 +14,7 @@ const DAYS: [u16; 4] = [7, 30, 90, 0];
 const BATCH_IMAGES: usize = 64;
 const BATCH_BYTES: u64 = 8 * 1024 * 1024;
 const IMAGE_SIZES: &str = "
-    SELECT c.id, c.timestamp, c.is_pinned,
+    SELECT c.id, c.timestamp, c.is_pinned, c.label,
            octet_length(c.content) + coalesce(octet_length(c.thumbnail), 0)
            + coalesce(octet_length(a.document) + octet_length(a.png) + octet_length(a.preview), 0)
            + coalesce(octet_length(t.body) + octet_length(t.lines), 0)
@@ -32,6 +32,7 @@ pub struct CleanupSelection {
     id: String,
     image_version: String,
     timestamp: String,
+    label: Option<String>,
     bytes: u64,
 }
 
@@ -121,7 +122,7 @@ impl ClipStorage {
         super::schema::create_output_view(&self.conn)?;
         self.register_output_bytes()?;
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT i.id, v.image_version, printf('%!.17g',i.timestamp), i.bytes + output_bytes(i.id)
+            "SELECT i.id, v.image_version, printf('%!.17g',i.timestamp), i.bytes + output_bytes(i.id), i.label
              FROM ({IMAGE_SIZES}) i JOIN clip_outputs v ON i.id=v.id
              WHERE i.is_pinned=0 AND (?1 IS NULL OR i.timestamp < ?1)
              ORDER BY i.timestamp DESC, i.id DESC"
@@ -132,6 +133,7 @@ impl ClipStorage {
                 image_version: row.get(1)?,
                 timestamp: row.get(2)?,
                 bytes: row.get(3)?,
+                label: row.get(4)?,
             })
         })?;
         rows.collect()
@@ -192,13 +194,13 @@ impl ClipStorage {
             let mut stmt = tx.prepare_cached(&format!(
                 "{IMAGE_SIZES} AND c.id=?1 AND c.is_pinned=0 AND (?2 IS NULL OR c.timestamp < ?2)
                  AND printf('%!.17g',c.timestamp)=?3
-                 AND (SELECT image_version FROM clip_outputs WHERE id=c.id)=?4"
+                 AND (SELECT image_version FROM clip_outputs WHERE id=c.id)=?4 AND c.label IS ?5"
             ))?;
             for item in candidates.take(BATCH_IMAGES) {
                 let id = &item.id;
                 let size = stmt
                     .query_row(
-                        params![id, cutoff, item.timestamp, item.image_version],
+                        params![id, cutoff, item.timestamp, item.image_version, item.label],
                         |row| row.get::<_, u64>("bytes"),
                     )
                     .optional()?;
@@ -256,11 +258,13 @@ mod tests {
     #[test]
     fn cleanup_respects_selection_and_skips_changed_items() {
         let db = memory();
-        for id in ["delete", "keep", "pinned", "used", "edited"] {
+        for id in ["delete", "keep", "pinned", "used", "edited", "labeled"] {
             db.insert(&image(id, id.as_bytes()), 100).unwrap();
         }
         let mut selected = db.cleanup_previews(0, NOW).unwrap();
         selected.retain(|item| item.id != "keep");
+        db.set_clip_label("labeled", Some("important".into()))
+            .unwrap();
         db.conn
             .execute("UPDATE clips SET timestamp=timestamp+1 WHERE id='used'", [])
             .unwrap();
@@ -278,7 +282,7 @@ mod tests {
         let mut removed = Vec::new();
         ClipStorage::clean_images(&storage, 0, NOW, &mut removed, &selected).unwrap();
         assert_eq!(removed, ["delete"]);
-        assert_eq!(storage.lock().unwrap().usage().unwrap().images, 5);
+        assert_eq!(storage.lock().unwrap().usage().unwrap().images, 6);
     }
 
     #[test]

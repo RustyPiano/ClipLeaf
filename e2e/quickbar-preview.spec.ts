@@ -178,7 +178,7 @@ test('selected files can be used one at a time in file order', async ({ page }) 
   expect(await calls(page, 'start_fragment_sequence')).toEqual([]);
 });
 
-test('photo metadata removal is previewed before the file is used', async ({ page }) => {
+async function selectPhoto(page: Page) {
   await page.evaluate(() => {
     const w = window as any;
     w.fileInfo = { 'clip-8': [{ bytes: 2048, thumbnail: w.readImage('thumb', 'clip-9') }] };
@@ -188,7 +188,18 @@ test('photo metadata removal is previewed before the file is used', async ({ pag
   await expect(page.locator('aside li')).toContainText('2.0 KB');
   const remove = page.locator('aside footer').getByRole('button', { name: 'Remove location data' });
   await remove.click();
-  await expect(remove).toHaveAttribute('aria-pressed', 'true');
+}
+
+test('photo metadata removal persists across menus and closing the preview', async ({ page }) => {
+  await selectPhoto(page);
+  const keep = page.locator('aside footer').getByRole('button', { name: 'Keep location' });
+  await expect(keep).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('#action-withoutLocation')).toContainText('Keep location');
+  await page.keyboard.press('Escape');
+  await expect(keep).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Control+Shift+i');
+  await expect(page.locator('#clip-item-clip-8')).toContainText('No location');
   expect(await calls(page, 'paste_clip')).toEqual([]);
   await page.keyboard.press('Enter');
   await expect
@@ -215,4 +226,142 @@ test('expanded image keeps selected text and limits zoom to 8x', async ({ page }
     .poll(() => calls(page, 'use_draft'))
     .toEqual([{ cmd: 'use_draft', args: { text: 'Review  design notes', mode: 'default' } }]);
   expect(await calls(page, 'save_annotation', 'paste_clip')).toEqual([]);
+});
+
+test('mixed rich content keeps notes around the table in the preview', async ({ page }) => {
+  const panel = await preview(
+    page,
+    'Internal note\nA\tB\nEnd',
+    '<p>Internal note</p><table><tr><td>A</td><td>B</td></tr></table><p>End</p>'
+  );
+  await expect(panel.locator('.preview-body')).toHaveAttribute('aria-busy', 'false');
+  await expect(panel.locator('pre [data-part]')).toHaveCount(3);
+  await expect(panel.locator('pre')).toHaveText('Internal note\nA\tB\nEnd');
+  await panel.locator('[data-part="1"]').click();
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(() => calls(page, 'use_draft'))
+    .toEqual([{ cmd: 'use_draft', args: { text: 'A\tB', mode: 'default' } }]);
+});
+
+test('word selection survives expanding and panning an image', async ({ page }) => {
+  await page.locator('#clip-item-clip-9').hover();
+  await page.locator('aside [data-line="1"]').first().dblclick();
+  await expect(page.locator('aside footer')).toContainText('6 characters selected');
+  await page.keyboard.press('Space');
+  const editor = page.getByRole('region', { name: 'Annotate' });
+  await expect(editor.locator('.selected')).toHaveCount(1);
+  await page.keyboard.press('Control+=');
+  await page.keyboard.down('Space');
+  await page.mouse.move(400, 250);
+  await page.mouse.down();
+  await page.mouse.move(430, 240);
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  await expect(editor.locator('.selected')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(() => calls(page, 'use_draft', 'paste_clip'))
+    .toEqual([{ cmd: 'use_draft', args: { text: 'Review', mode: 'default' } }]);
+});
+
+test('making a field uses editor offsets after a Windows line break', async ({ page }) => {
+  await showTemplate(page, 'A\r\n姓名');
+  await page.keyboard.press('Control+e');
+  const text = page.locator('aside textarea');
+  await text.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(2, 4));
+  await page.getByRole('button', { name: 'Make field' }).click();
+  await expect(text).toHaveValue('A\n{{姓名}}');
+});
+
+test('a new draft invalidates undo for the discarded draft', async ({ page }) => {
+  const text = page.locator('aside textarea');
+  await page.keyboard.press('Control+e');
+  await text.fill('Old draft');
+  await text.press('Escape');
+  const undo = page.locator('.qb-toast-pill button');
+  await expect(undo).toBeVisible();
+  await page.keyboard.press('Control+e');
+  await text.fill('Second draft');
+  await expect(undo).toHaveCount(0);
+  await expect(text).toHaveValue('Second draft');
+});
+
+test('dense JSON preserves all text without constructing a node per token', async ({ page }) => {
+  const value = JSON.stringify(Array(40000).fill(0));
+  const panel = await preview(page, value);
+  const code = panel.locator('pre.code');
+  await expect(code).toHaveText(value);
+  expect(await code.locator('span').count()).toBeLessThan(8);
+});
+
+for (const sequence of [false, true]) {
+  test(
+    'location removal applies only to the chosen files in a ' + (sequence ? 'sequence' : 'bundle'),
+    async ({ page }) => {
+      await selectPhoto(page);
+      await page.locator('#clip-item-clip-8 .clip-glyph').click();
+      await page.locator('#clip-item-clip-4 .clip-glyph').click();
+      if (sequence) {
+        await page.locator('aside footer').getByRole('button', { name: 'Paste in order' }).click();
+        await expect
+          .poll(async () => (await calls(page, 'start_paste_sequence'))[0]?.args)
+          .toEqual({ ids: ['clip-8', 'clip-4'], withoutLocation: ['clip-8'] });
+      } else {
+        await page.keyboard.press('Enter');
+        await expect
+          .poll(async () => (await calls(page, 'paste_clips'))[0]?.args)
+          .toEqual({
+            ids: ['clip-8', 'clip-4'],
+            mode: 'default',
+            bundleFiles: { withoutLocation: ['clip-8'] },
+          });
+      }
+    }
+  );
+}
+
+test('extensionless files use local metadata instead of a directory guess', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.loadFolder();
+    w.fileInfo = { folder: [{ directory: false, bytes: 2048 }] };
+  });
+  await page.locator('#clip-item-folder').hover();
+  await expect(page.locator('aside li')).toContainText('2.0 KB');
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('#action-sendToPhone')).toBeVisible();
+});
+
+test('plain output shows notes that are absent from the HTML table', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__setPasteFormat('takePlain');
+    w.emitTestEvent('settings-changed');
+  });
+  const panel = await preview(
+    page,
+    'Internal notes\nA\tB',
+    '<table><tr><td>A</td><td>B</td></tr></table>'
+  );
+  await expect(panel.locator('pre')).toContainText('Internal notes');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.plain).toBe(true);
+});
+
+test('undoing a deletion restores the photo privacy choice', async ({ page }) => {
+  await selectPhoto(page);
+  await page.keyboard.press('Control+Backspace');
+  await expect(page.locator('#clip-item-clip-8')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  const row = page.locator('#clip-item-clip-8');
+  await expect(row).toBeVisible();
+  await row.hover();
+  await expect(
+    page.locator('aside footer').getByRole('button', { name: 'Keep location' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip'))[0]?.args.action)
+    .toBe('withoutLocation');
 });

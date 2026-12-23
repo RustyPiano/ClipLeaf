@@ -385,10 +385,20 @@
                 saving ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
               ]}
             >
-              <span class="min-w-0 text-sm font-medium leading-snug text-foreground">
-                {labels.syncFavorites}
-              </span>
+              <div class="min-w-0 space-y-0.5">
+                <span
+                  id="sync-favorites-label"
+                  class="block text-sm font-medium leading-snug text-foreground"
+                >
+                  {labels.syncFavorites}
+                </span>
+                <p id="sync-favorites-desc" class="text-xs leading-relaxed text-muted-foreground">
+                  {labels.favoritesMergeHint}
+                </p>
+              </div>
               <Switch
+                aria-labelledby="sync-favorites-label"
+                aria-describedby="sync-favorites-desc"
                 disabled={saving}
                 bind:checked={syncSwitch}
                 onchange={(event) => save(receiveSwitch, event.currentTarget.checked)}

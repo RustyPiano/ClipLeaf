@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
-import { parseTemplate, templateValues, fillTemplate } from '../../src/lib/utils/template';
+import {
+  parseTemplate,
+  templateValues,
+  fillTemplate,
+  templateFits,
+} from '../../src/lib/utils/template';
 
 test('template names use Unicode characters, trim spaces and reuse exact names', () => {
   const text = 'Hello {{ 姓名 }} / {{a_1-e\u0301 中}} / {{姓名}} / {{__proto__}}';
@@ -30,4 +35,10 @@ test('automatic fields follow the placeholder language, with local dates and emp
   const dates = ['2026年12月17日', 'December 17, 2026'];
   expect(templateValues(template, 'abc', today)).toEqual([...dates, 'abc', 'abc', '']);
   expect(templateValues(template, '', today)).toEqual([...dates, '', '', '']);
+});
+
+test('template size counts every occurrence in UTF-8 before expanding the clipboard', () => {
+  const repeated = parseTemplate('{{clipboard}}'.repeat(1000))!;
+  expect(templateFits(repeated, ['a'.repeat(50000)])).toBe(true);
+  expect(templateFits(repeated, ['字'.repeat(20000)])).toBe(false);
 });

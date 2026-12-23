@@ -1,9 +1,5 @@
 <script lang="ts">
-  import type { ClipItem, ClipDetail, FileInfo } from '$lib/types';
-  import { invoke } from '@tauri-apps/api/core';
-  import { getAbortSignal } from 'svelte';
-  import { userError } from '$lib/utils/user-error';
-  import { toastStore } from '$lib/stores/toast.svelte';
+  import type { ClipItem, ClipDetail } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
   import { formatBytes } from '$lib/utils/format-bytes';
@@ -11,12 +7,7 @@
   import { previewLabels } from '$lib/i18n/preview';
   import FileBadge from '../FileBadge.svelte';
   import { isMac } from '$lib/utils/platform';
-  import {
-    decodeFilePaths,
-    fileBasename,
-    fileDirname,
-    looksLikeDirectory,
-  } from '$lib/utils/clip-items';
+  import { decodeFilePaths, fileBasename, fileDirname } from '$lib/utils/clip-items';
   import { Check, Copy, Folder, FolderOpen } from 'lucide-svelte';
 
   let {
@@ -42,29 +33,17 @@
     full?.remoteFiles?.map((file) => file.name) ?? full?.filePaths ?? decodeFilePaths(item)
   );
   const missingFiles = $derived(clipDetails.missingIndices(item.id));
-  let files = $state.raw<FileInfo[]>([]);
-  $effect(() => {
-    files = [];
-    if (!full?.filePaths.length || (remote && !full.hasPhotos)) return;
-    const signal = getAbortSignal();
-    void invoke<FileInfo[]>('file_info', { id: item.id })
-      .then((info) => {
-        if (!signal.aborted) files = info;
-      })
-      .catch((error) => {
-        if (!signal.aborted) toastStore.add(userError(error), 'error');
-      });
-  });
+  const files = $derived(clipDetails.fileInfo(item.id));
 </script>
 
 <ul class:solo={item.fileCount === 1}>
   {#each filePaths as name, index (`${name}-${index}`)}
     {@const info = full?.remoteFiles?.[index]}
     {@const path = full?.filePaths[index] ?? name}
-    {@const isDir = info?.directory ?? looksLikeDirectory(name)}
+    {@const isDir = info?.directory ?? files?.[index]?.directory}
     {@const unavailable = missingFiles.has(index)}
-    {@const size = files[index]?.bytes}
-    {@const photo = files[index]?.thumbnail}
+    {@const size = files?.[index]?.bytes}
+    {@const photo = files?.[index]?.thumbnail}
     <li class="group flex items-center">
       <button
         type="button"

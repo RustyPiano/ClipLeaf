@@ -97,7 +97,13 @@
   } = $props();
 
   const t = $derived(i18n.t);
-  const clip = $derived(describeClip(item, t.emptyContent));
+  const clip = $derived(
+    describeClip(
+      item,
+      t.emptyContent,
+      item.contentType === 'files' && clipDetails.fileInfo(item.id)?.[0]?.directory
+    )
+  );
   const { paths, text } = $derived(clip);
   const visiblePaths = $derived(item.label ? paths.slice(0, 1) : paths.slice(0, 2));
   const history = $derived(clipboardStore.copyHistory);
@@ -465,6 +471,11 @@
               {/if}
               {#if item.contentType === 'files'}
                 <span class="flex min-w-0 items-center gap-1" class:secondary={!!item.label}>
+                  {#if clipDetails.withoutLocation.has(item.id)}
+                    <span class="shrink-0 text-xs text-primary">
+                      {i18n.locale === 'zh-CN' ? '不带位置' : 'No location'}
+                    </span>
+                  {/if}
                   {#each visiblePaths as path, index (`${path}-${index}`)}
                     {#if index > 0}<span class="text-muted-foreground" aria-hidden="true">
                         ·

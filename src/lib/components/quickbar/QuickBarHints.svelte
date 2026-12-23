@@ -11,6 +11,8 @@
   import type { Tip } from '$lib/utils/quickbar-tips.svelte';
 
   let {
+    holding,
+    cyclingLabel,
     pasteTarget,
     activeTip,
     onLearn,
@@ -21,18 +23,30 @@
     primaryLabel,
     backToList,
   }: {
+    holding: boolean;
+    cyclingLabel: string | null;
     pasteTarget: string | null;
     activeTip: Tip | null;
     onLearn: (tip: Tip) => void;
     editing: boolean;
     labelEditorVisible: boolean;
     selectedItem: ClipItem | undefined;
-    counts: { selected: number; skippedImages: number };
+    counts: { selected: number; skippedImages: number; skippedFiles: number };
     primaryLabel: string;
     backToList: boolean;
   } = $props();
 
   const t = $derived(i18n.t);
+  const skipped = $derived.by(() => {
+    const images = counts.skippedImages;
+    const files = counts.skippedFiles;
+    if (!files) return images ? i18n.format(t.mergeImagesSkipped, { n: images }) : '';
+    if (i18n.locale === 'zh-CN')
+      return '合并时跳过 ' + (images ? images + ' 张图片和 ' : '') + files + ' 个文件';
+    const pictures = images === 1 ? '1 image' : images + ' images';
+    const documents = files === 1 ? '1 file' : files + ' files';
+    return 'Merge skips ' + (images ? pictures + ' and ' : '') + documents;
+  });
   const enterKey = shortcutLabel('Enter');
   const modEnterKey = quickbarLabel('oppositeAction');
   const altEnterKey = quickbarLabel('pasteFormat');
@@ -54,14 +68,16 @@
     {clipActions.useNotice}
   {:else if clipboardStore.keepOpen && clipActions.feedback}
     {clipActions.feedback}
+  {:else if holding}
+    {cyclingLabel ?? (i18n.locale === 'zh-CN' ? '↑↓ 切换记录' : '↑↓ Select an item')}
   {:else if activeTip}
     {@const tip = activeTip}
     <div class="flex items-center gap-2 text-xs text-foreground">
       <Lightbulb class="h-4 w-4 shrink-0 text-[var(--pin-accent)]" />
       <span>
         {tipText}
-        {#if tip === 'sequence' && counts.skippedImages}
-          · {i18n.format(t.mergeImagesSkipped, { n: counts.skippedImages })}
+        {#if tip === 'sequence' && skipped}
+          · {skipped}
         {/if}
       </span>
       <button
@@ -76,7 +92,7 @@
   {:else if editing}
     <span class="inline-flex items-center gap-1">
       <span class="qb-hint-text">
-        <kbd class="kbd-keycap">{labelEditorVisible ? enterKey : modEnterKey}</kbd>
+        <kbd class="kbd-keycap">{labelEditorVisible ? enterKey : quickbarLabel('save')}</kbd>
         {t.save}
       </span>
       <span class="qb-hint-text">
@@ -119,14 +135,16 @@
     </span>
   {:else if counts.selected >= 2}
     <span class="inline-flex items-center gap-1">
-      <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: counts.selected })}</span>
+      {#if !skipped}
+        <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: counts.selected })}</span>
+      {/if}
       <span class="qb-hint-text">
         <kbd class="kbd-keycap">{enterKey}</kbd>
         {primaryLabel}
       </span>
-      {#if counts.skippedImages}
+      {#if skipped}
         <span class="qb-hint-text">
-          · {i18n.format(t.mergeImagesSkipped, { n: counts.skippedImages })}
+          · {skipped}
         </span>
       {/if}
       <span class="qb-hint-text">

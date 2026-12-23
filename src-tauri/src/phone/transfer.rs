@@ -265,7 +265,7 @@ impl Pipe {
                     let result = tokio::select! {
                         biased;
                         _ = cancelled.wait_for(|stop| *stop) => bail!("Phone send cancelled"),
-                        result = self.download(transfers, &download, offset) => result,
+                        result = self.download(server, &download, offset) => result,
                     };
                     if let Err(e) = result {
                         if e.is::<std::io::Error>() {
@@ -348,10 +348,11 @@ impl Pipe {
 
     async fn download(
         &mut self,
-        transfers: &Transfers,
+        server: &Server,
         download: &Download,
         mut offset: u64,
     ) -> Result<()> {
+        let transfers = &server.transfers;
         let item = &download.item;
         let mut last = download.percent(offset.min(item.header.size));
         if let Self::Relay(send, _) = self {
@@ -391,9 +392,10 @@ impl Pipe {
             if percent != last {
                 last = percent;
                 if let Some(app) = &transfers.history.app {
-                    if let Err(error) =
-                        app.emit("phone-send-progress", (&download.clip_id, percent))
-                    {
+                    if let Err(error) = app.emit(
+                        "phone-send-progress",
+                        (&server.session_id, &download.clip_id, percent),
+                    ) {
                         log::warn!("Phone send progress: {error}");
                     }
                 }
@@ -429,7 +431,9 @@ mod tests {
     async fn resume_upload_and_repeat_lost_receipt() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let server = Arc::new(Server {
+            session_id: "test".into(),
             computer: "desktop".into(),
+            login_lock: Default::default(),
             access: Mutex::new(Access {
                 gate: Gate::Connected {
                     phone: "Android".into(),

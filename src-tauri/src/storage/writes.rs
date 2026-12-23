@@ -520,7 +520,7 @@ impl ClipStorage {
         let deleted = self
             .deleted
             .as_ref()
-            .filter(|deleted| deleted.item.id == id && deleted.at.elapsed() < super::UNDO_DURATION)
+            .filter(|deleted| deleted.item.id == id)
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         let item = &deleted.item;
         let hash = hash_bytes(&item.content);
@@ -586,10 +586,14 @@ impl ClipStorage {
         rows.collect()
     }
 
-    pub(crate) fn clear_unchanged(&self, targets: &[(String, String)]) -> Result<bool> {
+    pub(crate) fn clear_unchanged(
+        &self,
+        targets: &[(String, String)],
+    ) -> Result<(Vec<String>, bool)> {
         let current = self.removal_targets(None)?;
         if current == targets {
-            return self.clear_non_pinned();
+            let truncated = self.clear_non_pinned()?;
+            return Ok((current.into_iter().map(|(id, _)| id).collect(), truncated));
         }
         let ids = current
             .into_iter()
@@ -598,7 +602,7 @@ impl ClipStorage {
             .collect::<Vec<_>>();
         let tx = self.conn.unchecked_transaction()?;
         self.clear_local_rows(&tx, &ids)?;
-        self.finish_clear(tx)
+        Ok((ids, self.finish_clear(tx)?))
     }
 
     pub fn clear_non_pinned(&self) -> Result<bool> {

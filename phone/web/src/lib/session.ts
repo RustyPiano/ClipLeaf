@@ -39,6 +39,7 @@ export function open(hash: string): Session {
   let state: LinkState = { kind: 'connecting' };
   let connection: Connection | undefined;
   let signal: Link | undefined;
+  let offered = new Set<string>();
   let sending = Promise.resolve();
   let computer: string | undefined;
   let credential: string | undefined;
@@ -122,15 +123,14 @@ export function open(hash: string): Session {
       if (signal !== link) return;
       if (data.type === 'hello') direct.start(data.stun);
       else if (data.type === 'offers') {
-        const offered = new Set((data.items as Header[]).map((header) => header.id));
+        offered = new Set((data.items as Header[]).map((header) => header.id));
         for (const [id, job] of jobs) {
           const { entry } = job;
           if (
             entry.from === 'computer' &&
             entry.status !== 'done' &&
-            entry.status !== 'failed' &&
-            !offered.has(id) &&
-            entry.transferred < entry.size
+            entry.status !== 'unavailable' &&
+            !offered.has(id)
           ) {
             jobs.delete(id);
             job.parts.length = 0;
@@ -140,10 +140,11 @@ export function open(hash: string): Session {
         for (const header of data.items as Header[]) {
           const job = jobs.get(header.id);
           if (!job) add(header);
-          else if (job.entry.status === 'done' || job.entry.status === 'failed') {
+          else if (job.entry.status === 'done' || job.entry.status === 'unavailable') {
             sendSignal({ type: 'receipt', id: header.id, ok: job.entry.status === 'done' });
           }
         }
+        pump();
       } else if (data.type === 'pong') pong = Date.now();
       else await direct.signal(data);
     }
@@ -179,6 +180,7 @@ export function open(hash: string): Session {
     } finally {
       clearInterval(heartbeat);
       signal = undefined;
+      offered.clear();
       connection = undefined;
       direct.offline();
       current.close(false);
@@ -269,16 +271,25 @@ export function open(hash: string): Session {
           publish();
         }
       });
-      if (stopped) return;
+      if (stopped || !jobs.has(entry.id)) {
+        if (entry.from === 'computer' && entry.url) URL.revokeObjectURL(entry.url);
+        return;
+      }
       entry.status = 'done';
+      if (pipe && entry.from === 'computer')
+        sendSignal({ type: 'receipt', id: entry.id, ok: true });
       touch();
     } catch (error) {
       if (stopped) return;
       if (pipe && direct.pipe === pipe) direct.fail();
       if (!jobs.has(entry.id)) return;
-      if (error instanceof Rejected || error instanceof RangeError || ++job.attempts >= 5) {
-        entry.status = 'failed';
+      if (job.entry.status === 'done') {
+        sendSignal({ type: 'receipt', id: entry.id, ok: true });
+      } else if (error instanceof Rejected || error instanceof RangeError) {
+        entry.status = entry.from === 'computer' ? 'unavailable' : 'failed';
         if (entry.from === 'computer') sendSignal({ type: 'receipt', id: entry.id, ok: false });
+      } else if (++job.attempts >= 5) {
+        entry.status = 'failed';
       } else {
         entry.status = 'paused';
         if (!pipe && connection === current) current.close(false);
@@ -298,6 +309,7 @@ export function open(hash: string): Session {
     for (const job of jobs.values()) {
       const entry = job.entry;
       if (entry.status !== 'pending' && entry.status !== 'paused') continue;
+      if (entry.from === 'computer' && !offered.has(entry.id)) continue;
       if (entry.kind === 'text') {
         if (textBusy) continue;
         textBusy = true;
@@ -317,7 +329,7 @@ export function open(hash: string): Session {
       at: Date.now(),
       from: blob ? 'phone' : 'computer',
       transferred: 0,
-      status: over || stopped ? 'failed' : 'pending',
+      status: over || stopped ? (blob ? 'failed' : 'unavailable') : 'pending',
     };
     if (blob && !over && !stopped && header.kind === 'image') entry.url = URL.createObjectURL(blob);
     jobs.set(header.id, { entry, blob, parts: [], attempts: 0 });

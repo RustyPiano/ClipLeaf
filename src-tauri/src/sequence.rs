@@ -26,34 +26,79 @@ pub struct PasteProgress {
 }
 
 #[derive(Default)]
+enum Queue {
+    #[default]
+    Idle,
+    Running(mpsc::Sender<Option<isize>>),
+    Pausing,
+    Paused(Vec<Step>),
+}
+
+#[derive(Default)]
 pub struct PasteSequence {
-    sender: Mutex<Option<mpsc::Sender<Option<isize>>>>,
+    queue: Mutex<Queue>,
     progress: Mutex<Option<PasteProgress>>,
 }
 
 impl PasteSequence {
     fn start(&self, count: usize) -> Result<mpsc::Receiver<Option<isize>>, String> {
-        let mut active = self.sender.lock().unwrap();
-        if active.is_some() {
+        let mut queue = self.queue.lock().unwrap();
+        if matches!(*queue, Queue::Running(_) | Queue::Pausing) {
             return Err(UNAVAILABLE.into());
         }
         let (sender, receiver) = mpsc::channel(count);
-        *active = Some(sender);
+        *queue = Queue::Running(sender);
         Ok(receiver)
     }
 
     fn push(&self, target: Option<isize>) {
-        if let Some(sender) = self.sender.lock().unwrap().as_ref() {
+        if let Queue::Running(sender) = &*self.queue.lock().unwrap() {
             let _ = sender.try_send(target);
         }
     }
 
     pub fn cancel(&self) {
-        self.sender.lock().unwrap().take();
+        *self.queue.lock().unwrap() = Queue::Idle;
+    }
+
+    pub fn pause(&self) {
+        let mut queue = self.queue.lock().unwrap();
+        if matches!(*queue, Queue::Running(_)) {
+            *queue = Queue::Pausing;
+        }
+    }
+
+    fn finish(&self, mut steps: Vec<Step>, completed: usize) -> usize {
+        let mut queue = self.queue.lock().unwrap();
+        if matches!(*queue, Queue::Pausing) && completed < steps.len() {
+            let remaining = steps.split_off(completed);
+            let count = remaining.len();
+            *queue = Queue::Paused(remaining);
+            return count;
+        }
+        *queue = Queue::Idle;
+        0
+    }
+
+    pub fn discard_paused(&self) {
+        let mut queue = self.queue.lock().unwrap();
+        if !matches!(*queue, Queue::Running(_)) {
+            *queue = Queue::Idle;
+        }
+    }
+
+    fn take_paused(&self) -> Result<Vec<Step>, String> {
+        let mut queue = self.queue.lock().unwrap();
+        let Queue::Paused(steps) = &mut *queue else {
+            return Err(UNAVAILABLE.into());
+        };
+        let remaining = std::mem::take(steps);
+        *queue = Queue::Idle;
+        Ok(remaining)
     }
 
     pub fn active(&self) -> bool {
-        self.sender.lock().unwrap().is_some()
+        matches!(*self.queue.lock().unwrap(), Queue::Running(_))
     }
 
     pub fn counts(&self) -> Option<(usize, usize)> {
@@ -162,9 +207,11 @@ pub async fn start_paste_sequence(
     state: State<'_, AppState>,
     ids: Vec<String>,
     templates: Option<std::collections::HashMap<String, String>>,
+    without_location: Option<std::collections::HashSet<String>>,
 ) -> Result<(), String> {
     validate_sequence(ids.len())?;
     let mut templates = templates.unwrap_or_default();
+    let without_location = without_location.unwrap_or_default();
     if templates.values().map(String::len).sum::<usize>() > crate::paste::MAX_MERGE_BYTES {
         return Err("Merge exceeds the 50 MB content limit".into());
     }
@@ -179,14 +226,17 @@ pub async fn start_paste_sequence(
     })
     .await
     .map_err(|e| e.to_string())??;
-    let steps = ids
+    let mut steps = ids
         .into_iter()
         .map(|id| match templates.remove(&id) {
             Some(text) => Step::Fragment(text),
-            None => Step::Clip(id),
+            None => Step::Clip {
+                strip: without_location.contains(&id),
+                id,
+            },
         })
         .collect();
-    start(app, state, steps).await
+    start(app, state, &mut steps).await
 }
 
 pub(crate) async fn start_files(
@@ -195,7 +245,7 @@ pub(crate) async fn start_files(
     paths: Vec<String>,
 ) -> Result<(), String> {
     validate_sequence(paths.len())?;
-    start(app, state, paths.into_iter().map(Step::File).collect()).await
+    start(app, state, &mut paths.into_iter().map(Step::File).collect()).await
 }
 
 #[tauri::command]
@@ -211,13 +261,13 @@ pub async fn start_fragment_sequence(
     start(
         app,
         state,
-        fragments.into_iter().map(Step::Fragment).collect(),
+        &mut fragments.into_iter().map(Step::Fragment).collect(),
     )
     .await
 }
 
 enum Step {
-    Clip(String),
+    Clip { id: String, strip: bool },
     Fragment(String),
     File(String),
 }
@@ -227,7 +277,7 @@ impl PasteProgress {
         self.next = None;
         self.fragment = None;
         match step {
-            Step::Clip(id) => self.next = Some(preview(state, id).await?),
+            Step::Clip { id, .. } => self.next = Some(preview(state, id).await?),
             Step::Fragment(text) => self.fragment = Some(text.chars().take(160).collect()),
             Step::File(path) => {
                 self.fragment = std::path::Path::new(path)
@@ -243,15 +293,45 @@ fn validate_sequence(total: usize) -> Result<(), String> {
     if !(2..=10_000).contains(&total) {
         return Err("Select between 2 and 10000 clips".into());
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn resume_paste_sequence(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut steps = state.sequence.take_paused()?;
+    let result = start(app.clone(), state.clone(), &mut steps).await;
+    if result.is_err()
+        && window::get_window(&app, window::QUICKBAR_WINDOW_LABEL)?
+            .is_visible()
+            .map_err(|e| e.to_string())?
+    {
+        let remaining = steps.len();
+        {
+            let mut queue = state.sequence.queue.lock().unwrap();
+            if !matches!(*queue, Queue::Idle) {
+                return result;
+            }
+            *queue = Queue::Paused(steps);
+        }
+        app.emit_to(window::QUICKBAR_WINDOW_LABEL, "sequence-paused", remaining)
+            .map_err(|e| e.to_string())?;
+    }
+    result
+}
+
+async fn start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    steps: &mut Vec<Step>,
+) -> Result<(), String> {
     if !crate::accessibility::is_trusted()
         || (cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some())
     {
         return Err("Paste simulation unavailable".into());
     }
-    Ok(())
-}
-
-async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> Result<(), String> {
     let total = steps.len();
     let mut progress = PasteProgress {
         completed: 0,
@@ -295,6 +375,7 @@ async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> 
         panel.hide().map_err(|e| e.to_string())?;
         return Err(error);
     }
+    let steps = std::mem::take(steps);
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let mut used = false;
@@ -323,12 +404,12 @@ async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> 
                     })
                     .await
                 }
-                Step::Clip(id) => {
+                Step::Clip { id, strip } => {
                     let request = UseRequest {
                         ids: vec![id.clone()],
                         mode: "default".into(),
                         plain: state.settings.get().takes_plain_text(),
-                        action: ClipAction::Next(target),
+                        action: ClipAction::Next(target, *strip),
                         hide: false,
                     };
                     crate::paste::use_clips(&app, &state, request).await
@@ -336,7 +417,7 @@ async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> 
             };
             match result {
                 Ok(outcome) => {
-                    used |= matches!(step, Step::Clip(_));
+                    used |= matches!(step, Step::Clip { .. });
                     if outcome != UseOutcome::PasteRequested {
                         break;
                     }
@@ -359,11 +440,11 @@ async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> 
             }
             state.sequence.update(&panel, Some(progress.clone()));
         }
-        state.sequence.cancel();
         release_keys(&app);
         if used {
             let _ = app.emit("clips-used", ());
         }
+        let remaining = state.sequence.finish(steps, progress.completed);
         if progress.completed == total {
             progress.next = None;
             progress.fragment = None;
@@ -387,6 +468,14 @@ async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> 
             log::error!("Could not hide paste progress: {error}");
         }
         state.sequence.update(&panel, None);
+        if remaining > 0 {
+            if let Err(error) =
+                app.emit_to(window::QUICKBAR_WINDOW_LABEL, "sequence-paused", remaining)
+            {
+                state.sequence.discard_paused();
+                log::error!("Could not offer remaining steps: {error}");
+            }
+        }
     });
     Ok(())
 }
@@ -394,6 +483,20 @@ async fn start(app: AppHandle, state: State<'_, AppState>, steps: Vec<Step>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_keeps_only_unpasted_steps_and_releases_the_listener() {
+        let sequence = PasteSequence::default();
+        let events = sequence.start(2).unwrap();
+        sequence.pause();
+        assert!(events.is_closed());
+        let steps = vec![Step::Fragment("a".into()), Step::Fragment("b".into())];
+        assert_eq!(sequence.finish(steps, 1), 1);
+        assert!(
+            matches!(sequence.take_paused().unwrap().as_slice(), [Step::Fragment(text)] if text=="b")
+        );
+        assert!(sequence.take_paused().is_err());
+    }
 
     #[test]
     fn paste_steps_queue_each_release_and_discard_pending_work_on_cancel() {

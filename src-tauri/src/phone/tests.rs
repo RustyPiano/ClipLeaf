@@ -63,8 +63,11 @@ fn only_first_phone_gets_a_credential() {
     bad.phone = "laptop".into();
     assert_eq!(gate.authenticate(bad).unwrap_err(), "invalid");
     let credential = gate.authenticate(hello("once", false)).unwrap();
-    assert_eq!(gate.status().phone.as_deref(), Some("iPhone"));
-    assert!(gate.status().url.is_none());
+    assert_eq!(gate.status("link", true).phone.as_deref(), Some("iPhone"));
+    let offline = gate.status("link", false);
+    assert!(offline.url.is_none());
+    assert!(offline.state == PhoneState::Reconnecting);
+    assert_eq!(offline.session_id.as_deref(), Some("link"));
     assert_eq!(gate.authenticate(hello("once", false)).unwrap_err(), "used");
     assert_eq!(gate.authenticate(hello("once", true)).unwrap_err(), "ended");
     assert_eq!(
@@ -111,7 +114,7 @@ fn history_downloads_and_output() -> Result<()> {
     let mut text = store.db.lock().unwrap().get_by_id(&id)?.unwrap();
     text.html = Some("<p>formatted</p>".into());
     store.db.lock().unwrap().insert(&text, 100)?;
-    let sent = outgoing(text)?;
+    let sent = outgoing(text, None)?;
     assert!(matches!(&sent[0].source,Source::Bytes(b) if b==b"https://example.com/"));
     assert_eq!(
         receive(&store, Kind::Text, "", b"https://example.com/")?,
@@ -140,7 +143,9 @@ fn history_downloads_and_output() -> Result<()> {
         .update_annotation(&image, Some(&annotation))?;
     let clip = store.db.lock().unwrap().get_by_id(&image)?.unwrap();
     assert_eq!(clip.content, png);
-    assert!(matches!(&outgoing(clip)?[0].source,Source::Bytes(data) if *data==annotation.png));
+    assert!(
+        matches!(&outgoing(clip, None)?[0].source,Source::Bytes(data) if *data==annotation.png)
+    );
     receive(&store, Kind::Image, "photo.heic", b"unknown")?;
     let file = receive(&store, Kind::File, "photo.heic", b"next")?;
     assert_eq!(fs::read(dir.path().join("photo.heic"))?, b"unknown");
@@ -157,8 +162,15 @@ fn history_downloads_and_output() -> Result<()> {
             storage::encode_file_paths(paths).into_bytes(),
         )
     };
-    assert!(outgoing(files(std::slice::from_ref(&folder))).is_err());
-    let list = outgoing(files(&[folder, saved.to_str().unwrap().into()]))?;
+    let photo = dir.path().join("location.png");
+    fs::write(&photo, png)?;
+    let private = outgoing(files(&[photo.to_str().unwrap().into()]), Some(dir.path()))?;
+    assert!(
+        matches!(&private[0].source, Source::File(path, _) if path != &photo && path.file_name() == photo.file_name())
+    );
+    assert!(outgoing(files(&[saved.to_str().unwrap().into()]), Some(dir.path())).is_err());
+    assert!(outgoing(files(std::slice::from_ref(&folder)), None).is_err());
+    let list = outgoing(files(&[folder, saved.to_str().unwrap().into()]), None)?;
     assert_eq!(list.len(), 1);
     assert!(matches!(&list[0].source,Source::File(path,_) if path==&saved));
     assert!(header(Kind::File, "../file", 1).validate().is_err());
@@ -205,7 +217,7 @@ async fn phone_test_host() -> Result<()> {
             }
             println!("host {}", json!({"history":rows}));
         } else if let Some(id) = command.strip_prefix("send ") {
-            server.send(id.to_owned()).await?;
+            server.send(id.to_owned(), None).await?;
             println!("host {}", json!({"sent":id}));
         } else {
             bail!("Unexpected test command");

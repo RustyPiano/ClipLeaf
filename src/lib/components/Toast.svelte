@@ -5,6 +5,21 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { fly } from 'svelte/transition';
   import { Check, AlertCircle, Info, Star } from 'lucide-svelte';
+  function holdTimer(node: HTMLElement, hold: (value: boolean) => void) {
+    const update = () => hold(node.matches(':hover, :focus-within'));
+    node.addEventListener('pointerenter', update);
+    node.addEventListener('pointerleave', update);
+    node.addEventListener('focusin', update);
+    node.addEventListener('focusout', update);
+    return () => {
+      node.removeEventListener('pointerenter', update);
+      node.removeEventListener('pointerleave', update);
+      node.removeEventListener('focusin', update);
+      node.removeEventListener('focusout', update);
+      hold(false);
+    };
+  }
+
   let { inline = false }: { inline?: boolean } = $props();
 </script>
 
@@ -19,7 +34,8 @@
   <div class={['flex flex-col items-center gap-1.5', inline && 'absolute inset-x-2 bottom-2']}>
     {#each toastStore.toasts as toast (toast.id)}
       <div
-        class="qb-toast-pill flex max-w-full items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg"
+        {@attach (node) => holdTimer(node, toast.hold)}
+        class="qb-toast-pill pointer-events-auto flex max-w-full items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg"
         in:fly={{ y: 8, duration: prefersReducedMotion.current ? 0 : 150 }}
         out:fly={{ y: -6, duration: prefersReducedMotion.current ? 0 : 130 }}
       >

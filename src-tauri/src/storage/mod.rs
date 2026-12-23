@@ -375,8 +375,6 @@ pub struct ExportedClip {
     pub source_url: Option<String>,
 }
 
-pub const UNDO_DURATION: std::time::Duration = std::time::Duration::from_secs(9);
-
 #[derive(Clone)]
 pub(crate) struct DeletedClip {
     pub(crate) at: std::time::Instant,

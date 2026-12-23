@@ -10,9 +10,7 @@
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { prefersReducedMotion } from 'svelte/motion';
   import { selectionStore } from '$lib/stores/selection.svelte';
-  import { selectionOutput } from '$lib/stores/selection-output.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { growButton } from './grow-button';
   import { userError } from '$lib/utils/user-error';
@@ -24,12 +22,14 @@
     selected,
     narrow,
     close: dismiss,
+    copySelection,
     host,
   }: {
     item: ClipItem;
     selected: ClipItem[];
     narrow: boolean;
     close: () => void;
+    copySelection: () => void;
     host: ActionHost;
   } = $props();
   const t = $derived(i18n.t);
@@ -159,10 +159,8 @@
 
   onMount(() => {
     input.focus({ preventScroll: true });
-    if (multi) selectionOutput.beforeWarning = close;
     return () => {
       clearTimeout(hoverTimer);
-      if (selectionOutput.beforeWarning === close) selectionOutput.beforeWarning = undefined;
     };
   });
 
@@ -253,7 +251,8 @@
       entry,
       host,
       full?.text,
-      event && quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default'
+      event && quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default',
+      query
     );
   }
 
@@ -301,7 +300,7 @@
         event.preventDefault();
         if (!event.repeat) {
           close();
-          void clipActions.useSelectedClips(clipboardStore.autoPaste ? 'opposite' : 'default');
+          void tick().then(copySelection);
         }
       }
       return;

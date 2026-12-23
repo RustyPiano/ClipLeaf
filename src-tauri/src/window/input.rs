@@ -294,12 +294,7 @@ impl KeyState {
             return Outcome::pass();
         }
         let modifiers = self.modifiers();
-        let cycling = context.session_active
-            && context.holding
-            && context.win_v_enabled
-            && modifiers.win
-            && !modifiers.ctrl
-            && !modifiers.alt;
+        let cycling = context.session_active && context.holding && modifiers.win;
         if modifiers.win {
             if context.win_v_enabled
                 && key == VK_V.0
@@ -310,7 +305,11 @@ impl KeyState {
                 return Outcome::swallow(RouteAction::WinVToggle);
             }
             if !cycling
-                || !((key == VK_V.0 && modifiers.shift)
+                || !((context.win_v_enabled
+                    && key == VK_V.0
+                    && modifiers.shift
+                    && !modifiers.ctrl
+                    && !modifiers.alt)
                     || [VK_UP.0, VK_DOWN.0, VK_RETURN.0, VK_ESCAPE.0].contains(&key)
                     || (VK_1.0..=VK_9.0).contains(&key))
             {
@@ -356,7 +355,7 @@ impl KeyState {
                 (key - VK_0.0) as u8,
             ))));
         }
-        if key == VK_ESCAPE.0 && !modifiers.ctrl && !modifiers.alt {
+        if key == VK_ESCAPE.0 && (cycling || (!modifiers.ctrl && !modifiers.alt)) {
             return Outcome::swallow(RouteAction::Frontend(event(FrontendKey::Escape)));
         }
         if key == VK_RETURN.0 {
@@ -1490,6 +1489,20 @@ mod tests {
         assert!(!foreground_dismisses(10, 20, 10, true, false, false));
         assert!(!foreground_dismisses(0, 20, 10, true, false, false));
         assert!(!foreground_dismisses(30, 20, 10, false, false, false));
+    }
+
+    #[test]
+    fn holding_a_custom_windows_shortcut_routes_navigation_without_win_v() {
+        let mut context = base_context();
+        context.holding = true;
+        let mut state = KeyState::new(false);
+        press(&mut state, VK_LWIN.0, &context);
+        press(&mut state, VK_LCONTROL.0, &context);
+        assert!(matches!(
+            press(&mut state, VK_DOWN.0, &context).action,
+            RouteAction::Frontend(_)
+        ));
+        assert!(!press(&mut state, VK_V.0, &context).swallow);
     }
 
     #[test]

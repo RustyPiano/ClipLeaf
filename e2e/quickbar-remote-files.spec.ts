@@ -49,9 +49,7 @@ test.describe('remote files', () => {
     await expect(
       page.locator('#action-paths,#action-reveal,#action-withoutLocation,#action-view')
     ).toHaveCount(0);
-    expect(
-      await calls(page, 'missing_file_indices', 'preview_clip_text', 'fetch_remote_files')
-    ).toEqual([]);
+    expect(await calls(page, 'file_info', 'preview_clip_text', 'fetch_remote_files')).toEqual([]);
     await page.locator('#action-copy').click();
     await expect.poll(() => fetched(page)).toEqual(['remote-0']);
     expect(await calls(page, 'paste_clip')).toEqual([]);
@@ -123,7 +121,7 @@ test.describe('remote files', () => {
     });
     await expect(page.locator('aside')).toContainText('Original file was deleted');
     await expect(page.locator('aside footer button').last()).toBeDisabled();
-    expect(await calls(page, 'missing_file_indices', 'fetch_remote_files')).toEqual([]);
+    expect(await calls(page, 'file_info', 'fetch_remote_files')).toEqual([]);
   });
 
   test('fast downloads do not display progress', async ({ page }) => {
@@ -267,7 +265,9 @@ test.describe('remote files', () => {
       await expect.poll(() => fetched(page)).toEqual(['remote-0', 'remote-1', 'remote-1']);
       await finish(page, 'remote-1');
       if (command === 'paste_clips') {
-        await expect.poll(async () => (await calls(page, command))[0]?.args.bundleFiles).toBe(true);
+        await expect
+          .poll(async () => (await calls(page, command))[0]?.args.bundleFiles)
+          .toEqual({ withoutLocation: [] });
       }
       await expect
         .poll(async () => (await calls(page, command))[0]?.args.ids)

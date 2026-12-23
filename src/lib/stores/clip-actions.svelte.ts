@@ -1,7 +1,7 @@
 import { practice } from './practice.svelte';
 import { settingsText } from '$lib/i18n/settings';
 import { invoke } from '@tauri-apps/api/core';
-import { outputName } from '$lib/actions/text';
+import { outputName, transformLines } from '$lib/actions/text';
 import { clipboardStore } from './clipboard.svelte';
 import { clipDetails, isRemoteFileClip } from './clip-details.svelte';
 import { selectionKind, selectionOutput } from './selection-output.svelte';
@@ -23,6 +23,7 @@ import {
   parseTemplate,
   fillTemplate,
   templateValues,
+  templateFits,
   canBeTemplate,
   type Template,
 } from '$lib/utils/template';
@@ -36,7 +37,17 @@ export interface TemplateForm {
   draft?: string;
 }
 
-type SelectionOutput = { layout?: TableLayout; includePaths?: boolean };
+type SelectionOutput = {
+  layout?: TableLayout;
+  includePaths?: boolean;
+  fileName?: string;
+  sort?: boolean;
+};
+export type SelectionRequest = {
+  intent: 'start_paste_sequence' | 'paste_clips' | 'copy';
+  mode: PasteMode;
+  options?: SelectionOutput;
+};
 
 type TakeOptions = {
   start?: number;
@@ -96,8 +107,8 @@ class ClipActions {
 
   private async takeSingle(item: ClipItem, mode: PasteMode, options: TakeOptions) {
     if (this.isUsing || clipboardStore.interactionPending) return false;
-    const action = options.action ?? 'copy';
-    if (action === 'copy' && canBeTemplate(item)) {
+    const action = clipDetails.withoutLocation.has(item.id) ? 'withoutLocation' : options.action;
+    if ((!action || action === 'copy') && canBeTemplate(item)) {
       const revision = selectionStore.beginUse();
       const current = () =>
         selectionStore.isCurrentUse(revision) && !clipboardStore.interactionPending;
@@ -111,13 +122,17 @@ class ClipActions {
         if (template.fields.some((field) => field.automatic === 'clipboard')) {
           try {
             clipboard = await invoke<string>('read_clipboard_text');
-          } catch {
-            if (current()) toastStore.add(i18n.t.clipboardUnavailable, 'error');
+          } catch (error) {
+            if (current()) toastStore.add(userError(error, 'clipboardUnavailable'), 'error');
             return false;
           }
           if (!current()) return false;
         }
         const values = templateValues(template, clipboard, new Date());
+        if (!templateFits(template, values)) {
+          toastStore.add(i18n.t.mergeTooLarge, 'error');
+          return false;
+        }
         if (values.every(Boolean)) {
           const text = fillTemplate(template, values);
           return draft === undefined
@@ -130,10 +145,15 @@ class ClipActions {
     }
     if (options.draft !== undefined) return this.useDraft(options.draft, mode);
     if (options.copyOnly)
-      return this.performUse('copy_to_system_clipboard', { clipId: item.id, action }, mode, [item]);
+      return this.performUse(
+        'copy_to_system_clipboard',
+        { clipId: item.id, action: action ?? 'copy' },
+        mode,
+        [item]
+      );
     const used = await this.performUse(
       'paste_clip',
-      { id: item.id, mode, action: options.action, plain: options.plain ?? this.takesPlainText },
+      { id: item.id, mode, action, plain: options.plain ?? this.takesPlainText },
       mode,
       [item]
     );
@@ -298,7 +318,14 @@ class ClipActions {
     this.isUsing = true;
     this.dragging = true;
     try {
-      await invoke('drag_clips', { sourceId: source.id, items });
+      const withoutLocation = selected
+        .filter((item) => clipDetails.withoutLocation.has(item.id))
+        .map((item) => item.id);
+      await invoke('drag_clips', {
+        sourceId: source.id,
+        items,
+        ...(withoutLocation.length && { withoutLocation }),
+      });
     } catch (error) {
       toastStore.add(userError(error), 'error');
     } finally {
@@ -336,17 +363,14 @@ class ClipActions {
     return used;
   }
 
-  dismissSelectionInput() {
-    selectionOutput.needsInput = false;
-  }
-
-  get selectionNeedsInput() {
-    return selectionOutput.needsInput;
-  }
-
-  async useMergedFile(id: string, name: string, text: string, mode: PasteMode) {
-    if (!(await selectionOutput.check())) return false;
-    return this.performUse('use_clip_file', { id, name, text, mode }, mode);
+  submitSelection(opposite: boolean) {
+    const pending = selectionStore.pendingTake;
+    const mode = pending?.mode ?? 'default';
+    return this.useSelection(
+      pending?.intent ?? 'paste_clips',
+      opposite ? (mode === 'default' ? 'opposite' : 'default') : mode,
+      pending?.options
+    );
   }
 
   async startSequence() {
@@ -358,12 +382,16 @@ class ClipActions {
     return this.performUse('start_fragment_sequence', { fragments }, 'default');
   }
 
+  copySelectedClips() {
+    return this.useSelection('copy', clipboardStore.autoPaste ? 'opposite' : 'default');
+  }
+
   useSelectedClips(mode: PasteMode = 'default', output?: SelectionOutput) {
     return this.useSelection('paste_clips', mode, output);
   }
 
   private async useSelection(
-    command: 'start_paste_sequence' | 'paste_clips',
+    intent: SelectionRequest['intent'],
     mode: PasteMode,
     options?: SelectionOutput
   ) {
@@ -375,18 +403,16 @@ class ClipActions {
       return false;
     }
     const kind = selectionKind(selected);
-    if (command === 'paste_clips' && kind === 'sequence' && !options) {
-      if (mode === 'opposite') {
-        toastStore.add(
-          i18n.locale === 'zh-CN'
-            ? '这些内容不能一起复制，可以逐条粘贴'
-            : 'Paste these items in order instead of copying them together.'
-        );
-        return false;
-      }
-      command = 'start_paste_sequence';
+    const sequence = intent === 'start_paste_sequence' || (kind === 'sequence' && !options);
+    const command = sequence ? 'start_paste_sequence' : 'paste_clips';
+    if (sequence && (intent === 'copy' || (mode === 'opposite' && clipboardStore.autoPaste))) {
+      toastStore.add(
+        i18n.locale === 'zh-CN'
+          ? '这些内容不能一起复制，可以逐条粘贴'
+          : 'Paste these items in order instead of copying them together.'
+      );
+      return false;
     }
-    const sequence = command === 'start_paste_sequence';
     const items =
       sequence || kind === 'bundle' || kind === 'stitch'
         ? selected
@@ -416,18 +442,49 @@ class ClipActions {
       return used;
     }
     const revision = selectionStore.beginUse();
-    if (
-      selected.some(canBeTemplate) &&
-      (!(await selectionOutput.check()) || !selectionStore.isCurrentUse(revision))
-    )
-      return false;
+    if (selected.some(canBeTemplate)) {
+      const state = await selectionOutput.check(revision);
+      if (!selectionStore.isCurrentUse(revision)) return false;
+      if (state === 'missing') selectionStore.pendingTake = { intent, mode, options };
+      if (state !== 'ready') return false;
+    }
     const templates = selectionOutput.replacements;
+    if (kind === 'single') {
+      const item = selected[0];
+      const replacement = templates?.[item.id];
+      return replacement !== undefined
+        ? this.useTemplate(item, mode, replacement)
+        : this.useClip(item, mode);
+    }
+    if (options?.fileName)
+      return this.performUse(
+        'use_clip_file',
+        { id: ids[0], name: options.fileName, text: selectionOutput.text, mode },
+        mode
+      );
+    if (options?.sort !== undefined)
+      return this.useDraft(transformLines(selectionOutput.text, options.sort), mode);
     let used;
+    const withoutLocation = ids.filter((id) => clipDetails.withoutLocation.has(id));
     if (sequence) {
-      used = await this.performUse(command, templates ? { ids, templates } : { ids }, mode, items);
+      used = await this.performUse(
+        command,
+        {
+          ids,
+          ...(templates && { templates }),
+          ...(withoutLocation.length && { withoutLocation }),
+        },
+        mode,
+        items
+      );
       if (used) finishTip('sequence');
     } else if (kind === 'bundle' && !options) {
-      used = await this.performUse(command, { ids, mode, bundleFiles: true }, mode, items);
+      used = await this.performUse(
+        command,
+        { ids, mode, bundleFiles: { withoutLocation } },
+        mode,
+        items
+      );
     } else if (templates) {
       let lines = selectionOutput.lines;
       if (options?.includePaths) {

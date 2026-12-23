@@ -55,7 +55,6 @@
     highlightSegments,
     isSingleUrl,
     looksLikeCode,
-    looksLikeDirectory,
     parseColorValue,
   } from '$lib/utils/clip-items';
   import Button from './ui/Button.svelte';
@@ -118,7 +117,7 @@
   const labels = $derived(previewLabels[i18n.locale]);
   let detail = $state.raw<ClipDetail | null>(null);
   let flipFormat = $state(false);
-  let withoutLocation = $state(false);
+  const withoutLocation = $derived(!!item && clipDetails.withoutLocation.has(item.id));
   let loading = $state(false);
   let slowLoad = $state(false);
   let body: HTMLDivElement | undefined = $state();
@@ -227,6 +226,7 @@
     const id = itemId;
     const type = itemType;
     const bytes = itemBytes;
+    if (type === 'text') void clipboardStore.textRevision;
     void item?.content;
     void itemTimestamp;
     let cached = id ? (clipDetails.getCachedFullClip(id) ?? null) : null;
@@ -368,7 +368,11 @@
   const split = $derived(splitTable());
   const sourceTable = $derived(split && split.columns && !showExcerpt && !template ? split : null);
   const plain = $derived(flipFormat !== clipActions.takesPlainText);
-  const table = $derived(flipFormat && plain ? null : sourceTable);
+  const table = $derived(
+    plain && (flipFormat || (item?.hasHtml && sourceTable?.text.trim() !== text.trim()))
+      ? null
+      : sourceTable
+  );
   const content = $derived(
     item && ready && !editingContent && split != null
       ? contentActions(item, actionDetail, host, { table: !!sourceTable })
@@ -435,7 +439,7 @@
   const singleFolder = $derived(
     item?.contentType === 'files' &&
       item.fileCount === 1 &&
-      (full?.remoteFiles?.[0]?.directory ?? looksLikeDirectory(decodeFilePaths(item)[0] ?? ''))
+      !!(full?.remoteFiles?.[0]?.directory ?? clipDetails.fileInfo(item.id)?.[0]?.directory)
   );
   const typeTitle = $derived.by(() => {
     if (item?.contentType === 'image') return t.image;
@@ -551,7 +555,7 @@
   let cursor = -1;
   let anchor = -1;
   let native = $state('');
-  const exact = $derived(native || imagePreview?.selectedText() || '');
+  const exact = $derived(native || imagePreview?.range()?.text || '');
   const ordered = $derived([...selected].sort((a, b) => a - b));
   const fragments = $derived.by(() => {
     if (exact) return [exact];
@@ -582,11 +586,11 @@
   );
 
   export function hasSelection() {
-    return active || flipFormat || withoutLocation;
+    return active || flipFormat;
   }
 
-  export function selectedLines() {
-    return itemType === 'image' ? ordered : [];
+  export function imageSelection() {
+    if (itemType === 'image') return { rows: ordered, range: imagePreview?.range() ?? null };
   }
 
   export function clearSelection() {
@@ -596,12 +600,14 @@
     native = '';
     anchor = cursor = -1;
     selected = new Set();
-    if (!had && (flipFormat || withoutLocation)) {
-      flipFormat = false;
-      withoutLocation = false;
-      return true;
-    }
     return had || image;
+  }
+
+  export function escapeSelection() {
+    if (clearSelection()) return true;
+    if (!flipFormat) return false;
+    flipFormat = false;
+    return true;
   }
 
   $effect.pre(() => {
@@ -615,7 +621,6 @@
     untrack(() => {
       clearSelection();
       flipFormat = false;
-      withoutLocation = false;
     });
   });
 
@@ -701,10 +706,7 @@
   export async function take(mode: PasteMode = 'default', alternate = false, copyOnly = false) {
     if (!item || blocked || clipboardStore.interactionPending || clipActions.isUsing) return;
     if (!active) {
-      if (withoutLocation) {
-        if (copyOnly) await clipActions.copyToClipboard(item, 'withoutLocation');
-        else await clipActions.useClip(item, mode, { action: 'withoutLocation' });
-      } else if (flipFormat && !alternate) {
+      if (flipFormat && !alternate) {
         if (copyOnly && plain) return copyText(text, 'item');
         await clipActions.useClip(item, mode, { plain });
       } else if (copyOnly) await handleCopy();
@@ -1113,7 +1115,6 @@
                       (activeTip === 'clean' && action.id === 'cleanLinks')}
                     onclick={() => {
                       if (action.id === 'format') flipFormat = !flipFormat;
-                      else if (action.id === 'withoutLocation') withoutLocation = !withoutLocation;
                       else void runQuickAction(action, host, full?.text);
                     }}
                   >
@@ -1124,9 +1125,7 @@
                           ? '编辑'
                           : 'Edit'
                         : action.id === 'withoutLocation' && withoutLocation
-                          ? chinese
-                            ? '保留位置'
-                            : 'Keep location'
+                          ? action.label
                           : featuredLabel(action)}
                     </span>
                   </button>

@@ -38,6 +38,7 @@ pub enum PhoneState {
     Idle,
     Waiting,
     Connected,
+    Reconnecting,
 }
 
 #[derive(Clone, Serialize, TS)]
@@ -47,6 +48,7 @@ pub struct PhoneStatus {
     state: PhoneState,
     phone: Option<String>,
     url: Option<String>,
+    session_id: Option<String>,
 }
 impl PhoneStatus {
     fn idle() -> Self {
@@ -54,10 +56,12 @@ impl PhoneStatus {
             state: PhoneState::Idle,
             phone: None,
             url: None,
+            session_id: None,
         }
     }
 }
 
+#[derive(Clone)]
 enum Gate {
     Waiting { url: String, token: String },
     Connected { phone: String, credential: String },
@@ -65,16 +69,22 @@ enum Gate {
 }
 
 impl Gate {
-    fn status(&self) -> PhoneStatus {
+    fn status(&self, session_id: &str, online: bool) -> PhoneStatus {
         match self {
             Self::Waiting { url, .. } => PhoneStatus {
                 state: PhoneState::Waiting,
                 phone: None,
                 url: Some(url.clone()),
+                session_id: Some(session_id.to_owned()),
             },
             Self::Connected { phone, .. } => PhoneStatus {
-                state: PhoneState::Connected,
+                state: if online {
+                    PhoneState::Connected
+                } else {
+                    PhoneState::Reconnecting
+                },
                 phone: Some(phone.clone()),
+                session_id: Some(session_id.to_owned()),
                 url: None,
             },
             Self::Closed(_) => PhoneStatus::idle(),
@@ -132,8 +142,10 @@ struct Access {
 }
 
 struct Server {
+    session_id: String,
     computer: String,
     access: Mutex<Access>,
+    login_lock: tokio::sync::Mutex<()>,
     transfers: Transfers,
     stopped: watch::Sender<bool>,
     direct: watch::Sender<u64>,
@@ -166,7 +178,9 @@ impl Server {
         );
         let url = format!("https://clipleaf.app/m/#{hash}");
         let server = Arc::new(Self {
+            session_id: id.to_string(),
             computer,
+            login_lock: Default::default(),
             access: Mutex::new(Access {
                 gate: Gate::Waiting { url, token },
                 connection: None,
@@ -180,16 +194,22 @@ impl Server {
         Ok(server)
     }
 
-    fn emit(&self, gate: &Gate) {
+    fn emit(&self, access: &Access) {
         if let Some(app) = &self.transfers.history.app {
-            if let Err(e) = app.emit("phone-status", gate.status()) {
+            if let Err(e) = app.emit("phone-status", self.snapshot(access)) {
                 log::error!("Phone status: {e}");
             }
         }
     }
 
     fn status(&self) -> PhoneStatus {
-        self.access.lock().unwrap().gate.status()
+        self.snapshot(&self.access.lock().unwrap())
+    }
+
+    fn snapshot(&self, access: &Access) -> PhoneStatus {
+        access
+            .gate
+            .status(&self.session_id, access.connection.is_some())
     }
 
     fn stop(&self, code: u32, waiting_only: bool) {
@@ -209,7 +229,7 @@ impl Server {
         }
         self.stopped.send_replace(true);
         self.transfers.cancel();
-        self.emit(&access.gate);
+        self.emit(access);
     }
 
     async fn until_stopped(&self) {
@@ -262,42 +282,49 @@ impl Server {
     async fn login(&self, connection: &Connection) -> Result<Option<u64>> {
         let (mut send, mut recv) = connection.accept_bi().await?;
         let data = recv.read_to_end(1024).await?;
-        let (reply, generation) = {
+        let _login = self.login_lock.lock().await;
+        let mut gate = {
             let mut access = self.access.lock().unwrap();
             if self.transfers.remaining().is_zero() && !matches!(access.gate, Gate::Closed(_)) {
                 self.finish(&mut access, EXPIRED);
             }
-            let first = matches!(access.gate, Gate::Waiting { .. });
-            match serde_json::from_slice(&data)
-                .map_err(|_| "invalid")
-                .and_then(|hello| access.gate.authenticate(hello))
-            {
-                Ok(credential) => {
-                    if let Some(old) = access.connection.replace(connection.clone()) {
-                        old.close(0u32.into(), b"replaced");
-                    }
-                    access.generation += 1;
-                    if first {
-                        self.transfers.touch();
-                        self.emit(&access.gate);
-                    }
-                    (
-                        Reply::Welcome {
-                            credential,
-                            computer: self.computer.clone(),
-                        },
-                        Some(access.generation),
-                    )
-                }
-                Err(reason) => (Reply::Refused(reason.into()), None),
-            }
+            access.gate.clone()
+        };
+        let first = matches!(gate, Gate::Waiting { .. });
+        let reply = match serde_json::from_slice(&data)
+            .map_err(|_| "invalid")
+            .and_then(|hello| gate.authenticate(hello))
+        {
+            Ok(credential) => Reply::Welcome {
+                credential,
+                computer: self.computer.clone(),
+            },
+            Err(reason) => Reply::Refused(reason.into()),
         };
         send.write_all(&serde_json::to_vec(&reply)?).await?;
         send.finish()?;
-        if generation.is_none() {
-            ensure!(send.stopped().await?.is_none(), "Refusal not received");
+        ensure!(
+            send.stopped().await?.is_none(),
+            "Handshake reply not received"
+        );
+        if matches!(reply, Reply::Refused(_)) {
+            return Ok(None);
         }
-        Ok(generation)
+        let mut access = self.access.lock().unwrap();
+        if matches!(access.gate, Gate::Closed(_)) {
+            connection.close(ENDED.into(), b"closed");
+            return Ok(None);
+        }
+        if let Some(old) = access.connection.replace(connection.clone()) {
+            old.close(0u32.into(), b"replaced");
+        }
+        access.gate = gate;
+        access.generation += 1;
+        if first {
+            self.transfers.touch();
+        }
+        self.emit(&access);
+        Ok(Some(access.generation))
     }
 
     async fn run(self: Arc<Self>, connection: Connection, generation: u64) {
@@ -335,13 +362,19 @@ impl Server {
             if matches!(reason,ConnectionError::ApplicationClosed(close) if close.error_code.into_inner()==u64::from(ENDED))
             {
                 self.finish(&mut access, ENDED);
+            } else {
+                self.emit(&access);
             }
         }
     }
 
-    async fn send(&self, id: String) -> Result<()> {
+    async fn send(
+        &self,
+        id: String,
+        strip_location_in: Option<std::path::PathBuf>,
+    ) -> Result<usize> {
         ensure!(
-            self.status().state == PhoneState::Connected,
+            matches!(self.access.lock().unwrap().gate, Gate::Connected { .. }),
             "Phone disconnected"
         );
         let mut cancelled = self.transfers.begin(&id)?;
@@ -349,7 +382,7 @@ impl Server {
         let clip_id = id.clone();
         let load = tokio::task::spawn_blocking(move || {
             let clip = crate::output::source(&db, &clip_id).map_err(anyhow::Error::msg)?;
-            content::outgoing(clip)
+            content::outgoing(clip, strip_location_in.as_deref())
         });
         let transfer = async {
             let items = tokio::select! {
@@ -357,7 +390,9 @@ impl Server {
                 _ = cancelled.changed() => bail!("Phone send cancelled"),
                 result = load => result??,
             };
-            self.transfers.send(&id, items, cancelled).await
+            let count = items.len();
+            self.transfers.send(&id, items, cancelled).await?;
+            Ok(count)
         };
         let result = tokio::select! {
             biased;
@@ -378,6 +413,12 @@ pub struct Service {
 impl Service {
     fn current(&self) -> Option<Arc<Server>> {
         self.server.lock().unwrap().upgrade()
+    }
+
+    fn session(&self, id: &str) -> Result<Arc<Server>, String> {
+        self.current()
+            .filter(|server| server.session_id == id)
+            .ok_or_else(|| "Phone disconnected".into())
     }
 
     pub fn shutdown(&self) {
@@ -433,8 +474,8 @@ impl Service {
         let server = Server::start(history, computer, relay).await?;
         *self.server.lock().unwrap() = Arc::downgrade(&server);
         let access = server.access.lock().unwrap();
-        server.emit(&access.gate);
-        Ok(access.gate.status())
+        server.emit(&access);
+        Ok(server.snapshot(&access))
     }
 }
 
@@ -454,29 +495,42 @@ pub async fn start_phone_link(
 }
 
 #[tauri::command]
-pub async fn cancel_phone_link(service: State<'_, Service>) -> Result<(), String> {
-    let _guard = service.starting.lock().await;
-    if let Some(server) = service.current() {
+pub fn cancel_phone_link(service: State<'_, Service>, session_id: String) -> Result<(), String> {
+    if let Ok(server) = service.session(&session_id) {
         server.stop(ENDED, true);
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn disconnect_phone(service: State<'_, Service>) -> Result<(), String> {
-    service.shutdown();
+pub fn disconnect_phone(service: State<'_, Service>, session_id: String) -> Result<(), String> {
+    service.session(&session_id)?.stop(ENDED, false);
     Ok(())
 }
 
 #[tauri::command]
-pub fn cancel_phone_send(service: State<'_, Service>, id: String) -> Result<(), String> {
-    let server = service.current().ok_or("Phone disconnected")?;
-    server.transfers.stop(&id);
+pub fn cancel_phone_send(
+    service: State<'_, Service>,
+    session_id: String,
+    id: String,
+) -> Result<(), String> {
+    service.session(&session_id)?.transfers.stop(&id);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn send_to_phone(service: State<'_, Service>, id: String) -> Result<(), String> {
-    let server = service.current().ok_or("Phone disconnected")?;
-    server.send(id).await.map_err(|e| e.to_string())
+pub async fn send_to_phone(
+    service: State<'_, Service>,
+    app: AppHandle,
+    session_id: String,
+    id: String,
+    without_location: bool,
+) -> Result<usize, String> {
+    let server = service.session(&session_id)?;
+    let cache = if without_location {
+        Some(app.path().app_cache_dir().map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    server.send(id, cache).await.map_err(|e| e.to_string())
 }

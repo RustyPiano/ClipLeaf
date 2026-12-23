@@ -16,6 +16,7 @@ mod phone;
 mod photos;
 mod preview;
 mod qr;
+mod removal;
 mod search;
 mod secrets;
 mod sequence;
@@ -56,7 +57,8 @@ struct RecoveringStorage;
 
 pub struct AppState {
     pub(crate) sync: sync::Service,
-    pub capture_generation: Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) captures: removal::Captures,
+    pub(crate) capture_failed: std::sync::atomic::AtomicBool,
     pub storage: Arc<Mutex<ClipStorage>>,
     pub(crate) query_reader: Arc<Mutex<ClipStorage>>,
     pub clipboard_use_lock: tokio::sync::Mutex<()>,
@@ -389,7 +391,8 @@ fn main() {
 
             app.manage(AppState {
                 sync:sync::Service::default(),
-                capture_generation: Arc::default(),
+                captures: Default::default(),
+                capture_failed: Default::default(),
                 storage: Arc::new(Mutex::new(storage)),
                 query_reader: Arc::new(Mutex::new(query_reader)),
                 clipboard_use_lock: tokio::sync::Mutex::new(()),
@@ -485,7 +488,6 @@ fn main() {
             sync::rename_sync_device,
             sync::remove_sync_device,
             sync::leave_sync_group,
-            commands::missing_file_indices,
             commands::exclude_source,
             commands::set_capture_paused,
             clipboard::pick_ignored_app,
@@ -531,8 +533,10 @@ fn main() {
             sequence::start_fragment_sequence,
             commands::use_draft,
             sequence::start_paste_sequence,
+            sequence::resume_paste_sequence,
             sequence::get_paste_progress,
             window::sequence_pointer_inside,
+            window::set_embedded_settings,
             window::set_quickbar_keep_open,
             window::quickbar_target_name,
             window::request_quickbar_focus,
@@ -559,7 +563,7 @@ fn main() {
             storage::image_cleanup::image_cleanup_previews,
             phone::cancel_phone_send,
             preview::save_plain_copy,
-            preview::file_info,
+            file_preview::file_info,
             preview::start_file_sequence,
             preview::undo_text_edit,
             commands::choose_settings_path,

@@ -82,7 +82,16 @@ function htmlRows(html: string) {
     (table) => !table.parentElement?.closest('table')
   );
   const blocks = new Map<string, 'heading' | 'bullet'>();
-  if (!tables.length) {
+  if (tables.length) {
+    for (const table of tables) table.remove();
+    for (const node of template.content.querySelectorAll('script,style,title,noscript'))
+      node.remove();
+    if (
+      template.content.textContent?.trim() ||
+      tables.some((table) => table.caption?.textContent?.trim())
+    )
+      return null;
+  } else {
     for (const node of template.content.querySelectorAll('h1,h2,h3,h4,h5,h6,li')) {
       const value = node.textContent?.trim();
       if (value) blocks.set(value, node.tagName === 'LI' ? 'bullet' : 'heading');
@@ -128,6 +137,7 @@ export function tableContent(values: string[], columns: number): Content {
 export function splitContent(text: string, html: string | null = null): Content {
   const table = html ? htmlRows(html) : null;
   const plain: Content = { text, cells: [], columns: 0, blocks: table?.blocks };
+  if (html && !table) return plain;
   if (!table?.count && !text.includes('\t')) return plain;
   if (table?.count && table.rows.length * table.width <= 1) return plain;
   const { data, errors } = Papa.parse<string[]>(text, { delimiter: '\t' });

@@ -9,14 +9,16 @@
   import { userError } from '$lib/utils/user-error';
 
   const labels = $derived(phoneText[i18n.locale]);
-  let issued = $state(false);
+  let issued = $state<string | null>(null);
   let error = $state('');
-  let request: Promise<boolean> | null = null;
   let disposed = false;
+  let request: Promise<string | null>;
   const url = $derived(
-    issued && phoneLink.status.state === 'waiting' ? phoneLink.status.url : null
+    issued === phoneLink.status.sessionId && phoneLink.status.state === 'waiting'
+      ? phoneLink.status.url
+      : null
   );
-  const expired = $derived(issued && phoneLink.status.state === 'idle');
+  const expired = $derived(issued !== null && phoneLink.status.sessionId !== issued);
 
   export function canRetry() {
     return !!error || expired;
@@ -24,25 +26,21 @@
 
   async function generate() {
     error = '';
-    issued = false;
-    const current: Promise<boolean> = phoneLink.start().then(
-      () => true,
-      (reason) => {
-        if (!disposed && request === current) error = userError(reason, 'phoneLinkFailed');
-        return false;
-      }
-    );
-    request = current;
-    const ok = await current;
-    if (!disposed && request === current) issued = ok;
+    issued = null;
+    request = phoneLink.start().catch((reason) => {
+      if (!disposed) error = userError(reason, 'phoneLinkFailed');
+      return null;
+    });
+    const session = await request;
+    if (!disposed) issued = session;
   }
 
   onMount(() => {
     void generate();
     return () => {
       disposed = true;
-      void request?.then((ok) => {
-        if (ok && phoneLink.status.state === 'waiting') phoneLink.cancel();
+      void request.then((session) => {
+        if (session && phoneLink.status.state === 'waiting') phoneLink.cancel(session);
       });
     };
   });

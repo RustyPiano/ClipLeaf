@@ -57,6 +57,19 @@ export function templateValues(template: Template, clipboard: string, today: Dat
   });
 }
 
+export const MAX_MERGE_BYTES = 50_000_000;
+
+export function templateFits(template: Template, values: string[]) {
+  const encoder = new TextEncoder();
+  const widths = values.map((value) => encoder.encode(value).length);
+  let remaining = MAX_MERGE_BYTES;
+  for (const { text, field } of template.parts) {
+    remaining -= field === undefined ? encoder.encode(text).length : widths[field];
+    if (remaining < 0) return false;
+  }
+  return true;
+}
+
 export function fillTemplate(template: Template, values: string[]) {
   return template.parts
     .map(({ text, field }) => (field === undefined ? text : values[field]))

@@ -292,23 +292,18 @@ export function fileDirname(path: string): string {
   return slash > 0 ? trimmed.slice(0, slash) : '';
 }
 
-export function looksLikeDirectory(path: string): boolean {
-  if (path.endsWith('/') || path.endsWith('\\')) return true;
-  return !fileBasename(path).includes('.');
-}
-
 export function decodeFilePaths(item: ClipItem): string[] {
   if (item.contentType !== 'files') return [];
   return JSON.parse(item.content) as string[];
 }
 
-export function describeClip(item: ClipItem, emptyContent: string) {
+export function describeClip(item: ClipItem, emptyContent: string, directory = false) {
   const text = clipText(item, emptyContent);
   const paths = decodeFilePaths(item);
   const color = item.contentType === 'text' && !item.isLink ? parseColorValue(text) : null;
   let kind: 'text' | 'link' | 'code' | 'image' | 'files' | 'file' | 'folder' = item.contentType;
   if (kind === 'files' && item.fileCount === 1) {
-    kind = looksLikeDirectory(paths[0] ?? '') ? 'folder' : 'file';
+    kind = directory ? 'folder' : 'file';
   } else if (kind === 'text' && !color) {
     if (item.isLink) kind = 'link';
     else if (looksLikeCode(text)) kind = 'code';

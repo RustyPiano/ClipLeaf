@@ -9,7 +9,7 @@ export type LinkState =
 
 export type EntryKind = 'text' | 'image' | 'file';
 
-export type EntryStatus = 'pending' | 'transferring' | 'paused' | 'done' | 'failed';
+export type EntryStatus = 'pending' | 'transferring' | 'paused' | 'done' | 'failed' | 'unavailable';
 
 export interface Entry {
   id: string;

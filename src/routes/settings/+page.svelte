@@ -79,6 +79,8 @@
 
   let recentApps = $state.raw<string[]>([]);
   let currentDataPath = $state('');
+  let migrationSource = $state('');
+  let pathRequest = 0;
   let loadingDataPath = $state(true);
   let dataPathError = $state('');
   let changingDataPath = $state(false);
@@ -195,6 +197,11 @@
         if (!onBack) openTab(event.payload);
       }),
       listen('settings-changed', () => void refreshSettings()),
+      listen('received-moved', () => {
+        if (migrationDialog.open) migrationDialog.close();
+        void loadDataPath();
+        void storage?.refresh();
+      }),
       listen('settings-hidden', () => {
         if (onBack) return;
         if (activeTab === 'phone') void switchTab('general');
@@ -270,14 +277,17 @@
   }
 
   async function loadDataPath() {
+    const request = ++pathRequest;
     loadingDataPath = true;
     dataPathError = '';
     try {
-      currentDataPath = await invoke<string>('get_current_data_path');
+      const path = await invoke<string>('get_current_data_path');
+      if (request === pathRequest) currentDataPath = path;
     } catch (err) {
+      if (request !== pathRequest) return;
       dataPathError = userError(err, 'dataPathFailed');
     } finally {
-      loadingDataPath = false;
+      if (request === pathRequest) loadingDataPath = false;
     }
   }
 
@@ -347,6 +357,7 @@
       });
 
       if (selected && typeof selected === 'string') {
+        migrationSource = currentDataPath;
         newDataPath = selected;
         deleteOldData = false;
         migrationDialog.showModal();
@@ -363,18 +374,19 @@
       migrationDialog.close();
 
       const warning = await invoke<string | null>('migrate_data_location', {
+        sourcePath: migrationSource,
         newPath: newDataPath,
         deleteOld: deleteOldData,
       });
 
       toastStore.add(t.migrationSuccess, 'success');
       if (warning) {
-        toastStore.add(i18n.format(t.migrationCleanupFailed, { path: currentDataPath }), 'info');
+        toastStore.add(i18n.format(t.migrationCleanupFailed, { path: migrationSource }), 'info');
       }
     } catch (err) {
       toastStore.add(userError(err, 'migrationFailed'), 'error');
-    } finally {
       await loadDataPath();
+    } finally {
       changingDataPath = false;
     }
   }
@@ -422,7 +434,9 @@
             {:else if activeTab === 'devices'}
               <DeviceSettings bind:this={devices} />
             {:else if activeTab === 'phone'}
-              <PhoneSettings />
+              <PhoneSettings
+                focusAction={() => !query && (initialTab === 'phone' || !sidebar.isSearching())}
+              />
             {:else if activeTab === 'storage'}
               <StorageSettings
                 bind:this={storage}
@@ -457,6 +471,8 @@
     <h3 id={MIGRATION_DIALOG_TITLE_ID} class="text-base font-semibold leading-snug">
       {t.confirmMigration}
     </h3>
+    <p class="text-xs text-muted-foreground">{t.currentLocation}</p>
+    <p class="break-all font-mono text-xs select-text">{migrationSource}</p>
     <p id={MIGRATION_DIALOG_DESCRIPTION_ID} class="text-xs leading-relaxed text-muted-foreground">
       {t.migratingTo}
     </p>

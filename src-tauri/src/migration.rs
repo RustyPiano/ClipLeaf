@@ -334,6 +334,7 @@ fn write_destination(
 pub fn migrate_data_location(
     app: &AppHandle,
     state: &AppState,
+    source_path: String,
     new_path: String,
     delete_old: bool,
 ) -> Result<Option<String>, String> {
@@ -345,6 +346,9 @@ pub fn migrate_data_location(
 
     let _settings_write_guard = state.settings_write_lock.lock().unwrap();
     let old_path = state.storage.lock().unwrap().data_directory().to_path_buf();
+    if old_path != Path::new(&source_path) {
+        return Err("Data location changed".into());
+    }
     let new_path_buf = std::path::PathBuf::from(&new_path);
     let new_db_path = new_path_buf.join(crate::identity::DATABASE_FILE);
 

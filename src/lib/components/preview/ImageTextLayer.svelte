@@ -12,19 +12,20 @@
   let {
     lines,
     imageRanges,
+    selection = $bindable(null),
     selected,
     onSelect,
     onOpen,
   }: {
     lines: ImageTextLine[];
     imageRanges?: [number, number][];
+    selection?: ReturnType<typeof imageSelection> | null;
     selected: ReadonlySet<number>;
     onSelect: (row: number | null) => void;
     onOpen?: () => void;
   } = $props();
   const layout = $derived(imageTextLayout(lines, imageRanges));
   let frame: HTMLDivElement;
-  let selection = $state.raw<ReturnType<typeof imageSelection> | null>(null);
   let drag: { pointer: number; anchor: number; focus?: number; x: number; y: number } | null = null;
 
   const bands = $derived([
@@ -41,8 +42,8 @@
       : []),
   ]);
 
-  export function selectedText() {
-    return selection?.text;
+  export function range() {
+    return selection;
   }
 
   export function clearSelection() {
@@ -92,13 +93,14 @@
   onpointerdown={(event) => {
     backdrop = undefined;
     if (event.target !== event.currentTarget || event.button !== 0) return;
-    clearSelection();
     backdrop = { x: event.clientX, y: event.clientY };
   }}
   onpointerup={(event) => {
     finish(event);
-    if (backdrop && Math.hypot(event.clientX - backdrop.x, event.clientY - backdrop.y) < 3)
-      onOpen?.();
+    if (backdrop) {
+      if (Math.hypot(event.clientX - backdrop.x, event.clientY - backdrop.y) < 3) onOpen?.();
+      else clearSelection();
+    }
     backdrop = undefined;
   }}
   onpointermove={move}

@@ -1,6 +1,100 @@
+use crate::AppState;
 use std::path::{Component, Path};
+use tauri::State;
 
-pub(crate) fn local_files() -> Result<impl Fn(&Path) -> bool, String> {
+#[cfg(target_os = "macos")]
+fn thumbnail(path: &Path) -> Option<String> {
+    use objc2_core_foundation::{
+        CFBoolean, CFDictionary, CFMutableData, CFNumber, CFString, CFType, CFURL,
+    };
+    use objc2_image_io::{
+        kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform,
+        kCGImageSourceThumbnailMaxPixelSize, CGImageDestination, CGImageSource,
+    };
+    let url = CFURL::from_file_path(path)?;
+    let data = CFMutableData::new(None, 0)?;
+    let limit = CFNumber::new_i32(960);
+    let png = CFString::from_static_str("public.png");
+    unsafe {
+        let source = CGImageSource::with_url(&url, None)?;
+        let keys: [&CFString; 3] = [
+            kCGImageSourceCreateThumbnailFromImageAlways,
+            kCGImageSourceCreateThumbnailWithTransform,
+            kCGImageSourceThumbnailMaxPixelSize,
+        ];
+        let values: [&CFType; 3] = [
+            CFBoolean::new(true).as_ref(),
+            CFBoolean::new(true).as_ref(),
+            limit.as_ref(),
+        ];
+        let options = CFDictionary::from_slices(&keys, &values);
+        let image = source.thumbnail_at_index(0, Some(options.as_opaque()))?;
+        let dest = CGImageDestination::with_data(&data, &png, 1, None)?;
+        dest.add_image(&image, None);
+        if !dest.finalize() {
+            return None;
+        }
+    }
+    Some(crate::storage::png_data_url(&data.to_vec()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn thumbnail(path: &Path) -> Option<String> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut thumb = image::DynamicImage::from_decoder(decoder)
+        .ok()?
+        .thumbnail(960, 960);
+    thumb.apply_orientation(orientation);
+    Some(crate::storage::png_data_url(
+        &crate::clipboard::encode_png(&thumb).ok()?,
+    ))
+}
+
+#[derive(Default, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FileInfo {
+    pub directory: bool,
+    pub missing: bool,
+    pub bytes: Option<u64>,
+    pub thumbnail: Option<String>,
+}
+
+#[tauri::command]
+pub async fn file_info(
+    state: State<'_, AppState>,
+    id: String,
+    preview: bool,
+) -> Result<Vec<FileInfo>, String> {
+    let paths = crate::commands::with_reader(&state, move |storage| {
+        let item = storage
+            .get_by_id(&id)
+            .map_err(|e| e.to_string())?
+            .ok_or("Clip not found")?;
+        if item.content_type != crate::storage::ContentType::Files {
+            return Err("Expected files".into());
+        }
+        Ok(crate::storage::split_file_paths(
+            std::str::from_utf8(&item.content).map_err(|e| e.to_string())?,
+        ))
+    })
+    .await?;
+    tauri::async_runtime::spawn_blocking(move || inspect(&paths, preview))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn local_files() -> Result<impl Fn(&Path) -> bool, String> {
     let local = local_paths().map_err(|error| error.to_string())?;
     Ok(move |path: &Path| {
         path.is_absolute()
@@ -10,21 +104,42 @@ pub(crate) fn local_files() -> Result<impl Fn(&Path) -> bool, String> {
     })
 }
 
-pub fn missing_indices(paths: &[String]) -> Result<Vec<usize>, String> {
+fn inspect(paths: &[String], preview: bool) -> Result<Vec<FileInfo>, String> {
     let local = local_files()?;
-    let mut missing = Vec::new();
-    for (index, value) in paths.iter().enumerate() {
-        let path = Path::new(value);
-        if !local(path) {
-            continue;
-        }
-        match std::fs::symlink_metadata(path) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing.push(index),
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Ok(missing)
+    paths
+        .iter()
+        .map(|value| {
+            let path = Path::new(value);
+            if !local(path) {
+                return Ok(FileInfo::default());
+            }
+            let meta = match std::fs::symlink_metadata(path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(FileInfo {
+                        missing: true,
+                        ..FileInfo::default()
+                    });
+                }
+                Err(error) => return Err(error.to_string()),
+            };
+            let thumbnail = if preview
+                && paths.len() == 1
+                && meta.is_file()
+                && crate::photos::is_photo(value)
+            {
+                thumbnail(path)
+            } else {
+                None
+            };
+            Ok(FileInfo {
+                directory: meta.is_dir(),
+                missing: false,
+                bytes: meta.is_file().then(|| meta.len()),
+                thumbnail,
+            })
+        })
+        .collect()
 }
 
 #[cfg(windows)]
@@ -151,6 +266,11 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
         ];
-        assert_eq!(missing_indices(&paths).unwrap(), vec![4]);
+        let files = inspect(&paths, false).unwrap();
+        assert_eq!(
+            files.iter().map(|file| file.missing).collect::<Vec<_>>(),
+            [false, false, false, false, true]
+        );
+        assert!(files[3].directory);
     }
 }

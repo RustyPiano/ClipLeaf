@@ -33,11 +33,10 @@
   );
   const size = $derived(code || rich || link ? '' : textSize(text));
 
-  function tokenize(value: string) {
-    const tokens = value.split(
-      /(\/\/[^\n]*|'[^'\n]*'|"[^"\n]*"|\b(?:export|async|function|const|await|if|else|return|let|import|class|def|fn|pub|from|var|new|true|false|null)\b|\b\d+\b)/g
-    );
-    return tokens.map((token, index) => {
+  const syntax =
+    /(\/\/[^\n]*|'[^'\n]*'|"[^"\n]*"|\b(?:export|async|function|const|await|if|else|return|let|import|class|def|fn|pub|from|var|new|true|false|null)\b|\b\d+\b)/g;
+  function tokenize(value: string, limit: number) {
+    return value.split(syntax, limit + 1).map((token, index) => {
       let kind = '';
       if (index % 2) {
         if (token.startsWith('//')) kind = 'comment';
@@ -66,6 +65,22 @@
       return { ...part, segments, style: rich && blocks?.get(part.text.trim()) };
     });
   });
+  const colors = $derived.by(() => {
+    if (!code || text.length >= 100000) return;
+    let remaining = 3000;
+    const tokens = [];
+    for (const part of runs) {
+      const line = [];
+      for (const segment of part.segments) {
+        const pieces = segment.match ? [] : tokenize(segment.text, remaining);
+        remaining -= pieces.length;
+        if (remaining < 0) return;
+        line.push(pieces);
+      }
+      tokens.push(line);
+    }
+    return tokens;
+  });
 </script>
 
 {#if hostname}<strong>{hostname}</strong>{/if}
@@ -87,10 +102,10 @@
         class:picked={selected.has(index)}
         class:heading={part.style === 'heading'}
         class:bullet={part.style === 'bullet'}
-        >{#each part.segments as segment (segment)}{#if segment.match}<mark class="qb-mark"
+        >{#each part.segments as segment, j (segment)}{#if segment.match}<mark class="qb-mark"
               >{segment.text}</mark
-            >{:else if code && text.length < 100000}{#each tokenize(segment.text) as token (token)}<span
-                class={token.kind}>{token.token}</span
+            >{:else if colors}{#each colors[index][j] as token (token)}<span class={token.kind}
+                >{token.token}</span
               >{/each}{:else}{segment.text}{/if}{/each}</span
       >{/if}{/each}</pre>
 

@@ -15,14 +15,7 @@ import type { ClipDetail, ClipItem, ImagePreview, PasteMode } from '$lib/types';
 import { userError } from '$lib/utils/user-error';
 import { isMac, isWindows } from '$lib/utils/platform';
 import { finishTip } from '$lib/utils/quickbar-tips.svelte';
-import {
-  decodeFilePaths,
-  fileBasename,
-  isSingleUrl,
-  looksLikeCode,
-  looksLikeDirectory,
-  parseColorValue,
-} from '$lib/utils/clip-items';
+import { fileBasename, isSingleUrl, looksLikeCode, parseColorValue } from '$lib/utils/clip-items';
 import { imageTextBody } from '$lib/utils/image-text';
 import {
   canJoin,
@@ -55,7 +48,6 @@ export interface Action {
   take?: 'paste' | 'copy' | 'default';
   shortcut?: string;
   disabled?: boolean;
-  checked?: boolean;
 }
 
 export interface Submenu {
@@ -66,7 +58,6 @@ export interface Submenu {
   pinyin?: string;
   disabled?: never;
   shortcut?: never;
-  checked?: never;
 }
 
 export type MenuEntry = Action | Submenu;
@@ -75,7 +66,7 @@ export interface ActionHost {
   detail: (action: 'edit' | 'split', full?: ClipDetail) => void;
   editLabel: () => void;
   selectMultiple: () => void;
-  preview: (action: Action, original: string) => void;
+  preview: (action: Action, original: string, query?: string) => void;
   filter: (app: string) => void;
 }
 
@@ -419,7 +410,7 @@ export function contentActions(
             'joinLines',
             name('合并段内换行', 'Join wrapped lines'),
             'he bing duan nei huan hang',
-            () => invoke<string>('preview_clip_text', { ids: [item.id], joinLines: true })
+            () => invoke<string>('preview_clip_text', { id: item.id })
           )
         );
     } else if (link) {
@@ -556,9 +547,14 @@ export function contentActions(
     if (full.hasPhotos && !clipDetails.fileMissing(item.id))
       actions.push({
         id: 'withoutLocation',
-        label: name('去掉位置信息', 'Remove location data'),
+        label: clipDetails.withoutLocation.has(item.id)
+          ? name('保留位置', 'Keep location')
+          : name('去掉位置信息', 'Remove location data'),
         pinyin: 'qu diao wei zhi xin xi',
-        run: (mode) => clipActions.useClip(item, mode, { action: 'withoutLocation' }),
+        run: () => {
+          phoneLink.invalidate(item.id);
+          clipDetails.toggleLocation(item.id);
+        },
       });
   }
   return actions;
@@ -587,11 +583,10 @@ export function featuredLabel(action: Action) {
   }
 }
 
-function onlyFolders(item: ClipItem, full: ActionDetail | null) {
+function hasSendableFiles(item: ClipItem, full: ActionDetail | null) {
   const detail = full?.contentType === 'files' && full.id === item.id ? full : null;
-  if (detail?.remoteFiles) return detail.remoteFiles.every((file) => file.directory);
-  const paths = detail?.filePaths.length ? detail.filePaths : decodeFilePaths(item);
-  return paths.every(looksLikeDirectory);
+  const files = detail?.remoteFiles ?? clipDetails.fileInfo(item.id);
+  return files ? files.some((file) => !file.directory) : clipDetails.needsDownload(item);
 }
 
 function phoneAction(item: ClipItem, full: ActionDetail | null): Action | undefined {
@@ -602,7 +597,7 @@ function phoneAction(item: ClipItem, full: ActionDetail | null): Action | undefi
       pinyin: 'ting zhi fa song',
       run: () => phoneLink.stop(item.id),
     };
-  if (item.contentType === 'files' && onlyFolders(item, full)) return;
+  if (item.contentType === 'files' && !hasSendableFiles(item, full)) return;
   return {
     id: 'sendToPhone',
     label: phoneText[i18n.locale].send,
@@ -661,11 +656,12 @@ export async function runQuickAction(
   action: Action,
   host: ActionHost,
   original = '',
-  mode: PasteMode = 'default'
+  mode: PasteMode = 'default',
+  query?: string
 ) {
   if (store.interactionPending || clipActions.isUsing || action.disabled) return;
   if (action.preview || action.imagePreview || action.tablePreview)
-    return host.preview(action, original);
+    return host.preview(action, original, query);
   try {
     await action.run(mode, '');
   } catch (error) {
@@ -782,15 +778,12 @@ export function sequenceAction() {
   } satisfies Action;
 }
 
-export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
-  const actions: Action[] = [];
+export function primarySelectionAction(items: ClipItem[]): Action {
   const t = i18n.t;
-  const ids = items.map((item) => item.id);
-  if (items.length === 1)
-    actions.push(...standardActions(items[0], full).filter((action) => !action.disabled));
   const kind = selectionKind(items);
   if (kind === 'stitch') {
-    actions.push({
+    const ids = items.map((item) => item.id);
+    return {
       id: 'stitch',
       label: name('拼接图片', 'Stitch images'),
       pinyin: 'pin jie tu pian',
@@ -798,11 +791,11 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
       options: [name('竖排', 'Vertical'), name('横排', 'Horizontal')],
       imagePreview: (option) => clipActions.prepareImage(ids, option === 1),
       run: (mode, _, image) => clipActions.useImage(image!.token, mode),
-    });
+    };
   }
   if (kind === 'bundle' || kind === 'merge') {
     const files = items.reduce((n, item) => n + item.fileCount, 0);
-    actions.push({
+    return {
       id: 'merge',
       label:
         kind === 'bundle'
@@ -816,19 +809,30 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
         kind === 'bundle'
           ? undefined
           : async () => {
-              await selectionOutput.ready;
+              await selectionOutput.read();
               return selectionOutput.error ? null : selectionOutput.text;
             },
       run: (mode) => clipActions.useSelectedClips(mode),
-    });
+    };
   }
+  return sequenceAction();
+}
+
+export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
+  const actions: Action[] = [];
+  const t = i18n.t;
+  const ids = items.map((item) => item.id);
+  if (items.length === 1)
+    actions.push(...standardActions(items[0], full).filter((action) => !action.disabled));
   if (items.length > 1) {
-    actions.push(sequenceAction());
+    const primary = primarySelectionAction(items);
+    actions.push(primary);
+    if (primary.id !== 'sequence') actions.push(sequenceAction());
     const words = items.filter((item) => item.contentType === 'text');
     const withFiles = items.filter((item) => item.contentType !== 'image');
     const includePaths = withFiles.some((item) => item.contentType === 'files');
     const cells = async () => {
-      await selectionOutput.ready;
+      await selectionOutput.read();
       if (selectionOutput.error) throw new Error(selectionOutput.error);
       if (!includePaths) return selectionOutput.lines;
       const values = await invoke<string[]>('preview_table_cells', {
@@ -853,9 +857,8 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
       actions.push({
         ...sort,
         compareOriginal: false,
-        run: async (mode, text) => {
-          if (await selectionOutput.check()) await sort.run(mode, text);
-        },
+        run: (mode, _text, _image, option) =>
+          clipActions.useSelectedClips(mode, { sort: option === 0 }),
       });
     }
     if (withFiles.length > 1) {
@@ -885,10 +888,10 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
         pinyin: 'zhuan wei wen jian',
         take: 'default',
         preview: async () => {
-          await selectionOutput.ready;
+          await selectionOutput.read();
           return selectionOutput.error ? null : selectionOutput.text;
         },
-        run: (mode, text) => clipActions.useMergedFile(words[0].id, outputFile, text, mode),
+        run: (mode) => clipActions.useSelectedClips(mode, { fileName: outputFile }),
       });
     }
   }

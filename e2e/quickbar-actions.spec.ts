@@ -643,7 +643,11 @@ for (const width of [520, 820]) {
         .toEqual([
           {
             cmd: 'paste_clips',
-            args: { ids: ['clip-4', 'clip-7'], mode: 'default', bundleFiles: true },
+            args: {
+              ids: ['clip-4', 'clip-7'],
+              mode: 'default',
+              bundleFiles: { withoutLocation: [] },
+            },
           },
         ]);
     }
@@ -716,4 +720,221 @@ test('action search previews and copies a selected conversion without opening a 
   await expect
     .poll(async () => (await calls(page, 'use_draft'))[0]?.args)
     .toMatchObject({ mode: 'opposite', text: expect.stringMatching(/^Keep Common Actions/) });
+});
+
+test('hidden selection loads only when requested and keeps filters available', async ({ page }) => {
+  const input = page.getByRole('combobox');
+  await input.press('Control+Shift+i');
+  await expect(page.locator('aside')).toHaveCount(0);
+  for (let i = 0; i < 99; i++) await input.press('Shift+ArrowDown');
+  await expect(page.locator('.selection')).toContainText('100 selected');
+  await expect(page.locator('.qb-hints')).toContainText('6 files');
+  expect(await calls(page, 'preview_table_cells')).toEqual([]);
+  await page.locator('.qb-filters').getByText('Images').click();
+  await expect(page.getByRole('grid')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.getByRole('button', { name: /^Favorites/ })).toBeVisible();
+  await input.press('Control+Shift+i');
+  await expect(page.locator('[data-selection] [aria-busy]')).toContainText('Clipboard entry 99');
+  const reads = await calls(page, 'preview_table_cells');
+  expect(reads).toHaveLength(1);
+  expect(reads[0].args.ids).toHaveLength(95);
+});
+
+test('selection reads each text once while extending and reordering with no separator', async ({
+  page,
+}) => {
+  await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}}', ''));
+  await page.locator('#clip-item-template .clip-glyph').click();
+  const panel = page.locator('[data-selection]');
+  const field = panel.getByRole('textbox', { name: 'Name' });
+  await field.fill('Jay');
+  await page.evaluate(() => ((window as any).delayCells = 220));
+  for (const id of [0, 1]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  await panel.getByRole('button', { name: 'None', exact: true }).click();
+  await panel.locator('.grip').first().press('ArrowDown');
+  await panel.locator('.grip').nth(1).press('ArrowDown');
+  await expect(field).toHaveValue('Jay');
+  expect((await calls(page, 'preview_table_cells')).flatMap((call) => call.args.ids)).toEqual([
+    'template',
+    'clip-0',
+    'clip-1',
+  ]);
+  await panel.locator('.qb-go').click();
+  await expect
+    .poll(async () => (await calls(page, 'use_draft'))[0]?.args.text)
+    .toMatch(/guidelines\/Hi Jay$/);
+});
+
+test('copy-only mixed selection never starts a paste sequence on Copy', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.autoPaste = false;
+    w.emitTestEvent('settings-changed');
+  });
+  await expect(page.locator('aside .qb-go')).toContainText('Copy');
+  for (const id of [0, 2]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  const input = page.getByRole('combobox');
+  await input.press('Control+c');
+  await expect(page.locator('.qb-toast-pill')).toContainText('instead of copying');
+  expect(await calls(page, 'start_paste_sequence')).toEqual([]);
+  await input.press('Control+Enter');
+  await expect.poll(() => calls(page, 'start_paste_sequence')).toHaveLength(1);
+});
+
+test('narrow window uses the transformation matched by the action query', async ({ page }) => {
+  await page.setViewportSize({ width: 520, height: 480 });
+  await page.getByRole('combobox').press('Control+k');
+  const query = page.getByPlaceholder('Search actions');
+  await query.fill('lowercase');
+  await expect(page.locator('#action-upper')).toBeVisible();
+  await query.press('Enter');
+  await expect(page.locator('aside pre').first()).toContainText('keep common actions');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'use_draft'))[0]?.args.text)
+    .toMatch(/^keep common actions/);
+});
+
+test('stitch query chooses horizontal and the user can override it', async ({ page }) => {
+  for (const id of [2, 9]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  await page.getByRole('combobox').press('Control+k');
+  const query = page.getByPlaceholder('Search actions');
+  await query.fill('horizontal');
+  const result = page.locator('[data-result=stitch]');
+  await expect(result.locator('figcaption')).toHaveText('160 × 40');
+  await result.getByRole('button', { name: 'Vertical' }).click();
+  await expect(result.locator('figcaption')).toHaveText('80 × 80');
+});
+
+test('narrow merge result returns to the missing template field before submitting', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 520, height: 480 });
+  await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}}', ''));
+  for (const id of ['template', 'clip-0'])
+    await page.locator('#clip-item-' + id + ' .clip-glyph').click();
+  await page.getByRole('combobox').press('Control+k');
+  await page.locator('#action-merge').click();
+  await expect(page.locator('[data-result=merge] pre')).toContainText('Keep common actions');
+  await page.keyboard.press('Enter');
+  const field = page.locator('[data-selection] textarea');
+  await expect(field).toBeFocused();
+  expect(await calls(page, 'use_draft', 'paste_clips')).toEqual([]);
+  await field.fill('Jay');
+  await field.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'use_draft'))[0]?.args.text)
+    .toMatch(/^Hi Jay\nKeep common/);
+});
+
+test('narrow text merge skips remote downloads while file bundles show cancellable progress', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 520, height: 480 });
+  await page.evaluate(() => (window as any).loadRemoteFiles());
+  for (const id of ['remote-0', 'clip-3', 'clip-5'])
+    await page.locator('#clip-item-' + id + ' .clip-glyph').click();
+  const input = page.getByRole('combobox');
+  await input.press('Control+k');
+  await page.locator('#action-merge').click();
+  await expect(page.locator('[data-result=merge] pre')).toContainText('周会纪要');
+  expect(await calls(page, 'fetch_remote_files')).toEqual([]);
+  await page.keyboard.press('Escape');
+  await input.press('Escape');
+  await page.setViewportSize({ width: 820, height: 600 });
+  for (const id of [0, 1]) await page.locator('#clip-item-remote-' + id + ' .clip-glyph').click();
+  await input.press('Enter');
+  const footer = page.locator('[data-selection] footer');
+  await expect(footer.getByRole('progressbar')).toBeVisible();
+  await footer.getByRole('button', { name: 'Cancel' }).click();
+  await expect
+    .poll(() => calls(page, 'cancel_remote_files'))
+    .toEqual([{ cmd: 'cancel_remote_files', args: { id: 'remote-0' } }]);
+  expect(await calls(page, 'paste_clips')).toEqual([]);
+});
+
+test('Enter reuses a pending stitch preview for the current image order', async ({ page }) => {
+  await page.evaluate(() => ((window as any).holdStitch = true));
+  for (const id of [2, 9]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  await expect.poll(() => calls(page, 'prepare_image')).toHaveLength(1);
+  await page.getByRole('combobox').press('Enter');
+  await page.evaluate(() => (window as any).finishStitch());
+  await expect.poll(() => calls(page, 'use_image_result')).toHaveLength(1);
+  expect(await calls(page, 'prepare_image')).toHaveLength(1);
+});
+
+test('a checked template keeps the filled value when preview is hidden', async ({ page }) => {
+  await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}}', ''));
+  await page.locator('#clip-item-template .clip-glyph').click();
+  await page.locator('[data-selection] textarea').fill('Jay');
+  await page.keyboard.press('Control+Shift+i');
+  await expect(page.locator('aside')).toHaveCount(0);
+  await page.getByRole('combobox').press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip'))[0]?.args.templateText)
+    .toBe('Hi Jay');
+});
+
+for (const action of ['copy', 'copyFile', 'column', 'sequence', 'change'])
+  test('filling a selection preserves the requested output for ' + action, async ({ page }) => {
+    await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}}', ''));
+    for (const id of ['template', 'clip-5'])
+      await page.locator('#clip-item-' + id + ' .clip-glyph').click();
+    const input = page.getByRole('combobox');
+    if (action === 'copy' || action === 'change') await input.press('Control+c');
+    else {
+      await input.press('Control+k');
+      await page.locator('#action-' + action).click();
+      if (action !== 'sequence') {
+        await expect(page.locator('[data-result=' + action + ']')).toBeVisible();
+        if (action === 'column') await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('Control+Enter');
+      }
+    }
+    const field = page.locator('[data-selection] textarea');
+    await expect(field).toBeFocused();
+    await expect(page.locator('.qb-toast-pill')).toContainText('Some fields are empty');
+    if (action === 'change') await page.locator('#clip-item-clip-0 .clip-glyph').click();
+    await field.fill('Jay');
+    await field.press('Enter');
+    const output = () =>
+      calls(page, 'use_draft', 'use_clip_file', 'start_paste_sequence', 'paste_clips');
+    await expect.poll(output).toHaveLength(1);
+    const [result] = await output();
+    if (action === 'sequence')
+      expect(result).toMatchObject({
+        cmd: 'start_paste_sequence',
+        args: { templates: { template: 'Hi Jay' } },
+      });
+    else if (action === 'column')
+      expect(result).toMatchObject({
+        cmd: 'use_draft',
+        args: { mode: 'opposite', cells: [['Hi Jay', expect.stringMatching(/^周会/)]] },
+      });
+    else
+      expect(result).toMatchObject({
+        cmd: action === 'copyFile' ? 'use_clip_file' : 'use_draft',
+        args: {
+          mode: action === 'change' ? 'default' : 'opposite',
+          text: expect.stringMatching(/^Hi Jay\n周会/),
+        },
+      });
+  });
+
+test('menu copy of selected images shares the preview request', async ({ page }) => {
+  for (const id of [2, 9]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  await page.getByRole('combobox').press('Control+k');
+  const query = page.getByPlaceholder('Search actions');
+  await query.fill('Paste in order');
+  await expect(page.locator('#action-sequence')).toBeVisible();
+  await page.evaluate(() => ((window as any).holdStitch = true));
+  const before = (await calls(page, 'prepare_image')).length;
+  await query.press('Control+c');
+  await page.waitForFunction(() => !!(window as any).finishStitch);
+  await page.waitForTimeout(180);
+  expect(await calls(page, 'prepare_image')).toHaveLength(before + 1);
+  await page.evaluate(() => (window as any).finishStitch());
+  await expect
+    .poll(async () => (await calls(page, 'use_image_result'))[0]?.args.mode)
+    .toBe('opposite');
 });

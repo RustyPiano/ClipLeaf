@@ -37,9 +37,9 @@
   );
   const available = $derived(current.availableOptions ?? current.options?.length ?? 0);
   let option = $derived.by(() => {
-    if (current.id === 'stitch') return Number(selectionOutput.horizontal);
     const match = matchingOption(current, query ?? '');
     if (match >= 0 && match < available) return match;
+    if (current.id === 'stitch') return Number(selectionOutput.horizontal);
     const saved = current.options ? Number(localStorage.getItem('action-option-' + current.id)) : 0;
     return current.options?.[saved] ? Math.min(saved, available - 1) : 0;
   });
@@ -147,11 +147,11 @@
   function selectOption(index: number) {
     if (index === option) return;
     selectionStore.cancelUse();
+    option = index;
     if (current.id === 'stitch') {
       selectionOutput.horizontal = index === 1;
       return;
     }
-    option = index;
     localStorage.setItem('action-option-' + current.id, String(option));
   }
 

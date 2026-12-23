@@ -203,11 +203,7 @@ impl ClipStorage {
     }
 
     fn discard_received(&self) -> Result<()> {
-        let keep = self
-            .deleted
-            .as_ref()
-            .filter(|item| item.at.elapsed() < super::UNDO_DURATION)
-            .map(|item| item.item.id.as_str());
+        let keep = self.deleted.as_ref().map(|item| item.item.id.as_str());
         let mut stmt = self
             .conn
             .prepare("SELECT id FROM discarded_files WHERE id IS NOT ?1")?;

@@ -171,7 +171,9 @@ test.describe('phone', () => {
     await expect(dialog).toHaveCount(0);
     await expect
       .poll(() => calls(page, 'send_to_phone'))
-      .toEqual([{ cmd: 'send_to_phone', args: { id: 'clip-0' } }]);
+      .toEqual([
+        { cmd: 'send_to_phone', args: { id: 'clip-0', sessionId: '1', withoutLocation: false } },
+      ]);
     await expect(toast(page, 'Sent to iPhone')).toBeVisible();
     expect(await calls(page, 'paste_clip', 'cancel_phone_link')).toEqual([]);
   });
@@ -242,7 +244,9 @@ test.describe('phone', () => {
     await page.locator('aside footer').getByRole('button', { name: 'Send to phone' }).click();
     const progress = row.getByRole('progressbar');
     await expect(progress).toHaveAttribute('aria-valuenow', '0');
-    await page.evaluate(() => (window as any).emitTestEvent('phone-send-progress', ['clip-0', 47]));
+    await page.evaluate(() =>
+      (window as any).emitTestEvent('phone-send-progress', ['1', 'clip-0', 47])
+    );
     await expect(progress).toHaveText('47%');
     await expect(page.locator('#clip-item-clip-1').getByRole('progressbar')).toHaveCount(0);
     await row.getByRole('button', { name: 'Stop sending' }).click();
@@ -250,7 +254,7 @@ test.describe('phone', () => {
     await expect(toast(page, 'Sending stopped')).toBeVisible();
     await expect(toast(page, 'Sent to iPhone')).toHaveCount(0);
     expect(await calls(page, 'cancel_phone_send')).toEqual([
-      { cmd: 'cancel_phone_send', args: { id: 'clip-0' } },
+      { cmd: 'cancel_phone_send', args: { id: 'clip-0', sessionId: '1' } },
     ]);
   });
 
@@ -268,6 +272,7 @@ test.describe('phone', () => {
       w.holdSend = false;
       w.finishSend();
     });
+    await expect(toast(page, 'Keep common actions')).toContainText('Reconnect and send');
     await page.getByRole('button', { name: 'Reconnect and send' }).click();
     await expect(
       page.getByRole('dialog', { name: 'Connect phone' }).getByRole('img')
@@ -278,6 +283,82 @@ test.describe('phone', () => {
       'clip-0',
       'clip-0',
     ]);
+  });
+
+  test('searching for phone settings keeps Enter in navigation', async ({ page }) => {
+    await page.evaluate(() => (window as any).connectPhone());
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const input = page.getByPlaceholder('Search settings');
+    await input.fill('iphone');
+    await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+    await expect(input).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#settings-tabs [aria-current]')).toBeFocused();
+    expect(await calls(page, 'disconnect_phone')).toEqual([]);
+  });
+
+  test('offline phones keep their session but are not shown as connected', async ({ page }) => {
+    await page.evaluate(() => (window as any).connectPhone());
+    await expect(headerPhone(page)).toBeVisible();
+    await page.evaluate(() => (window as any).phoneOffline());
+    const status = 'Waiting for iPhone to reconnect';
+    await page.getByRole('button', { name: status }).click();
+    await expect(page.locator('.settings-sheet')).toContainText(status);
+    await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+    expect(await calls(page, 'start_phone_link')).toEqual([]);
+    await page.evaluate(() => (window as any).connectPhone());
+    await expect(page.locator('.settings-sheet')).toContainText('Connected to iPhone');
+  });
+
+  test('remote downloads do not follow a replacement phone with the same name', async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.connectPhone();
+      w.loadRemoteFiles();
+    });
+    await page.locator('#clip-item-remote-0 .clip-hit').click({ button: 'right' });
+    await page.locator('#action-sendToPhone').click();
+    await expect.poll(() => calls(page, 'fetch_remote_files')).toHaveLength(1);
+    await page.evaluate(() => {
+      const w = window as any;
+      w.endPhoneLink();
+      w.connectPhone();
+      w.finishFiles('remote-0');
+    });
+    await expect(
+      page.locator('aside').getByRole('button', { name: 'Copy path' }).first()
+    ).toBeVisible();
+    expect(await calls(page, 'send_to_phone')).toEqual([]);
+    await expect(toast(page, 'Sent to iPhone')).toHaveCount(0);
+    await page.locator('#clip-item-remote-0 .clip-hit').click({ button: 'right' });
+    await page.locator('#action-sendToPhone').click();
+    await expect(toast(page, 'Sent 1 file to iPhone. Skipped 1 folder.')).toBeVisible();
+    expect(await calls(page, 'send_to_phone')).toEqual([
+      { cmd: 'send_to_phone', args: { id: 'remote-0', sessionId: '2', withoutLocation: false } },
+    ]);
+  });
+
+  test('send keeps the selected photo privacy setting through QR pairing', async ({ page }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.fileInfo = { 'clip-8': [{ bytes: 2048, thumbnail: w.readImage('thumb', 'clip-9') }] };
+    });
+    await page.locator('#clip-item-clip-8').hover();
+    await page
+      .locator('aside footer')
+      .getByRole('button', { name: 'Remove location data' })
+      .click();
+    await page.keyboard.press('Control+k');
+    await page.locator('#action-sendToPhone').click();
+    await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
+    await page.evaluate(() => (window as any).connectPhone());
+    await expect
+      .poll(() => calls(page, 'send_to_phone'))
+      .toEqual([
+        { cmd: 'send_to_phone', args: { id: 'clip-8', sessionId: '1', withoutLocation: true } },
+      ]);
   });
 
   test('an empty settings search returns on Backspace and folded settings are searchable', async ({

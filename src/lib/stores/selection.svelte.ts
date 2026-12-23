@@ -1,3 +1,4 @@
+import type { SelectionRequest } from './clip-actions.svelte';
 import type { ClipItem } from '$lib/types';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { RequestSequencer } from '$lib/utils/request-sequencer';
@@ -13,6 +14,7 @@ class SelectionStore {
   panel = $state<QuickBarPanel>('recent');
   selectedId = $state<string | null>(null);
   selectedIds = new SvelteSet<string>();
+  pendingTake?: SelectionRequest;
   private uses = new RequestSequencer();
   private span: { id: string; added: boolean }[] = [];
   private retained = new SvelteMap<string, ClipItem>();
@@ -135,9 +137,10 @@ class SelectionStore {
   }
 
   cancelUse() {
-    this.uses.next();
+    this.beginUse();
   }
   beginUse() {
+    this.pendingTake = undefined;
     return this.uses.next();
   }
   isCurrentUse(revision: number) {

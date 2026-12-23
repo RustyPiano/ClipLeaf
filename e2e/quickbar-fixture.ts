@@ -370,7 +370,6 @@ export function useQuickbarMock() {
       if (cmd === 'quickbar_target_name') return w.pasteTarget;
       if (cmd === 'read_clipboard_text') return w.clipboardText;
       if (cmd === 'shortcut_failures') return [];
-      if (cmd === 'missing_file_indices') return w.missingFiles ?? [];
       if (cmd === 'set_capture_paused') {
         w.paused = args.paused;
         w.emitTestEvent('settings-changed');
@@ -466,11 +465,21 @@ export function useQuickbarMock() {
           hasOlder: !!newer || after.length > args.limit,
         });
       }
+      if (cmd === 'batch_delete_clips' || cmd === 'clear_non_pinned_history') {
+        return new Promise((resolve) => {
+          w.__TAURI_INTERNALS__.invoke('plugin:event|listen', {
+            event: 'removal-' + args.token,
+            handler: w.__TAURI_INTERNALS__.transformCallback(({ payload }: any) => {
+              if (payload === 'undo') resolve(cmd === 'batch_delete_clips' ? [] : null);
+            }),
+          });
+        });
+      }
       if (cmd === 'delete_clip') {
         const index = clips.findIndex((row) => row.id === args.id);
         if (index < 0) throw new Error('Missing clip');
         deleted = { index, item: clips.splice(index, 1)[0] };
-        return null;
+        return crypto.randomUUID();
       }
       if (cmd === 'undo_delete_clip') {
         if (!deleted || deleted.item.id !== args.id) throw new Error('Missing deleted clip');
@@ -580,7 +589,20 @@ export function useQuickbarMock() {
         return changed;
       }
       if (cmd === 'set_quickbar_panel') return null;
-      if (cmd === 'file_info') return w.fileInfo?.[args.id] ?? [];
+      if (cmd === 'file_info') {
+        const item = clips.find((clip) => clip.id === args.id)!;
+        return Array.from({ length: item.fileCount }, (_, index) => {
+          const info = w.fileInfo?.[args.id]?.[index];
+          return {
+            bytes: info?.bytes ?? null,
+            directory:
+              info?.directory ??
+              (args.id === 'folder' || (!!w.remote[args.id] && remoteFiles[index].directory)),
+            missing: w.missingFiles?.includes(index) ?? false,
+            thumbnail: args.preview ? (info?.thumbnail ?? null) : null,
+          };
+        });
+      }
       if (cmd === 'save_plain_copy') {
         const source = clips.find((item) => item.id === args.id)!;
         const id = 'plain-' + source.id;
@@ -670,33 +692,26 @@ export function useQuickbarMock() {
           height: args.targetKb ? (w.transparentImage ? 40 : 20) : args.horizontal ? 40 : 80,
           jpeg: !!args.targetKb,
         };
+        if (w.holdStitch && !args.targetKb)
+          return new Promise((resolve) => (w.finishStitch = () => resolve(result)));
         if (w.deferImage === args.targetKb && args.targetKb)
           return new Promise((resolve) => (w.finishImage = () => resolve(result)));
         return result;
       }
       if (cmd === 'get_clip_html') return args.id === 'split-example' ? w.splitHtml : null;
       if (cmd === 'preview_table_cells') {
-        return args.ids.flatMap((id: string) => {
+        if (w.delayCells) await new Promise((resolve) => setTimeout(resolve, w.delayCells));
+        return args.ids.map((id: string) => {
           const item = clips.find((entry) => entry.id === id)!;
-          if (item.contentType === 'image') return [];
-          const value = item.content;
-          return [item.contentType === 'files' ? JSON.parse(value).join('\n') : value];
+          if (item.contentType !== 'files') return item.content;
+          return w.remote[id]?.ready
+            ? remoteFiles.map((file) => '/received/' + id + '/' + file.name).join('\n')
+            : JSON.parse(item.content).join('\n');
         });
       }
       if (cmd === 'preview_clip_text') {
-        if (args.joinLines && args.ids[0] === 'needle')
-          return 'A wrapped line '.repeat(120) + 'needle at the end';
-        const items = args.ids.map((id: string) => clips.find((entry) => entry.id === id));
-        return items
-          .filter((item: (typeof clips)[number]) => item.contentType !== 'image')
-          .map((item: (typeof clips)[number]) => {
-            const value = item.content;
-            if (item.contentType !== 'files') return value;
-            return w.remote[item.id]?.ready
-              ? remoteFiles.map((file) => '/received/' + item.id + '/' + file.name).join('\n')
-              : JSON.parse(value).join('\n');
-          })
-          .join(args.separator ?? '\n');
+        if (args.id === 'needle') return 'A wrapped line '.repeat(120) + 'needle at the end';
+        return clips.find((entry) => entry.id === args.id)!.content;
       }
       if (cmd === 'decode_qr_code')
         return args.id === 'clip-2' && !annotations.has(args.id) ? 'https://clipleaf.app/' : null;

@@ -1036,7 +1036,7 @@ describe('clipboard store races', () => {
       if (cmd === 'get_remote_file_status') return calls.length === 1 ? stale : status;
       return null;
     });
-    const reading = clipDetails.checkFiles(item, new AbortController().signal);
+    const reading = clipDetails.checkFiles(item, new AbortController().signal, true);
     const first = clipActions.useClip(item);
     const second = clipActions.copyToClipboard(item);
     await Promise.all([first, second]);

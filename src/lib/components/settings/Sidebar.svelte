@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isWindows, isLinux, isMac } from '$lib/utils/platform';
   import { tick } from 'svelte';
   import {
     ArrowLeft,
@@ -50,8 +51,7 @@
         t.autoPaste,
         t.autostart,
         t.settingsTray,
-        t.trayClickOpensQuickbar,
-        t.trayClickOpensQuickbarDesc,
+        ...(!isLinux ? [t.trayClickOpensQuickbar, t.trayClickOpensQuickbarDesc] : []),
         t.trayTextLength,
         t.maxPinnedInTray,
         t.maxRecentInTray,
@@ -67,7 +67,7 @@
         t.pasteFormatTakePlainDesc,
         t.pasteFormatGlobalPlainDesc,
         t.resetSettingsDesc,
-        labels.accessibilityRequired,
+        ...(isMac ? [labels.accessibilityRequired] : []),
         t.themeMode,
         t.language,
         t.pasteFormat,
@@ -85,14 +85,13 @@
         t.pinnedShortcut,
         t.previousShortcut,
         t.previousShortcutHint,
-        t.winVOpensQuickbar,
-        t.winVOpensQuickbarDesc,
+        ...(isWindows ? [t.winVOpensQuickbar, t.winVOpensQuickbarDesc, 'win+v'] : []),
         labels.inWindow,
         labels.switchPanel,
         ...(Object.keys(quickbarShortcuts) as (keyof typeof quickbarShortcuts)[]).map((key) =>
           key === 'pause' || key === 'previewShortcut' ? quickbarLabels[i18n.locale][key] : t[key]
         ),
-        '快捷键 键盘 keyboard shortcut win+v',
+        '快捷键 键盘 keyboard shortcut',
       ],
     },
     {
@@ -101,7 +100,6 @@
       keywords: [
         t.settingsClipboard,
         t.retention,
-        t.ignoredApps,
         t.cleanTrackingLinks,
         t.maxTextBytes,
         t.maxImageDimension,
@@ -110,9 +108,16 @@
         t.ignoreConcealed,
         t.ignoreConcealedDesc,
         t.skipSecretsDesc,
-        t.ignoredAppsDesc,
-        labels.chooseApp,
-        labels.recordApps,
+        ...(!isLinux
+          ? [
+              t.ignoredApps,
+              t.ignoredAppsDesc,
+              labels.chooseApp,
+              labels.exclusionRules,
+              ...apps,
+              '应用 apps',
+            ]
+          : []),
         t.cleanTrackingLinksDesc,
         t.trackingExcludedDomains,
         t.trackingExcludedDomainsDesc,
@@ -126,8 +131,7 @@
         t.noExpiry,
         t.oneDay,
         quickbarLabels[i18n.locale].pause,
-        ...apps,
-        '记录 暂停 保留 密码 隐私 链接 跟踪 域名 容量 限制 history pause retention privacy password apps tracking limit',
+        '记录 暂停 保留 密码 隐私 链接 跟踪 域名 容量 限制 history pause retention privacy password tracking limit',
       ],
     },
     {

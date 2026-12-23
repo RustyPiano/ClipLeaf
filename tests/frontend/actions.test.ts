@@ -218,7 +218,13 @@ describe('QuickBar actions', () => {
       filePaths: ['/a/b.pdf', 'C:\\c.jpg'],
       hasPhotos: true,
     };
-    expect(groups(files, full)).toEqual([
+    expect(groups(files, full).flat()).not.toContain('sendToPhone');
+    expect(
+      groups(files, {
+        ...full,
+        remoteFiles: full.filePaths.map((name) => ({ name, directory: false, bytes: 100 })),
+      })
+    ).toEqual([
       ['paste', 'copy'],
       ['reveal', 'withoutLocation'],
       ['paths', 'sendToPhone'],

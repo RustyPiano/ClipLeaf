@@ -14,7 +14,6 @@ import {
   getRecentDisplayItems,
   highlightSegments,
   isSingleUrl,
-  looksLikeDirectory,
   looksLikeCode,
   matchesClipFilter,
   parseColorValue,
@@ -183,13 +182,12 @@ describe('file path display helpers', () => {
     expect(fileDirname('/report.pdf')).toBe('');
   });
 
-  test('looksLikeDirectory flags trailing separators and extensionless basenames', () => {
-    expect(looksLikeDirectory('/tmp/dir/')).toBe(true);
-    expect(looksLikeDirectory('C:\\Users\\me\\')).toBe(true);
-    expect(looksLikeDirectory('/tmp/dir')).toBe(true);
-    expect(looksLikeDirectory('C:\\Users\\me\\Projects')).toBe(true);
-    expect(looksLikeDirectory('/tmp/report.pdf')).toBe(false);
-    expect(looksLikeDirectory('C:\\Users\\me\\report.docx')).toBe(false);
+  test('file kind follows directory metadata regardless of filename extension', () => {
+    const file = clip({ contentType: 'files', fileCount: 1, content: JSON.stringify(['LICENSE']) });
+    expect(describeClip(file, '').kind).toBe('file');
+    expect(describeClip({ ...file, content: JSON.stringify(['archive.zip']) }, '', true).kind).toBe(
+      'folder'
+    );
   });
 });
 

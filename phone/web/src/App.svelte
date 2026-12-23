@@ -24,6 +24,8 @@
       if (previous.get(entry.id) === entry.status) continue;
       if (entry.status === 'done') {
         message = entry.from === 'computer' ? t.received[entry.kind] : t.stored;
+      } else if (entry.status === 'unavailable') {
+        message = t.resendFromComputer;
       } else if (entry.status === 'failed') {
         message = entry.from === 'computer' ? t.receiveFailed : t.sendFailed;
       }

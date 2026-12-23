@@ -33,6 +33,7 @@
 
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted && !practice.open);
+  const pinned = $derived(selectionStore.panel === 'pinned');
   const multiCount = $derived(selectionStore.selectedIds.size);
   const selectedAllPinned = $derived(
     multiCount > 0 && selectionStore.selectedItems(displayItems).every((item) => item.isPinned)
@@ -52,7 +53,42 @@
   class="qb-filter-bar flex h-[34px] flex-none items-center justify-between px-2.5"
   inert={onboardingOpen}
 >
-  {#if multiCount && !showPreview}
+  <div
+    {@attach slidingIndicator}
+    class="qb-filters flex h-full min-w-0 items-center"
+    role="group"
+    aria-label={t.filterByType}
+  >
+    {#each filterOptions as opt (opt.id)}
+      <button
+        type="button"
+        class="qb-filter-pill"
+        aria-pressed={clipboardStore.filter === opt.id}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => onFilter(opt.id)}
+      >
+        {opt.label}
+      </button>
+    {/each}
+  </div>
+
+  <button
+    type="button"
+    class="favorites"
+    aria-pressed={pinned}
+    title={t.pinned + ' · ' + quickbarLabel('switchPanel')}
+    onmousedown={(event) => event.preventDefault()}
+    onclick={() => resetPanel(pinned ? 'recent' : 'pinned')}
+  >
+    <Star size={14} class={pinned ? 'qb-pin-text fill-current' : ''} />
+    <span>{t.pinned}</span>
+    {#if clipboardStore.pinnedItems.length}
+      <span data-pinned-count class="sr-only">{clipboardStore.pinnedItems.length}</span>
+    {/if}
+  </button>
+</div>
+{#if multiCount && !showPreview}
+  <div class="qb-filter-bar flex h-[34px] flex-none items-center px-2.5" inert={onboardingOpen}>
     <div class="selection flex min-w-0 flex-1 items-center gap-1 text-xs whitespace-nowrap">
       <span class="mr-1 font-medium tabular-nums">
         {i18n.format(t.selectedCount, { n: multiCount })}
@@ -124,42 +160,8 @@
         {t.cancel}
       </button>
     </div>
-  {:else}
-    <div
-      {@attach slidingIndicator}
-      class="qb-filters flex h-full min-w-0 items-center"
-      role="group"
-      aria-label={t.filterByType}
-    >
-      {#each filterOptions as opt (opt.id)}
-        <button
-          type="button"
-          class="qb-filter-pill"
-          aria-pressed={clipboardStore.filter === opt.id}
-          onmousedown={(event) => event.preventDefault()}
-          onclick={() => onFilter(opt.id)}
-        >
-          {opt.label}
-        </button>
-      {/each}
-    </div>
-    {@const pinned = selectionStore.panel === 'pinned'}
-    <button
-      type="button"
-      class="favorites"
-      aria-pressed={pinned}
-      title={t.pinned + ' · ' + quickbarLabel('switchPanel')}
-      onmousedown={(event) => event.preventDefault()}
-      onclick={() => resetPanel(pinned ? 'recent' : 'pinned')}
-    >
-      <Star size={14} class={pinned ? 'qb-pin-text fill-current' : ''} />
-      <span>{t.pinned}</span>
-      {#if clipboardStore.pinnedItems.length}
-        <span data-pinned-count class="sr-only">{clipboardStore.pinnedItems.length}</span>
-      {/if}
-    </button>
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
   .qb-filter-pill,

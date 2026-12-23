@@ -1,6 +1,6 @@
 <script lang="ts">
   import { practice } from '$lib/stores/practice.svelte';
-  import { trackSelectionOutput } from '$lib/stores/selection-output.svelte';
+  import { selectionOutput, trackSelectionOutput } from '$lib/stores/selection-output.svelte';
   import Toast from './Toast.svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
@@ -8,7 +8,6 @@
   import WhatsNew from './WhatsNew.svelte';
   import PhoneLinkDialog from './PhoneLinkDialog.svelte';
   import { phoneLink } from '$lib/stores/phone.svelte';
-  import { phoneText } from '$lib/i18n/phone';
   import ItemMenu from './quickbar/ItemMenu.svelte';
   import SplitEditor from '$lib/split/SplitEditor.svelte';
   import AnnotationEditor from '$lib/annotation/AnnotationEditor.svelte';
@@ -29,7 +28,7 @@
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { isWindows, isLinux } from '$lib/utils/platform';
   import {
-    selectionActions,
+    primarySelectionAction,
     contentActions,
     featuredActions,
     runQuickAction,
@@ -68,8 +67,8 @@
     selection: string;
     action: Action;
     original: string;
+    query?: string;
   } | null>(null);
-  const selectionKey = $derived(JSON.stringify([...selectionStore.selectedIds]));
   let selectText = $state(false);
   let repeating = $state(false);
   let annotation = $state.raw<ClipItem>();
@@ -90,7 +89,7 @@
   const showPreview = $derived(
     !!form ||
       !!result ||
-      clipActions.selectionNeedsInput ||
+      selectionOutput.needsInput ||
       (narrow ? narrowOpen && !!(selectedItem || selectedClips.length) : previewEnabled)
   );
   const labelEditorVisible = $derived(list?.isVisible(clipboardStore.editingLabelId) ?? false);
@@ -110,12 +109,16 @@
       !clipboardStore.interactionPending &&
       !multiCount
   );
-  trackSelectionOutput(() => selectedClips);
-  const selectedImageCount = $derived(
-    selectedClips.filter((item) => item.contentType === 'image').length
+  const mergeAction = $derived(
+    selectedClips.length >= 2 ? primarySelectionAction(selectedClips) : undefined
   );
-  const mergeAction = $derived(multiCount >= 2 ? selectionActions(selectedClips)[0][0] : undefined);
-  const skippedImages = $derived(mergeAction?.id === 'merge' ? selectedImageCount : 0);
+  const skipOthers = $derived(mergeAction?.id === 'merge' && !!mergeAction.preview);
+  const skippedImages = $derived(
+    skipOthers ? selectedClips.filter((item) => item.contentType === 'image').length : 0
+  );
+  const skippedFiles = $derived(
+    skipOthers ? selectedClips.reduce((n, item) => n + item.fileCount, 0) : 0
+  );
   const mergeLabel = $derived(mergeAction?.label ?? '');
 
   let lastQuery = clipboardStore.activeSearchQuery;
@@ -177,8 +180,19 @@
   let settingsTab = $state<string>();
   let selectionView = $state<SelectionPreview>();
 
+  let captureFailed = $state(false);
+  let dismissSequence: (() => void) | undefined;
+
+  function setSettingsTab(tab?: string) {
+    settingsTab = tab;
+    void invoke('set_embedded_settings', { open: tab !== undefined }).catch((error) =>
+      toastStore.add(userError(error), 'error')
+    );
+  }
+
   function closeSettings() {
-    settingsTab = undefined;
+    setSettingsTab();
+    void checkShortcuts();
     hover.disarm();
     void tick().then(focusSearch);
   }
@@ -188,7 +202,8 @@
       requestQuickbarFocus();
       hover.disarm();
       menu = undefined;
-      settingsTab = tab;
+      selectionStore.cancelUse();
+      setSettingsTab(tab);
       return;
     }
     invoke('open_settings_window', { tab }).catch((error) =>
@@ -221,13 +236,12 @@
 
   const labels = $derived(quickbarLabels[i18n.locale]);
   const guideText = $derived(guide[i18n.locale]);
-  const phoneTitle = $derived(
-    i18n.format(phoneText[i18n.locale][phoneLink.sending ? 'sending' : 'connected'], {
-      phone: phoneLink.status.phone ?? '',
-    })
-  );
   let preview = $state<ClipPreview>();
   let menu = $state<{ id: string; anchor?: 'row' | 'preview' }>();
+  const selectionKey = trackSelectionOutput(
+    () => selectedClips,
+    () => showPreview || !!menu
+  );
   let quickbar: HTMLDivElement;
   let newsOpen = $state(false);
   let showNews = $state(false);
@@ -365,9 +379,8 @@
 
   let fileRefresh = $state(0);
   const previewTransfer = $derived.by(() => {
-    if (!showPreview || !selectedItem || result) return;
-    const current = clipDetails.progress.get(selectedItem.id);
-    if (current) return current;
+    if (!showPreview || result) return;
+    if (!multiCount && selectedItem) return clipDetails.progress.get(selectedItem.id);
     for (const id of selectionStore.selectedIds) {
       const progress = clipDetails.progress.get(id);
       if (progress) return progress;
@@ -378,12 +391,15 @@
       ? selectedItem
       : null
   );
+  const remoteReady = $derived(fileItem && clipDetails.remote.get(fileItem.id)?.ready === true);
   $effect(() => {
     if (!fileItem) return clipDetails.clearFileStatus();
     const item = fileItem;
     void fileRefresh;
+    void remoteReady;
     const signal = getAbortSignal();
-    const timer = setTimeout(() => void clipDetails.checkFiles(item, signal), 80);
+    const previewFile = showPreview && !multiCount && !result;
+    const timer = setTimeout(() => void clipDetails.checkFiles(item, signal, previewFile), 80);
     return () => clearTimeout(timer);
   });
 
@@ -425,6 +441,16 @@
       menu = undefined;
   });
 
+  let lastEdit = clipboardStore.textRevision;
+  $effect.pre(() => {
+    const edit = clipboardStore.textRevision;
+    if (!edit || edit === lastEdit) return;
+    lastEdit = edit;
+    if (menu?.id === edit.id) closeMenu();
+    if (result?.id === edit.id) closeResult();
+    if (form?.item.id === edit.id) closeTemplate();
+  });
+
   function closeMenu() {
     hover.disarm();
     menu = undefined;
@@ -433,10 +459,13 @@
     });
   }
 
-  async function showResult(action: Action, original: string) {
+  async function showResult(action: Action, original: string, query?: string) {
     hover.disarm();
     const revision = selectionStore.beginUse();
-    if (selectedClips.some((item) => clipDetails.needsDownload(item))) {
+    if (
+      (action.id === 'paths' || action.tablePreview) &&
+      selectedClips.some((item) => clipDetails.needsDownload(item))
+    ) {
       if (
         !(await clipActions.ensureRemoteFiles(selectedClips, revision)) ||
         !selectionStore.isCurrentUse(revision)
@@ -446,7 +475,7 @@
     const target = selectedItem ?? selectedClips[0];
     if (!target) return;
     if (selectedItem) selectionStore.selectedId = selectedItem.id;
-    result = { id: target.id, selection: selectionKey, action, original };
+    result = { id: target.id, selection: selectionKey(), action, original, query };
     focusSearch();
   }
 
@@ -531,7 +560,7 @@
     if (
       result &&
       ((selectedItem ?? selectedClips[0])?.id !== result.id ||
-        selectionKey !== result.selection ||
+        selectionKey() !== result.selection ||
         editing ||
         clipboardStore.interactionPending)
     )
@@ -611,8 +640,9 @@
   function togglePreview() {
     hover.disarm();
     if (result) return closeResult();
-    if (clipActions.selectionNeedsInput) {
-      clipActions.dismissSelectionInput();
+    selectionStore.cancelUse();
+    if (selectionOutput.needsInput) {
+      selectionOutput.needsInput = false;
       focusSearch();
       return;
     }
@@ -674,14 +704,13 @@
       if (ready === null) toastStore.add(t.searchPendingHint, 'info');
       if (!ready) return;
     }
-    const selected = [...selectionStore.selectedIds];
-    if (slot === undefined && selected.length && selectionView && !alternate)
-      return selectionView.take(mode);
-    if (slot === undefined && selected.length >= 2) {
+    const checked = selectionStore.selectedIds.size;
+    if (slot === undefined && checked && (!alternate || checked > 1)) {
+      if (selectionView) return selectionView.take(mode);
       await clipActions.useSelectedClips(mode);
     } else {
       const item =
-        slot === undefined && selected.length === 1
+        slot === undefined && checked === 1
           ? selectedClips[0]
           : displayItems[slot ?? selectionStore.index(displayItems)];
       if (slot !== undefined && item && isRemoteFileClip(item))
@@ -693,6 +722,11 @@
           alternate ? { plain: !clipActions.takesPlainText, literal: true } : {}
         );
     }
+  }
+
+  function copySelection() {
+    if (mergeAction?.id === 'sequence') void clipActions.copySelectedClips();
+    else void useSelection(clipboardStore.autoPaste ? 'opposite' : 'default');
   }
 
   async function clearHistory() {
@@ -751,7 +785,7 @@
   function handleEscape() {
     hover.disarm();
     selectionStore.cancelUse();
-    if (clipActions.selectionNeedsInput || (narrow && narrowOpen)) togglePreview();
+    if (selectionOutput.needsInput || (narrow && narrowOpen)) togglePreview();
     else if (clipboardStore.newFavoriteOpen) {
       clipboardStore.resetNewFavoriteDraft();
       focusSearch();
@@ -767,7 +801,7 @@
     } else void dismiss();
   }
 
-  let holdId = 0;
+  let holdId = $state(0);
   let cyclingId = $state<string>();
   const cyclingLabel = $derived(
     cyclingId
@@ -873,7 +907,7 @@
     if (menu) return;
     if (
       event.key === 'Escape' &&
-      (preview?.clearSelection() ||
+      (preview?.escapeSelection() ||
         clipDetails.cancelActive(previewTransfer?.id ?? selectedItem?.id))
     ) {
       event.preventDefault();
@@ -895,7 +929,7 @@
     if (
       action === 'undo' &&
       !editing &&
-      !clipboardStore.searchQuery &&
+      !target.closest('textarea,[contenteditable=true]') &&
       !event.repeat &&
       toastStore.undo()
     ) {
@@ -966,6 +1000,7 @@
     if (preview?.handleKey(event)) return;
     if (
       action === 'copy' &&
+      !(target instanceof HTMLTextAreaElement) &&
       !preview &&
       !editing &&
       !clipboardStore.interactionPending &&
@@ -973,7 +1008,8 @@
       (!(target instanceof HTMLInputElement) || target.selectionStart === target.selectionEnd)
     ) {
       event.preventDefault();
-      if (!event.repeat) void useSelection(clipboardStore.autoPaste ? 'opposite' : 'default');
+      if (event.repeat) return;
+      copySelection();
       return;
     }
     if (event.key === 'Escape') {
@@ -1020,6 +1056,7 @@
       hover.disarm();
       if (action === 'reorder' && selectionStore.panel === 'pinned' && selectedItem) {
         if (!canReorder) return;
+        selectionStore.selectedId = selectedItem.id;
         void clipboardStore
           .reorderPinned(selectedItem.id, event.key === 'ArrowUp' ? 'up' : 'down')
           .then(() => list?.revealSelection())
@@ -1070,6 +1107,13 @@
   }
 
   onMount(() => {
+    selectionOutput.warnEmpty = async () => {
+      menu = undefined;
+      result = null;
+      if (!showPreview) selectionOutput.needsInput = true;
+      await tick();
+      return !selectionView || selectionView.warnEmpty();
+    };
     document.documentElement.classList.add('quickbar-window');
     void clipboardStore.initialize().then(() => {
       if (clipboardStore.firstLaunch && localStorage.getItem('learned-firstUse') === null)
@@ -1085,6 +1129,22 @@
       listen<RemoteFilesProgress>('remote-files-progress', ({ payload }) =>
         clipDetails.updateProgress(payload)
       ),
+      listen<boolean>('capture-failed', ({ payload }) => (captureFailed = payload)),
+      listen('shortcuts-registered', () => void checkShortcuts()),
+      listen<number>('sequence-paused', ({ payload: count }) => {
+        if (!quickbarOpen) return;
+        const chinese = i18n.locale === 'zh-CN';
+        dismissSequence = toastStore.action(
+          chinese
+            ? '还有 ' + count + ' 条没粘贴'
+            : count + (count === 1 ? ' item left to paste' : ' items left to paste'),
+          chinese ? '继续' : 'Continue',
+          () =>
+            void invoke('resume_paste_sequence').catch((error) =>
+              toastStore.add(userError(error), 'error')
+            )
+        );
+      }),
       listen('received-moved', () => {
         clipDetails.clear();
         fileRefresh++;
@@ -1110,59 +1170,66 @@
         if (fileItem?.sourceDevice) fileRefresh++;
       }),
       listen('shortcut-failed', () => void checkShortcuts(true)),
-      listen<{ panel?: QuickBarPanel; unfocused?: boolean }>('quickbar-opened', (event) => {
-        cancelHold();
-        closing?.cancel();
-        closing = undefined;
-        repeating = false;
-        if (!quickbarOpen) {
-          practice.close();
-          finishHiddenAnimations();
-        }
-        clipboardStore.leaveCopyHistory();
-        clipActions.form = null;
-        clipboardStore.quickbarOpen = true;
-        settingsTab = undefined;
-        result = null;
-        menu = undefined;
-        void checkShortcuts();
-        hover.disarm();
-        if (!prefersReducedMotion.current) {
-          openAnimation?.cancel();
-          openAnimation = quickbar.animate(
-            [
-              { opacity: 0, scale: '0.985' },
-              { opacity: 1, scale: '1' },
-            ],
-            {
-              duration: 130,
-              easing: 'cubic-bezier(.2,.8,.2,1)',
+      listen<{ panel?: QuickBarPanel; unfocused?: boolean; captureFailed: boolean }>(
+        'quickbar-opened',
+        (event) => {
+          captureFailed = event.payload.captureFailed;
+          cancelHold();
+          closing?.cancel();
+          closing = undefined;
+          repeating = false;
+          if (!quickbarOpen) {
+            practice.close();
+            finishHiddenAnimations();
+          }
+          clipboardStore.leaveCopyHistory();
+          clipActions.form = null;
+          clipboardStore.quickbarOpen = true;
+          settingsTab = undefined;
+          result = null;
+          menu = undefined;
+          void checkShortcuts();
+          hover.disarm();
+          if (!prefersReducedMotion.current) {
+            openAnimation?.cancel();
+            openAnimation = quickbar.animate(
+              [
+                { opacity: 0, scale: '0.985' },
+                { opacity: 1, scale: '1' },
+              ],
+              {
+                duration: 130,
+                easing: 'cubic-bezier(.2,.8,.2,1)',
+              }
+            );
+          }
+          const panel = event.payload?.panel === 'pinned' ? 'pinned' : 'recent';
+          const unfocused = event.payload?.unfocused === true;
+          if (selectionStore.panel !== panel) selectionStore.cancelUse();
+          if (clipboardStore.editingClipId && (narrow || previewEnabled)) {
+            const targetId = clipboardStore.editingClipId;
+            const inPinned = clipboardStore.pinnedItems.some((item) => item.id === targetId);
+            const inRecent = clipboardStore.recentItems.some((item) => item.id === targetId);
+            if (
+              (panel === 'pinned' && inPinned) ||
+              (panel === 'recent' && (inRecent || inPinned))
+            ) {
+              selectionStore.panel = panel;
+              if (narrow) narrowOpen = true;
+              selectionStore.selectedId = targetId;
+              list?.revealSelection();
+              clipboardStore.syncQuickbarPanel(panel);
+              return;
             }
-          );
-        }
-        const panel = event.payload?.panel === 'pinned' ? 'pinned' : 'recent';
-        const unfocused = event.payload?.unfocused === true;
-        if (selectionStore.panel !== panel) selectionStore.cancelUse();
-        if (clipboardStore.editingClipId && (narrow || previewEnabled)) {
-          const targetId = clipboardStore.editingClipId;
-          const inPinned = clipboardStore.pinnedItems.some((item) => item.id === targetId);
-          const inRecent = clipboardStore.recentItems.some((item) => item.id === targetId);
-          if ((panel === 'pinned' && inPinned) || (panel === 'recent' && (inRecent || inPinned))) {
-            selectionStore.panel = panel;
-            if (narrow) narrowOpen = true;
-            selectionStore.selectedId = targetId;
-            list?.revealSelection();
-            clipboardStore.syncQuickbarPanel(panel);
+          }
+          if (clipboardStore.newFavoriteOpen && panel === 'pinned') {
+            selectionStore.panel = 'pinned';
+            clipboardStore.syncQuickbarPanel('pinned');
             return;
           }
+          resetPanel(panel, unfocused);
         }
-        if (clipboardStore.newFavoriteOpen && panel === 'pinned') {
-          selectionStore.panel = 'pinned';
-          clipboardStore.syncQuickbarPanel('pinned');
-          return;
-        }
-        resetPanel(panel, unfocused);
-      }),
+      ),
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-focus-search', focusSearch),
@@ -1170,6 +1237,8 @@
       listen('quickbar-target-changed', () => targetRevision++, { target: 'main' }),
       listen<[string, number]>('quickbar-hold', ({ payload }) => handleHold(payload)),
       listen('quickbar-hidden', () => {
+        dismissSequence?.();
+        dismissSequence = undefined;
         cancelHold();
         closing?.cancel();
         closing = undefined;
@@ -1202,6 +1271,7 @@
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
     return () => {
+      selectionOutput.warnEmpty = undefined;
       hover.cancel();
       clearTimeout(previewTimer);
       disposed = true;
@@ -1298,19 +1368,20 @@
           <Sparkles class="size-4" />
         </button>
       {/if}
-      {#if phoneLink.connected}
+      {#if phoneLink.connected || phoneLink.reconnecting}
         <button
           type="button"
           class="qb-control relative"
-          title={phoneTitle}
-          aria-label={phoneTitle}
+          title={phoneLink.title}
+          aria-label={phoneLink.title}
           onclick={() => openSettings('phone')}
         >
           <Smartphone class="h-4 w-4" />
           <span
             class={[
-              'qb-phone-dot absolute top-[5px] right-[7px] h-[7px] w-[7px] rounded-full bg-[var(--success-accent)]',
-              phoneLink.sending && 'qb-pulse',
+              'qb-phone-dot absolute top-[5px] right-[7px] h-[7px] w-[7px] rounded-full',
+              phoneLink.reconnecting ? 'bg-muted-foreground' : 'bg-[var(--success-accent)]',
+              phoneLink.connected && phoneLink.progress.size > 0 && 'qb-pulse',
             ]}
             aria-hidden="true"
           ></span>
@@ -1383,6 +1454,21 @@
           }}
         />
       {/if}
+      {#if captureFailed}
+        <div
+          class="mx-2 mb-1 flex items-center justify-between gap-1 rounded-lg bg-[var(--qb-pick)] px-3 py-1 text-xs"
+          role="alert"
+        >
+          <span>
+            {i18n.locale === 'zh-CN'
+              ? '未能保存剪贴板记录，请检查存储空间'
+              : 'Could not save clipboard history. Check available space.'}
+          </span>
+          <button type="button" class="qb-action shrink-0" onclick={() => openSettings('storage')}>
+            {t.settingsStorage}
+          </button>
+        </div>
+      {/if}
       {#if clipboardStore.capturePaused}
         <div
           class="mx-2 mt-0.5 mb-1 flex h-9 shrink-0 items-center justify-between rounded-[9px] bg-[var(--qb-pick)] pl-3 pr-1.5 text-[13px]"
@@ -1445,13 +1531,15 @@
       {#if !showPreview || history || activeTip || (clipboardStore.keepOpen && clipActions.useNotice)}
         <div class="shrink-0 px-3 py-1.5 text-[11px] text-muted-foreground">
           <QuickBarHints
+            holding={!!holdId}
+            {cyclingLabel}
             {pasteTarget}
             {activeTip}
             onLearn={tips.learn}
             {editing}
             {labelEditorVisible}
             {selectedItem}
-            counts={{ selected: multiCount, skippedImages }}
+            counts={{ selected: multiCount, skippedImages, skippedFiles }}
             primaryLabel={mergeLabel}
             backToList={narrow && showPreview}
           />
@@ -1472,6 +1560,7 @@
               bind:this={resultView}
               current={result.action}
               original={result.original}
+              query={result.query}
               {narrow}
               close={closeResult}
             />{/key}
@@ -1481,6 +1570,7 @@
             items={selectedClips}
             menuOpen={!!menu}
             {mergeAction}
+            {previewTransfer}
             {narrow}
             onBack={togglePreview}
             onMenu={() => openMenu(selectedIndex, 'preview')}
@@ -1507,7 +1597,9 @@
         {/if}
       </aside>
     {/if}
-    {#if quickbarOpen && !editorOpen && settingsTab === undefined}<Toast inline />{/if}
+    {#if quickbarOpen && !editorOpen && settingsTab === undefined && !onboardingOpen}<Toast
+        inline
+      />{/if}
   </div>
 
   {#key quickbarOpen}
@@ -1516,6 +1608,7 @@
         selected={selectedClips}
         item={selectedItem ?? selectedClips[0]}
         close={closeMenu}
+        {copySelection}
         {host}
         {narrow}
       />
@@ -1525,6 +1618,7 @@
       <Toast />
     {/if}
   {/key}
+  {#if onboardingOpen}<Toast />{/if}
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   {#if phoneLink.dialog}<PhoneLinkDialog restoreFocus={focusSearch} />{/if}
 </div>
@@ -1533,7 +1627,7 @@
     <SplitEditor bind:this={splitEditor} {...splitting} close={closeEditor} />
   {:else if annotation}
     <AnnotationEditor
-      initialLines={preview?.selectedLines() ?? []}
+      initialSelection={preview?.imageSelection()}
       {selectText}
       bind:this={editor}
       item={annotation}

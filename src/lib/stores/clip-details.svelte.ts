@@ -1,6 +1,6 @@
 import { getAbortSignal } from 'svelte';
 import { splitContent, type Content } from '$lib/split/model';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from './toast.svelte';
 import { userError } from '$lib/utils/user-error';
@@ -10,6 +10,7 @@ import { previewLabels } from '$lib/i18n/preview';
 import type {
   ClipDetail,
   ClipItem,
+  FileInfo,
   ImageQrState,
   ImageTextLine,
   RemoteFileStatus,
@@ -34,6 +35,8 @@ class ClipDetails {
   readonly progress = new SvelteMap<string, RemoteFilesProgress>();
   private errors = new SvelteMap<string, string>();
   private transfers = new SvelteMap<string, Transfer>();
+  readonly withoutLocation = new SvelteSet<string>();
+  private checked = $state.raw<{ id: string; files: FileInfo[] }>();
   private missingFiles = new SvelteMap<string, ReadonlySet<number>>();
   private qrStates = new SvelteMap<string, ImageQrState>();
   private qrVersion = 0;
@@ -188,11 +191,20 @@ class ClipDetails {
     return this.missingFiles.get(id) ?? new Set<number>();
   }
 
+  fileInfo(id: string) {
+    return this.checked?.id === id ? this.checked.files : undefined;
+  }
+
+  toggleLocation(id: string) {
+    if (!this.withoutLocation.delete(id)) this.withoutLocation.add(id);
+  }
+
   clearFileStatus() {
+    this.checked = undefined;
     this.missingFiles.clear();
   }
 
-  async checkFiles(item: ClipItem, signal: AbortSignal) {
+  async checkFiles(item: ClipItem, signal: AbortSignal, preview: boolean) {
     const id = item.id;
     if (isRemoteFileClip(item)) {
       const transfer = this.transfers.get(id);
@@ -215,9 +227,12 @@ class ClipDetails {
       }
     }
     try {
-      const indices = await invoke<number[]>('missing_file_indices', { id });
+      const files = await invoke<FileInfo[]>('file_info', { id, preview });
       if (signal.aborted) return;
-      if (indices.length) this.missingFiles.set(id, new Set(indices));
+      this.checked = { id, files };
+      const missing = new Set<number>();
+      for (const [index, file] of files.entries()) if (file.missing) missing.add(index);
+      if (missing.size) this.missingFiles.set(id, missing);
       else this.missingFiles.delete(id);
     } catch (error) {
       if (!signal.aborted) toastStore.add(userError(error), 'error');
@@ -380,6 +395,8 @@ class ClipDetails {
   }
 
   remove(id: string) {
+    this.withoutLocation.delete(id);
+    if (this.checked?.id === id) this.checked = undefined;
     this.transfers.get(id)?.controller.abort();
     this.remote.delete(id);
     this.errors.delete(id);

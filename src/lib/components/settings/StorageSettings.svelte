@@ -10,21 +10,25 @@
 
   function scheduleCleanup(olderThanDays: number, selected: CleanupSelection[], message: string) {
     cleaningImages = true;
-    const timer = setTimeout(async () => {
-      dismiss();
-      try {
-        cleanupResult = await invoke<ImageCleanup>('clean_images', { olderThanDays, selected });
-      } catch (error) {
-        cleanupError = userError(error, 'clearFailed');
-        toastStore.add(cleanupError, 'error');
-      } finally {
+    toastStore.add(
+      message,
+      'info',
+      () => {
         cleaningImages = false;
+      },
+      {
+        expire: async () => {
+          try {
+            cleanupResult = await invoke<ImageCleanup>('clean_images', { olderThanDays, selected });
+          } catch (error) {
+            cleanupError = userError(error, 'clearFailed');
+            toastStore.add(cleanupError, 'error');
+          } finally {
+            cleaningImages = false;
+          }
+        },
       }
-    }, 8000);
-    const dismiss = toastStore.add(message, 'info', () => {
-      clearTimeout(timer);
-      cleaningImages = false;
-    });
+    );
   }
 </script>
 
@@ -113,7 +117,7 @@
     if (!cleaningImages) void refresh();
   });
 
-  async function refresh() {
+  export async function refresh() {
     try {
       [usage, backups] = await Promise.all([
         invoke<StorageUsage>('get_storage_usage'),
@@ -567,7 +571,7 @@
             size="sm"
             class="rounded-lg"
             onclick={changeDataLocation}
-            disabled={changingDataPath}
+            disabled={changingDataPath || loadingDataPath || !currentDataPath}
           >
             {#if changingDataPath}
               <Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" /> {t.loading}

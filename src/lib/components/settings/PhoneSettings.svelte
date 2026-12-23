@@ -7,12 +7,13 @@
   import PhonePairPanel from './PhonePairPanel.svelte';
   import Button from '../ui/Button.svelte';
 
+  let { focusAction }: { focusAction: () => boolean } = $props();
   const labels = $derived(phoneText[i18n.locale]);
   let ready = $state(false);
   let disconnected = $state(false);
 
   function focus(node: HTMLButtonElement) {
-    node.focus({ preventScroll: true });
+    if (focusAction()) node.focus({ preventScroll: true });
   }
 
   async function disconnect() {
@@ -28,9 +29,9 @@
 <div class="flex min-h-[min(390px,70vh)] flex-col items-center justify-center gap-3 text-center">
   {#if !ready}
     <Loader2 class="size-5 animate-spin" aria-label={labels.generating} />
-  {:else if phoneLink.connected}
+  {:else if phoneLink.connected || phoneLink.reconnecting}
     <Smartphone class="size-10 text-muted-foreground" aria-hidden="true" />
-    <b role="status">{i18n.format(labels.connected, { phone: phoneLink.status.phone ?? '' })}</b>
+    <b role="status">{phoneLink.title}</b>
     <Button size="sm" variant="outline" {@attach focus} onclick={disconnect}>
       {labels.disconnect}
     </Button>

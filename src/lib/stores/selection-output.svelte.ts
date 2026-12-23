@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { getAbortSignal, tick, untrack } from 'svelte';
+import { untrack } from 'svelte';
 import { i18n } from '$lib/i18n';
 import type { ClipItem } from '$lib/types';
 import { userError } from '$lib/utils/user-error';
@@ -8,8 +8,11 @@ import {
   fillTemplate,
   parseTemplate,
   templateValues,
+  templateFits,
+  MAX_MERGE_BYTES,
   type Template,
 } from '$lib/utils/template';
+import { selectionStore } from './selection.svelte';
 import { toastStore } from './toast.svelte';
 
 export function selectionKind(items: ClipItem[]) {
@@ -36,11 +39,39 @@ class SelectionOutput {
     localStorage.setItem('action-option-stitch', value ? '1' : '0');
   }
   needsInput = $state(false);
-  beforeWarning?: () => void;
-  warnEmpty?: () => boolean;
+  warnEmpty?: () => Promise<boolean>;
   pending = $state(false);
-  error = $state('');
-  ready: Promise<void> = Promise.resolve();
+  private loadError = $state('');
+  error = $derived(this.loadError || this.expansionError());
+
+  private expansionError() {
+    const template = this.template;
+    return template && !templateFits(template, this.values) ? i18n.t.mergeTooLarge : '';
+  }
+
+  private texts = new Map<string, { timestamp: number; text: Promise<string> }>();
+  private words: ClipItem[] = [];
+  private request?: Promise<void>;
+  revision = $state(0);
+
+  invalidate(id: string) {
+    if (this.texts.delete(id)) this.revision++;
+  }
+
+  read() {
+    if (!this.request) {
+      const words = this.words;
+      this.pending = true;
+      this.request = this.load(words)
+        .catch((error) => {
+          if (this.words === words) this.loadError = userError(error);
+        })
+        .finally(() => {
+          if (this.words === words) this.pending = false;
+        });
+    }
+    return this.request;
+  }
 
   get separator() {
     return ['\n', '\n\n', i18n.locale === 'zh-CN' ? '，' : ', ', ''][this.option];
@@ -50,14 +81,14 @@ class SelectionOutput {
     if (!this.fields.length) return null;
     const parts: Template['parts'] = [];
     let start = 0;
-    for (const entry of this.entries) {
-      if (parts.length) {
+    for (const [index, entry] of this.entries.entries()) {
+      if (index && this.separator) {
         parts.push({ text: this.separator, start });
         start += this.separator.length;
       }
       if (entry.template) {
         for (const part of entry.template.parts) parts.push({ ...part, start: start + part.start });
-      } else parts.push({ text: entry.text, start });
+      } else if (entry.text) parts.push({ text: entry.text, start });
       start += entry.text.length;
     }
     return { fields: this.fields, parts };
@@ -77,51 +108,63 @@ class SelectionOutput {
     );
   }
 
-  get text() {
-    return this.lines.join(this.separator);
-  }
+  text = $derived(this.error ? '' : this.lines.join(this.separator));
 
-  async check() {
-    await this.ready;
+  async check(revision: number) {
+    const request = this.read();
+    await request;
+    if (this.request !== request || !selectionStore.isCurrentUse(revision)) return 'cancelled';
     if (this.error) {
       toastStore.add(this.error, 'error');
-      return false;
+      return 'cancelled';
     }
-    if (!this.fields.length || this.values.every((value) => value.trim())) return true;
-    this.beforeWarning?.();
-    if (!this.warnEmpty) this.needsInput = true;
-    await tick();
-    return !!this.warnEmpty && !this.warnEmpty();
+    if (this.values.every((value) => value.trim())) return 'ready';
+    const missing = await this.warnEmpty!();
+    if (this.request !== request || !selectionStore.isCurrentUse(revision)) return 'cancelled';
+    return missing ? 'missing' : 'ready';
   }
 
-  refresh(items: ClipItem[], signal: AbortSignal) {
-    const previous = new Map(this.fields.map(({ name }, index) => [name, this.values[index]]));
+  refresh(items: ClipItem[]) {
+    selectionStore.pendingTake = undefined;
+    const words = items.filter((item) => item.contentType === 'text');
+    const selected = new Map(words.map((item) => [item.id, item.timestamp]));
+    for (const [id, entry] of this.texts) {
+      if (selected.get(id) !== entry.timestamp) this.texts.delete(id);
+    }
+    this.words = words;
     this.entries = [];
-    this.fields = [];
-    this.values = [];
-    this.error = '';
-    if (!items.length) {
-      this.option = 0;
+    this.request = words.length ? undefined : Promise.resolve();
+    this.pending = false;
+    this.loadError = '';
+    if (!words.some(canBeTemplate)) {
+      this.fields = [];
+      this.values = [];
       this.needsInput = false;
     }
-    const words = items.filter((item) => item.contentType === 'text');
-    this.pending = !!words.length;
-    this.ready = words.length
-      ? this.load(words, previous, signal)
-          .catch((error) => {
-            if (!signal.aborted) this.error = userError(error);
-          })
-          .finally(() => {
-            if (!signal.aborted) this.pending = false;
-          })
-      : Promise.resolve();
+    if (!items.length) this.option = 0;
   }
 
-  private async load(items: ClipItem[], previous: Map<string, string>, signal: AbortSignal) {
-    const texts = await invoke<string[]>('preview_table_cells', {
-      ids: items.map((item) => item.id),
-    });
-    if (signal.aborted) return;
+  private async load(items: ClipItem[]) {
+    if (items.reduce((size, item) => size + item.contentBytes, 0) > MAX_MERGE_BYTES) {
+      this.loadError = i18n.t.mergeTooLarge;
+      return;
+    }
+    const missing = items.filter(({ id }) => !this.texts.has(id));
+    if (missing.length) {
+      const batch = invoke<string[]>('preview_table_cells', { ids: missing.map(({ id }) => id) });
+      for (const [index, { id, timestamp }] of missing.entries()) {
+        const text = batch
+          .then((values) => values[index])
+          .catch((error) => {
+            if (this.texts.get(id)?.text === text) this.texts.delete(id);
+            throw error;
+          });
+        this.texts.set(id, { timestamp, text });
+      }
+    }
+    const texts = await Promise.all(items.map(({ id }) => this.texts.get(id)!.text));
+    if (this.words !== items) return;
+    const previous = new Map(this.fields.map(({ name }, i) => [name, this.values[i]]));
     const fields: Template['fields'] = [];
     const indices = new Map<string, number>();
     const entries = items.map((item, i) => {
@@ -142,27 +185,36 @@ class SelectionOutput {
       }
       return { id: item.id, text, template };
     });
-    const clipboard = fields.some((field) => field.automatic === 'clipboard')
+    const clipboard = fields.some(
+      (field) => field.automatic === 'clipboard' && !previous.has(field.name)
+    )
       ? await invoke<string>('read_clipboard_text')
       : '';
-    if (signal.aborted) return;
+    if (this.words !== items) return;
     this.entries = entries;
     this.fields = fields;
-    this.values = templateValues({ fields, parts: [] }, clipboard, new Date()).map((value, i) =>
-      fields[i].automatic ? value : (previous.get(fields[i].name) ?? value)
+    this.values = templateValues({ fields, parts: [] }, clipboard, new Date()).map(
+      (value, i) => previous.get(fields[i].name) ?? value
     );
   }
 }
 
 export const selectionOutput = new SelectionOutput();
 
-export function trackSelectionOutput(selected: () => ClipItem[]) {
+export function trackSelectionOutput(selected: () => ClipItem[], visible: () => boolean) {
   const key = $derived(
-    JSON.stringify(selected().map((item) => [item.id, item.timestamp, item.isPinned]))
+    JSON.stringify([
+      selectionOutput.revision,
+      ...selected().map((item) => [item.id, item.timestamp, item.isPinned, item.imageVersion]),
+    ])
   );
   $effect.pre(() => {
     void key;
-    const signal = getAbortSignal();
-    untrack(() => selectionOutput.refresh(selected(), signal));
+    untrack(() => selectionOutput.refresh(selected()));
   });
+  $effect.pre(() => {
+    void key;
+    if (visible()) untrack(() => void selectionOutput.read());
+  });
+  return () => key;
 }

@@ -190,7 +190,7 @@ const zh = {
   fileCount: '{n} 个文件',
 
   ignoredApps: '不记录指定应用',
-  ignoredAppsDesc: '不保存来自这些应用的剪贴板内容。',
+  ignoredAppsDesc: '应用名称或标识匹配任一已开启的规则时，不记录复制内容。',
   ignoredAppsPlaceholder: '输入应用名称，如 1Password',
   addIgnoredApp: '添加',
   removeIgnoredApp: '移除',
@@ -557,7 +557,7 @@ const en: Translations = {
   fileCount: '{n} files',
 
   ignoredApps: 'Exclude apps from history',
-  ignoredAppsDesc: 'Skip clipboard items from these apps.',
+  ignoredAppsDesc: 'Skip recording when the app name or ID matches any enabled rule.',
   ignoredAppsPlaceholder: 'App name, e.g. 1Password',
   addIgnoredApp: 'Add',
   removeIgnoredApp: 'Remove',

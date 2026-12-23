@@ -28,7 +28,7 @@
   function makeField() {
     const start = editor.selectionStart;
     const end = editor.selectionEnd;
-    const label = contentDraft.slice(start, end).trim();
+    const label = editor.value.slice(start, end).trim();
     const slot = '{{' + label + '}}';
     if (parseTemplate(slot)?.fields[0]?.name !== label) {
       toastStore.add(
@@ -55,12 +55,16 @@
     const id = itemId;
     const draft = contentDraft;
     if (draft !== original)
-      toastStore.add(i18n.locale === 'zh-CN' ? '已放弃修改' : 'Changes discarded', 'info', () => {
-        if (!clipboardStore.panelItems.some((row) => row.id === id)) return;
-        selectionStore.selectedId = id;
-        clipboardStore.setContentDraft(id, draft);
-        clipboardStore.editingClipId = id;
-      });
+      clipboardStore.dismissDiscard = toastStore.add(
+        i18n.locale === 'zh-CN' ? '已放弃修改' : 'Changes discarded',
+        'info',
+        () => {
+          if (!clipboardStore.panelItems.some((row) => row.id === id)) return;
+          selectionStore.selectedId = id;
+          clipboardStore.setContentDraft(id, draft);
+          clipboardStore.editingClipId = id;
+        }
+      );
     finishEdit(itemId);
     document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
   }
