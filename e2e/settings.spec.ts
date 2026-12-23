@@ -738,6 +738,7 @@ test('an installed update keeps the restart button after switching tabs', async 
 });
 
 test('wheel scrolling stays inside the settings page', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 360 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   await expectFixedWindow(page);
@@ -747,6 +748,7 @@ test('wheel scrolling stays inside the settings page', async ({ page }) => {
 test('tabs restore their own scroll position and a shortcut conflict opens the requested recorder', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 820, height: 360 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   const content = page.locator('main');

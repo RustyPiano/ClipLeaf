@@ -103,6 +103,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
 }, info) => {
   await page.evaluate(() => (window as any).loadRemoteFiles());
   await page.evaluate(() => (window as any).loadMetadataExamples());
+  await expect(page.locator('#clip-item-meta-tracked')).toBeVisible();
   const preview = page.locator('aside');
   const metadata = preview.locator('dl');
   const rows = metadata.locator(':scope > div');
@@ -111,7 +112,12 @@ test('screenshots cover preview metadata for links, text, images and files', asy
   const select = async (id: string) => {
     const active = page.locator('[data-active=true]');
     const from = Number(await active.getAttribute('aria-rowindex'));
-    const to = Number(await page.locator('#clip-item-' + id).getAttribute('aria-rowindex'));
+    const to = await page.evaluate(async (id) => {
+      const path = '/src/lib/stores/clipboard.svelte.ts';
+      const { clipboardStore } = await import(path);
+      return clipboardStore.panelItems.findIndex((item: { id: string }) => item.id === id) + 1;
+    }, id);
+    expect(to).toBeGreaterThan(0);
     for (let step = 0; step < Math.abs(to - from); step++)
       await page.getByRole('combobox').press(to > from ? 'ArrowDown' : 'ArrowUp');
     await expect(active).toHaveId('clip-item-' + id);

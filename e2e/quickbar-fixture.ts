@@ -872,11 +872,11 @@ export function useQuickbarMock() {
     });
     await page.goto('/');
     await expect(page.getByRole('row').first()).toBeVisible();
-    await page
-      .locator('.clip-row img')
-      .evaluateAll((images) =>
-        Promise.all(images.map((image) => (image as HTMLImageElement).decode()))
-      );
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll<HTMLImageElement>('.clip-row img')].every(
+        (image) => image.complete && image.naturalWidth > 0
+      )
+    );
   });
 }
 
