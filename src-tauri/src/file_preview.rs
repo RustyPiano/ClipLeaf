@@ -135,7 +135,7 @@ fn inspect(paths: &[String], preview: bool) -> Result<Vec<FileInfo>, String> {
             Ok(FileInfo {
                 directory: meta.is_dir(),
                 missing: false,
-                bytes: meta.is_file().then(|| meta.len()),
+                bytes: meta.is_file().then_some(meta.len()),
                 thumbnail,
             })
         })
