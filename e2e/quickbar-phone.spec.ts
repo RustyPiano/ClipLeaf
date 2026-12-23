@@ -304,7 +304,8 @@ test.describe('phone', () => {
     await expect(page.locator('#action-sendToPhone')).toBeVisible();
     await page.keyboard.press('Escape');
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
-    await page.locator('#clip-item-folder').hover();
+    await page.locator('#quickbar-search').press('Home');
+    await expect(page.locator('#clip-item-folder')).toBeInViewport();
     await expect(page.locator('aside footer .featured button')).toHaveCount(1);
     await expect(
       page.locator('aside footer').getByRole('button', { name: 'Send to phone' })

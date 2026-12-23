@@ -9,7 +9,10 @@ test('copy history centers the copy, keeps both page boundaries stable and resto
 }) => {
   await searchForHistoryAnchor(page);
   const grid = page.locator('#clipboard-results');
-  const scroll = await grid.evaluate((el) => el.scrollTop);
+  const scroll = await grid.evaluate((el) => {
+    el.scrollTop -= 32;
+    return el.scrollTop;
+  });
   expect(scroll).toBeGreaterThan(0);
   await showInHistory(page);
   await expect(page.locator('.qb-header')).toContainText('Clipboard entry 22');

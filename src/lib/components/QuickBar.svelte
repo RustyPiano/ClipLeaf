@@ -566,7 +566,6 @@
     if (!item) return;
     hover.disarm();
     selectionStore.setSelectedIndex(index, displayItems);
-    if (anchor !== 'row') list?.revealSelection();
     if (result) closeResult();
     preview?.clearSelection();
     if (!multiCount) tips.learn('menu');
