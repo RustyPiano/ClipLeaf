@@ -54,12 +54,14 @@
         title={path}
         onmousedown={(event) => event.preventDefault()}
       >
-        {#if photo && !unavailable}
-          <img src={photo} class="photo" alt="" draggable="false" />
-        {:else}
-          <FileBadge {path} directory={isDir} />
-        {/if}
-        <span class="min-w-0 flex-1">
+        <span class="visual">
+          {#if photo && !unavailable}
+            <img src={photo} class="photo" alt="" draggable="false" />
+          {:else}
+            <FileBadge {path} directory={isDir} />
+          {/if}
+        </span>
+        <span class="caption min-w-0 flex-1">
           <span class="name block text-sm text-foreground">
             {info?.name ?? (fileBasename(path) || path)}
           </span>
@@ -139,15 +141,13 @@
     margin-left: 10px;
   }
   .solo {
-    container-type: size;
     display: grid;
-    place-content: center;
     height: 100%;
     grid-template-columns: minmax(0, 1fr);
   }
   .photo {
-    max-width: 100%;
-    max-height: max(40px, calc(100cqh - 136px));
+    max-width: 100cqw;
+    max-height: 100cqh;
     object-fit: contain;
     border-radius: 8px;
     box-shadow:
@@ -160,10 +160,19 @@
   }
   .solo .file {
     flex-direction: column;
-    max-width: 100%;
+    width: 100%;
     text-align: center;
   }
-  .solo .file > span {
+  .solo .visual {
+    container-type: size;
+    display: grid;
+    place-items: center;
+    flex: 1;
+    width: 100%;
+    min-height: 96px;
+  }
+  .solo .caption {
+    flex: none;
     max-width: 100%;
   }
   .solo .file :global(.file-badge) {

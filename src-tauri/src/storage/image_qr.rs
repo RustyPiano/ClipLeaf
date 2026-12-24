@@ -155,6 +155,13 @@ mod tests {
             .unwrap();
         let masked = process();
         assert!(masked.qr_text.is_none() && !masked.qr_unreadable && !masked.qr_pending);
+        let preview = storage
+            .lock()
+            .unwrap()
+            .get_preview_by_id(id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(preview.has_qr, Some(false));
         storage.lock().unwrap().update_annotation(id, None).unwrap();
         assert_eq!(process().qr_text.as_deref(), Some("original"));
         storage.lock().unwrap().delete(id).unwrap();
@@ -216,8 +223,8 @@ mod tests {
             let item = storage.lock().unwrap().get_preview_by_id(id).unwrap();
             item.unwrap().has_qr
         };
-        assert!(has_qr("newer"));
-        assert!(!has_qr("older"));
+        assert_eq!(has_qr("newer"), Some(true));
+        assert_eq!(has_qr("older"), None);
         let remaining = backlog(&storage.lock().unwrap().conn, "image_qr").unwrap();
         assert_eq!(remaining.into_iter().collect::<Vec<_>>(), ["older"]);
     }

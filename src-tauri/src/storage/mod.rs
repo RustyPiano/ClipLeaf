@@ -136,7 +136,7 @@ pub struct ClipPreviewItem {
     pub highlights: Option<SearchHighlights>,
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
-    pub has_qr: bool,
+    pub has_qr: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, ts_rs::TS)]
@@ -260,7 +260,7 @@ impl FrontendClipItem {
             highlights: item.highlights,
             image_width: item.image_width,
             image_height: item.image_height,
-            has_qr: item.has_qr.then_some(true),
+            has_qr: item.has_qr,
         }
     }
 }

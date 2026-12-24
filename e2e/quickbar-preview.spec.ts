@@ -34,25 +34,76 @@ test('rich preview uses only matching text for heading and list styling', async 
     });
 });
 
+async function holdPreview(page: Page, command: string, id: string) {
+  await page.evaluate(
+    ({ command, id }) => {
+      const w = window as any;
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      const pending = new Promise<void>((resolve) => (w.releaseDetail = resolve));
+      w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+        if (cmd === command && args.id === id) await pending;
+        return invoke(cmd, args);
+      };
+    },
+    { command, id }
+  );
+  return () => page.evaluate(() => (window as any).releaseDetail());
+}
+
 test('plain text keeps the same selectable lines while details arrive', async ({ page }) => {
-  await page.evaluate(() => {
-    const w = window as any;
-    const invoke = w.__TAURI_INTERNALS__.invoke;
-    const pending = new Promise<void>((resolve) => (w.releaseDetail = resolve));
-    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
-      if (cmd === 'get_clip' && args.id === 'split-example') await pending;
-      return invoke(cmd, args);
-    };
-  });
+  const release = await holdPreview(page, 'get_clip', 'split-example');
   const panel = await preview(page, '第一行\n第二行');
   const line = panel.locator('pre [data-part="1"]');
   await expect(line).toHaveText('第二行');
   const node = await line.elementHandle();
   await line.click();
-  await page.evaluate(() => (window as any).releaseDetail());
+  await release();
   await expect(panel.locator('.preview-body')).toHaveAttribute('aria-busy', 'false');
   expect(await node.evaluate((el) => el.isConnected)).toBe(true);
   await expect(panel.locator('pre .picked')).toHaveText('第二行');
+});
+
+test('a complete favorite renders fields on the first preview', async ({ page }) => {
+  const release = await holdPreview(page, 'get_clip', 'template');
+  await showTemplate(page, '你好，{{姓名}}！\n请确认{{日期}}的申请。');
+  const slot = page.locator('aside pre .slot');
+  await expect(slot).toHaveText('姓名');
+  const before = await slot.boundingBox();
+  await release();
+  await expect(page.locator('aside .preview-body')).toHaveAttribute('aria-busy', 'false');
+  expect(await slot.boundingBox()).toEqual(before);
+  await slot.click();
+  await expect(page.locator('aside textarea').first()).toBeFocused();
+});
+
+test('a rich table never renders as tab-separated text while loading', async ({ page }) => {
+  const release = await holdPreview(page, 'get_clip_html', 'split-example');
+  const panel = await preview(
+    page,
+    'A\tB\n1\t2',
+    '<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr></table>'
+  );
+  await expect(panel.locator('.preview-body')).toHaveAttribute('aria-busy', 'true');
+  await expect(panel.locator('pre')).toHaveCount(0);
+  await release();
+  await expect(panel.locator('.cell-value')).toHaveText(['A', 'B', '1', '2']);
+});
+
+test('a single file keeps its name in place while the photo decodes', async ({ page }) => {
+  const release = await holdPreview(page, 'file_info', 'clip-8');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.fileInfo = { 'clip-8': [{ bytes: 2048, thumbnail: w.readImage('thumb', 'clip-9') }] };
+  });
+  await page.locator('#clip-item-clip-8').hover();
+  const name = page.locator('aside li .name');
+  await expect(name).toBeVisible();
+  const before = await name.boundingBox();
+  await release();
+  const photo = page.locator('aside img.photo');
+  await expect(photo).toBeVisible();
+  await photo.evaluate((img: HTMLImageElement) => img.decode());
+  expect(await name.boundingBox()).toEqual(before);
 });
 
 test('preview picks sentences and clears a partial selection before leaving', async ({ page }) => {

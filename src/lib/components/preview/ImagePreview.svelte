@@ -2,7 +2,7 @@
   import ImageTextLayer from './ImageTextLayer.svelte';
   import { imageTextBody } from '$lib/utils/image-text';
   import { clipImageUrl } from '$lib/utils/clip-image';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { ClipItem, ClipDetail, ImageTextLine } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipDetails } from '$lib/stores/clip-details.svelte';
@@ -63,6 +63,7 @@
   }
 
   const imageQrText = $derived(full?.qrText ?? null);
+  const reserveQr = untrack(() => (full ? full.qrPending || !!full.qrText : item.hasQr !== false));
   const imageQrIsUrl = $derived(imageQrText !== null && isSingleUrl(imageQrText));
   let recognized = $state.raw<ImageTextLine[]>();
   onMount(() => clipDetails.watchImageText(item.id, loadTextOnly, (lines) => (recognized = lines)));
@@ -96,9 +97,11 @@
 <div
   class:invisible={!loaded}
   class="flex min-h-24 items-center justify-center [container-type:size]"
-  style:height={imageQrText || (item.hasQr && !full) || (!loading && !full) || full?.truncated
+  style:height={(!loading && !full) || full?.truncated
     ? 'calc(100% - 4.5rem)'
-    : '100%'}
+    : reserveQr
+      ? 'calc(100% - 48px)'
+      : '100%'}
 >
   <div
     data-preview-image={item.id}

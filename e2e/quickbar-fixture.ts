@@ -29,7 +29,7 @@ export function useQuickbarMock() {
       imageVersion: undefined as string | undefined,
       imageWidth: null as number | null,
       imageHeight: null as number | null,
-      hasQr: false,
+      hasQr: undefined as boolean | undefined,
     }));
     const isLinkText = (text: string) => /^\s*https?:\/\/\S+\s*$/.test(text);
     const searchExample = 'ＡＢＣ 设计评审';
@@ -78,8 +78,7 @@ export function useQuickbarMock() {
       fileCount: 2,
     };
     clips[3].hasHtml = true;
-    clips[9] = { ...clips[2], id: 'clip-9', timestamp: clips[9].timestamp };
-    clips[2].hasQr = true;
+    clips[9] = { ...clips[2], id: 'clip-9', timestamp: clips[9].timestamp, hasQr: false };
     const agenda = document.createElement('canvas');
     agenda.width = 800;
     agenda.height = 520;

@@ -10,7 +10,7 @@
   } from '$lib/actions';
   import { actionIcons } from './quickbar/action-icons';
   import { growButton } from './quickbar/grow-button';
-  import { favoriteTemplate, MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
+  import { canBeTemplate, parseTemplate, MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
   import { SEARCH_INPUT_ID } from '$lib/constants';
   import CellGrid from '$lib/split/CellGrid.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
@@ -242,7 +242,7 @@
   );
 
   $effect(() => {
-    if (!body || !text || !matches.length || editingContent) return;
+    if (!body || !text || !matches.length || editingContent || layoutPending) return;
     const first = body.querySelector('pre mark');
     if (first)
       body.scrollTop +=
@@ -252,16 +252,24 @@
   });
 
   const textIsPartial = $derived(
-    full && !showExcerpt ? full.truncated : new TextEncoder().encode(text).length < itemBytes
+    full && !showExcerpt ? !!full.truncated : new TextEncoder().encode(text).length !== itemBytes
   );
-  const template = $derived(item && favoriteTemplate(item, full));
+  const template = $derived(
+    item && canBeTemplate(item) && !textIsPartial ? parseTemplate(text) : null
+  );
   const splitTable = trackSplitContent(
-    () => full,
+    () => (template ? null : full),
     () => !!item?.hasHtml
   );
   const split = $derived(splitTable());
-  const actionsPending = $derived(loading || split === undefined);
-  const sourceTable = $derived(split && split.columns && !showExcerpt && !template ? split : null);
+  const layoutPending = $derived.by(() => {
+    if (item?.contentType !== 'text' || template) return false;
+    if (split === undefined) return true;
+    if (!showExcerpt || (!loading && !full)) return false;
+    return item.hasHtml || text.includes('\t') || (canBeTemplate(item) && textIsPartial);
+  });
+  const actionsPending = $derived(loading || layoutPending);
+  const sourceTable = $derived(split && split.columns && !showExcerpt ? split : null);
   const plain = $derived(flipFormat !== clipActions.takesPlainText);
   const table = $derived(
     plain && (flipFormat || (item?.hasHtml && sourceTable?.text.trim() !== text.trim()))
@@ -307,7 +315,23 @@
   const buttons = $derived(
     actionsPending && !slowLoad && settled?.group === actionGroup ? settled.buttons : featured
   );
-  const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
+
+  function fitActionLabels(group: HTMLElement) {
+    void buttons;
+    const labels = [...group.querySelectorAll('span')].reverse();
+    const observer = new ResizeObserver(() => {
+      for (const label of labels) label.classList.remove('invisible');
+      for (const label of labels) {
+        if (group.scrollWidth <= group.clientWidth) break;
+        label.classList.add('invisible');
+      }
+    });
+    observer.observe(group);
+    for (const label of labels) observer.observe(label);
+    return () => observer.disconnect();
+  }
+
+  const color = $derived(itemType === 'text' && !layoutPending ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
   const isCode = $derived(
     item?.contentType === 'text' && !color && !template && looksLikeCode(text)
@@ -415,21 +439,14 @@
     if (item?.hasHtml) return 'paragraph';
     return /[\n\r\u2028\u2029]/.test(text) ? 'line' : 'sentence';
   });
-  const awaitingLayout = $derived(
-    showExcerpt &&
-      (!item?.content ||
-        item.isPinned ||
-        item.hasHtml ||
-        !!clipboardStore.displayQuery ||
-        text.includes('\t'))
-  );
   const parts = $derived(
     itemType === 'text' &&
       !isUrl &&
       !template &&
       !color &&
       !table &&
-      !awaitingLayout &&
+      !layoutPending &&
+      (!showExcerpt || (item?.content && !clipboardStore.displayQuery)) &&
       !textIsPartial &&
       split != null
       ? textParts(text, unit === 'sentence')
@@ -770,7 +787,7 @@
         <div
           bind:this={body}
           class="preview-body min-h-0 flex-1 overflow-auto overscroll-contain pl-[22px] pt-1 pb-5"
-          aria-busy={loading}
+          aria-busy={actionsPending}
         >
           {#if item.contentType === 'image'}
             {#key item.imageVersion}
@@ -825,13 +842,13 @@
                 </button>
               {/snippet}
             </CellGrid>
-          {:else}
+          {:else if !layoutPending}
             <TextPreview
               {text}
               {parts}
               {selected}
               {matches}
-              template={showExcerpt ? null : template}
+              {template}
               code={isCode}
               blocks={split ? split.blocks : undefined}
               rich={!!item.hasHtml && !plain && !isCode && !isUrl && !template}
@@ -953,12 +970,7 @@
             </button>
           </div>
         {:else}
-          <div
-            class="flex min-w-0 flex-1 items-center gap-0.5"
-            bind:clientWidth={actionWidth}
-            class:compact={actionWidth < (chinese || isUrl ? 207 : 240)}
-            class:icons={actionWidth < 158}
-          >
+          <div class="flex min-w-0 flex-1 items-center gap-0.5" bind:clientWidth={actionWidth}>
             {#if active}
               <button
                 type="button"
@@ -992,7 +1004,7 @@
                 </button>
               {/if}
             {:else}
-              <div class="featured flex min-w-0 gap-0.5">
+              <div class="featured flex min-w-0 flex-1 gap-0.5" {@attach fitActionLabels}>
                 {#each buttons as action (action.id)}
                   {@const current = featured.find((entry) => entry.id === action.id)}
                   {@const Icon = actionIcons[action.id]}
@@ -1018,7 +1030,7 @@
                     }}
                   >
                     <Icon size={16} class="shrink-0" />
-                    <span class="truncate">
+                    <span>
                       {action.id === 'edit'
                         ? chinese
                           ? '编辑'
@@ -1032,7 +1044,7 @@
               </div>
               <button
                 type="button"
-                class="qb-action ml-auto shrink-0"
+                class="qb-action shrink-0"
                 class:suggested={activeTip === 'menu'}
                 title={t.actions + ' ' + quickbarLabel('moreActions')}
                 aria-label={t.actions}
@@ -1171,12 +1183,15 @@
   .take {
     max-width: 62%;
   }
-  .compact .featured button:nth-child(2) span,
-  .icons .featured button span {
-    display: none;
-  }
-  .icons .featured .qb-action {
+  .featured .qb-action {
+    position: relative;
+    overflow: hidden;
+    flex: none;
+    gap: 4px;
     padding-inline: 5px;
+  }
+  .featured span:global(.invisible) {
+    position: absolute;
   }
   @media (prefers-reduced-motion: no-preference) {
     .pinned :global(svg) {

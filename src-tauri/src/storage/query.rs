@@ -18,6 +18,8 @@ pub(crate) enum PreviousCandidate {
     },
 }
 
+type ImageDimensions = (u32, u32);
+
 pub(super) const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
 pub(super) const CLIP_COLUMNS: &str =
     "id, content, thumbnail, content_type, timestamp, is_pinned, pin_order, label, source_app, html, original_text, copied_at, source_url, local_only, remote_files IS NOT NULL";
@@ -571,7 +573,7 @@ impl ClipStorage {
             highlights: None,
             image_width: None,
             image_height: None,
-            has_qr: false,
+            has_qr: None,
         })
     }
 
@@ -580,7 +582,7 @@ impl ClipStorage {
         table: &'static str,
         column: &'static str,
         rowid: i64,
-    ) -> Result<Option<(u32, u32)>> {
+    ) -> Result<Option<ImageDimensions>> {
         let blob = self
             .conn
             .blob_open(rusqlite::MAIN_DB, table, column, rowid, true)?;
@@ -598,11 +600,11 @@ impl ClipStorage {
             .map(Option::flatten)
     }
 
-    fn image_details(&self, id: &str) -> Result<(Option<(u32, u32)>, bool)> {
-        let (clip_rowid, annotation_rowid, has_qr): (i64, Option<i64>, bool) =
+    fn image_details(&self, id: &str) -> Result<(Option<ImageDimensions>, Option<bool>)> {
+        let (clip_rowid, annotation_rowid, has_qr): (i64, Option<i64>, Option<bool>) =
             self.conn.query_row(
                 "SELECT clips.rowid, annotations.rowid,
-                 EXISTS(SELECT 1 FROM image_qr WHERE clip_id = clips.id AND body IS NOT NULL)
+                 (SELECT body IS NOT NULL FROM image_qr WHERE clip_id = clips.id)
                  FROM clips
                  LEFT JOIN annotations ON annotations.clip_id = clips.id
                  WHERE clips.id = ?1",

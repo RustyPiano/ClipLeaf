@@ -763,6 +763,7 @@ test('image preview shows the thumbnail before the QR result and keeps the image
   await expect(image).toBeVisible();
   await expect(img).toHaveAttribute('src', /\/thumb\/clip-2\?v=original$/);
   await expect(image).toHaveCSS('animation-name', 'none');
+  const bounds = await image.boundingBox();
   await expect
     .poll(
       async () => (await calls(page, 'get_clip')).filter((call) => call.args.id === 'clip-2').length
@@ -774,6 +775,7 @@ test('image preview shows the thumbnail before the QR result and keeps the image
   await expect(img).toHaveAttribute('src', /\/thumb\/clip-2\?v=original$/);
   release();
   await expect(img).toHaveAttribute('src', /\/image\/clip-2\?v=original$/);
+  expect(await image.boundingBox()).toEqual(bounds);
   const src = await img.getAttribute('src');
   await page.evaluate(() => {
     const w = window as any;
@@ -782,6 +784,7 @@ test('image preview shows the thumbnail before the QR result and keeps the image
   });
   await expect(qr).toBeVisible();
   await expect(qr).toContainText('https://clipleaf.app/');
+  expect(await image.boundingBox()).toEqual(bounds);
   expect(await img.getAttribute('src')).toBe(src);
   expect(requests).toBe(1);
 });
