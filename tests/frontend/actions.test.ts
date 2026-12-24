@@ -208,7 +208,7 @@ describe('QuickBar actions', () => {
     for (const action of content(item, { ...detail('b\na?'), joinedText: 'b a?' })) {
       await runQuickAction({ ...action, run: (mode) => opened.push(mode) }, target);
     }
-    expect(opened).toEqual(['default', 'joinLines', 'sort', 'upper', 'filename']);
+    expect(opened).toEqual(['paste', 'joinLines', 'sort', 'upper', 'filename']);
   });
   test('available file names form a submenu and paths are direct', () => {
     const files = { ...item, contentType: 'files' as const };

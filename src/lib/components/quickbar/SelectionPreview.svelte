@@ -114,14 +114,13 @@
     const signal = getAbortSignal();
     const order = ids;
     const side = selectionOutput.horizontal;
-    const label = mergeAction!.label;
     void retry;
     loadingImage = true;
     async function generate() {
       try {
         const result = await clipActions.prepareImage(signal, order, side);
         if (!result || signal.aborted) return;
-        const decoded = await decodeResult(result, label);
+        const decoded = await decodeResult(result, mergeAction!.label);
         if (signal.aborted) return;
         image = decoded;
         return result;
@@ -140,7 +139,7 @@
     };
   });
 
-  export async function take(mode: PasteMode = 'default') {
+  export async function take(mode: PasteMode = clipActions.mode()) {
     if (busy || dragging || error) return;
     if (stitch) {
       const revision = selectionStore.beginUse();
@@ -362,9 +361,7 @@
           {:else if template}
             <TemplateFields
               missing={pendingTake?.missing}
-              onEdit={() => {
-                if (pendingTake) pendingTake.missing = undefined;
-              }}
+              onEdit={() => selectionStore.editFields()}
               {template}
               bind:values={selectionOutput.values}
               onSubmit={(opposite) => clipActions.submitSelection(opposite)}
@@ -423,7 +420,7 @@
           disabled={busy || !!error}
           data-tip={paste ? t.copy : t.paste}
           data-tip-keys={quickbarLabel('oppositeAction')}
-          onclick={() => take('opposite')}
+          onclick={() => take(clipActions.mode(true))}
         >
           {paste ? t.copy : t.paste}
         </button>

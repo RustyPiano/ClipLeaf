@@ -325,6 +325,33 @@ describe('clipboard store races', () => {
     expect([...selectionStore.selectedIds]).toEqual(['kept-recent']);
   });
 
+  test('failed deletes keep their rows and do not replace the last undo', async () => {
+    const ids = ['first', 'second', 'third'];
+    const deleted: string[] = [];
+    const restored: string[] = [];
+    const rows = ids.map((id) => clip({ id }));
+    clipboardStore.recentItems = rows;
+    installTauriInvoke(async (cmd, args) => {
+      if (cmd === 'delete_clip') {
+        deleted.push(String(args?.id));
+        if (args?.id !== 'second') throw new Error('failed');
+      }
+      if (cmd === 'undo_delete_clip') restored.push(String(args?.id));
+      if (cmd === 'get_recent_clips') return recentPage(rows);
+      if (cmd === 'get_pinned_clips') return [];
+      return null;
+    });
+    const pending = ids.map((id) => clipboardStore.deleteItem(id));
+    expect(deleted).toEqual(['first']);
+    await Promise.all(pending);
+    expect(deleted).toEqual(ids);
+    expect(clipboardStore.recentItems.map((row) => row.id)).toEqual(['first', 'third']);
+    expect(clipboardStore.undo()).toBe(true);
+    expect(restored).toEqual(['second']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(clipboardStore.recentItems).toEqual(rows);
+  });
+
   test('late delete removes stale matches without cancelling the next search or filter', async () => {
     let finishDelete!: () => void;
     let finishSearch!: (items: ClipItem[]) => void;
@@ -397,8 +424,8 @@ describe('clipboard store races', () => {
       calls.push({ cmd, args });
       return 'copied';
     });
-    expect(await clipActions.useDraft('converted', 'opposite')).toBe(true);
-    expect(calls).toEqual([{ cmd: 'use_draft', args: { text: 'converted', mode: 'opposite' } }]);
+    expect(await clipActions.useDraft('converted', 'copy')).toBe(true);
+    expect(calls).toEqual([{ cmd: 'use_draft', args: { text: 'converted', mode: 'copy' } }]);
   });
 
   test('fragments retain blank cells without consuming the record selection', async () => {
@@ -425,10 +452,10 @@ describe('clipboard store races', () => {
       selectionStore.toggleSelected('second');
       selectionStore.toggleSelected('first');
       selectionStore.retain([...selectionStore.selectedIds].map((id) => clip({ id })));
-      await clipActions.useSelectedClips('opposite', { layout });
+      await clipActions.useSelectedClips('copy', { layout });
       expect(calls.at(-1)).toEqual({
         cmd: 'paste_clips',
-        args: { ids: ['second', 'first'], mode: 'opposite', layout },
+        args: { ids: ['second', 'first'], mode: 'copy', layout },
       });
       expect(selectionStore.selectedIds.size).toBe(0);
     }
@@ -520,16 +547,16 @@ describe('clipboard store races', () => {
         ['read_clipboard_text', {}],
         [
           'paste_clip',
-          { id: item.id, mode: 'opposite', plain: true, templateText: 'private / private' },
+          { id: item.id, mode: 'copy', plain: true, templateText: 'private / private' },
         ],
       ]);
       expect(saved).toEqual(['learned-favorite=3']);
       clipboard = '';
       calls.length = 0;
-      await clipActions.useClip(item, 'default', { plain: false });
+      await clipActions.useClip(item, 'paste', { plain: false });
       expect(selectionStore.pendingTake).toMatchObject({ item, values: ['', ''] });
       expect(calls.map(([cmd]) => cmd)).toEqual(['read_clipboard_text']);
-      await clipActions.useClip(item, 'default', { literal: true });
+      await clipActions.useClip(item, 'paste', { literal: true });
       expect(calls.map(([cmd]) => cmd)).toEqual(['read_clipboard_text', 'paste_clip']);
       expect(calls.at(-1)?.[1]?.templateText).toBeUndefined();
     } finally {
@@ -576,15 +603,15 @@ describe('clipboard store races', () => {
     });
 
     const item = clip({ id: 'c1' });
-    await clipActions.useClip(item, 'default', { plain: true });
-    await clipActions.useClip(item, 'default');
+    await clipActions.useClip(item, 'paste', { plain: true });
+    await clipActions.useClip(item, 'paste');
     clipboardStore.pasteFormat = 'takePlain';
-    await clipActions.useClip(item, 'default');
+    await clipActions.useClip(item, 'paste');
     clipboardStore.pasteFormat = 'globalPlain';
-    await clipActions.useClip(item, 'default');
+    await clipActions.useClip(item, 'paste');
 
     const pastes = calls.filter((entry) => entry.cmd === 'paste_clip');
-    expect(pastes[0].args).toEqual({ id: 'c1', mode: 'default', plain: true });
+    expect(pastes[0].args).toEqual({ id: 'c1', mode: 'paste', plain: true });
     expect(pastes.map((entry) => entry.args?.plain)).toEqual([true, false, true, true]);
   });
 
@@ -611,18 +638,18 @@ describe('clipboard store races', () => {
     const item = clip({ id: 'c1' });
 
     clipboardStore.autoPaste = true;
-    await clipActions.useClip(item, 'default');
+    await clipActions.useClip(item, 'paste');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
     expect(toastStore.toasts.at(-1)?.type).toBe('error');
 
-    await clipActions.useClip(item, 'opposite');
+    await clipActions.useClip(item, 'copy');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.copyFailed);
 
     clipboardStore.autoPaste = false;
-    await clipActions.useClip(item, 'default');
+    await clipActions.useClip(item, 'copy');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.copyFailed);
 
-    await clipActions.useClip(item, 'opposite');
+    await clipActions.useClip(item, 'paste');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
   });
 
@@ -722,11 +749,11 @@ describe('clipboard store races', () => {
       ]);
       expect([...selectionStore.selectedIds]).toEqual(['a']);
       selectionStore.toggleSelected('b');
-      await clipActions.useSelectedClips('opposite');
+      await clipActions.useSelectedClips('copy');
       expect(calls.slice(3)).toEqual([
         ['begin_image', { ids: ['a', 'b'] }],
         ['prepare_image', { horizontal: true, token: 7 }],
-        ['use_image_result', { token: 7, tier: null, mode: 'opposite', name: undefined }],
+        ['use_image_result', { token: 7, tier: null, mode: 'copy', name: undefined }],
       ]);
       expect(selectionStore.selectedIds.size).toBe(0);
     } finally {
@@ -843,8 +870,8 @@ describe('clipboard store races', () => {
     selectionStore.toggleSelected('second');
     selectionStore.toggleSelected('third');
     selectionStore.retain([...selectionStore.selectedIds].map((id) => clip({ id })));
-    await clipActions.useSelectedClips('opposite');
-    expect(calls).toEqual([{ ids: ['first', 'second', 'third'], mode: 'opposite' }]);
+    await clipActions.useSelectedClips('copy');
+    expect(calls).toEqual([{ ids: ['first', 'second', 'third'], mode: 'copy' }]);
     expect(selectionStore.selectedIds.size).toBe(0);
 
     fail = true;
@@ -852,7 +879,7 @@ describe('clipboard store races', () => {
     selectionStore.toggleSelected('a');
     selectionStore.toggleSelected('b');
     selectionStore.retain([...selectionStore.selectedIds].map((id) => clip({ id })));
-    await clipActions.useSelectedClips('default');
+    await clipActions.useSelectedClips('paste');
     expect(toastStore.toasts.at(-1)?.message).toContain(i18n.t.pasteFailed);
     expect(toastStore.toasts.at(-1)?.type).toBe('error');
     expect([...selectionStore.selectedIds]).toEqual(['a', 'b']);

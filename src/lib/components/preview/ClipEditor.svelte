@@ -40,14 +40,9 @@
     editor.focus();
   }
 
-  let savingContent = $state(false);
+  const savingContent = $derived(clipboardStore.savingContentIds.has(itemId));
   const t = $derived(i18n.t);
-  const contentDraft = $derived(clipboardStore.contentDrafts[itemId] ?? '');
-
-  function finishEdit(id: string) {
-    clipboardStore.clearContentDraft(id);
-    if (clipboardStore.editingClipId === id) clipboardStore.editingClipId = null;
-  }
+  const contentDraft = $derived(clipboardStore.contentDrafts[itemId]?.text ?? '');
 
   function cancelEditContent() {
     const id = itemId;
@@ -63,36 +58,30 @@
           clipboardStore.editingClipId = id;
         }
       );
-    finishEdit(itemId);
+    clipboardStore.clearContentDraft(itemId);
     document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
   }
 
-  async function useDraftOnce() {
+  async function submit(useOnce: boolean) {
     if (savingContent || !contentDraft.trim()) return;
     const id = itemId;
-    savingContent = true;
+    const draft = clipboardStore.contentDrafts[id];
+    const current = () =>
+      editor?.isConnected && itemId === id && clipboardStore.contentDrafts[id] === draft;
+    clipboardStore.savingContentIds.add(id);
     try {
-      if (await clipActions.useClip(item, 'default', { draft: contentDraft })) {
+      if (useOnce) {
+        if (!(await clipActions.useClip(item, clipActions.mode(), { draft: draft.text }))) return;
         onLearn('edit');
-        finishEdit(id);
-      }
-    } finally {
-      savingContent = false;
-    }
-  }
-
-  async function saveContent() {
-    if (savingContent || !contentDraft.trim()) return;
-    savingContent = true;
-    const targetId = itemId;
-    try {
-      await clipboardStore.updateClipContent(item, contentDraft);
-      finishEdit(targetId);
-      document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
+      } else await clipboardStore.updateClipContent(item, draft.text, current);
+      const restoreFocus =
+        current() && editor.closest('[data-row-editor]')?.contains(document.activeElement);
+      if (clipboardStore.clearContentDraft(id, draft) && restoreFocus)
+        document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
     } catch (error) {
       toastStore.add(userError(error), 'error');
     } finally {
-      savingContent = false;
+      clipboardStore.savingContentIds.delete(id);
     }
   }
 </script>
@@ -103,7 +92,6 @@
     aria-label={t.editContent}
     class="min-h-0 flex-1 resize-none bg-transparent px-[22px] pt-1 pb-5 text-base leading-[1.8] text-foreground caret-[var(--pin-accent)] focus-visible:outline-none"
     value={contentDraft}
-    disabled={savingContent}
     oninput={(event) => {
       clipboardStore.setContentDraft(itemId, event.currentTarget.value);
     }}
@@ -115,10 +103,10 @@
         cancelEditContent();
       } else if (quickbarAction(event) === 'oppositeAction') {
         event.preventDefault();
-        if (!event.repeat) void useDraftOnce();
+        if (!event.repeat) void submit(true);
       } else if (quickbarAction(event) === 'save') {
         event.preventDefault();
-        void saveContent();
+        void submit(false);
       }
     }}></textarea>
   <footer class="qb-takebar">
@@ -140,9 +128,10 @@
       type="button"
       class="qb-action ml-auto"
       disabled={savingContent || !contentDraft.trim()}
+      onmousedown={(event) => event.preventDefault()}
       data-tip={t.save}
       data-tip-keys={quickbarLabel('save')}
-      onclick={() => void saveContent()}
+      onclick={() => void submit(false)}
     >
       {t.save}
     </button>
@@ -150,7 +139,8 @@
       type="button"
       class="qb-go"
       disabled={savingContent || !contentDraft.trim()}
-      onclick={() => void useDraftOnce()}
+      onmousedown={(event) => event.preventDefault()}
+      onclick={() => void submit(true)}
     >
       <span>{clipboardStore.autoPaste ? t.pasteOnce : t.copyOnce}</span>
       <kbd aria-hidden="true">{quickbarLabel('oppositeAction')}</kbd>

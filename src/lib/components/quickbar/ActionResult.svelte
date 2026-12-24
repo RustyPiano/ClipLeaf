@@ -8,7 +8,7 @@
   import { fade } from '$lib/motion';
   import { decodeResult, showResult, type ResultImage } from './result-image';
   import { growButton } from './grow-button';
-  import { matchingOption, takesPaste, type Action } from '$lib/actions';
+  import { matchingOption, actionMode, type Action } from '$lib/actions';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
   import { i18n } from '$lib/i18n';
   import { quickbarLabels } from '$lib/i18n/quickbar';
@@ -17,7 +17,7 @@
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { selectionOutput } from '$lib/stores/selection-output.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
-  import type { ImagePreview, PasteMode } from '$lib/types';
+  import type { ImagePreview } from '$lib/types';
   import { looksLikeCode } from '$lib/utils/clip-items';
   import { formatBytes } from '$lib/utils/format-bytes';
   import { shortcutLabel } from '$lib/utils/shortcut';
@@ -41,6 +41,7 @@
   } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
+  const imageAction = $derived(!!current.imagePreview);
   const compress = $derived(current.id === 'compress');
   let ready = $state(false);
   let choices = $state.raw<ImagePreview[]>([]);
@@ -101,8 +102,9 @@
   let previewSignal: AbortSignal;
   const previewLimit = $derived(current.id === 'imageText' ? result.length : 1048576);
   const code = $derived(looksLikeCode(result));
-  const primary = $derived(takesPaste(current) ? t.paste : t.copy);
-  const alternate = $derived(takesPaste(current) ? t.copy : t.paste);
+  const paste = $derived(actionMode(current) === 'paste');
+  const primary = $derived(paste ? t.paste : t.copy);
+  const alternate = $derived(paste ? t.copy : t.paste);
 
   async function loadChoices(first: ImagePreview, signal: AbortSignal) {
     if (first.tier === 2) return;
@@ -138,7 +140,7 @@
   }
 
   $effect.pre(() => {
-    const action = current;
+    const action = imageAction ? untrack(() => current) : current;
     const signal = getAbortSignal();
     previewSignal = signal;
     const selectedOption = compress ? 0 : optionId;
@@ -174,26 +176,23 @@
     };
   });
 
-  export async function take(mode: PasteMode = 'default') {
-    if (clipActions.isUsing || store.interactionPending || (mode === 'opposite' && !current.take))
-      return;
+  export async function take(opposite = false) {
+    if (clipActions.isUsing || store.interactionPending || (opposite && !current.take)) return;
+    const mode = actionMode(current, opposite);
     const revision = selectionStore.beginUse();
     const chosen = optionId;
     if (waitForDetail && (!(await waitForDetail()) || !selectionStore.isCurrentUse(revision)))
       return;
+    let selected;
+    do {
+      if (chosen !== optionId) return;
+      selected = request;
+      await selected;
+      if (!selectionStore.isCurrentUse(revision) || previewSignal.aborted || errorMessage) return;
+    } while (selected !== request);
     if (chosen !== optionId) return;
     const action = current;
     const signal = previewSignal;
-    const selected = request;
-    await selected;
-    if (
-      signal.aborted ||
-      selected !== request ||
-      !selectionStore.isCurrentUse(revision) ||
-      action !== current ||
-      errorMessage
-    )
-      return;
     try {
       if (action.imagePreview && !image) return;
       if (compress && choices.length && image?.tier !== choices[option].tier) return;
@@ -234,7 +233,7 @@
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (quickbarAction(event) === 'copy' && current.take && !window.getSelection()?.toString()) {
       event.preventDefault();
-      if (!event.repeat) void take(takesPaste(current) ? 'opposite' : 'default');
+      if (!event.repeat) void take(paste);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
@@ -243,8 +242,7 @@
       changeOption(event.key === 'ArrowLeft' ? -1 : 1);
     } else if (event.key === 'Enter' && !(event.target as HTMLElement).closest('button')) {
       event.preventDefault();
-      if (!event.repeat)
-        void take(quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default');
+      if (!event.repeat) void take(quickbarAction(event) === 'oppositeAction');
     }
   }
 </script>
@@ -386,7 +384,7 @@
           data-tip-keys={quickbarLabel('oppositeAction')}
           {disabled}
           onmousedown={(e) => e.preventDefault()}
-          onclick={() => take('opposite')}
+          onclick={() => take(true)}
         >
           {alternate}
         </button>{/if}

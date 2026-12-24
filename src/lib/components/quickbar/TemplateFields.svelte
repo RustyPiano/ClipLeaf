@@ -117,7 +117,7 @@
             toastStore.add(i18n.t.mergeTooLarge, 'error');
             return;
           }
-          values[index] = next[index];
+          values = next;
           onEdit();
         }}
         autocomplete="off"

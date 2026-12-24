@@ -126,6 +126,6 @@ test.describe('image text', () => {
     await page.keyboard.press('Enter');
     await expect
       .poll(() => calls(page, 'use_draft'))
-      .toEqual([{ cmd: 'use_draft', args: { mode: 'default', text } }]);
+      .toEqual([{ cmd: 'use_draft', args: { mode: 'paste', text } }]);
   });
 });

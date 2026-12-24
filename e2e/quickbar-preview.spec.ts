@@ -29,7 +29,7 @@ test('rich preview uses only matching text for heading and list styling', async 
     .poll(async () => (await calls(page, 'paste_clip'))[0]?.args)
     .toEqual({
       id: 'split-example',
-      mode: 'default',
+      mode: 'paste',
       plain: true,
     });
 });
@@ -120,7 +120,7 @@ test('preview picks sentences and clears a partial selection before leaving', as
   await panel.locator('footer .qb-go').click();
   await expect
     .poll(() => calls(page, 'use_draft'))
-    .toEqual([{ cmd: 'use_draft', args: { text: '第二句！', mode: 'default' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { text: '第二句！', mode: 'paste' } }]);
   expect(await calls(page, 'paste_clip')).toEqual([]);
 });
 
@@ -145,7 +145,7 @@ test('selected table cells retain row and column boundaries', async ({ page }) =
       {
         cmd: 'use_draft',
         args: {
-          mode: 'copy',
+          mode: 'copyAndStay',
           plain: false,
           cells: [
             ['002', '30'],
@@ -168,9 +168,7 @@ test('file preview sends selected indices instead of file names', async ({ page 
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'use_file_selection'))
-    .toEqual([
-      { cmd: 'use_file_selection', args: { mode: 'default', id: 'clip-4', indices: [1] } },
-    ]);
+    .toEqual([{ cmd: 'use_file_selection', args: { mode: 'paste', id: 'clip-4', indices: [1] } }]);
   expect(await calls(page, 'paste_clip', 'use_draft')).toEqual([]);
 });
 
@@ -181,7 +179,7 @@ test('one click on recognized text pastes a complete line', async ({ page }) => 
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'use_draft'))
-    .toEqual([{ cmd: 'use_draft', args: { mode: 'default', text: 'Review  design notes' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { mode: 'paste', text: 'Review  design notes' } }]);
 });
 
 test('clicking the current row uses the selected line only', async ({ page }) => {
@@ -190,7 +188,7 @@ test('clicking the current row uses the selected line only', async ({ page }) =>
   await page.locator('#clip-item-split-example .clip-hit').click();
   await expect
     .poll(() => calls(page, 'use_draft'))
-    .toEqual([{ cmd: 'use_draft', args: { text: 'Second line', mode: 'default' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { text: 'Second line', mode: 'paste' } }]);
   expect(await calls(page, 'paste_clip')).toEqual([]);
 });
 
@@ -261,7 +259,7 @@ test('clicked template occurrence is editable, and edited template can be used o
   await who.press('Enter');
   await expect
     .poll(() => calls(page, 'use_draft'))
-    .toEqual([{ cmd: 'use_draft', args: { text: 'Hey Jay · Offer', mode: 'default' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { text: 'Hey Jay · Offer', mode: 'paste' } }]);
   expect(await calls(page, 'save_plain_copy', 'update_clip_content')).toEqual([]);
 });
 
@@ -311,7 +309,7 @@ test('photo metadata removal persists across menus and closing the preview', asy
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => (await calls(page, 'paste_clip'))[0]?.args)
-    .toEqual({ id: 'clip-8', mode: 'default', plain: false });
+    .toEqual({ id: 'clip-8', mode: 'paste', plain: false });
 });
 
 test('expanded image keeps selected text and limits zoom to 8x', async ({ page }) => {
@@ -331,7 +329,7 @@ test('expanded image keeps selected text and limits zoom to 8x', async ({ page }
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'use_draft'))
-    .toEqual([{ cmd: 'use_draft', args: { text: 'Review  design notes', mode: 'default' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { text: 'Review  design notes', mode: 'paste' } }]);
   expect(await calls(page, 'save_annotation', 'paste_clip')).toEqual([]);
 });
 
@@ -348,7 +346,7 @@ test('mixed rich content keeps notes around the table in the preview', async ({ 
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'use_draft'))
-    .toEqual([{ cmd: 'use_draft', args: { text: 'A\tB', mode: 'default' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { text: 'A\tB', mode: 'paste' } }]);
 });
 
 test('word selection survives expanding and panning an image', async ({ page }) => {
@@ -369,7 +367,7 @@ test('word selection survives expanding and panning an image', async ({ page }) 
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'use_draft', 'paste_clip'))
-    .toEqual([{ cmd: 'use_draft', args: { text: 'Review', mode: 'default' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { text: 'Review', mode: 'paste' } }]);
 });
 
 test('making a field uses editor offsets after a Windows line break', async ({ page }) => {
@@ -420,7 +418,7 @@ for (const sequence of [false, true]) {
           .poll(async () => (await calls(page, 'paste_clips'))[0]?.args)
           .toEqual({
             ids: ['clip-8', 'clip-4'],
-            mode: 'default',
+            mode: 'paste',
             bundleFiles: true,
           });
       }
@@ -483,5 +481,5 @@ test('undoing a deletion restores the photo privacy choice', async ({ page }) =>
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => (await calls(page, 'paste_clip'))[0]?.args)
-    .toEqual({ id: 'clip-8', mode: 'default', plain: false });
+    .toEqual({ id: 'clip-8', mode: 'paste', plain: false });
 });

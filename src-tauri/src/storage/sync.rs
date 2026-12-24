@@ -925,7 +925,7 @@ impl Floor {
     }
 }
 
-fn mark_dirty(db: &Connection, key: &str) -> Result<()> {
+pub(super) fn mark_dirty(db: &Connection, key: &str) -> Result<()> {
     db.execute("INSERT OR IGNORE INTO sync_dirty(key) VALUES(?1)", [key])?;
     Ok(())
 }
@@ -1513,12 +1513,7 @@ impl ClipStorage {
         } else {
             deletions(&self.conn)?
         };
-        let held = self
-            .deleted
-            .as_ref()
-            .and_then(|d| d.origin.as_ref())
-            .filter(|o| o.remote())
-            .and_then(|o| o.key.as_ref());
+        let held = self.held_delete_key();
         for tombstone in deleted {
             let d = tombstone.deleted.as_ref().unwrap();
             if d.favorite_only && !share {
@@ -1527,7 +1522,7 @@ impl ClipStorage {
                 }
                 continue;
             }
-            if held == Some(&tombstone.key) && d.stamp.device == me {
+            if held == Some(tombstone.key.as_str()) && d.stamp.device == me {
                 omitted.insert(d.stamp.seq, d.stamp.seq);
                 continue;
             }
@@ -1568,14 +1563,16 @@ impl ClipStorage {
         })
     }
 
-    pub fn expire_delete(&mut self) -> Result<()> {
-        if let Some(key) = self
-            .deleted
+    pub(super) fn held_delete_key(&self) -> Option<&str> {
+        self.deleted
             .as_ref()
             .and_then(|d| d.origin.as_ref())
             .filter(|o| o.remote())
             .and_then(|o| o.key.as_deref())
-        {
+    }
+
+    pub fn expire_delete(&mut self) -> Result<()> {
+        if let Some(key) = self.held_delete_key() {
             mark_dirty(&self.conn, key)?;
         }
         self.deleted = None;

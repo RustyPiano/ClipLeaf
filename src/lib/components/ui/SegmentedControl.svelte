@@ -11,6 +11,7 @@
     options,
     value,
     onSelect,
+    onReselect,
     id,
     labelledBy,
     label,
@@ -21,6 +22,7 @@
     options: readonly SegmentOption<T>[];
     value: T;
     onSelect: (value: T) => void;
+    onReselect?: () => void;
     id?: string;
     labelledBy?: string;
     label?: string;
@@ -116,7 +118,8 @@
         selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
       ]}
       onclick={() => {
-        if (!selected) onSelect(option.value);
+        if (selected) onReselect?.();
+        else onSelect(option.value);
       }}
       onkeydown={(event) => handleKeyDown(event, index)}
     >

@@ -121,11 +121,11 @@ pub async fn use_clip_file(
     state: State<'_, AppState>,
     id: String,
     name: Option<String>,
-    mode: String,
+    mode: paste::PasteMode,
     text: Option<String>,
 ) -> Result<UseOutcome, String> {
     let storage = state.storage.clone();
-    paste::use_output(&app, &state, &mode, move |writer| {
+    paste::use_output(&app, &state, mode, move |writer| {
         let mut item = source(&storage, &id)?;
         if let Some(text) = text {
             if name.is_none() || item.content_type != ContentType::Text {
@@ -304,10 +304,10 @@ pub async fn use_image_result(
     token: u32,
     tier: Option<usize>,
     name: Option<String>,
-    mode: String,
+    mode: paste::PasteMode,
 ) -> Result<UseOutcome, String> {
     let storage = state.storage.clone();
-    paste::use_output(&app, &state, &mode, move |writer| {
+    paste::use_output(&app, &state, mode, move |writer| {
         let storage = storage.lock().unwrap();
         if let Some(tier) = tier {
             let name = name.ok_or("Missing filename")?;

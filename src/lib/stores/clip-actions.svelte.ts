@@ -69,6 +69,10 @@ class ClipActions {
   useCount = $state(0);
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
+  mode(opposite = false): PasteMode {
+    return clipboardStore.autoPaste !== opposite ? 'paste' : 'copy';
+  }
+
   get alternateFormatLabel(): string {
     const t = i18n.t;
     if (clipboardStore.autoPaste) return this.takesPlainText ? t.pasteRich : t.pastePlain;
@@ -103,7 +107,7 @@ class ClipActions {
     return clipboardStore.pasteFormat !== 'original';
   }
 
-  async useClip(item: ClipItem, mode: PasteMode = 'default', options: TakeOptions = {}) {
+  async useClip(item: ClipItem, mode: PasteMode = this.mode(), options: TakeOptions = {}) {
     return this.takeSingle(item, mode, options);
   }
 
@@ -247,7 +251,7 @@ class ClipActions {
       return true;
     } catch (error) {
       if (error === 'use_cancelled') return false;
-      const isPaste = sequence || (mode === 'default') === clipboardStore.autoPaste;
+      const isPaste = sequence || mode === 'paste';
       const failure = isPaste ? 'pasteFailed' : 'copyFailed';
       toastStore.add(userError(error, failure), 'error');
       return false;
@@ -256,16 +260,20 @@ class ClipActions {
     }
   }
 
-  useDraft(text: string, mode: PasteMode = 'default') {
+  useDraft(text: string, mode: PasteMode = this.mode()) {
     return this.performUse('use_draft', { text, mode }, mode);
   }
 
   useCells(cells: string[][], mode: PasteMode, plain: boolean, copyOnly: boolean) {
-    return this.performUse('use_draft', { cells, mode: copyOnly ? 'copy' : mode, plain }, mode);
+    return this.performUse(
+      'use_draft',
+      { cells, mode: copyOnly ? 'copyAndStay' : mode, plain },
+      mode
+    );
   }
 
   startFiles(item: ClipItem, indices: number[]) {
-    return this.performUse('start_file_sequence', { id: item.id, indices }, 'default', [item]);
+    return this.performUse('start_file_sequence', { id: item.id, indices }, 'paste', [item]);
   }
 
   useFiles(item: ClipItem, indices: number[], mode: PasteMode, copyOnly: boolean) {
@@ -274,7 +282,7 @@ class ClipActions {
       {
         id: item.id,
         indices,
-        mode: copyOnly ? 'copy' : mode,
+        mode: copyOnly ? 'copyAndStay' : mode,
       },
       mode,
       [item]
@@ -358,28 +366,28 @@ class ClipActions {
 
   submitSelection(opposite: boolean) {
     const pending = selectionStore.pendingSelection;
-    const mode = pending?.mode ?? 'default';
+    const mode = pending?.mode ?? this.mode();
     return this.useSelection(
       pending?.intent ?? 'paste_clips',
-      opposite ? (mode === 'default' ? 'opposite' : 'default') : mode,
+      opposite ? (mode === 'paste' ? 'copy' : 'paste') : mode,
       pending?.options
     );
   }
 
   async startSequence() {
     if (selectionStore.selectedIds.size < 2) return;
-    return this.useSelection('start_paste_sequence', 'default');
+    return this.useSelection('start_paste_sequence', 'paste');
   }
 
   startFragments(fragments: string[]) {
-    return this.performUse('start_fragment_sequence', { fragments }, 'default');
+    return this.performUse('start_fragment_sequence', { fragments }, 'paste');
   }
 
   copySelectedClips() {
-    return this.useSelection('copy', clipboardStore.autoPaste ? 'opposite' : 'default');
+    return this.useSelection('copy', 'copy');
   }
 
-  useSelectedClips(mode: PasteMode = 'default', output?: SelectionOutput) {
+  useSelectedClips(mode: PasteMode = this.mode(), output?: SelectionOutput) {
     return this.useSelection('paste_clips', mode, output);
   }
 
@@ -399,7 +407,7 @@ class ClipActions {
     const kind = selectionKind(selected);
     const sequence = intent === 'start_paste_sequence' || (kind === 'sequence' && !options);
     const command = sequence ? 'start_paste_sequence' : 'paste_clips';
-    if (sequence && (intent === 'copy' || (mode === 'opposite' && clipboardStore.autoPaste))) {
+    if (sequence && intent === 'copy') {
       toastStore.add(
         i18n.locale === 'zh-CN'
           ? '这些内容不能一起复制，可以逐条粘贴'
@@ -522,11 +530,7 @@ class ClipActions {
   }
 
   async copyToClipboard(item: ClipItem, action: CopyAction = 'copy'): Promise<boolean> {
-    const succeeded = await this.takeSingle(
-      item,
-      clipboardStore.autoPaste ? 'opposite' : 'default',
-      { action, copyOnly: true }
-    );
+    const succeeded = await this.takeSingle(item, 'copy', { action, copyOnly: true });
     if (succeeded && action !== 'copy') {
       toastStore.add(i18n.t.copied, 'success');
     }

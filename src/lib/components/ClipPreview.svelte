@@ -86,7 +86,6 @@
     cyclingLabel,
     onOpenImage,
     previewTransfer,
-    onUseSelection,
     narrow,
     onBack,
     activeTip,
@@ -101,7 +100,6 @@
     cyclingLabel?: string | null;
     onOpenImage: () => void;
     previewTransfer?: RemoteFilesProgress;
-    onUseSelection: () => void;
     narrow: boolean;
     onBack: () => void;
     activeTip: string | null;
@@ -430,7 +428,11 @@
       toastStore.add(t.cannotEditTruncated, 'error');
       return;
     }
-    clipboardStore.setContentDraft(targetId, clipboardStore.contentDrafts[targetId] ?? loaded.text);
+    selectionStore.selectedId = targetId;
+    clipboardStore.setContentDraft(
+      targetId,
+      clipboardStore.contentDrafts[targetId]?.text ?? loaded.text
+    );
     clipboardStore.editingClipId = targetId;
   }
 
@@ -640,7 +642,11 @@
 
   const localSelection = $derived({ itemId, selected, exact, flipFormat });
 
-  export async function take(mode: PasteMode = 'default', alternate = false, copyOnly = false) {
+  export async function take(
+    mode: PasteMode = clipActions.mode(),
+    alternate = false,
+    copyOnly = false
+  ) {
     if (!item || blocked || clipboardStore.interactionPending || clipActions.isUsing) return;
     const plainCopy = !active && flipFormat && !alternate && copyOnly && plain;
     if (refreshing || (active && (loading || split)) || plainCopy) {
@@ -673,7 +679,6 @@
       if (flipFormat && !alternate) {
         await clipActions.useClip(item, mode, { plain });
       } else if (copyOnly) await handleCopy();
-      else if (mode === 'default') onUseSelection();
       else await clipActions.useClip(item, mode);
       return;
     }
@@ -703,10 +708,9 @@
     if (action === 'copy') {
       if (search && search.selectionStart !== search.selectionEnd) return false;
       if (!active && !window.getSelection()?.isCollapsed) return false;
-      if (!event.repeat) void take(clipboardStore.autoPaste ? 'opposite' : 'default', false, true);
+      if (!event.repeat) void take('copy', false, true);
     } else if ((hasSelection() || refreshing) && event.key === 'Enter') {
-      if (!event.repeat)
-        void take(action === 'oppositeAction' ? 'opposite' : 'default', event.altKey);
+      if (!event.repeat) void take(clipActions.mode(action === 'oppositeAction'), event.altKey);
     } else if (
       plainKey &&
       event.key.startsWith('Arrow') &&
@@ -909,7 +913,7 @@
               blocks={split ? split.blocks : undefined}
               rich={!!item.hasHtml && !plain && !isCode && !isUrl && !template}
               link={isUrl}
-              onFill={(start) => void clipActions.useClip(item, 'default', { start })}
+              onFill={(start) => void clipActions.useClip(item, clipActions.mode(), { start })}
             />
           {/if}
 
@@ -1127,7 +1131,7 @@
               data-tip-keys={quickbarLabel('oppositeAction')}
               disabled={clipActions.isUsing || blocked}
               onmousedown={(event) => event.preventDefault()}
-              onclick={() => take('opposite', false, clipboardStore.autoPaste)}
+              onclick={() => take(clipActions.mode(true), false, clipboardStore.autoPaste)}
             >
               <SwapLabel
                 value={!clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
@@ -1148,7 +1152,7 @@
               data-tip-clipped
               disabled={clipActions.isUsing || blocked}
               onmousedown={(event) => event.preventDefault()}
-              onclick={() => take('default')}
+              onclick={() => take()}
             >
               {#if targetIcon}<img src={targetIcon} alt="" width="18" height="18" />{/if}
               <span>{primary}</span>

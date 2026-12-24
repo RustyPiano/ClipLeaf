@@ -573,7 +573,7 @@
     else if (action === 'redo') step(true);
     else if (!mod && /^[1-6]$/.test(name)) choose(tools[Number(name) - 1]);
     else if (action === 'copy') {
-      if (!event.repeat) void finish(clipboardStore.autoPaste ? 'opposite' : 'default');
+      if (!event.repeat) void finish('copy');
     } else if (name === ' ' && !(event.target instanceof HTMLButtonElement)) {
       if (!event.repeat && view.scale === minimum.scale && !canSave) void cancel();
       else space = true;

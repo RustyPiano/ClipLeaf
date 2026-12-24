@@ -1,6 +1,12 @@
 <script lang="ts">
   import { getAbortSignal, onMount, tick } from 'svelte';
-  import { selectionActions, actionGroups, runQuickAction, type ActionHost } from '$lib/actions';
+  import {
+    actionMode,
+    selectionActions,
+    actionGroups,
+    runQuickAction,
+    type ActionHost,
+  } from '$lib/actions';
   import { ArrowLeft, ChevronRight } from 'lucide-svelte';
   import { actionIcons } from './action-icons';
   import { createHighlight } from './highlight';
@@ -279,6 +285,7 @@
       else input.focus();
       return;
     }
+    const mode = actionMode(entry, !!event && quickbarAction(event) === 'oppositeAction');
     if (full && (reading || status)) {
       const revision = selectionStore.beginUse();
       if (!(await waitForDetail()) || !selectionStore.isCurrentUse(revision)) return;
@@ -287,13 +294,7 @@
       entry = latest;
     }
     close();
-    void runQuickAction(
-      entry,
-      host,
-      full?.text,
-      event && quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default',
-      query
-    );
+    void runQuickAction(entry, host, full?.text, mode, query);
   }
 
   function keydown(event: KeyboardEvent) {

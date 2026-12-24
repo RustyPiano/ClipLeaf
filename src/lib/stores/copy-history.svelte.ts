@@ -25,8 +25,14 @@ export class CopyHistory {
 
   constructor(
     readonly anchor: ClipItem,
-    readonly originalIndex: number
+    readonly originalIndex: number,
+    private readonly deleting?: ReadonlySet<string>
   ) {}
+
+  get visibleItems() {
+    const deleting = this.deleting;
+    return deleting?.size ? this.items.filter((item) => !deleting.has(item.id)) : this.items;
+  }
 
   private request(id: string, cursor: CopyHistoryCursor | null, limit = 50) {
     return invoke<CopyHistoryPage>('get_copy_history', { id, limit, cursor });
@@ -50,7 +56,7 @@ export class CopyHistory {
 
   async refresh(changed: number) {
     const revision = ++this.revision;
-    const rows = this.items;
+    const rows = this.visibleItems;
     if (!rows.length) return;
     const updates = new Map<string, ClipItem>();
     try {
@@ -82,10 +88,11 @@ export class CopyHistory {
     const revision = this.revision;
     const newer = direction === 'newer';
     if (this.reads.has(direction) || !(newer ? this.hasNewer : this.hasOlder)) return 0;
-    const edge = this.items[newer ? 0 : this.items.length - 1];
+    const items = this.visibleItems;
+    const edge = items[newer ? 0 : items.length - 1];
     if (!edge) return 0;
     const boundary = { time: copyTime(edge), id: edge.id };
-    const id = this.items.some((item) => item.id === this.anchor.id) ? this.anchor.id : edge.id;
+    const id = items.some((item) => item.id === this.anchor.id) ? this.anchor.id : edge.id;
     const removed = new Set<string>();
     this.reads.set(direction, removed);
     try {

@@ -54,7 +54,7 @@ test.describe('remote files', () => {
     await expect.poll(() => fetched(page)).toEqual(['remote-0']);
     expect(await calls(page, 'paste_clip')).toEqual([]);
     await finish(page);
-    await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe('opposite');
+    await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe('copy');
     await page.evaluate(() => {
       const w = window as any;
       w.remote['remote-0'].online = false;
@@ -108,7 +108,7 @@ test.describe('remote files', () => {
       else
         expect(args).toMatchObject({
           id,
-          mode: entry === 'Meta+Enter' || entry === 'menu' ? 'opposite' : 'default',
+          mode: entry === 'Meta+Enter' || entry === 'menu' ? 'copy' : 'paste',
         });
     });
   }

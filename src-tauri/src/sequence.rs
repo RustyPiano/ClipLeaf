@@ -392,10 +392,9 @@ async fn start(
                 Step::Clip(id) => {
                     let request = UseRequest {
                         ids: vec![id.clone()],
-                        mode: "default".into(),
+                        mode: crate::paste::PasteMode::Paste,
                         plain: state.settings.get().takes_plain_text(),
                         action: ClipAction::Next(target),
-                        hide: false,
                     };
                     crate::paste::use_clips(&app, &state, request).await
                 }

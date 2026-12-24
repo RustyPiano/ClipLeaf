@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { expand } from '$lib/motion';
   import Disclosure from '$lib/components/ui/Disclosure.svelte';
   import { quickbarLabels } from '$lib/i18n/quickbar';
@@ -41,8 +42,8 @@
   let newExcludedDomain = $state('');
   let limitInput = $state<HTMLInputElement>();
   let limitInvalid = $state(false);
-  let checkingLimit = $state(false);
-  let checkingRetention = $state(false);
+  const checks = new Map<'historyRetentionDays' | 'maxHistoryItems', AbortController>();
+  onDestroy(() => checks.forEach((check) => check.abort()));
   let pausing = $state(false);
   let pauseSwitch = $derived(settings.capturePaused);
   let textSizeInvalid = $state(false);
@@ -60,55 +61,46 @@
     }
   }
 
-  async function confirmHistoryShrink(limit: number) {
-    const usage = await invoke<StorageUsage>('get_storage_usage');
-    const removed = usage.total - usage.pinned - limit;
-    if (removed <= 0) return true;
-    return clipboardStore.confirmClear(
-      t.maxHistoryItems,
-      i18n.format(t.confirmShrinkHistory, { count: removed }),
-      t.delete
-    );
-  }
-
-  async function commitMaxItems(limit: number) {
-    if (checkingLimit) return;
-    limitInvalid = !Number.isInteger(limit) || limit < 1 || limit > 10000;
-    if (limitInvalid) return;
-    checkingLimit = true;
-    try {
-      if (limit >= settings.maxHistoryItems || (await confirmHistoryShrink(limit))) {
-        void save({ maxHistoryItems: limit });
-      }
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-    } finally {
-      if (limitInput) limitInput.value = String(settings.maxHistoryItems);
-      checkingLimit = false;
+  async function changeHistory(key: 'historyRetentionDays' | 'maxHistoryItems', value: number) {
+    checks.get(key)?.abort();
+    const retention = key === 'historyRetentionDays';
+    if (!retention) {
+      limitInvalid = !Number.isInteger(value) || value < 1 || value > 10000;
+      if (limitInvalid) return;
     }
-  }
-
-  async function changeRetention(days: number) {
-    if (checkingRetention || days === settings.historyRetentionDays) return;
-    checkingRetention = true;
+    const check = new AbortController();
+    checks.set(key, check);
+    const { signal } = check;
     try {
-      if (days && (!settings.historyRetentionDays || days < settings.historyRetentionDays)) {
-        const count = await invoke<number>('count_expired_clips', { days });
-        if (
-          count &&
-          !(await clipboardStore.confirmClear(
-            t.retention,
-            i18n.format(t.confirmShrinkHistory, { count }),
-            t.delete
-          ))
-        )
-          return;
+      if (value === settings[key]) return;
+      let count = 0;
+      if (
+        retention &&
+        value &&
+        (!settings.historyRetentionDays || value < settings.historyRetentionDays)
+      ) {
+        count = await invoke<number>('count_expired_clips', { days: value });
+      } else if (!retention && value < settings.maxHistoryItems) {
+        const usage = await invoke<StorageUsage>('get_storage_usage');
+        count = usage.total - usage.pinned - value;
       }
-      void save({ historyRetentionDays: days });
+      if (signal.aborted) return;
+      if (
+        count > 0 &&
+        !(await clipboardStore.confirmClear(
+          retention ? t.retention : t.maxHistoryItems,
+          i18n.format(t.confirmShrinkHistory, { count }),
+          t.delete,
+          signal
+        ))
+      )
+        return;
+      if (!signal.aborted) void save({ [key]: value });
     } catch (error) {
-      toastStore.add(userError(error), 'error');
+      if (!signal.aborted) toastStore.add(userError(error), 'error');
     } finally {
-      checkingRetention = false;
+      if (!signal.aborted && !retention && limitInput)
+        limitInput.value = String(settings.maxHistoryItems);
     }
   }
 
@@ -212,8 +204,8 @@
           layout="responsive-grid"
           options={retentionOptions}
           value={settings.historyRetentionDays}
-          disabled={checkingRetention}
-          onSelect={(days) => void changeRetention(days)}
+          onReselect={() => checks.get('historyRetentionDays')?.abort()}
+          onSelect={(days) => void changeHistory('historyRetentionDays', days)}
         />
       </div>
     </div>
@@ -360,12 +352,15 @@
             required
             bind:inputElement={limitInput}
             value={settings.maxHistoryItems}
-            disabled={checkingLimit}
             invalid={limitInvalid}
             describedBy={limitInvalid ? 'history-limit-error' : undefined}
             class="w-24 shrink-0"
-            oninput={() => (limitInvalid = false)}
-            onchange={(event) => void commitMaxItems(event.currentTarget.valueAsNumber)}
+            oninput={() => {
+              checks.get('maxHistoryItems')?.abort();
+              limitInvalid = false;
+            }}
+            onchange={(event) =>
+              void changeHistory('maxHistoryItems', event.currentTarget.valueAsNumber)}
             onkeydown={(event) => {
               if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
@@ -384,7 +379,6 @@
             {@const active = settings.maxHistoryItems === limit}
             <button
               type="button"
-              disabled={checkingLimit}
               aria-pressed={active}
               class={[
                 'rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-45',
@@ -393,7 +387,7 @@
                   : 'border-transparent bg-muted/60 text-muted-foreground hover:bg-accent/70 hover:text-foreground',
               ]}
               onmousedown={(event) => event.preventDefault()}
-              onclick={() => void commitMaxItems(limit)}
+              onclick={() => void changeHistory('maxHistoryItems', limit)}
             >
               {limit}
             </button>

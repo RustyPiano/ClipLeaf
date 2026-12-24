@@ -95,7 +95,7 @@ test.describe('image annotation', () => {
       height: 416,
       document: { crop: null, shapes: [{ type: 'rect', color: 'red' }] },
     });
-    expect(actions[1].args).toMatchObject({ id: 'clip-2', mode: 'default' });
+    expect(actions[1].args).toMatchObject({ id: 'clip-2', mode: 'paste' });
   });
 
   test('text composition, shortcuts, undo, save and restore original', async ({ page }) => {
@@ -176,7 +176,7 @@ test.describe('image annotation', () => {
     await page.evaluate(() => ((window as any).failAnnotation = false));
     await page.keyboard.press('Control+Enter');
     await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
-    expect((await calls(page, 'paste_clip'))[0].args.mode).toBe('opposite');
+    expect((await calls(page, 'paste_clip'))[0].args.mode).toBe('copy');
     expect((await calls(page, 'save_annotation'))[1].args.document.shapes).toHaveLength(1);
   });
 

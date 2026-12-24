@@ -914,8 +914,7 @@ export function useQuickbarMock() {
           'use_clip_file',
         ].includes(cmd)
       ) {
-        if ((cmd === 'use_file_selection' || cmd === 'use_draft') && args.mode === 'copy')
-          return 'copied';
+        if (args.mode === 'copyAndStay') return 'copied';
         if (keepOpen && cmd !== 'hide_quickbar' && !cmd.startsWith('start_')) {
           if (cmd === 'paste_clip' || cmd === 'paste_clips') {
             const index = clips.findIndex((entry) => entry.id === (args.id ?? args.ids[0]));
@@ -926,7 +925,7 @@ export function useQuickbarMock() {
             }
             w.emitTestEvent('clips-used', null);
           }
-          const paste = (args.mode === 'default') === (w.autoPaste ?? true);
+          const paste = args.mode === 'paste';
           if (!paste) return 'copied';
           window.dispatchEvent(new Event('blur'));
           return w.pasteTarget ? 'pasteRequested' : 'copiedOnly';

@@ -21,6 +21,7 @@ export type { SearchHighlights } from './bindings/SearchHighlights';
 export type { PreviewHighlights } from './bindings/PreviewHighlights';
 export type { ExportResult } from './bindings/ExportResult';
 export type { ImportResult } from './bindings/ImportResult';
+export type { PasteMode } from './bindings/PasteMode';
 export type { PasteProgress } from './bindings/PasteProgress';
 export type { FileInfo } from './bindings/FileInfo';
 export type { RemoteFileInfo } from './bindings/RemoteFileInfo';
@@ -40,8 +41,6 @@ export type { TableLayout } from './bindings/TableLayout';
 export type { UseOutcome } from './bindings/UseOutcome';
 
 export type PasteFormat = Settings['pasteFormat'];
-
-export type PasteMode = 'default' | 'opposite';
 
 export type CopyAction = 'copy' | 'joinLines' | 'cleanLinks';
 

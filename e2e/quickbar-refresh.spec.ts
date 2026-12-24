@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { calls } from './tauri-mock';
 import {
   useQuickbarMock,
+  showTemplate,
   showInHistory,
   keepQuickBarOpen,
   openFavorites,
@@ -491,3 +492,154 @@ for (const [filter, expected] of [
     }
   );
 }
+
+async function reopen(page: Page) {
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+}
+
+test('Copy follows the visible button while the saved setting is already Paste', async ({
+  page,
+}) => {
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const copy = page.locator('aside footer .qb-go');
+  const radio = (name: string) => page.getByRole('radio', { name, exact: true });
+  await settings.click();
+  await radio('Copy').click();
+  await page.keyboard.press('Escape');
+  await expect(copy).toContainText('Copy');
+  await settings.click();
+  await expect(radio('Copy')).toBeChecked();
+  const gate = await hold(page, 'get_settings');
+  await radio('Paste').click();
+  await gate.waiting();
+  expect(await page.evaluate(() => (window as any).autoPaste)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(copy).toContainText('Copy');
+  await copy.click();
+  await gate.release();
+  await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe('copy');
+});
+
+test('only the latest history choices survive a new selection or a reopened window', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any, options: unknown) => {
+      if (cmd === 'count_expired_clips') {
+        if (args.days === 1) await new Promise<void>((resolve) => (w.expiry = resolve));
+        return 0;
+      }
+      if (cmd === 'get_storage_usage') {
+        if (!w.limit) await new Promise<void>((resolve) => (w.limit = resolve));
+        return { total: 80, pinned: 0 };
+      }
+      return invoke(cmd, args, options);
+    };
+  });
+  const open = () =>
+    page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'clipboard'));
+  const retention = page.locator('#history-retention');
+  await open();
+  await retention.getByText('24 hours').click();
+  await page.waitForFunction(() => (window as any).expiry);
+  await reopen(page);
+  await open();
+  await retention.getByText('7 days').click();
+  await page.getByRole('button', { name: 'Size limits' }).click();
+  await page.getByRole('button', { name: '100', exact: true }).click();
+  await page.getByRole('button', { name: '500', exact: true }).click();
+  await expect(page.locator('#max-items')).toHaveValue('500');
+  await page.evaluate(() => {
+    (window as any).expiry();
+    (window as any).limit();
+  });
+  await expect(retention.getByText('7 days')).toBeChecked();
+  expect((await calls(page, 'update_settings')).map((call) => call.args.settings)).toEqual([
+    { historyRetentionDays: 7 },
+    { maxHistoryItems: 500 },
+  ]);
+});
+
+for (const [index, command] of [
+  [10, 'update_clip_content'],
+  [3, 'save_plain_copy'],
+] as const) {
+  test(command + ' preserves later input and focus', async ({ page }) => {
+    const gate = await hold(page, command);
+    const editor = page.locator('aside textarea');
+    for (let i = 0; i < index; i++) await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Control+e');
+    await editor.fill('first edit');
+    await editor.press('Control+s');
+    await gate.waiting();
+    if (index === 10) await reopen(page);
+    await editor.fill('second draft');
+    await gate.release();
+    await expect(page.locator('.qb-toast-pill').first()).toBeVisible();
+    await expect(editor).toHaveValue('second draft');
+    await expect(editor).toBeFocused();
+  });
+}
+
+test('a template receipt keeps fields edited during use', async ({ page }) => {
+  await showTemplate(page, 'Hi {{Name}}');
+  await keepQuickBarOpen(page);
+  const gate = await hold(page, 'paste_clip');
+  await page.keyboard.press('Enter');
+  const field = page.getByRole('textbox', { name: 'Name' });
+  await field.fill('Lee');
+  await field.press('Enter');
+  await gate.waiting();
+  await field.fill('Jay');
+  await gate.release();
+  await expect(field).toHaveValue('Jay');
+  await expect(field).toBeFocused();
+  await field.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip')).map((c) => c.args.templateText))
+    .toEqual(['Hi Lee', 'Hi Jay']);
+});
+
+test('queued deletes hide rows immediately and undo restores the last success', async ({
+  page,
+}) => {
+  const gate = await hold(page, 'delete_clip');
+  const search = page.getByRole('combobox');
+  for (let i = 0; i < 2; i++) {
+    await search.press('Control+Backspace');
+    await expect(page.locator('#clip-item-clip-' + i)).toHaveCount(0);
+  }
+  await expect(search).toHaveAttribute('aria-activedescendant', 'clip-item-clip-2');
+  expect(await calls(page, 'delete_clip')).toHaveLength(1);
+  await gate.waiting();
+  await search.press('Control+z');
+  await gate.release();
+  await expect(page.locator('#clip-item-clip-1')).toBeVisible();
+  expect((await calls(page, 'delete_clip', 'undo_delete_clip')).map((c) => c.args.id)).toEqual([
+    'clip-0',
+    'clip-1',
+    'clip-1',
+  ]);
+  await expect(page.locator('#clip-item-clip-0')).toHaveCount(0);
+});
+
+test('leaving Clipboard cancels the pending deletion confirmation', async ({ page }) => {
+  const open = (tab: string) =>
+    page.evaluate((tab) => (window as any).emitTestEvent('settings-open-tab', tab), tab);
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, ...args: unknown[]) =>
+      cmd === 'count_expired_clips' ? Promise.resolve(1) : invoke(cmd, ...args);
+  });
+  await open('clipboard');
+  await page.locator('#history-retention').getByText('24 hours').click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await open('general');
+  await expect(page.locator('#history-retention')).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  expect(await calls(page, 'update_settings')).toEqual([]);
+});

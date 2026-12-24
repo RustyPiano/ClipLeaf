@@ -73,7 +73,7 @@
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted && !practice.open);
   const history = $derived(clipboardStore.copyHistory);
-  const displayItems = $derived(history?.items ?? clipboardStore.panelItems);
+  const displayItems = $derived(clipboardStore.displayItems);
   const selectedIndex = $derived(selectionStore.index(displayItems));
   const selectedItem = $derived(history?.loading ? history.anchor : displayItems[selectedIndex]);
   let list: ClipList | undefined = $state();
@@ -674,7 +674,11 @@
     return !clipboardStore.interactionPending || clipboardStore.waitForFilter();
   }
 
-  async function useSelection(mode: PasteMode = 'default', alternate = false, slot?: number) {
+  async function useSelection(
+    mode: PasteMode = clipActions.mode(),
+    alternate = false,
+    slot?: number
+  ) {
     if (clipActions.isUsing) return;
     if (clipboardStore.interactionPending) {
       const revision = selectionStore.beginUse();
@@ -710,7 +714,7 @@
 
   function copySelection() {
     if (mergeAction?.id === 'sequence') void clipActions.copySelectedClips();
-    else void useSelection(clipboardStore.autoPaste ? 'opposite' : 'default');
+    else void useSelection('copy');
   }
 
   function openNewPinned() {
@@ -841,7 +845,11 @@
         event.preventDefault();
         cancelHold();
         if (!repeat && canCycle)
-          void useSelection('default', false, key === 'Enter' ? undefined : Number(key) - 1);
+          void useSelection(
+            clipActions.mode(),
+            false,
+            key === 'Enter' ? undefined : Number(key) - 1
+          );
         return;
       }
       cancelHold();
@@ -981,15 +989,17 @@
       event.preventDefault();
       if (repeat) return;
       const opposite = action === 'oppositeAction';
+      if (opposite && clipboardStore.autoPaste && mergeAction?.id === 'sequence')
+        return copySelection();
       void useSelection(
-        opposite ? 'opposite' : 'default',
+        clipActions.mode(opposite),
         action === 'pasteFormat' || (opposite && altKey)
       );
     } else if (action === 'slot') {
       event.preventDefault();
       if (!repeat && displayItems[Number(key) - 1]) {
         selectionStore.clearSelection();
-        void useSelection('default', false, Number(key) - 1);
+        void useSelection(clipActions.mode(), false, Number(key) - 1);
       }
     } else if (action === 'pin') {
       event.preventDefault();
@@ -1512,7 +1522,6 @@
             onLearn={tips.learn}
             onTip={tips.suggestPreview}
             onBack={togglePreview}
-            onUseSelection={() => void useSelection()}
             item={selectedItem}
             {host}
             menuOpen={menu?.anchor === 'preview'}

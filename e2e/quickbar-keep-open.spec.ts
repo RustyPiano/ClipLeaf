@@ -260,7 +260,7 @@ test('favorite template fields, composition, multiline, escape and dark preview'
     .poll(async () => (await calls(page, 'paste_clip'))[0]?.args)
     .toEqual({
       id: 'template',
-      mode: 'opposite',
+      mode: 'copy',
       plain: true,
       templateText: 'Hi Lee,\n\nThanks, Lee',
     });
@@ -313,7 +313,7 @@ for (const entry of ['list', 'form', 'actions']) {
       .toEqual({
         id: 'template',
         plain: true,
-        mode: 'default',
+        mode: 'paste',
       });
     expect(await calls(page, 'read_clipboard_text')).toHaveLength(entry === 'form' ? 1 : 0);
   });
@@ -340,7 +340,7 @@ for (const entry of ['preview', 'actions', 'menu']) {
       .toEqual({
         id: 'template',
         plain: true,
-        mode: 'opposite',
+        mode: 'copy',
         templateText: 'Kim',
       });
   });

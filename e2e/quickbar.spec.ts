@@ -142,7 +142,7 @@ test('Enter submits the current query once without waiting for debounce', async 
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'paste_clip'))
-    .toEqual([{ cmd: 'paste_clip', args: { id: 'needle', mode: 'default', plain: false } }]);
+    .toEqual([{ cmd: 'paste_clip', args: { id: 'needle', mode: 'paste', plain: false } }]);
 });
 
 test('takePlain paste format makes Enter plain and ⌥Enter rich', async ({ page }) => {
@@ -153,7 +153,7 @@ test('takePlain paste format makes Enter plain and ⌥Enter rich', async ({ page
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'paste_clip'))
-    .toEqual([{ cmd: 'paste_clip', args: { id: 'plain-default', mode: 'default', plain: true } }]);
+    .toEqual([{ cmd: 'paste_clip', args: { id: 'plain-default', mode: 'paste', plain: true } }]);
   await page.getByRole('combobox').fill('plain-inverted');
   await page.keyboard.press('Alt+Enter');
   await expect
@@ -223,7 +223,7 @@ test('IME confirmation after compositionend leaves Enter available for the next 
   await input.press('Enter');
   await expect
     .poll(() => calls(page, 'paste_clip'))
-    .toEqual([{ cmd: 'paste_clip', args: { id: '中文', mode: 'default', plain: false } }]);
+    .toEqual([{ cmd: 'paste_clip', args: { id: '中文', mode: 'paste', plain: false } }]);
 });
 
 test('Tab reaches controls and screenshots cover both panel sizes', async ({
@@ -941,7 +941,7 @@ test('copy mode offers paste in the preview and plain-text copy in actions', asy
     .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
     .toEqual({
       id: 'clip-3',
-      mode: 'default',
+      mode: 'copy',
       plain: true,
     });
   for (let i = 0; i < 3; i++) await input.press('ArrowDown');
@@ -950,7 +950,7 @@ test('copy mode offers paste in the preview and plain-text copy in actions', asy
     .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
     .toEqual({
       id: 'clip-3',
-      mode: 'opposite',
+      mode: 'paste',
       plain: false,
     });
 });
@@ -986,7 +986,7 @@ for (const [autoPaste, alternate] of [
       .poll(async () => (await calls(page, 'paste_clip')).at(-1)?.args)
       .toEqual({
         id: 'clip-3',
-        mode: 'default',
+        mode: autoPaste ? 'paste' : 'copy',
         plain: false,
       });
   });
@@ -1021,7 +1021,7 @@ test('image-only selections enable merging and mixed selections skip images', as
     .poll(async () => (await calls(page, 'paste_clips')).at(-1)?.args)
     .toEqual({
       ids: ['clip-3', 'clip-0'],
-      mode: 'default',
+      mode: 'copy',
     });
 });
 
@@ -1049,7 +1049,7 @@ for (const key of ['Enter', 'Control+Enter']) {
     await input.press(key);
     await expect
       .poll(async () => (await calls(page, 'use_image_result')).at(-1)?.args.mode)
-      .toBe(key === 'Enter' ? 'default' : 'opposite');
+      .toBe(key === 'Enter' ? 'paste' : 'copy');
     expect((await calls(page, 'begin_image')).at(-1)?.args.ids).toEqual(['clip-9', 'clip-2']);
     expect((await calls(page, 'prepare_image')).at(-1)?.args.horizontal).toBe(true);
     expect(await calls(page, 'paste_clips')).toEqual([]);
@@ -1207,7 +1207,7 @@ test('compression keeps every frame during decode and Enter waits for the select
     .toMatchObject({
       token: 1,
       tier: 2,
-      mode: 'default',
+      mode: 'paste',
       name: expect.stringMatching(/^Screenshot .*\.jpg$/),
     });
 });
@@ -1280,7 +1280,7 @@ test('saving preserves the history search on cancel and error and copying uses t
   await page.locator('#action-copyFile').click();
   await expect
     .poll(async () => (await calls(page, 'use_clip_file'))[0]?.args)
-    .toEqual({ id: 'clip-0', mode: 'opposite', name: filename });
+    .toEqual({ id: 'clip-0', mode: 'copy', name: filename });
 });
 
 test('normal images auto-load original preview while huge images require manual expand', async ({
@@ -1443,7 +1443,7 @@ test('one-time edits keep the original and sequence paste uses selection order',
   await aside.getByRole('button', { name: 'Paste once' }).click();
   await expect(aside.locator('textarea')).toHaveCount(0);
   expect(await calls(page, 'use_draft', 'update_clip_content')).toEqual([
-    { cmd: 'use_draft', args: { text: 'temporary draft', mode: 'default' } },
+    { cmd: 'use_draft', args: { text: 'temporary draft', mode: 'paste' } },
   ]);
   await expect(aside.locator('pre')).toContainText('Keep common actions');
   const input = page.getByRole('combobox');
@@ -1610,9 +1610,7 @@ test('duplicate file preview paths render both entries and keep the total count'
   await filenames.first().click();
   await expect
     .poll(() => calls(page, 'paste_clip'))
-    .toEqual([
-      { cmd: 'paste_clip', args: { id: 'duplicate-files', mode: 'default', plain: false } },
-    ]);
+    .toEqual([{ cmd: 'paste_clip', args: { id: 'duplicate-files', mode: 'paste', plain: false } }]);
 });
 
 test('screenshots cover normalized multi-word hits across the text preview', async ({
@@ -1694,7 +1692,7 @@ test('preview scrolls to a late match and previews joined lines before pasting',
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'use_draft'))
-    .toEqual([{ cmd: 'use_draft', args: { text: joined, mode: 'default' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { text: joined, mode: 'paste' } }]);
 });
 
 test('source and category filters combine and each file copies its own path', async ({ page }) => {
@@ -2187,7 +2185,7 @@ test('backend key events move selection, take the item and close QuickBar', asyn
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-key', { key: 'Enter' }));
   await expect
     .poll(() => calls(page, 'paste_clip'))
-    .toEqual([{ cmd: 'paste_clip', args: { id: 'clip-1', mode: 'default', plain: false } }]);
+    .toEqual([{ cmd: 'paste_clip', args: { id: 'clip-1', mode: 'paste', plain: false } }]);
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
   await expect(page.getByRole('row').first()).toBeVisible();
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-key', { key: 'Escape' }));
@@ -2260,7 +2258,7 @@ test('selection cards set the order and separator for the preview and the paste'
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => (await calls(page, 'paste_clips')).map((c) => c.args))
-    .toEqual([{ ids: ['clip-1', 'clip-3', 'clip-0'], mode: 'default', separator: ', ' }]);
+    .toEqual([{ ids: ['clip-1', 'clip-3', 'clip-0'], mode: 'paste', separator: ', ' }]);
 });
 
 test('arrow keys stop at the boundary, page keys move eight and space adds to the selection', async ({
@@ -2292,7 +2290,7 @@ test('the current row takes only highlighted text', async ({ page }) => {
     .toEqual([
       {
         cmd: 'use_draft',
-        args: { text: 'Keep common actions close to the content.', mode: 'default' },
+        args: { text: 'Keep common actions close to the content.', mode: 'paste' },
       },
     ]);
 });
@@ -2319,7 +2317,7 @@ test('holding Ctrl while pressing Enter uses the normal paste action exactly onc
   await signal('release');
   await expect
     .poll(() => calls(page, 'paste_clip'))
-    .toEqual([{ cmd: 'paste_clip', args: { id: 'clip-1', mode: 'default', plain: false } }]);
+    .toEqual([{ cmd: 'paste_clip', args: { id: 'clip-1', mode: 'paste', plain: false } }]);
 });
 
 test('hidden preview pastes file bundles as files with a single Enter', async ({ page }) => {
@@ -2331,7 +2329,7 @@ test('hidden preview pastes file bundles as files with a single Enter', async ({
     .toEqual([
       {
         cmd: 'paste_clips',
-        args: { ids: ['clip-4', 'clip-7'], mode: 'default', bundleFiles: true },
+        args: { ids: ['clip-4', 'clip-7'], mode: 'paste', bundleFiles: true },
       },
     ]);
 });

@@ -13,7 +13,7 @@
   let values = $state(untrack(() => [...form.values]));
   let fields: TemplateFields;
   let missing = $state<number>();
-  const paste = $derived((form.mode === 'default') === clipboardStore.autoPaste);
+  const paste = $derived(form.mode === 'paste');
   const t = $derived(i18n.t);
 
   onMount(() => fields.focus(undefined, form.start));
@@ -26,16 +26,18 @@
         return;
       }
     }
-    const mode = opposite ? (form.mode === 'default' ? 'opposite' : 'default') : form.mode;
+    const mode = opposite ? (paste ? 'copy' : 'paste') : form.mode;
     const text = literal ? undefined : fillTemplate(form.template, values);
-    if (form.draft !== undefined) {
-      const id = form.item.id;
-      if (await clipActions.useDraft(text ?? form.draft, mode)) {
-        clipboardStore.clearContentDraft(id);
-        if (clipboardStore.editingClipId === id) clipboardStore.editingClipId = null;
-        close();
-      }
-    } else if (await clipActions.useTemplate(form.item, mode, text)) close();
+    const submitted = values;
+    const id = form.item.id;
+    const draft = form.draft === undefined ? undefined : clipboardStore.contentDrafts[id];
+    const used =
+      form.draft !== undefined
+        ? await clipActions.useDraft(text ?? form.draft, mode)
+        : await clipActions.useTemplate(form.item, mode, text);
+    if (!used || submitted !== values) return;
+    if (draft) clipboardStore.clearContentDraft(id, draft);
+    if (fields) close();
   }
 </script>
 

@@ -141,6 +141,11 @@ class SelectionStore {
     }
   }
 
+  editFields() {
+    this.selectionRevision++;
+    if (this.pendingSelection) this.pendingSelection.missing = undefined;
+  }
+
   selectionCleanup() {
     const revision = this.selectionRevision;
     return () => {

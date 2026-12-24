@@ -100,16 +100,15 @@ export function matchesAction(action: MenuEntry, query: string) {
   );
 }
 
-export function takesPaste(action: Action) {
-  return action.take === 'paste' || (action.take === 'default' && store.autoPaste);
+export function actionMode(action: Action, opposite = false): PasteMode {
+  if (!action.take || action.take === 'default') return clipActions.mode(opposite);
+  return (action.take === 'paste') !== opposite ? 'paste' : 'copy';
 }
 
 function standardActions(item: ClipItem, full?: ClipDetail | null) {
   const t = i18n.t;
   const template = favoriteTemplate(item, full ?? clipDetails.getCachedFullClip(item.id) ?? null);
   const disabled = clipDetails.fileMissing(item.id);
-  const pasteMode = store.autoPaste ? 'default' : 'opposite';
-  const copyMode = store.autoPaste ? 'opposite' : 'default';
   const options: Action[] = [
     {
       id: 'paste',
@@ -117,7 +116,7 @@ function standardActions(item: ClipItem, full?: ClipDetail | null) {
       label: t.paste,
       pinyin: 'zhan tie',
       disabled,
-      run: (mode) => clipActions.useClip(item, mode === 'default' ? pasteMode : copyMode),
+      run: (mode) => clipActions.useClip(item, mode),
     },
     {
       id: 'copy',
@@ -125,7 +124,7 @@ function standardActions(item: ClipItem, full?: ClipDetail | null) {
       label: t.copy,
       pinyin: 'fu zhi',
       disabled,
-      run: (mode) => clipActions.useClip(item, mode === 'default' ? copyMode : pasteMode),
+      run: (mode) => clipActions.useClip(item, mode),
     },
   ];
   if (!store.autoPaste) options.reverse();
@@ -683,7 +682,7 @@ export async function runQuickAction(
   action: Action,
   host: ActionHost,
   original = '',
-  mode: PasteMode = 'default',
+  mode: PasteMode = actionMode(action),
   query?: string
 ) {
   if (store.interactionPending || clipActions.isUsing || action.disabled) return;
@@ -706,12 +705,7 @@ function saveActions(item: ClipItem, full: Detail | null) {
         label: name('复制为文件', 'Copy as file'),
         pinyin: 'fu zhi wei wen jian',
         take: 'copy',
-        run: (mode) =>
-          clipActions.useFile(
-            item.id,
-            (mode === 'default') === store.autoPaste ? 'opposite' : 'default',
-            filename()
-          ),
+        run: (mode) => clipActions.useFile(item.id, mode, filename()),
       },
       {
         id: 'saveFile',

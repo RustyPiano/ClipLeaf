@@ -183,7 +183,7 @@
   let copyTimer: ReturnType<typeof setTimeout>;
 
   async function takeAlternate() {
-    if (!clipboardStore.autoPaste) return clipActions.useClip(item, 'opposite');
+    if (!clipboardStore.autoPaste) return clipActions.useClip(item, 'paste');
     if (await clipActions.copyToClipboard(item)) {
       copied = true;
       clearTimeout(copyTimer);

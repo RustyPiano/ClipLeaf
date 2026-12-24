@@ -50,26 +50,13 @@ impl CopyWrite {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PasteMode {
-    Default,
-    Opposite,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PasteMode {
+    Paste,
     Copy,
-}
-
-impl TryFrom<&str> for PasteMode {
-    type Error = String;
-
-    fn try_from(mode: &str) -> Result<Self, Self::Error> {
-        match mode {
-            "default" => Ok(Self::Default),
-            "opposite" => Ok(Self::Opposite),
-            "copy" => Ok(Self::Copy),
-            _ => Err(format!(
-                "Invalid paste mode '{mode}'. Expected 'default', 'opposite', or 'copy'."
-            )),
-        }
-    }
+    CopyAndStay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -115,10 +102,9 @@ impl TryFrom<&str> for ClipAction {
 
 pub struct UseRequest {
     pub ids: Vec<String>,
-    pub mode: String,
+    pub mode: PasteMode,
     pub plain: bool,
     pub action: ClipAction,
-    pub hide: bool,
 }
 
 async fn load_items(
@@ -501,14 +487,13 @@ async fn use_if_current(
         mode,
         plain,
         action,
-        hide,
     } = request;
-    let mode = PasteMode::try_from(mode.as_str())?;
+    let hide = !matches!(action, ClipAction::Next(_)) && mode != PasteMode::CopyAndStay;
     let (source, simulate, foreground) = match action {
         ClipAction::Next(target) => (PasteSource::Sequence, true, target),
         _ => (
             PasteSource::Regular,
-            should_simulate_paste(mode, state.settings.get().auto_paste),
+            mode == PasteMode::Paste,
             *state.quickbar_foreground_window.lock().unwrap(),
         ),
     };
@@ -658,7 +643,7 @@ pub async fn use_draft(
     app: &AppHandle,
     state: &AppState,
     text: Option<String>,
-    mode: &str,
+    mode: PasteMode,
     cells: Option<Vec<Vec<String>>>,
     plain: bool,
 ) -> Result<UseOutcome, String> {
@@ -676,7 +661,7 @@ pub async fn use_draft(
 pub(crate) async fn use_output(
     app: &AppHandle,
     state: &AppState,
-    mode: &str,
+    mode: PasteMode,
     write: impl FnOnce(&ClipboardWriter) -> Result<(), String> + Send + 'static,
 ) -> Result<UseOutcome, String> {
     let session = Some(QuickBarSession::opened()?);
@@ -685,8 +670,7 @@ pub(crate) async fn use_output(
         .try_lock()
         .map_err(|_| "A clipboard operation is already running".to_string())?;
     let foreground = *state.quickbar_foreground_window.lock().unwrap();
-    let mode = PasteMode::try_from(mode)?;
-    let simulate = should_simulate_paste(mode, state.settings.get().auto_paste);
+    let simulate = mode == PasteMode::Paste;
     let writer = ClipboardWriter::new(state, session);
     tauri::async_runtime::spawn_blocking(move || write(&writer))
         .await
@@ -695,7 +679,7 @@ pub(crate) async fn use_output(
         app,
         state,
         simulate,
-        mode != PasteMode::Copy,
+        mode != PasteMode::CopyAndStay,
         foreground,
         PasteGuard::new(state, PasteSource::Regular, session),
     )
@@ -996,14 +980,6 @@ pub(crate) fn clipboard_sequence() -> Option<u64> {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(crate) fn clipboard_sequence() -> Option<u64> {
     crate::clipboard::x11_clipboard_sequence()
-}
-
-fn should_simulate_paste(mode: PasteMode, auto_paste: bool) -> bool {
-    match mode {
-        PasteMode::Default => auto_paste,
-        PasteMode::Opposite => !auto_paste,
-        PasteMode::Copy => false,
-    }
 }
 
 pub(crate) enum PreparedClip<'a> {
@@ -1650,10 +1626,9 @@ pub async fn copy_download(
     let state = app.state::<AppState>();
     let request = UseRequest {
         ids: vec![id],
-        mode: "copy".into(),
+        mode: PasteMode::CopyAndStay,
         plain: false,
         action: ClipAction::Single,
-        hide: false,
     };
     Ok(use_if_current(app, &state, request, sequence, None)
         .await?
@@ -1673,15 +1648,14 @@ pub async fn copy_clip_to_clipboard_internal(
         state.inner(),
         UseRequest {
             ids: vec![clip_id.to_string()],
-            mode: "copy".into(),
+            mode: PasteMode::CopyAndStay,
             plain,
             action,
-            hide: false,
         },
         None,
         session,
     )
-    .await
+    .await?
     .ok_or_else(|| "Clipboard changed".into())
 }
 

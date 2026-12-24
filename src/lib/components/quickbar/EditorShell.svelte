@@ -6,6 +6,7 @@
   import { growButton } from './grow-button';
   import { i18n } from '$lib/i18n';
   import { confirmStore } from '$lib/stores/confirm.svelte';
+  import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import type { PasteMode } from '$lib/types';
@@ -65,7 +66,7 @@
     ) {
       event.preventDefault();
       if (!event.repeat && ready && !disabled)
-        onUse(quickbarAction(event) === 'oppositeAction' ? 'opposite' : 'default');
+        onUse(clipActions.mode(quickbarAction(event) === 'oppositeAction'));
     }
   }
 </script>
@@ -126,7 +127,7 @@
           data-tip={alternate}
           data-tip-keys={quickbarLabel('oppositeAction')}
           onmousedown={(e) => e.preventDefault()}
-          onclick={() => onUse('opposite')}
+          onclick={() => onUse(clipActions.mode(true))}
         >
           {alternate}
         </button>
@@ -139,7 +140,7 @@
         data-tip={primary}
         data-tip-keys={shortcutLabel('Enter')}
         onmousedown={(e) => e.preventDefault()}
-        onclick={() => onUse('default')}
+        onclick={() => onUse(clipActions.mode())}
       >
         {primary}{#if !disabled}<CornerDownLeft
             size={14}

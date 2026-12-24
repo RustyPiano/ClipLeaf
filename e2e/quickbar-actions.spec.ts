@@ -52,7 +52,7 @@ for (const autoPaste of [false, true]) {
       await page.keyboard.press('Meta+Enter');
       await expect
         .poll(async () => (await calls(page, 'paste_clips'))[0]?.args.mode)
-        .toBe('opposite');
+        .toBe(alternate.toLowerCase());
     }
   );
 
@@ -73,7 +73,7 @@ for (const autoPaste of [false, true]) {
     await expect(rows.first().locator('kbd')).toHaveText(/⌘↵|Ctrl\+Enter/);
     if (!autoPaste) await page.keyboard.press('ArrowUp');
     await page.keyboard.press(autoPaste ? 'Meta+Enter' : 'Enter');
-    await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe('default');
+    await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe(primary);
   });
 }
 
@@ -165,7 +165,7 @@ test('action Enter ignores composition and takes the preview exactly once', asyn
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'use_draft', 'paste_clip', 'update_clip_content'))
-    .toEqual([{ cmd: 'use_draft', args: { text: expected, mode: 'default' } }]);
+    .toEqual([{ cmd: 'use_draft', args: { text: expected, mode: 'paste' } }]);
 });
 
 test('action results overlay the list in a narrow window and support opposite mode', async ({
@@ -183,7 +183,7 @@ test('action results overlay the list in a narrow window and support opposite mo
   await expect(page.locator('aside pre').first()).toContainText('KEEP COMMON ACTIONS');
   await expect(page.locator('aside footer button').last()).toContainText('Copy');
   await input.press('Control+Enter');
-  await expect.poll(async () => (await calls(page, 'use_draft'))[0]?.args.mode).toBe('opposite');
+  await expect.poll(async () => (await calls(page, 'use_draft'))[0]?.args.mode).toBe('paste');
 });
 
 test('multi-selection actions preview in selection order and preserve selection on Escape', async ({
@@ -210,7 +210,7 @@ test('multi-selection actions preview in selection order and preserve selection 
   await page.keyboard.press('Enter');
   await expect
     .poll(() => calls(page, 'paste_clips'))
-    .toEqual([{ cmd: 'paste_clips', args: { ids: ['clip-0', 'clip-1'], mode: 'default' } }]);
+    .toEqual([{ cmd: 'paste_clips', args: { ids: ['clip-0', 'clip-1'], mode: 'paste' } }]);
 });
 
 test('actions transform the full clip beyond the detail limit', async ({ page }) => {
@@ -613,7 +613,7 @@ test('copy-only mode puts Paste on the selected row', async ({ page }) => {
   });
   await page.keyboard.press('Control+Shift+i');
   await page.locator('.row-actions').getByRole('button', { name: 'Paste', exact: true }).click();
-  await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe('opposite');
+  await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe('paste');
 });
 
 for (const preview of [true, false]) {
@@ -871,7 +871,7 @@ test('right click on a checked row keeps the separator and skips file paths in a
     .toEqual([
       {
         cmd: 'paste_clips',
-        args: { ids: ['clip-3', 'clip-5'], mode: 'opposite', separator: ', ' },
+        args: { ids: ['clip-3', 'clip-5'], mode: 'copy', separator: ', ' },
       },
     ]);
 });
@@ -892,7 +892,7 @@ for (const width of [520, 820]) {
             cmd: 'paste_clips',
             args: {
               ids: ['clip-4', 'clip-7'],
-              mode: 'default',
+              mode: 'paste',
               bundleFiles: true,
             },
           },
@@ -944,7 +944,7 @@ test('merged template fields are synchronized and converted to a text file in se
     .toMatchObject({
       id: 'template',
       name: 'Merged text.txt',
-      mode: 'default',
+      mode: 'paste',
       text: expect.stringMatching(/^Hi Jay Jay, 周会纪要/),
     });
 });
@@ -966,7 +966,7 @@ test('action search previews and copies a selected conversion without opening a 
   await search.press('Control+c');
   await expect
     .poll(async () => (await calls(page, 'use_draft'))[0]?.args)
-    .toMatchObject({ mode: 'opposite', text: expect.stringMatching(/^Keep Common Actions/) });
+    .toMatchObject({ mode: 'copy', text: expect.stringMatching(/^Keep Common Actions/) });
 });
 
 test('hidden selection loads only when requested and keeps filters available', async ({ page }) => {
@@ -1106,8 +1106,16 @@ test('Enter reuses a pending stitch preview for the current image order', async 
   for (const id of [2, 9]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
   await expect.poll(() => calls(page, 'prepare_image')).toHaveLength(1);
   await page.getByRole('combobox').press('Enter');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.autoPaste = false;
+    w.emitTestEvent('settings-changed');
+  });
+  await expect(page.locator('[data-selection] .qb-go')).toContainText('Stitch and copy');
   await page.evaluate(() => (window as any).finishStitch());
-  await expect.poll(() => calls(page, 'use_image_result')).toHaveLength(1);
+  await expect
+    .poll(async () => (await calls(page, 'use_image_result'))[0]?.args.mode)
+    .toBe('paste');
   expect(await calls(page, 'prepare_image')).toHaveLength(1);
 });
 
@@ -1171,13 +1179,13 @@ for (const action of ['copy', 'copyFile', 'column', 'sequence', 'change'])
     else if (action === 'column')
       expect(result).toMatchObject({
         cmd: 'use_draft',
-        args: { mode: 'opposite', cells: [['Hi Jay', expect.stringMatching(/^周会/)]] },
+        args: { mode: 'copy', cells: [['Hi Jay', expect.stringMatching(/^周会/)]] },
       });
     else
       expect(result).toMatchObject({
         cmd: action === 'copyFile' ? 'use_clip_file' : 'use_draft',
         args: {
-          mode: action === 'change' ? 'default' : 'opposite',
+          mode: action === 'change' ? 'paste' : 'copy',
           text: expect.stringMatching(/^Hi Jay\n周会/),
         },
       });
@@ -1196,7 +1204,5 @@ test('menu copy of selected images shares the preview request', async ({ page })
   await page.waitForTimeout(180);
   expect(await calls(page, 'prepare_image')).toHaveLength(before + 1);
   await page.evaluate(() => (window as any).finishStitch());
-  await expect
-    .poll(async () => (await calls(page, 'use_image_result'))[0]?.args.mode)
-    .toBe('opposite');
+  await expect.poll(async () => (await calls(page, 'use_image_result'))[0]?.args.mode).toBe('copy');
 });

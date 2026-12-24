@@ -565,7 +565,7 @@ pub async fn use_draft(
     app: AppHandle,
     state: State<'_, AppState>,
     text: Option<String>,
-    mode: String,
+    mode: crate::paste::PasteMode,
     cells: Option<Vec<Vec<String>>>,
     plain: Option<bool>,
 ) -> Result<crate::paste::UseOutcome, String> {
@@ -573,7 +573,7 @@ pub async fn use_draft(
         &app,
         state.inner(),
         text,
-        &mode,
+        mode,
         cells,
         plain.unwrap_or(false),
     )
@@ -585,7 +585,7 @@ pub async fn use_file_selection(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-    mode: String,
+    mode: crate::paste::PasteMode,
     indices: Vec<usize>,
 ) -> Result<crate::paste::UseOutcome, String> {
     crate::paste::use_clips(
@@ -593,7 +593,6 @@ pub async fn use_file_selection(
         state.inner(),
         crate::paste::UseRequest {
             ids: vec![id],
-            hide: mode != "copy",
             mode,
             plain: false,
             action: crate::paste::ClipAction::Files(Some(indices)),
@@ -607,7 +606,7 @@ pub async fn paste_clip(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-    mode: String,
+    mode: crate::paste::PasteMode,
     plain: bool,
     action: Option<String>,
     template_text: Option<String>,
@@ -623,7 +622,6 @@ pub async fn paste_clip(
                 Some(text) => crate::paste::ClipAction::Template(text),
                 None => crate::paste::ClipAction::try_from(action.as_deref().unwrap_or("copy"))?,
             },
-            hide: true,
         },
     )
     .await
@@ -642,7 +640,7 @@ pub async fn paste_clips(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
-    mode: String,
+    mode: crate::paste::PasteMode,
     layout: Option<crate::paste::TableLayout>,
     separator: Option<String>,
     bundle_files: Option<bool>,
@@ -659,7 +657,6 @@ pub async fn paste_clips(
             } else {
                 crate::paste::ClipAction::Merge(layout, separator)
             },
-            hide: true,
         },
     )
     .await

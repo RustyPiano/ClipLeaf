@@ -11,12 +11,18 @@ class ConfirmStore {
   options = $state<ConfirmOptions | null>(null);
   #resolve: ((value: boolean) => void) | null = null;
 
-  ask(options: ConfirmOptions): Promise<boolean> {
+  ask(options: ConfirmOptions, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
     this.#settle(false);
     this.options = options;
     this.open = true;
     return new Promise<boolean>((resolve) => {
-      this.#resolve = resolve;
+      const cancel = () => this.cancel();
+      signal?.addEventListener('abort', cancel);
+      this.#resolve = (value) => {
+        signal?.removeEventListener('abort', cancel);
+        resolve(value);
+      };
     });
   }
 

@@ -151,7 +151,7 @@ test.describe('split paste', () => {
     await page.keyboard.press('Enter');
     await expect
       .poll(() => calls(page, 'use_draft'))
-      .toEqual([{ cmd: 'use_draft', args: { text: 'Alpha\tBravo', mode: 'default' } }]);
+      .toEqual([{ cmd: 'use_draft', args: { text: 'Alpha\tBravo', mode: 'paste' } }]);
   });
 
   test('a single empty cell has nothing to paste', async ({ page }) => {
@@ -229,9 +229,7 @@ test.describe('split paste', () => {
       await page.keyboard.press(opposite ? 'Control+Enter' : 'Enter');
       await expect
         .poll(() => calls(page, 'use_draft'))
-        .toEqual([
-          { cmd: 'use_draft', args: { text: 'B', mode: opposite ? 'opposite' : 'default' } },
-        ]);
+        .toEqual([{ cmd: 'use_draft', args: { text: 'B', mode: opposite ? 'copy' : 'paste' } }]);
     });
   }
 
@@ -497,8 +495,6 @@ for (const layout of ['row', 'column']) {
     await page.keyboard.press('Control+Enter');
     await expect
       .poll(() => calls(page, 'paste_clips'))
-      .toEqual([
-        { cmd: 'paste_clips', args: { ids: ['clip-0', 'clip-1'], mode: 'opposite', layout } },
-      ]);
+      .toEqual([{ cmd: 'paste_clips', args: { ids: ['clip-0', 'clip-1'], mode: 'copy', layout } }]);
   });
 }

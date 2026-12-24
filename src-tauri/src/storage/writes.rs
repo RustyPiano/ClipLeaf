@@ -348,16 +348,19 @@ impl ClipStorage {
     }
 
     pub fn batch_delete(&self, ids: &[String]) -> Result<()> {
-        self.delete_batch(ids)?;
+        self.delete_batch(ids, None)?;
         self.discard_files();
         Ok(())
     }
 
-    fn delete_batch(&self, ids: &[String]) -> Result<()> {
+    fn delete_batch(&self, ids: &[String], release: Option<&str>) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
         }
         let tx = self.conn.unchecked_transaction()?;
+        if let Some(key) = release {
+            sync::mark_dirty(&tx, key)?;
+        }
         if self.paired {
             for id in ids {
                 sync::delete_local(&tx, id)?;
@@ -503,8 +506,7 @@ impl ClipStorage {
         } else {
             None
         };
-        self.expire_delete()?;
-        self.delete_batch(&[id.to_owned()])?;
+        self.delete_batch(&[id.to_owned()], self.held_delete_key())?;
         let deleted_at = std::time::Instant::now();
         self.deleted = Some(super::DeletedClip {
             at: deleted_at,
@@ -961,6 +963,31 @@ mod tests {
 
         drop(storage);
         cleanup_db(&db_path);
+    }
+
+    #[test]
+    fn failed_delete_preserves_previous_undo() {
+        let path = temp_db_path("undo_after_failure");
+        let mut storage = ClipStorage::new(&path).unwrap();
+        for id in ["a", "b"] {
+            storage
+                .insert(&test_item(id, id.as_bytes(), 1, false, None), 10)
+                .unwrap();
+        }
+        storage.delete("a").unwrap();
+        storage
+            .conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_delete BEFORE DELETE ON clips
+                 BEGIN SELECT RAISE(ABORT, 'rejected'); END;",
+            )
+            .unwrap();
+        assert!(storage.delete("b").is_err());
+        storage.undo_delete("a", 10).unwrap();
+        assert!(storage.get_by_id("a").unwrap().is_some());
+        assert!(storage.get_by_id("b").unwrap().is_some());
+        drop(storage);
+        cleanup_db(&path);
     }
 
     #[test]

@@ -101,7 +101,7 @@ test('tracking cleanup leads the common actions and cleaned links keep extras in
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => (await calls(page, 'use_draft'))[0]?.args)
-    .toEqual({ text: 'https://example.org/', mode: 'default' });
+    .toEqual({ text: 'https://example.org/', mode: 'paste' });
   expect(await page.evaluate(() => localStorage.getItem('learned-clean'))).toBe('3');
 });
 
@@ -139,7 +139,7 @@ test('actions restore cleaned text and report only cleaning metadata', async ({ 
     .poll(async () => (await calls(page, 'use_draft')).at(-1)?.args)
     .toEqual({
       text: 'Read this: https://reader@example.com:8443/post?id=1&utm_source=feed&spm_id_from=333',
-      mode: 'default',
+      mode: 'paste',
     });
 });
 
