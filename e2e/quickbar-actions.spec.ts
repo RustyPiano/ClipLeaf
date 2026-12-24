@@ -433,6 +433,48 @@ for (const preview of [true, false]) {
   );
 }
 
+test('switching links keeps the toolbar in place without running stale actions', async ({
+  page,
+}) => {
+  await page.evaluate(() => (window as any).loadMetadataExamples());
+  const bar = page.locator('aside footer');
+  const buttons = bar.locator('.featured button');
+  const menu = bar.getByRole('button', { name: 'Item actions' });
+  await page.locator('#clip-item-meta-tracked').hover();
+  await expect(buttons).toHaveText(['Clean link', 'Open link']);
+  const before = await menu.boundingBox();
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 1000);
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    const pending = new Promise<void>((resolve) => (w.releaseLink = resolve));
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      if (cmd === 'get_clip' && args.id === 'meta-cleaned') await pending;
+      return invoke(cmd, args);
+    };
+  });
+  await page.keyboard.press('ArrowDown');
+  await page.clock.runFor(60);
+  await expect(page.locator('#clip-item-meta-cleaned')).toHaveAttribute('data-active', 'true');
+  expect(await menu.boundingBox()).toEqual(before);
+  await expect(buttons).toHaveText(['Clean link', 'Open link']);
+  await buttons.last().evaluate((button: HTMLButtonElement) => button.click());
+  expect(await calls(page, 'open_clip_url')).toEqual([]);
+  await page.clock.runFor(100);
+  await expect(buttons).toHaveCount(0);
+  expect(await menu.boundingBox()).toEqual(before);
+  await page.evaluate(() => (window as any).releaseLink());
+  await page.clock.resume();
+  await expect(buttons).toHaveText(['Open link', 'QR code']);
+  expect(await menu.boundingBox()).toEqual(before);
+  await buttons.first().click();
+  expect(await calls(page, 'open_clip_url')).toEqual([
+    { cmd: 'open_clip_url', args: { id: 'meta-cleaned' } },
+  ]);
+});
+
 test('copy-only mode puts Paste on the selected row', async ({ page }) => {
   await page.evaluate(() => {
     (window as any).autoPaste = false;

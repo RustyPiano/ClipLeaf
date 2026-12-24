@@ -166,7 +166,7 @@
 
   $effect(() => {
     void itemId;
-    if (!loading) return;
+    if (!actionsPending) return;
     const timer = setTimeout(() => (slowLoad = true), 150);
     return () => {
       clearTimeout(timer);
@@ -260,6 +260,7 @@
     () => !!item?.hasHtml
   );
   const split = $derived(splitTable());
+  const actionsPending = $derived(loading || split === undefined);
   const sourceTable = $derived(split && split.columns && !showExcerpt && !template ? split : null);
   const plain = $derived(flipFormat !== clipActions.takesPlainText);
   const table = $derived(
@@ -289,6 +290,23 @@
       actions[0];
     return second ? [edit, second] : [edit];
   });
+  const actionGroup = $derived(item?.isLink ? 'link' : itemType);
+  let settled:
+    | {
+        group: typeof actionGroup;
+        buttons: Pick<Action, 'id' | 'label' | 'disabled'>[];
+      }
+    | undefined;
+  $effect(() => {
+    if (actionsPending) return;
+    settled = {
+      group: actionGroup,
+      buttons: featured.map(({ id, label, disabled }) => ({ id, label, disabled })),
+    };
+  });
+  const buttons = $derived(
+    actionsPending && !slowLoad && settled?.group === actionGroup ? settled.buttons : featured
+  );
   const color = $derived(item?.contentType === 'text' ? parseColorValue(text) : null);
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
   const isCode = $derived(
@@ -975,11 +993,13 @@
               {/if}
             {:else}
               <div class="featured flex min-w-0 gap-0.5">
-                {#each featured as action (action.id)}
+                {#each buttons as action (action.id)}
+                  {@const current = featured.find((entry) => entry.id === action.id)}
                   {@const Icon = actionIcons[action.id]}
                   <button
                     type="button"
                     class="qb-action"
+                    inert={!current}
                     title={action.disabled ? t.cannotEditTruncated : action.label}
                     aria-label={action.label}
                     aria-pressed={action.id === 'format'
@@ -992,8 +1012,9 @@
                     class:suggested={(activeTip === 'join' && action.id === 'joinLines') ||
                       (activeTip === 'clean' && action.id === 'cleanLinks')}
                     onclick={() => {
+                      if (!current) return;
                       if (action.id === 'format') flipFormat = !flipFormat;
-                      else void runQuickAction(action, host, full?.text);
+                      else void runQuickAction(current, host, full?.text);
                     }}
                   >
                     <Icon size={16} class="shrink-0" />
@@ -1011,7 +1032,7 @@
               </div>
               <button
                 type="button"
-                class="qb-action shrink-0"
+                class="qb-action ml-auto shrink-0"
                 class:suggested={activeTip === 'menu'}
                 title={t.actions + ' ' + quickbarLabel('moreActions')}
                 aria-label={t.actions}

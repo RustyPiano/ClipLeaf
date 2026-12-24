@@ -558,7 +558,7 @@ export function contentActions(
   return actions;
 }
 
-export function featuredLabel(action: Action) {
+export function featuredLabel(action: Pick<Action, 'id' | 'label'>) {
   switch (action.id) {
     case 'qr':
       return name('二维码', 'QR code');
