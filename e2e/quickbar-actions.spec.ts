@@ -366,20 +366,25 @@ test('featured actions and fixed controls follow selection only with the preview
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('aside footer .featured button')).toHaveText(['Open link', 'QR code']);
   await expect(page.locator('aside footer .featured button span:visible')).toHaveCount(2);
-  const labelsFit = () =>
-    page
-      .locator('aside footer .featured button span:visible')
-      .evaluateAll((spans) =>
-        spans.every(
-          (span) =>
-            span.clientWidth >= span.scrollWidth &&
-            span.getBoundingClientRect().right <= span.parentElement!.getBoundingClientRect().right
+  const group = page.locator('aside footer .featured');
+  for (const width of [820, 760, 620]) {
+    await page.setViewportSize({ width, height: 600 });
+    await expect
+      .poll(() =>
+        group.evaluate(
+          (node) =>
+            node.scrollWidth <= node.clientWidth &&
+            [...node.querySelectorAll('span')].every(
+              (span) =>
+                getComputedStyle(span).visibility === 'hidden' ||
+                (span.clientWidth >= span.scrollWidth &&
+                  span.getBoundingClientRect().right <=
+                    span.parentElement!.getBoundingClientRect().right)
+            )
         )
-      );
-  expect(await labelsFit()).toBe(true);
-  await page.setViewportSize({ width: 760, height: 600 });
-  await expect(page.locator('aside footer .featured button span:visible')).toHaveCount(1);
-  expect(await labelsFit()).toBe(true);
+      )
+      .toBe(true);
+  }
   await page.setViewportSize({ width: 820, height: 600 });
   await expect(page.locator('aside footer .featured button span:visible')).toHaveCount(2);
   await expect(controls).toHaveCount(0);

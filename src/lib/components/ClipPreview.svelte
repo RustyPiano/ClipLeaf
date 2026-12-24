@@ -1183,12 +1183,19 @@
   .take {
     max-width: 62%;
   }
+  .qb-takebar .qb-action {
+    gap: 4px;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .take .qb-go {
+    padding-inline: 10px;
+    gap: 4px;
+  }
   .featured .qb-action {
     position: relative;
     overflow: hidden;
     flex: none;
-    gap: 4px;
-    padding-inline: 5px;
   }
   .featured span:global(.invisible) {
     position: absolute;
