@@ -230,16 +230,16 @@ fn wait_for_clipboard_content(
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn settle(mut shape: impl FnMut() -> usize, mut wait: impl FnMut(Duration)) {
+fn settled(mut shape: impl FnMut() -> usize, mut wait: impl FnMut(Duration)) -> bool {
     let mut before = shape();
-    loop {
+    let mut repeats = 0;
+    while before > 0 && repeats < 5 {
         wait(Duration::from_millis(10));
         let after = shape();
-        if after == before {
-            return;
-        }
+        repeats = if after == before { repeats + 1 } else { 0 };
         before = after;
     }
+    before > 0
 }
 
 #[cfg(target_os = "macos")]
@@ -445,7 +445,9 @@ impl ClipboardHandler for Handler {
         let Some((snapshot, mut source)) = wait_for_clipboard_content(
             !is_excluded,
             || {
-                settle(pasteboard_shape, std::thread::sleep);
+                if !settled(pasteboard_shape, std::thread::sleep) {
+                    return Ok(None);
+                }
                 read_clipboard_snapshot(&mut clipboard)
             },
             || {
@@ -2063,10 +2065,10 @@ mod tests {
 
     #[test]
     fn reading_waits_until_every_item_is_written() {
-        let mut shapes = [0, 2, 4, 4].into_iter();
-        let mut waits = 0;
-        settle(|| shapes.next().unwrap(), |_| waits += 1);
-        assert_eq!((shapes.next(), waits), (None, 3));
+        let mut shapes = [2, 2, 2, 4, 4, 4, 4, 4, 4].into_iter();
+        assert!(settled(|| shapes.next().unwrap(), |_| {}));
+        assert_eq!(shapes.next(), None);
+        assert!(!settled(|| 0, |_| panic!("empty clipboard waited")));
     }
 
     #[test]

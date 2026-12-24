@@ -193,7 +193,12 @@ def main():
             expected = [str(path) for path in paths]
             if ctl('copyfiles', *paths).strip() != 'true':
                 raise RuntimeError('Could not write test files')
-            wait(lambda: captured(json.dumps(expected, ensure_ascii=False, separators=(',', ':'))), 'File list not captured')
+            try:
+                wait(lambda: captured(json.dumps(expected, ensure_ascii=False, separators=(',', ':'))), 'File list not captured')
+            except AssertionError as error:
+                with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as conn:
+                    saved = conn.execute("SELECT CAST(content AS TEXT) FROM clips WHERE content_type='files'").fetchall()
+                raise AssertionError(f'{error}: saved {saved}, clipboard {ctl("readfiles").strip()}, expected {expected}') from error
             distractor = f'{marker}_file_test_{index}'
             ctl('copy', distractor)
             wait(lambda: captured(distractor), 'File test distractor missing')
