@@ -70,20 +70,22 @@ impl ClipStorage {
             .map_err(|e| e.to_string())
     }
 
-    pub(crate) fn processing_source(&self, id: &str) -> Result<super::ClipItem, String> {
-        let bytes: usize = self
-            .conn
-            .query_row(
-                "SELECT output_size FROM clip_outputs WHERE id=?1 AND content_type='image'",
-                [id],
-                |row| row.get(0),
-            )
-            .map_err(|e| e.to_string())?;
+    pub(crate) fn image_output_info(&self, id: &str) -> Result<(usize, String), String> {
+        self.conn.query_row(
+            "SELECT output_size, image_version FROM clip_outputs WHERE id=?1 AND content_type='image'",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn processing_source(&self, id: &str) -> Result<(super::ClipItem, String), String> {
+        let (bytes, version) = self.image_output_info(id)?;
         if bytes > 128 * 1024 * 1024 {
             return Err("Image exceeds pixel limit".into());
         }
         self.get_by_id(id)
             .map_err(|e| e.to_string())?
+            .map(|item| (item, version))
             .ok_or_else(|| "Clip not found".into())
     }
 
@@ -108,6 +110,7 @@ impl ClipStorage {
         let mut stmt = self.conn.prepare("SELECT id FROM discarded_outputs")?;
         for row in stmt.query_map([], |row| row.get::<_, String>(0))? {
             let id = row?;
+            crate::output::invalidate_preview(&id);
             if valid_id(&id) {
                 remove(&root.join(id));
             }

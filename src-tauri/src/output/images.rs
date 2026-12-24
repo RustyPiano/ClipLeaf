@@ -1,9 +1,6 @@
 use crate::storage::ClipItem;
-use image::{codecs::jpeg::JpegEncoder, imageops, ImageReader, Rgb, RgbImage, Rgba, RgbaImage};
-use std::{
-    borrow::Cow,
-    io::{BufRead, Cursor, Seek},
-};
+use image::{codecs::jpeg::JpegEncoder, imageops, ImageReader, RgbImage, Rgba, RgbaImage};
+use std::io::{self, BufRead, BufWriter, Cursor, Seek, Write};
 
 const MAX_PIXELS: u64 = 32_000_000;
 const TOO_LARGE: &str = "Image exceeds pixel limit";
@@ -29,95 +26,165 @@ pub(crate) fn check_size((width, height): (u32, u32)) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) struct Compressed {
-    pub bytes: Vec<u8>,
-    pub jpeg: bool,
-    pub has_transparency: bool,
-    pub width: u32,
-    pub height: u32,
-    pub original: (u32, u32),
+const QUALITIES: [u8; 3] = [88, 70, 60];
+
+pub(super) struct Compression {
+    pub(super) pixels: RgbImage,
+    thumbnail: Option<RgbImage>,
+    has_transparency: bool,
+    original: (u32, u32),
+    original_bytes: usize,
+    previous: Option<usize>,
+    tier: usize,
 }
 
-fn white_background(image: &RgbaImage) -> (RgbImage, bool) {
+fn white_background(image: RgbaImage) -> (RgbImage, bool) {
+    let (width, height) = image.dimensions();
+    let mut pixels = image.into_raw();
     let mut has_transparency = false;
-    let rgb = RgbImage::from_fn(image.width(), image.height(), |x, y| {
-        let [r, g, b, a] = image.get_pixel(x, y).0;
-        has_transparency |= a < 255;
-        let alpha = u16::from(a);
-        Rgb([r, g, b]
-            .map(|channel| ((u16::from(channel) * alpha + 255 * (255 - alpha) + 127) / 255) as u8))
-    });
-    (rgb, has_transparency)
+    for index in 0..pixels.len() / 4 {
+        let alpha = u16::from(pixels[index * 4 + 3]);
+        has_transparency |= alpha < 255;
+        for channel in 0..3 {
+            let value = u16::from(pixels[index * 4 + channel]);
+            pixels[index * 3 + channel] = ((value * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
+        }
+    }
+    pixels.truncate(pixels.len() / 4 * 3);
+    (
+        RgbImage::from_raw(width, height, pixels).unwrap(),
+        has_transparency,
+    )
 }
 
-pub(super) fn compress(
-    png: Cow<'_, [u8]>,
-    target: usize,
-    check: impl Fn() -> Result<(), String>,
-) -> Result<Compressed, String> {
-    let original = dimensions(&png)?;
-    let (width, height) = original;
-    if png.len() <= target {
-        return Ok(Compressed {
-            bytes: png.into_owned(),
-            jpeg: false,
-            has_transparency: false,
-            width,
-            height,
-            original,
-        });
+fn fits(original: usize, previous: Option<usize>, bytes: usize) -> bool {
+    match previous {
+        Some(last) => bytes * 5 <= last * 4,
+        None => bytes * 10 <= original * 9,
     }
-    if width.max(height) > u32::from(u16::MAX) {
-        return Err(TOO_LARGE.into());
+}
+
+struct JpegOutput<'a> {
+    bytes: Vec<u8>,
+    check: &'a dyn Fn() -> Result<(), String>,
+}
+
+impl Write for JpegOutput<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        (self.check)().map_err(io::Error::other)?;
+        self.bytes.write(buf)
     }
-    let (mut image, has_transparency) = white_background(
-        &image::load_from_memory(&png)
-            .map_err(|e| e.to_string())?
-            .into_rgba8(),
-    );
-    loop {
-        let (width, height) = image.dimensions();
-        let encode = |quality| {
-            check()?;
-            let mut bytes = Vec::new();
-            JpegEncoder::new_with_quality(&mut bytes, quality)
-                .encode_image(&image)
-                .map_err(|e| e.to_string())?;
-            Ok::<_, String>(bytes)
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn jpeg(
+    image: &RgbImage,
+    quality: u8,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
+    let mut output = BufWriter::new(JpegOutput {
+        bytes: Vec::new(),
+        check,
+    });
+    JpegEncoder::new_with_quality(&mut output, quality)
+        .encode_image(image)
+        .map_err(|e| e.to_string())?;
+    output
+        .into_inner()
+        .map(|output| output.bytes)
+        .map_err(|e| e.to_string())
+}
+
+fn scaled_size((width, height): (u32, u32), limit: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    let scale = |n: u32| ((n * limit + longest / 2) / longest).max(1);
+    (scale(width), scale(height))
+}
+
+impl Compression {
+    pub(super) fn new(bytes: &[u8]) -> Result<Self, String> {
+        let original = dimensions(bytes)?;
+        if original.0.max(original.1) > u32::from(u16::MAX) {
+            return Err(TOO_LARGE.into());
+        }
+        let image = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+        let (pixels, has_transparency) = if image.color().has_alpha() {
+            white_background(image.into_rgba8())
+        } else {
+            (image.into_rgb8(), false)
         };
-        let (mut low, mut high) = (40, 92);
-        let mut bytes = encode(high)?;
-        if bytes.len() > target {
-            bytes = encode(low)?;
-            if bytes.len() > target {
-                if width == 1 && height == 1 {
-                    return Err("JPEG exceeds target size".into());
-                }
-                let scale = (target as f64 / bytes.len() as f64).sqrt().min(0.9);
-                let reduce = |n: u32| ((n as f64 * scale) as u32).max(1);
+        Ok(Self {
+            pixels,
+            thumbnail: None,
+            has_transparency,
+            original,
+            original_bytes: bytes.len(),
+            previous: None,
+            tier: 0,
+        })
+    }
+
+    fn thumbnail(&mut self) -> &RgbImage {
+        self.thumbnail.get_or_insert_with(|| {
+            let (width, height) = scaled_size(self.original, 1600);
+            imageops::thumbnail(&self.pixels, width, height)
+        })
+    }
+
+    pub(super) fn remaining(&self) -> bool {
+        self.tier < QUALITIES.len()
+    }
+
+    pub(super) fn next(
+        &mut self,
+        token: u32,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<Option<(super::ImagePreview, Vec<u8>)>, String> {
+        while self.remaining() {
+            check()?;
+            let tier = self.tier;
+            self.tier += 1;
+            let quality = QUALITIES[tier];
+            if tier == 2 && self.original.0.max(self.original.1) > 1600 {
+                self.thumbnail();
+                self.pixels = self.thumbnail.take().unwrap();
                 check()?;
-                image = imageops::thumbnail(&image, reduce(width), reduce(height));
+            }
+            let file = jpeg(&self.pixels, quality, &check)?;
+            check()?;
+            if !fits(self.original_bytes, self.previous, file.len()) {
                 continue;
             }
-            while high - low > 1 {
-                let quality = low + (high - low) / 2;
-                let candidate = encode(quality)?;
-                if candidate.len() <= target {
-                    low = quality;
-                    bytes = candidate;
-                } else {
-                    high = quality;
-                }
-            }
+            self.previous = Some(file.len());
+            let (width, height) = self.pixels.dimensions();
+            let thumbnail;
+            let preview = if width.max(height) > 1600 {
+                thumbnail = jpeg(self.thumbnail(), quality, &check)?;
+                &thumbnail
+            } else {
+                &file
+            };
+            let preview = super::ImagePreview {
+                token,
+                tier: Some(tier),
+                url: format!(
+                    "data:image/jpeg;base64,{}",
+                    data_encoding::BASE64.encode(preview)
+                ),
+                bytes: file.len(),
+                width,
+                height,
+                original_bytes: self.original_bytes,
+                original_width: self.original.0,
+                original_height: self.original.1,
+                has_transparency: self.has_transparency,
+            };
+            return Ok(Some((preview, file)));
         }
-        return Ok(Compressed {
-            bytes,
-            jpeg: true,
-            has_transparency,
-            width,
-            height,
-            original,
-        });
+        Ok(None)
     }
 }
 
@@ -184,20 +251,32 @@ mod tests {
     }
 
     #[test]
-    fn small_original_is_unchanged_and_transparency_is_white_in_jpeg() {
+    fn compression_filters_against_the_input_then_the_last_visible_tier() {
+        assert!(!fits(1000, None, 1001));
+        assert!(!fits(1000, None, 901));
+        assert!(fits(1000, None, 900));
+        assert!(!fits(1000, Some(900), 721));
+        assert!(fits(1000, Some(900), 720));
         let png = encoded(RgbaImage::from_pixel(40, 40, Rgba([255, 0, 0, 0])));
-        let original = compress(Cow::Borrowed(&png), png.len(), || Ok(())).unwrap();
-        assert!(!original.jpeg && !original.has_transparency);
-        assert_eq!(original.bytes, png);
+        assert!(Compression::new(&png)
+            .unwrap()
+            .next(1, || Ok(()))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn transparency_is_white_in_jpeg() {
         let mut pixels = RgbaImage::from_pixel(256, 256, Rgba([255, 0, 0, 0]));
         for y in 0..32 {
             for x in 0..256 {
                 pixels.put_pixel(x, y, Rgba([(x * y) as u8, (x ^ y) as u8, 0, 255]));
             }
         }
-        let file = compress(Cow::Owned(encoded(pixels)), 2048, || Ok(())).unwrap();
-        assert!(file.jpeg && file.has_transparency);
-        let decoded = image::load_from_memory(&file.bytes).unwrap().into_rgb8();
+        let mut source = Compression::new(&encoded(pixels)).unwrap();
+        let (preview, file) = source.next(1, || Ok(())).unwrap().unwrap();
+        assert!(preview.has_transparency);
+        let decoded = image::load_from_memory(&file).unwrap().into_rgb8();
         let center = decoded.get_pixel(decoded.width() / 2, decoded.height() / 2);
         assert!(center.0.iter().all(|&channel| channel >= 253));
     }
@@ -206,28 +285,32 @@ mod tests {
     fn one_translucent_pixel_requires_a_white_background() {
         let mut pixels = RgbaImage::from_pixel(2, 1, Rgba([0, 0, 0, 255]));
         pixels.put_pixel(1, 0, Rgba([0, 0, 0, 254]));
-        let (rgb, has_transparency) = white_background(&pixels);
+        let (rgb, has_transparency) = white_background(pixels);
         assert!(has_transparency);
         assert_eq!(rgb.get_pixel(1, 0).0, [1; 3]);
     }
 
     #[test]
-    fn jpeg_meets_each_budget_and_never_enlarges() {
-        let mut seed = 42_u32;
-        let png = encoded(RgbaImage::from_fn(1024, 768, |_, _| {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let [_, r, g, b] = seed.to_le_bytes();
-            Rgba([r, g, b, 255])
-        }));
-        for limit in [200, 500, 1024] {
-            let file = compress(Cow::Borrowed(&png), limit * 1024, || Ok(())).unwrap();
-            assert!(!file.has_transparency);
-            assert!(file.jpeg && file.bytes.len() <= limit * 1024);
-            assert!(file.width <= 1024 && file.height <= 768);
-            if limit == 200 {
-                assert!(file.width < 1024);
-            }
-            assert_eq!(dimensions(&file.bytes).unwrap(), (file.width, file.height));
+    fn smallest_only_reduces_long_edges_above_1600() {
+        for (width, height, expected) in [
+            (2000, 1300, (1600, 1040)),
+            (400, 2000, (320, 1600)),
+            (1600, 60, (1600, 60)),
+            (300, 200, (300, 200)),
+        ] {
+            let mut source = Compression {
+                pixels: RgbImage::new(width, height),
+                thumbnail: None,
+                original: (width, height),
+                original_bytes: 1_000_000,
+                has_transparency: false,
+                previous: None,
+                tier: 2,
+            };
+            let (preview, file) = source.next(1, || Ok(())).unwrap().unwrap();
+            assert_eq!(preview.tier, Some(2));
+            assert_eq!(dimensions(&file).unwrap(), expected);
+            assert!(!source.remaining());
         }
     }
 

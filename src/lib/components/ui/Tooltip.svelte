@@ -118,7 +118,9 @@
   }}
   onpointerdowncapture={dismiss}
   onkeydowncapture={dismiss}
-  onscrollcapture={dismiss}
+  onscrollcapture={({ target: scroller }) => {
+    if (trigger && (scroller as Node).contains(trigger)) dismiss();
+  }}
   onfocusin={({ target: element }) => {
     const next = (element as Element).closest<HTMLElement>('[data-tip]');
     if (next?.matches(':focus-visible')) target(next);

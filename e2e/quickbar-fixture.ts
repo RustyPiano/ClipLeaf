@@ -7,9 +7,10 @@ export function useQuickbarMock() {
   useTauriMock('main', () => {
     const w = window as any;
     let initialHistory = true;
+    let imageToken = 0;
+    let compress = false;
     let keepOpen = false;
     w.pasteTarget = 'PowerPoint';
-    let imageToken = 0;
     const clips = Array.from({ length: 1001 }, (_, index) => ({
       id: `clip-${index}`,
       contentType: 'text',
@@ -692,25 +693,42 @@ export function useQuickbarMock() {
         return false;
       }
       if (cmd === 'discard_image') return null;
+      if (cmd === 'begin_image') {
+        compress = args.ids.length === 1;
+        return ++imageToken;
+      }
+      if (cmd === 'finish_compression' || (cmd === 'prepare_image' && compress)) {
+        const tiers: number[] = w.tiers ?? [0, 1, 2];
+        const results = tiers.map((tier) => ({
+          token: args.token,
+          tier,
+          url: canvas.toDataURL('image/jpeg', [0.88, 0.7, 0.6][tier]),
+          bytes: [318, 198, 90][tier] * 1024,
+          originalBytes: 750 * 1024,
+          hasTransparency: !!w.transparentImage,
+          originalWidth: 2000,
+          originalHeight: 1300,
+          width: tier === 2 ? 1600 : 2000,
+          height: tier === 2 ? 1040 : 1300,
+        }));
+        if (cmd === 'prepare_image') return results[0] ?? null;
+        if (w.deferImage) await new Promise<void>((resolve) => (w.finishImage = resolve));
+        return results.slice(1);
+      }
       if (cmd === 'prepare_image') {
         const result = {
-          token: ++imageToken,
+          token: args.token,
           url: canvas.toDataURL(),
-          bytes: args.targetKb ? (args.targetKb - 1) * 1024 : 0,
-          originalBytes: args.targetKb
-            ? clips.find((item) => item.id === args.ids[0])!.contentBytes
-            : 0,
-          hasTransparency: !!args.targetKb && !!w.transparentImage,
+          bytes: 0,
+          originalBytes: 0,
+          hasTransparency: false,
           originalWidth: 80,
           originalHeight: 40,
-          width: args.targetKb ? (w.transparentImage ? 80 : 40) : args.horizontal ? 160 : 80,
-          height: args.targetKb ? (w.transparentImage ? 40 : 20) : args.horizontal ? 40 : 80,
-          jpeg: !!args.targetKb,
+          width: args.horizontal ? 160 : 80,
+          height: args.horizontal ? 40 : 80,
+          tier: null,
         };
-        if (w.holdStitch && !args.targetKb)
-          return new Promise((resolve) => (w.finishStitch = () => resolve(result)));
-        if (w.deferImage === args.targetKb && args.targetKb)
-          return new Promise((resolve) => (w.finishImage = () => resolve(result)));
+        if (w.holdStitch) return new Promise((resolve) => (w.finishStitch = () => resolve(result)));
         return result;
       }
       if (cmd === 'get_clip_html') return args.id === 'split-example' ? w.splitHtml : null;

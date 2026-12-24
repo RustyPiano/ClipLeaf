@@ -1,6 +1,7 @@
 <script lang="ts">
   import { motionDuration } from '$lib/motion';
   import { getAbortSignal } from 'svelte';
+  import { decodeResult, showResult, type ResultImage } from './result-image';
   import { flip } from 'svelte/animate';
   import TemplateFields from './TemplateFields.svelte';
   import TransferProgress from '../TransferProgress.svelte';
@@ -85,11 +86,16 @@
   const error = $derived(
     stitch ? imageError : !menuOpen && selectionOutput.error ? userError(selectionOutput.error) : ''
   );
-  let image = $state.raw<ImagePreview>();
+  let dragging = $state('');
+  const imageKey = $derived(
+    stitch && !menuOpen && !clipboardStore.interactionPending && !dragging
+      ? JSON.stringify(items.map(({ id, imageVersion }) => [id, imageVersion]))
+      : ''
+  );
+  let image = $state.raw<ResultImage>();
   let loadingImage = $state(false);
   const pending = $derived(loadingImage || selectionOutput.pending);
   let retry = $state(0);
-  let dragging = $state('');
   let grabOffset = 0;
   let pointerY: number | undefined;
   const cardStep = 44;
@@ -111,20 +117,27 @@
 
   let prepare: (() => Promise<ImagePreview | undefined>) | undefined;
   $effect.pre(() => {
-    imageError = '';
+    void imageKey;
     image = undefined;
+  });
+
+  $effect.pre(() => {
+    imageError = '';
     loadingImage = false;
-    if (!stitch || menuOpen || clipboardStore.interactionPending || dragging) return;
+    if (!imageKey) return;
     const signal = getAbortSignal();
     const order = ids;
     const side = selectionOutput.horizontal;
+    const label = mergeAction!.label;
     void retry;
     loadingImage = true;
     async function generate() {
       try {
         const result = await clipActions.prepareImage(signal, order, side);
+        if (!result || signal.aborted) return;
+        const decoded = await decodeResult(result, label);
         if (signal.aborted) return;
-        image = result;
+        image = decoded;
         return result;
       } catch (reason) {
         if (!signal.aborted) imageError = userError(reason);
@@ -147,7 +160,7 @@
       const revision = selectionStore.beginUse();
       const result = await prepare?.();
       if (!result || !selectionStore.isCurrentUse(revision)) return;
-      const used = await clipActions.useImage(result.token, mode);
+      const used = await clipActions.useImage(result, mode);
       if (!used || clipboardStore.keepOpen) retry++;
     } else await clipActions.useSelectedClips(mode);
   }
@@ -340,11 +353,10 @@
         <div class="h-full w-[100cqw]">
           {#if error}<p role="alert">{error}</p>
           {:else if image}<figure class="flex h-full flex-col items-center justify-center gap-1">
-              <img
-                class="min-h-0 max-w-full rounded-lg object-contain"
-                src={image.url}
-                alt={mergeAction?.label}
-              />
+              <div
+                class="flex min-h-0 max-w-full justify-center overflow-hidden rounded-lg"
+                {@attach showResult(image)}
+              ></div>
               <figcaption class="text-xs tabular-nums text-muted-foreground">
                 {image.width} × {image.height}
               </figcaption>

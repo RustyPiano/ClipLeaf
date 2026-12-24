@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU32, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
 };
 
@@ -160,107 +160,133 @@ pub struct ImagePreview {
     original_bytes: usize,
     original_width: u32,
     original_height: u32,
-    jpeg: bool,
+    tier: Option<usize>,
     has_transparency: bool,
-}
-
-enum ResultImage {
-    File(images::Compressed),
-    Stitched(RgbaImage),
 }
 
 struct PendingImage {
     token: u32,
     ids: Vec<String>,
-    image: ResultImage,
+    stitched: Option<RgbaImage>,
+    version: Option<String>,
+    source: Option<images::Compression>,
+    files: [Option<Arc<Vec<u8>>>; 3],
 }
 
-static NEXT: AtomicU32 = AtomicU32::new(0);
+static NEXT: AtomicU32 = AtomicU32::new(1);
 static PROCESSING: Mutex<()> = Mutex::new(());
 static PREVIEW: Mutex<Option<PendingImage>> = Mutex::new(None);
+const CHANGED: &str = "Image selection changed";
 
-pub(crate) fn invalidate_preview() {
-    NEXT.fetch_add(1, Ordering::Relaxed);
-    *PREVIEW.lock().unwrap() = None;
+pub(crate) fn invalidate_preview(id: &str) {
+    PREVIEW
+        .lock()
+        .unwrap()
+        .take_if(|p| p.ids.iter().any(|item| item == id));
+}
+
+fn with_preview<T>(token: u32, f: impl FnOnce(&mut PendingImage) -> T) -> Result<T, String> {
+    let mut pending = PREVIEW.lock().unwrap();
+    let preview = pending
+        .as_mut()
+        .filter(|p| p.token == token)
+        .ok_or(CHANGED)?;
+    Ok(f(preview))
+}
+
+fn compress_next(
+    source: &mut images::Compression,
+    token: u32,
+) -> Result<Option<ImagePreview>, String> {
+    let Some((preview, file)) = source.next(token, || with_preview(token, |_| ()))? else {
+        return Ok(None);
+    };
+    with_preview(token, |pending| {
+        pending.files[preview.tier.unwrap()] = Some(Arc::new(file));
+    })?;
+    Ok(Some(preview))
+}
+
+#[tauri::command]
+pub fn begin_image(ids: Vec<String>) -> Result<u32, String> {
+    if !(1..=10000).contains(&ids.len()) {
+        return Err("Invalid image selection".into());
+    }
+    let token = NEXT.fetch_add(1, Ordering::Relaxed);
+    *PREVIEW.lock().unwrap() = Some(PendingImage {
+        token,
+        ids,
+        version: None,
+        stitched: None,
+        source: None,
+        files: Default::default(),
+    });
+    Ok(token)
 }
 
 #[tauri::command]
 pub async fn prepare_image(
     state: State<'_, AppState>,
-    ids: Vec<String>,
-    target_kb: Option<usize>,
+    token: u32,
     horizontal: bool,
-) -> Result<ImagePreview, String> {
+) -> Result<Option<ImagePreview>, String> {
     let storage = state.storage.clone();
-    let token = NEXT.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = PROCESSING.lock().unwrap();
-        let check = || {
-            if NEXT.load(Ordering::Relaxed) == token {
-                Ok(())
-            } else {
-                Err("Image selection changed".to_string())
+        let ids = with_preview(token, |p| p.ids.clone())?;
+        if let [id] = ids.as_slice() {
+            let (item, version) = storage.lock().unwrap().processing_source(id)?;
+            with_preview(token, |p| p.version = Some(version))?;
+            let mut source = images::Compression::new(image_bytes(&item))?;
+            drop(item);
+            let first = compress_next(&mut source, token)?;
+            if source.remaining() {
+                with_preview(token, |p| p.source = Some(source))?;
             }
-        };
-        check()?;
-        *PREVIEW.lock().unwrap() = None;
+            return Ok(first);
+        }
         let load = |id: &str| {
-            check()?;
-            let item = storage.lock().unwrap().processing_source(id)?;
+            with_preview(token, |_| ())?;
+            let (item, _) = storage.lock().unwrap().processing_source(id)?;
             images::dimensions(image_bytes(&item))?;
-            Ok::<_, String>(item)
+            Ok(item)
         };
-        let (image, preview) = match (ids.as_slice(), target_kb) {
-            ([id], Some(kb @ (200 | 500 | 1024))) => {
-                let item = load(id)?;
-                let compressed = images::compress(png(&item)?, kb * 1024, check)?;
-                let mime = if compressed.jpeg { "jpeg" } else { "png" };
-                let preview = ImagePreview {
-                    token,
-                    url: format!(
-                        "data:image/{mime};base64,{}",
-                        data_encoding::BASE64.encode(&compressed.bytes)
-                    ),
-                    bytes: compressed.bytes.len(),
-                    width: compressed.width,
-                    height: compressed.height,
-                    original_bytes: image_bytes(&item).len(),
-                    original_width: compressed.original.0,
-                    original_height: compressed.original.1,
-                    jpeg: compressed.jpeg,
-                    has_transparency: compressed.has_transparency,
-                };
-                (ResultImage::File(compressed), preview)
-            }
-            (_, None) if (2..=10000).contains(&ids.len()) => {
-                let image = images::stitch(&ids, horizontal, load)?;
-                let (width, height) = image.dimensions();
-                let image = DynamicImage::ImageRgba8(image);
-                let thumbnail = if width.max(height) > 1024 {
-                    encode_png(&image.thumbnail(1024, 1024))?
-                } else {
-                    encode_png(&image)?
-                };
-                let preview = ImagePreview {
-                    token,
-                    url: png_data_url(&thumbnail),
-                    bytes: 0,
-                    width,
-                    height,
-                    original_bytes: 0,
-                    original_width: width,
-                    original_height: height,
-                    jpeg: false,
-                    has_transparency: false,
-                };
-                (ResultImage::Stitched(image.into_rgba8()), preview)
-            }
-            _ => return Err("Invalid image selection".into()),
+        let image = images::stitch(&ids, horizontal, load)?;
+        let (width, height) = image.dimensions();
+        let image = DynamicImage::ImageRgba8(image);
+        let thumbnail = if width.max(height) > 1024 {
+            encode_png(&image.thumbnail(1024, 1024))?
+        } else {
+            encode_png(&image)?
         };
-        let mut pending = PREVIEW.lock().unwrap();
-        check()?;
-        *pending = Some(PendingImage { token, ids, image });
-        Ok(preview)
+        with_preview(token, |p| p.stitched = Some(image.into_rgba8()))?;
+        Ok(Some(ImagePreview {
+            token,
+            url: png_data_url(&thumbnail),
+            bytes: 0,
+            width,
+            height,
+            original_bytes: 0,
+            original_width: width,
+            original_height: height,
+            tier: None,
+            has_transparency: false,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn finish_compression(token: u32) -> Result<Vec<ImagePreview>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = PROCESSING.lock().unwrap();
+        let mut source = with_preview(token, |p| p.source.take())?.ok_or(CHANGED)?;
+        let mut previews = Vec::new();
+        while let Some(preview) = compress_next(&mut source, token)? {
+            previews.push(preview);
+        }
+        Ok(previews)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -268,10 +294,7 @@ pub async fn prepare_image(
 
 #[tauri::command]
 pub fn discard_image(token: u32) {
-    let mut pending = PREVIEW.lock().unwrap();
-    if pending.as_ref().is_some_and(|p| p.token == token) {
-        *pending = None;
-    }
+    PREVIEW.lock().unwrap().take_if(|p| p.token == token);
 }
 
 #[tauri::command]
@@ -279,42 +302,42 @@ pub async fn use_image_result(
     app: AppHandle,
     state: State<'_, AppState>,
     token: u32,
+    tier: Option<usize>,
     name: Option<String>,
     mode: String,
 ) -> Result<UseOutcome, String> {
     let storage = state.storage.clone();
     paste::use_output(&app, &state, &mode, move |marker| {
+        let storage = storage.lock().unwrap();
+        if let Some(tier) = tier {
+            let name = name.ok_or("Missing filename")?;
+            if crate::storage::output_extension(&name)? != "jpg" {
+                return Err("Invalid file type".into());
+            }
+            let (id, version, file) = with_preview(token, |p| {
+                let file = p.files.get(tier)?.as_ref()?;
+                Some((p.ids[0].clone(), p.version.clone()?, file.clone()))
+            })?
+            .ok_or(CHANGED)?;
+            if storage.image_output_info(&id)?.1 != version {
+                return Err(CHANGED.into());
+            }
+            let path = storage.write_output(&id, &name, &file)?;
+            drop(storage);
+            return paste::write_file(path.to_str().ok_or("Invalid file path")?.into(), marker);
+        }
         let result = PREVIEW
             .lock()
             .unwrap()
-            .take_if(|p| p.token == token)
-            .ok_or("Image selection changed")?;
-        match result.image {
-            ResultImage::File(file) => {
-                let name = name.ok_or("Missing filename")?;
-                let expected = if file.jpeg { "jpg" } else { "png" };
-                if crate::storage::output_extension(&name)? != expected {
-                    return Err("Invalid file type".into());
-                }
-                let path =
-                    storage
-                        .lock()
-                        .unwrap()
-                        .write_output(&result.ids[0], &name, &file.bytes)?;
-                paste::write_file(path.to_str().ok_or("Invalid file path")?.into(), marker)
-            }
-            ResultImage::Stitched(image) => {
-                {
-                    let storage = storage.lock().unwrap();
-                    for id in result.ids {
-                        if !storage.has_output_source(&id)? {
-                            return Err("Clip not found".into());
-                        }
-                    }
-                }
-                PreparedClip::image(image).write(marker, false, || Ok(()))
+            .take_if(|p| p.token == token && p.stitched.is_some())
+            .ok_or(CHANGED)?;
+        for id in result.ids {
+            if !storage.has_output_source(&id)? {
+                return Err("Clip not found".into());
             }
         }
+        drop(storage);
+        PreparedClip::image(result.stitched.unwrap()).write(marker, false, || Ok(()))
     })
     .await
 }
@@ -365,13 +388,12 @@ mod tests {
             check_color(&fs::read(path).unwrap(), visible);
         }
         let db = storage.lock().unwrap();
-        let input = db.processing_source(id).unwrap();
-        let compressed =
-            images::compress(super::png(&input).unwrap(), 200 * 1024, || Ok(())).unwrap();
-        check_color(&compressed.bytes, visible);
+        let (input, _) = db.processing_source(id).unwrap();
+        let source = images::Compression::new(image_bytes(&input)).unwrap();
+        assert_eq!(source.pixels.get_pixel(288, 96).0 == PRIVATE[..3], visible);
         for horizontal in [false, true] {
             let stitched = images::stitch(&[id.into(), id.into()], horizontal, |key| {
-                db.processing_source(key)
+                db.processing_source(key).map(|(item, _)| item)
             })
             .unwrap();
             assert_eq!(stitched.pixels().any(|p| p.0 == PRIVATE), visible);

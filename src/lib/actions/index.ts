@@ -30,8 +30,6 @@ import {
   transformLines,
 } from './text';
 
-const compressionKb = [200, 500, 1024];
-
 export interface Action {
   id: string;
   label: string;
@@ -44,7 +42,6 @@ export interface Action {
   preview?: (option?: number) => string | Promise<string>;
   compareOriginal?: boolean;
   options?: string[];
-  availableOptions?: number;
   take?: 'paste' | 'copy' | 'default';
   shortcut?: string;
   disabled?: boolean;
@@ -487,23 +484,16 @@ export function contentActions(
     const { recognized, scan } = imageActions(item, imageText);
     if (recognized) actions.push(recognized);
     actions.push(scan);
-    const availableOptions = compressionKb.filter((kb) => kb * 1024 <= item.contentBytes).length;
-    if (availableOptions)
+    if (item.contentBytes >= 200 * 1024)
       actions.push({
         id: 'compress',
         label: name('压缩图片', 'Compress image'),
         pinyin: 'ya suo tu pian',
         take: 'default',
-        options: ['200 KB', '500 KB', '1 MB'],
-        availableOptions,
-        imagePreview: (option, signal) =>
-          clipActions.prepareImage(signal, [item.id], false, compressionKb[option]),
+        options: [name('清晰', 'Clear'), name('较小', 'Smaller'), name('最小', 'Smallest')],
+        imagePreview: (_, signal) => clipActions.prepareImage(signal, [item.id], false),
         run: (mode, _, image) =>
-          clipActions.useImage(
-            image!.token,
-            mode,
-            outputName(item, i18n.locale === 'zh-CN', image!.jpeg)
-          ),
+          clipActions.useImage(image!, mode, outputName(item, i18n.locale === 'zh-CN', true)),
       });
     if (item.hasAnnotation)
       actions.push({
@@ -788,7 +778,7 @@ export function primarySelectionAction(items: ClipItem[]): Action {
       take: 'default',
       options: [name('竖排', 'Vertical'), name('横排', 'Horizontal')],
       imagePreview: (option, signal) => clipActions.prepareImage(signal, ids, option === 1),
-      run: (mode, _, image) => clipActions.useImage(image!.token, mode),
+      run: (mode, _, image) => clipActions.useImage(image!, mode),
     };
   }
   if (kind === 'bundle' || kind === 'merge') {

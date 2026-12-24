@@ -694,22 +694,25 @@ describe('clipboard store races', () => {
       selectionStore.toggleSelected('a');
       installTauriInvoke((cmd, args) => {
         calls.push([cmd, args]);
-        if (cmd === 'prepare_image') return { token: 7 };
+        if (cmd === 'begin_image') return 7;
+        if (cmd === 'prepare_image') return { token: 7, tier: null };
         return 'copied';
       });
       const pending = clipActions.useSelectedClips();
       selectionStore.toggleSelected('b');
       await pending;
       expect(calls).toEqual([
-        ['prepare_image', { ids: ['b', 'a'], horizontal: true, targetKb: undefined }],
+        ['begin_image', { ids: ['b', 'a'] }],
+        ['prepare_image', { horizontal: true, token: 7 }],
         ['discard_image', { token: 7 }],
       ]);
       expect([...selectionStore.selectedIds]).toEqual(['a']);
       selectionStore.toggleSelected('b');
       await clipActions.useSelectedClips('opposite');
-      expect(calls.slice(2)).toEqual([
-        ['prepare_image', { ids: ['a', 'b'], horizontal: true, targetKb: undefined }],
-        ['use_image_result', { token: 7, mode: 'opposite', name: undefined }],
+      expect(calls.slice(3)).toEqual([
+        ['begin_image', { ids: ['a', 'b'] }],
+        ['prepare_image', { horizontal: true, token: 7 }],
+        ['use_image_result', { token: 7, tier: null, mode: 'opposite', name: undefined }],
       ]);
       expect(selectionStore.selectedIds.size).toBe(0);
     } finally {

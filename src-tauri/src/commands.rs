@@ -115,7 +115,7 @@ async fn update_annotation(
             .unwrap()
             .update_annotation(&id, annotation.as_ref())
             .map_err(|e| e.to_string())?;
-        crate::output::invalidate_preview();
+        crate::output::invalidate_preview(&id);
         if let Err(error) = crate::tray::refresh_menu(&app, true, Some(&id)) {
             log::error!("Failed to refresh tray menu after annotation change: {error}");
         }

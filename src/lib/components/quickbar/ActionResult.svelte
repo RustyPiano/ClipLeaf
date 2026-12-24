@@ -5,6 +5,8 @@
   import { tableContent, type Content } from '$lib/split/model';
   import { getAbortSignal } from 'svelte';
   import { ChevronLeft, FileText } from 'lucide-svelte';
+  import { fade } from '$lib/motion';
+  import { decodeResult, showResult, type ResultImage } from './result-image';
   import { growButton } from './grow-button';
   import { matchingOption, takesPaste, type Action } from '$lib/actions';
   import { CODE_PREVIEW_CLASS } from '$lib/constants';
@@ -32,41 +34,56 @@
     $props();
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
-  const tabs = $derived(
-    current.options?.length && current.options.length <= 3 ? current.options : undefined
+  const compress = $derived(current.id === 'compress');
+  let ready = $state(false);
+  let choices = $state.raw<ImagePreview[]>([]);
+  const options = $derived(
+    compress
+      ? ready
+        ? choices.map((choice) => current.options![choice.tier!])
+        : []
+      : current.options
   );
-  const available = $derived(current.availableOptions ?? current.options?.length ?? 0);
+  const available = $derived(options?.length ?? 0);
+  const tabs = $derived(available > 1 && available <= 3 ? options : undefined);
   let option = $derived.by(() => {
+    if (current.id === 'compress') return 0;
     const match = matchingOption(current, query ?? '');
-    if (match >= 0 && match < available) return match;
+    if (match >= 0) return match;
     if (current.id === 'stitch') return Number(selectionOutput.horizontal);
     const saved = current.options ? Number(localStorage.getItem('action-option-' + current.id)) : 0;
-    return current.options?.[saved] ? Math.min(saved, available - 1) : 0;
+    return current.options?.[saved] ? saved : 0;
   });
   let table = $state.raw<Content>();
-  let image = $state.raw<ImagePreview | null>(null);
+  let image = $state.raw<ResultImage>();
   let retry = $state(0);
+  const decoded = new Map<ImagePreview, ResultImage>();
+
+  function fileSize(bytes: number) {
+    return formatBytes(bytes).replace('.0 ', ' ');
+  }
+
   const imageInfo = $derived.by(() => {
     if (!image) return '';
     const size = image.width + ' × ' + image.height;
-    if (!image.bytes) return size;
+    if (!compress) return size;
     const changed = image.width !== image.originalWidth || image.height !== image.originalHeight;
-    const before = formatBytes(image.originalBytes).replace('.0 ', ' ');
-    const after = formatBytes(image.bytes).replace('.0 ', ' ');
+    const saved = Math.round(100 * (1 - image.bytes / image.originalBytes)) + '%';
+    const zh = i18n.locale === 'zh-CN';
     return (
-      t.originalImage +
-      ' ' +
-      before +
-      (changed ? ' · ' + image.originalWidth + ' × ' + image.originalHeight : '') +
+      fileSize(image.originalBytes) +
       ' → ' +
-      after +
-      (changed ? ' · ' + size : '') +
-      (image.jpeg && image.hasTransparency ? ' · ' + t.filledWhite : '')
+      fileSize(image.bytes) +
+      (zh ? '，小了 ' + saved : ', ' + saved + ' smaller') +
+      (changed ? (zh ? ' · 尺寸改为 ' : ' · Resized to ') + size : '') +
+      (image.hasTransparency ? ' · ' + t.filledWhite : '')
     );
   });
   let result = $state('');
   let errorMessage = $state('');
   let pending = $state(false);
+  const empty = $derived(compress && ready && !image && !errorMessage);
+  const disabled = $derived(!ready || !!errorMessage || clipActions.isUsing);
   let request: Promise<void>;
   let previewSignal: AbortSignal;
   const previewLimit = $derived(current.id === 'imageText' ? result.length : 1048576);
@@ -74,18 +91,50 @@
   const primary = $derived(takesPaste(current) ? t.paste : t.copy);
   const alternate = $derived(takesPaste(current) ? t.copy : t.paste);
 
+  async function loadChoices(first: ImagePreview, signal: AbortSignal) {
+    if (first.tier === 2) return;
+    try {
+      const rest = await clipActions.finishCompression(first.token);
+      if (!signal.aborted) choices = [first, ...rest];
+    } catch (error) {
+      if (!signal.aborted) toastStore.add(userError(error), 'error');
+    }
+  }
+
+  async function display(preview: ImagePreview, signal: AbortSignal, index: number) {
+    const next = decoded.get(preview) ?? (await decodeResult(preview, current.label));
+    if (signal.aborted || index !== option) return;
+    if (compress) decoded.set(preview, next);
+    image = next;
+  }
+
+  function waitFor(load: Promise<void>, signal: AbortSignal) {
+    errorMessage = '';
+    pending = true;
+    const next = load
+      .catch((error) => {
+        if (!signal.aborted && request === next) errorMessage = userError(error);
+      })
+      .finally(() => {
+        if (!signal.aborted && request === next) {
+          pending = false;
+          ready = true;
+        }
+      });
+    request = next;
+  }
+
   $effect.pre(() => {
     const action = current;
     const signal = getAbortSignal();
-    image = null;
-    table = undefined;
-    result = '';
-    errorMessage = '';
     previewSignal = signal;
-    pending = true;
-    const selectedOption = option;
+    const selectedOption = compress ? 0 : option;
+    if (compress) {
+      image = undefined;
+      ready = false;
+    }
     void retry;
-    async function loadPreview(action: Action) {
+    async function loadPreview() {
       if (action.tablePreview) {
         const cells = await action.tablePreview();
         if (!signal.aborted) table = tableContent(cells, selectedOption === 1 ? cells.length : 1);
@@ -93,7 +142,9 @@
       }
       if (action.imagePreview) {
         const preview = await action.imagePreview(selectedOption, signal);
-        if (preview && !signal.aborted) image = preview;
+        if (!preview || signal.aborted) return;
+        if (action.id === 'compress') void loadChoices(preview, signal);
+        await display(preview, signal, selectedOption);
         return;
       }
       const text = await action.preview!(selectedOption);
@@ -101,13 +152,13 @@
       if (!text && action.id === 'scan') errorMessage = labels.noQr;
       else result = text;
     }
-    request = loadPreview(action)
-      .catch((error) => {
-        if (!signal.aborted) errorMessage = userError(error);
-      })
-      .finally(() => {
-        if (!signal.aborted) pending = false;
-      });
+    waitFor(loadPreview(), signal);
+    return () => {
+      if (action.id === 'compress') {
+        decoded.clear();
+        choices = [];
+      }
+    };
   });
 
   export async function take(mode: PasteMode = 'default') {
@@ -116,9 +167,11 @@
       return;
     const revision = selectionStore.beginUse();
     const signal = previewSignal;
-    await request;
+    const selected = request;
+    await selected;
     if (
       signal.aborted ||
+      selected !== request ||
       !selectionStore.isCurrentUse(revision) ||
       action !== current ||
       errorMessage
@@ -126,6 +179,7 @@
       return;
     try {
       if (action.imagePreview && !image) return;
+      if (compress && choices.length && image?.tier !== choices[option].tier) return;
       const before = clipActions.useCount;
       const used = await action.run(mode, result, image ?? undefined, option);
       if (signal.aborted) return;
@@ -134,7 +188,7 @@
         (query !== undefined && store.keepOpen && clipActions.useCount !== before)
       )
         return close();
-      if (action.imagePreview && (used === false || store.keepOpen)) retry++;
+      if (action.id === 'stitch' && (used === false || store.keepOpen)) retry++;
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
@@ -144,6 +198,10 @@
     if (index === option) return;
     selectionStore.cancelUse();
     option = index;
+    if (compress) {
+      waitFor(display(choices[index], previewSignal, index), previewSignal);
+      return;
+    }
     if (current.id === 'stitch') {
       selectionOutput.horizontal = index === 1;
       return;
@@ -163,10 +221,7 @@
     } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
-    } else if (
-      (current.options?.length ?? 0) > 1 &&
-      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
-    ) {
+    } else if (available > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       event.preventDefault();
       changeOption(event.key === 'ArrowLeft' ? -1 : 1);
     } else if (event.key === 'Enter' && !(event.target as HTMLElement).closest('button')) {
@@ -177,11 +232,17 @@
   }
 </script>
 
-<div class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground" data-result={current.id}>
+<div
+  class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground"
+  data-result={current.id}
+  class:compression={compress}
+>
   <header
-    class="flex min-h-[46px] items-center justify-between text-[13px] text-muted-foreground {tabs
-      ? 'shrink-0 flex-wrap gap-y-1 px-3 py-1'
-      : 'px-[22px]'}"
+    class="flex min-h-[46px] items-center justify-between text-[13px] text-muted-foreground {compress
+      ? 'h-[46px] shrink-0 px-3'
+      : tabs
+        ? 'shrink-0 flex-wrap gap-y-1 px-3 py-1'
+        : 'px-[22px]'}"
   >
     {#if narrow}<button
         type="button"
@@ -194,6 +255,7 @@
     <span class="mr-auto truncate font-medium">{current.label}</span>
     {#if tabs}
       <div
+        in:fade={{ speed: 'fast' }}
         {@attach slidingIndicator}
         class="qb-tabs flex shrink-0 gap-0.5 rounded-lg p-0.5"
         role="group"
@@ -202,17 +264,19 @@
         {#each tabs as label, index (label)}
           <button
             type="button"
-            class="rounded-md px-2 py-1.5 font-medium disabled:pointer-events-none disabled:opacity-40"
+            class="rounded-md px-2 py-1.5 font-medium"
             aria-pressed={index === option}
-            disabled={index >= available}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => selectOption(index)}
           >
             {label}
+            {#if compress}<span class="text-xs font-normal tabular-nums text-muted-foreground">
+                {fileSize(choices[index].bytes)}
+              </span>{/if}
           </button>
         {/each}
       </div>
-    {:else if current.options && current.options.length > 1}
+    {:else if options && available > 1}
       <span class="inline-flex shrink-0 items-center gap-0.5">
         <button
           type="button"
@@ -226,7 +290,7 @@
           ←
         </button>
         <span>
-          {current.options[option]}
+          {options[option]}
         </span>
         <button
           type="button"
@@ -247,11 +311,15 @@
     aria-busy={pending}
   >
     {#if errorMessage}<p role="status">{errorMessage}</p>
-    {:else if pending}<p class="qb-wait">{t.loading}</p>
+    {:else if empty}<p role="status">{t.alreadySmall}</p>
+    {:else if !ready}<p class="qb-wait">{t.loading}</p>
     {:else if table}<CellGrid content={table} />
     {:else if image}
       <figure class="flex h-full flex-col items-center justify-center gap-3">
-        <img src={image.url} alt={current.label} class="min-h-0 max-w-full object-contain" />
+        <div
+          class="flex min-h-0 w-full flex-1 items-center justify-center"
+          {@attach showResult(image)}
+        ></div>
         <figcaption class="shrink-0 text-center text-xs tabular-nums text-muted-foreground">
           {imageInfo}
         </figcaption>
@@ -292,32 +360,74 @@
       >
         {t.cancel}
       </button>
+    {/if}
+    {#if !empty}
+      {#if current.take}<button
+          type="button"
+          class="qb-action"
+          data-tip={alternate}
+          data-tip-keys={quickbarLabel('oppositeAction')}
+          {disabled}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => take('opposite')}
+        >
+          {alternate}
+        </button>{/if}
       <button
         type="button"
-        class="qb-action"
-        data-tip={alternate}
-        data-tip-keys={quickbarLabel('oppositeAction')}
-        disabled={pending || !!errorMessage || clipActions.isUsing}
+        class="qb-go"
+        {@attach growButton}
+        class:ml-auto={!current.take}
+        {disabled}
         onmousedown={(e) => e.preventDefault()}
-        onclick={() => take('opposite')}
+        onclick={() => take()}
       >
-        {alternate}
-      </button>
-    {/if}
-    <button
-      type="button"
-      class="qb-go"
-      {@attach growButton}
-      class:ml-auto={!current.take}
-      disabled={pending || !!errorMessage || clipActions.isUsing}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={() => take()}
-    >
-      <span class="truncate">
-        {current.take ? clipActions.feedback || primary : labels.done}
-      </span><kbd>
-        {shortcutLabel('Enter')}
-      </kbd>
-    </button>
+        <span class="truncate">
+          {current.take ? clipActions.feedback || primary : labels.done}
+        </span><kbd>
+          {shortcutLabel('Enter')}
+        </kbd>
+      </button>{/if}
   </footer>
 </div>
+
+<style>
+  .compression {
+    container-type: inline-size;
+  }
+  .compression button[aria-pressed] {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .compression figcaption {
+    min-height: 3lh;
+  }
+  @container (width < 510px) {
+    .compression button[aria-pressed] {
+      flex-direction: column;
+      gap: 0;
+      padding: 2px 7px;
+      line-height: 16px;
+    }
+    .compression button[aria-pressed] span {
+      font-size: 11px;
+      line-height: 14px;
+    }
+  }
+  @container (width < 370px) {
+    .compression header {
+      height: 74px;
+      align-content: start;
+      flex-wrap: wrap;
+      padding-top: 6px;
+    }
+    .compression header > span {
+      flex: 1 0 80%;
+    }
+    .compression .qb-tabs {
+      margin-inline: auto;
+    }
+  }
+</style>

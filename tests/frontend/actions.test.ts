@@ -324,18 +324,10 @@ describe('QuickBar actions', () => {
       contentType: image.contentType,
       imageText: [{ text: 'Hello', segments: [] }],
     };
-    for (const [bytes, count] of [
-      [200 * 1024 - 1, 0],
-      [200 * 1024, 1],
-      [500 * 1024 - 1, 1],
-      [500 * 1024, 2],
-      [1024 * 1024, 3],
-      [1024 * 1024 + 1, 3],
-    ]) {
+    for (const bytes of [200 * 1024 - 1, 200 * 1024, 1024 * 1024, 1024 * 1024 + 1]) {
       const clip = { ...image, contentBytes: bytes };
       const compress = content(clip, data).find((action) => action.id === 'compress');
-      if (!count) expect(compress).toBeUndefined();
-      else expect(compress?.availableOptions).toBe(count);
+      expect(!!compress).toBe(bytes >= 200 * 1024);
       expect(featured(clip, data)).toEqual([
         'annotate',
         bytes > 1024 * 1024 ? 'compress' : 'imageText',

@@ -1050,87 +1050,213 @@ for (const key of ['Enter', 'Control+Enter']) {
     await expect
       .poll(async () => (await calls(page, 'use_image_result')).at(-1)?.args.mode)
       .toBe(key === 'Enter' ? 'default' : 'opposite');
-    expect((await calls(page, 'prepare_image')).at(-1)?.args).toMatchObject({
-      ids: ['clip-9', 'clip-2'],
-      horizontal: true,
-    });
+    expect((await calls(page, 'begin_image')).at(-1)?.args.ids).toEqual(['clip-9', 'clip-2']);
+    expect((await calls(page, 'prepare_image')).at(-1)?.args.horizontal).toBe(true);
     expect(await calls(page, 'paste_clips')).toEqual([]);
   });
 }
 
-test('screenshots cover compression budgets, fallback and white fill', async ({ page }, info) => {
-  await page.evaluate(() => {
-    localStorage.setItem('action-option-compress', '2');
-    (window as any).transparentImage = true;
-  });
+async function openCompression(page: Page) {
   const input = page.getByRole('combobox');
-  await input.press('ArrowDown');
-  await input.press('ArrowDown');
   await input.press('Control+k');
   await page.locator('#action-compress').click();
-  const result = page.locator('[data-result="compress"]');
-  const small = result.getByRole('button', { name: '200 KB' });
-  const medium = result.getByRole('button', { name: '500 KB' });
-  await expect(result.getByRole('button', { name: '1 MB' })).toBeDisabled();
-  await expect(medium).toHaveAttribute('aria-pressed', 'true');
-  await expect(result.locator('figcaption')).toHaveText(
-    'Original 750 KB → 499 KB · Transparent areas filled with white'
-  );
-  await page.screenshot({ path: info.outputPath('compress-options.png'), animations: 'disabled' });
-  await small.click();
-  await expect(result.locator('figcaption')).toContainText('199 KB');
-  await expect(small).toHaveAttribute('aria-pressed', 'true');
-  await expect(result.locator('.qb-tabs')).toHaveAttribute('data-sliding', '');
-  await page.keyboard.press('ArrowRight');
-  await expect(medium).toHaveAttribute('aria-pressed', 'true');
-  await page.keyboard.press('ArrowLeft');
-  await expect(small).toHaveAttribute('aria-pressed', 'true');
-  await medium.click();
-  await expect(result.locator('figcaption')).toContainText('499 KB');
-  expect((await calls(page, 'prepare_image')).map((call) => call.args.targetKb)).toEqual([
-    500, 200, 500, 200, 500,
-  ]);
-});
+  return page.locator('[data-result="compress"]');
+}
 
-test('old compression results cannot replace or paste a new choice', async ({ page }, testInfo) => {
-  await page.evaluate(() => {
-    (window as any).deferImage = 200;
-  });
+async function selectImage(page: Page) {
   const input = page.getByRole('combobox');
   await input.press('ArrowDown');
   await input.press('ArrowDown');
-  await input.press('Control+k');
-  await page.locator('#action-compress').click();
-  await page.waitForFunction(() => !!(window as any).finishImage);
-  await input.press('Enter');
-  await input.press('ArrowRight');
-  await expect(page.locator('aside figcaption')).toHaveText(
-    'Original 750 KB · 80 × 40 → 499 KB · 40 × 20'
-  );
-  await page.evaluate(() => (window as any).finishImage());
-  await expect.poll(async () => (await calls(page, 'discard_image'))[0]?.args.token).toBe(1);
+}
+
+for (const [locale, width] of [
+  ['en', 820],
+  ['zh-CN', 620],
+  ['en', 400],
+] as const) {
+  test('compression sizes and header fit ' + locale + ' at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 450 });
+    const zh = locale === 'zh-CN';
+    await page.evaluate((locale) => {
+      const w = window as any;
+      w.locale = locale;
+      w.transparentImage = true;
+      w.deferImage = true;
+      w.emitTestEvent('settings-changed');
+    }, locale);
+    await expect(page.locator('html')).toHaveAttribute('lang', locale);
+    await selectImage(page);
+    const result = await openCompression(page);
+    const caption = result.locator('figcaption');
+    await expect(caption).toHaveText(
+      zh
+        ? '750 KB → 318 KB，小了 58% · 透明部分已填成白色'
+        : '750 KB → 318 KB, 58% smaller · Transparent areas filled with white'
+    );
+    const header = result.locator('header');
+    const bounds = await header.boundingBox();
+    await expect(result.locator('.qb-go')).toBeEnabled();
+    await expect(header.locator('.qb-tabs')).toHaveCount(0);
+    await page.evaluate(() => (window as any).finishImage());
+    const group = header.locator('.qb-tabs');
+    await expect(group.locator('button')).toHaveText(
+      zh
+        ? ['清晰 318 KB', '较小 198 KB', '最小 90 KB']
+        : ['Clear 318 KB', 'Smaller 198 KB', 'Smallest 90 KB']
+    );
+    await expect(group.locator('[aria-pressed=true]')).toContainText('318 KB');
+    expect(await header.boundingBox()).toEqual(bounds);
+    expect(
+      await header.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return [...node.querySelectorAll('button, span')].every((element) => {
+          const rect = element.getBoundingClientRect();
+          return (
+            element.scrollWidth <= element.clientWidth &&
+            rect.left >= box.left &&
+            rect.right <= box.right &&
+            rect.bottom <= box.bottom
+          );
+        });
+      })
+    ).toBe(true);
+    await group.locator('button').last().click();
+    await expect(caption).toContainText(zh ? '尺寸改为 1600 × 1040' : 'Resized to 1600 × 1040');
+    await expect(group).toHaveAttribute('data-sliding', '');
+    await page.keyboard.press('ArrowLeft');
+    await expect(caption).toContainText('198 KB');
+    await page.keyboard.press('ArrowRight');
+    await expect(caption).toContainText('90 KB');
+    expect(await calls(page, 'prepare_image', 'finish_compression')).toHaveLength(2);
+  });
+}
+
+test('compression keeps every frame during decode and Enter waits for the selected tier', async ({
+  page,
+}) => {
+  await selectImage(page);
+  const result = await openCompression(page);
+  const caption = result.locator('figcaption');
+  await expect(caption).toContainText('318 KB');
+  const img = result.locator('img');
+  await result.evaluate(async (node) => {
+    await Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished));
+  });
+  const first = await img.getAttribute('src');
+  await page.evaluate(() => {
+    const w = window as any;
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = async function () {
+      await decode.call(this);
+      await new Promise<void>((resolve) => (w.finishDecode = resolve));
+    };
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    w.framesChecked = 0;
+    w.blankFrames = 0;
+    function sample() {
+      const root = document.querySelector('[data-result=compress]')!;
+      const photo = root.querySelector('img');
+      const button = root.querySelector<HTMLButtonElement>('.qb-go');
+      w.framesChecked++;
+      if (
+        !photo?.complete ||
+        !photo.naturalWidth ||
+        !photo.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
+        !photo.clientHeight ||
+        !photo.clientWidth ||
+        !button ||
+        button.disabled
+      )
+        w.blankFrames++;
+      else {
+        ctx.drawImage(photo, 0, 0);
+        if (ctx.getImageData(2, 2, 1, 1).data[2] < 150) w.blankFrames++;
+      }
+      w.frame = requestAnimationFrame(sample);
+    }
+    sample();
+  });
+  const smaller = result.locator('.qb-tabs button').nth(1);
+  await smaller.click();
+  await page.waitForFunction(() => !!(window as any).finishDecode);
+  await expect(img).toHaveAttribute('src', first!);
+  await expect(result.locator('footer button:disabled')).toHaveCount(0);
+  await page.evaluate(() => (window as any).finishDecode());
+  await expect(caption).toContainText('198 KB');
+  await expect(img).not.toHaveAttribute('src', first!);
+  const sampled = await page.evaluate(async () => {
+    const w = window as any;
+    await new Promise(requestAnimationFrame);
+    cancelAnimationFrame(w.frame);
+    return { frames: w.framesChecked, blank: w.blankFrames };
+  });
+  expect(sampled.frames).toBeGreaterThan(1);
+  expect(sampled.blank).toBe(0);
+  test.info().annotations.push({ type: 'frames', description: String(sampled.frames) });
+  await page.keyboard.press('ArrowLeft');
+  await expect(img).toHaveAttribute('src', first!);
+  await expect(caption).toContainText('318 KB');
+  await page.evaluate(() => ((window as any).finishDecode = undefined));
+  await result.locator('.qb-tabs button').last().click();
+  await page.waitForFunction(() => !!(window as any).finishDecode);
+  await page.keyboard.press('Enter');
   expect(await calls(page, 'use_image_result')).toEqual([]);
-  await expect(page.locator('aside figcaption')).toContainText('499 KB');
-  await input.press('Escape');
-  await page.setViewportSize({ width: 510, height: 450 });
-  await expect(page.locator('aside')).toHaveCount(0);
-  await input.press('Control+k');
-  await page.getByPlaceholder('Search actions').fill('compress');
-  await page.locator('#action-compress').click();
-  await expect(page.locator('aside img')).toBeVisible();
-  await expect(page.getByRole('button', { name: '500 KB' })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
-  await page.screenshot({ path: testInfo.outputPath('compress-narrow.png') });
-  await input.press('Enter');
+  await page.evaluate(() => (window as any).finishDecode());
   await expect
     .poll(async () => (await calls(page, 'use_image_result'))[0]?.args)
     .toMatchObject({
-      token: 3,
+      token: 1,
+      tier: 2,
       mode: 'default',
       name: expect.stringMatching(/^Screenshot .*\.jpg$/),
     });
+});
+
+test('a failed compression preview cannot be taken and switching back restores the image', async ({
+  page,
+}) => {
+  await selectImage(page);
+  const result = await openCompression(page);
+  await expect(result.locator('figcaption')).toContainText('318 KB');
+  await page.evaluate(() => {
+    HTMLImageElement.prototype.decode = () => Promise.reject(new Error('decode failed'));
+  });
+  await result.locator('.qb-tabs button').last().click();
+  await expect(result.getByRole('status')).toBeVisible();
+  await expect(result.locator('.qb-go')).toBeDisabled();
+  await page.keyboard.press('Enter');
+  expect(await calls(page, 'use_image_result')).toEqual([]);
+  await result.locator('.qb-tabs button').first().click();
+  await expect(result.locator('img')).toBeVisible();
+  await expect(result.locator('.qb-go')).toBeEnabled();
+});
+
+test('compression reopens at Clear and ignores a cancelled background result', async ({ page }) => {
+  await selectImage(page);
+  const result = await openCompression(page);
+  await result.locator('.qb-tabs button').last().click();
+  await expect(result.locator('figcaption')).toContainText('90 KB');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => ((window as any).deferImage = true));
+  await openCompression(page);
+  await expect(result.locator('figcaption')).toHaveText('750 KB → 318 KB, 58% smaller');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => calls(page, 'discard_image')).toHaveLength(2);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.finishImage();
+    w.tiers = [2];
+  });
+  await openCompression(page);
+  await expect(result.locator('figcaption')).toContainText('90 KB');
+  await expect(result.locator('.qb-tabs')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => ((window as any).tiers = []));
+  await openCompression(page);
+  await expect(result.getByRole('status')).toHaveText('This image is already small');
+  await expect(result.locator('footer button')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  expect(await calls(page, 'use_image_result')).toEqual([]);
 });
 
 test('saving preserves the history search on cancel and error and copying uses the same filename', async ({

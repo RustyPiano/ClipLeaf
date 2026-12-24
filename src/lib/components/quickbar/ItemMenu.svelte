@@ -36,6 +36,9 @@
   const t = $derived(i18n.t);
   const target = $derived(selected[0] ?? item);
   const multi = $derived(selected.length > 1);
+  const subjectKey = $derived(
+    JSON.stringify((multi ? selected : [target]).map(({ id, imageVersion }) => [id, imageVersion]))
+  );
   let full = $state.raw<ClipDetail | null>(null);
   let imageText = $state.raw<ImageTextLine[]>([]);
   let status = $state('');
@@ -431,7 +434,7 @@
   {#if !narrow}
     <aside class="qb-preview flex min-w-0 flex-col overflow-hidden">
       {#if result}
-        {#key result.id}
+        {#key result.id + subjectKey}
           <ActionResult
             bind:this={preview}
             current={result}

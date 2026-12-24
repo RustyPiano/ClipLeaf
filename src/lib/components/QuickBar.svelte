@@ -87,6 +87,7 @@
         kind: 'result';
         id: string;
         selection: string;
+        imageVersion?: string;
         action: Action;
         original: string;
         query?: string;
@@ -485,7 +486,10 @@
     if (
       clipboardStore.interactionPending ||
       (selectedItem ?? selectedClips[0])?.id !== content.id ||
-      (result && (selectionKey() !== result.selection || editing))
+      (result &&
+        (selectionKey() !== result.selection ||
+          selectedItem?.imageVersion !== result.imageVersion ||
+          editing))
     )
       closeContent();
   });
@@ -502,7 +506,15 @@
     const target = selectedItem ?? selectedClips[0];
     if (!target) return;
     if (selectedItem) selectionStore.selectedId = selectedItem.id;
-    view = { kind: 'result', id: target.id, selection: selectionKey(), action, original, query };
+    view = {
+      kind: 'result',
+      id: target.id,
+      imageVersion: selectedItem?.imageVersion,
+      selection: selectionKey(),
+      action,
+      original,
+      query,
+    };
   }
 
   $effect(() => {
@@ -1325,6 +1337,7 @@
     class:side={!!menu}
     class:resizing
     class:split={showPreview && !narrow}
+    class:covered={showPreview && narrow}
     aria-hidden={bodyInert}
     inert={bodyInert}
   >

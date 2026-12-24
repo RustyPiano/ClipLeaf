@@ -412,6 +412,10 @@ html.quickbar-window body {
   grid-template-columns: var(--list-width) minmax(0, 1fr);
 }
 
+.qb-body.covered > main {
+  opacity: 0;
+}
+
 .qb-preview {
   margin: 8px 8px 8px 0;
   border-radius: 11px;

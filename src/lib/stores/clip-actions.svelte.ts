@@ -327,10 +327,10 @@ class ClipActions {
     }
   }
 
-  async prepareImage(signal: AbortSignal, ids: string[], horizontal: boolean, targetKb?: number) {
-    const image = await invoke<ImagePreview>('prepare_image', { ids, horizontal, targetKb });
+  async prepareImage(signal: AbortSignal, ids: string[], horizontal: boolean) {
+    const token = await invoke<number>('begin_image', { ids });
     const release = () => {
-      void invoke('discard_image', { token: image.token }).catch((error) =>
+      void invoke('discard_image', { token }).catch((error) =>
         toastStore.add(userError(error), 'error')
       );
     };
@@ -339,11 +339,17 @@ class ClipActions {
       return;
     }
     signal.addEventListener('abort', release, { once: true });
-    return image;
+    const image = await invoke<ImagePreview | null>('prepare_image', { horizontal, token });
+    if (signal.aborted) return;
+    return image ?? undefined;
   }
 
-  async useImage(token: number, mode: PasteMode, name?: string) {
-    const used = await this.performUse('use_image_result', { token, mode, name }, mode);
+  finishCompression(token: number) {
+    return invoke<ImagePreview[]>('finish_compression', { token });
+  }
+
+  async useImage({ token, tier }: ImagePreview, mode: PasteMode, name?: string) {
+    const used = await this.performUse('use_image_result', { token, tier, mode, name }, mode);
     if (used && !name && !clipboardStore.keepOpen) selectionStore.clearSelection();
     return used;
   }
@@ -424,7 +430,7 @@ class ClipActions {
         image &&
         selectionStore.isCurrentUse(revision) &&
         !clipboardStore.interactionPending &&
-        (await this.useImage(image.token, mode))
+        (await this.useImage(image, mode))
       )
         return true;
       controller.abort();
