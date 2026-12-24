@@ -2,7 +2,8 @@ use tokio::sync::{watch, Mutex};
 use tokio::time::sleep;
 
 use super::*;
-use crate::sync::pacing::Pacer;
+use crate::sync::pacing::{Pacer, CLIPLEAF_RELAY_RATE, PUBLIC_RELAY_RATE};
+use crate::sync::pairing::CLIPLEAF_RELAY_HOST;
 
 const IDLE: Duration = Duration::from_secs(30);
 
@@ -109,6 +110,18 @@ fn selected(connection: &Connection) -> Option<(iroh::TransportAddr, Path)> {
                 },
             )
         })
+}
+
+fn relay_limit(addr: &iroh::TransportAddr, path: &Path) -> Option<u32> {
+    if path.direct {
+        return None;
+    }
+    match addr {
+        iroh::TransportAddr::Relay(url) if url.host_str() == Some(CLIPLEAF_RELAY_HOST) => {
+            Some(CLIPLEAF_RELAY_RATE)
+        }
+        _ => Some(PUBLIC_RELAY_RATE),
+    }
 }
 
 async fn deliver(
@@ -263,7 +276,7 @@ pub(super) async fn serve(
     let mut pacer = Pacer::default();
     if let Some((addr, path)) = &previous {
         log::debug!("sync path {addr:?}");
-        pacer.observe(Duration::ZERO, path.direct, path.rtt);
+        pacer.observe(Duration::ZERO, relay_limit(addr, path), path.rtt);
     }
     if events
         .send((
@@ -298,7 +311,7 @@ pub(super) async fn serve(
                 if let Some((addr, path)) = selected(&connection) {
                     if previous.as_ref().is_none_or(|(old, _)| *old != addr) {
                         log::debug!("sync path {addr:?}");
-                        budget.pacer.lock().await.observe(budget.start.elapsed(), path.direct, path.rtt);
+                        budget.pacer.lock().await.observe(budget.start.elapsed(), relay_limit(&addr, &path), path.rtt);
                         if events.send((Event::PathChanged(peer.clone(), path), None)).is_err() {
                             return Error::Disconnected;
                         }
@@ -316,8 +329,8 @@ pub(super) async fn serve(
                 Err(_) => return Error::Disconnected,
             },
             _ = sample.tick() => {
-                if let Some((_, path)) = selected(&connection) {
-                    budget.pacer.lock().await.observe(budget.start.elapsed(), path.direct, path.rtt);
+                if let Some((addr, path)) = selected(&connection) {
+                    budget.pacer.lock().await.observe(budget.start.elapsed(), relay_limit(&addr, &path), path.rtt);
                 }
             }
         }

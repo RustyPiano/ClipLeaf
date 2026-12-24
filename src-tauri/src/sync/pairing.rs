@@ -23,12 +23,15 @@ use super::wire::Group;
 const ALPN: &[u8] = b"clipleaf/pair/1";
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LIFETIME: Duration = Duration::from_secs(600);
-const RELAYS: [&str; 4] = [
+pub(super) const CLIPLEAF_RELAY_HOST: &str = "relay.clipleaf.app";
+const RELAYS: [&str; 5] = [
     prod::NA_EAST_RELAY_HOSTNAME,
     prod::NA_WEST_RELAY_HOSTNAME,
     prod::EU_RELAY_HOSTNAME,
     prod::AP_RELAY_HOSTNAME,
+    CLIPLEAF_RELAY_HOST,
 ];
+const CLIPLEAF_RELAY: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -218,13 +221,20 @@ async fn select_relay() -> Result<Option<usize>, Error> {
         .timeout(Duration::from_secs(3))
         .build()
         .map_err(|_| Error::Transport)?;
-    let mut probes = JoinSet::new();
-    for (index, host) in RELAYS.iter().enumerate() {
-        let request = client.get(format!("https://{}/ping", host.trim_end_matches('.')));
-        probes.spawn(async move {
+    let ping = |index: usize| {
+        let host = RELAYS[index].trim_end_matches('.');
+        let request = client.get(format!("https://{host}/ping"));
+        async move {
             let response = request.send().await.ok()?;
             response.status().is_success().then_some(index)
-        });
+        }
+    };
+    if let Some(index) = ping(CLIPLEAF_RELAY).await {
+        return Ok(Some(index));
+    }
+    let mut probes = JoinSet::new();
+    for index in 0..CLIPLEAF_RELAY {
+        probes.spawn(ping(index));
     }
     while let Some(result) = probes.join_next().await {
         if let Some(index) = result.map_err(|_| Error::Transport)? {
@@ -287,8 +297,8 @@ pub async fn show(mut local: Identity) -> Result<(String, Pairing), Error> {
         relay_index(&local.group.relay)?
     } else {
         select_relay().await?.unwrap_or_else(|| {
-            log::warn!("sync relay probes unreachable, pairing over LAN with relay slot 0");
-            0
+            log::warn!("sync relay probes unreachable, pairing over LAN");
+            CLIPLEAF_RELAY
         })
     };
     let code = Code::generate(index)?;
