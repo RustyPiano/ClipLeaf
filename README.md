@@ -4,9 +4,9 @@
 
 # ClipLeaf
 
-**Offline, lightweight clipboard manager for macOS, Windows, and Linux.**
+**Free, open-source clipboard manager for macOS, Windows, and Linux.**
 
-Paste clean text into Word & slides · Search thousands of clips instantly · CJK IME friendly · Free & open source
+Share between computers and your phone · Copy and search text in images · Paste clean text · Search thousands of clips instantly
 
 [![Latest release](https://img.shields.io/github/v/release/RustyPiano/ClipLeaf)](https://github.com/RustyPiano/ClipLeaf/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -23,13 +23,15 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 
 ## Why ClipLeaf?
 
+- **Copy here, paste there** — Copy on one computer and paste on another, with history and favorites in sync. Scan a code to exchange text, photos, and files with your phone in its browser. No phone app needed.
+- **Copy and search text in images** — Drag across text in an image preview, or find the image by the words in it (macOS and Windows). Add arrows and text, cover private details, compress, or stitch images before you paste.
 - **Clean plain-text paste for Word & slides** — Stop pasting messy web fonts, backgrounds, and links. Choose between keeping original formatting, stripping formatting when pasting from ClipLeaf, or converting copied rich text to plain text globally. Press `⌥Enter` anytime to flip the mode for a single paste, or rejoin lines broken by PDFs and web pages before copying.
-- **Instant search, zero IME misfires** — Search thousands of text, image, file, and link entries with keyword highlighting and category filters. Pressing `Enter` to confirm Pinyin/CJK input candidates on macOS never triggers an accidental paste.
-- **Favorites and one-time edits** — Save prompts, commands, and replies as templates. Edit a copy in the preview and choose “Paste once” to keep the original intact.
-- **Paste multiple clips** — Select clips to merge them, or choose “Paste in order” and press `⌘V` or `Ctrl+V` in each field. A floating panel shows the next clip and your progress.
-- **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links or shows them as QR codes, reads QR codes in images, reveals files in Finder/Explorer, and displays source-app icons on macOS—click one to see only what that app copied.
+- **Instant search, zero IME misfires** — Combine words with spaces, search by pinyin, date, source app, or web address, and filter by text, image, file, or link. Pressing `Enter` to confirm Pinyin/CJK input candidates on macOS never triggers an accidental paste.
+- **Favorites with blanks to fill in** — Save prompts, commands, and replies, add blanks such as `{{name}}`, and fill them in when you paste. You can also edit a copy and choose “Paste once” to keep the original intact.
+- **Paste multiple clips** — Select clips to merge them, or choose “Paste in order” and press `⌘V` or `Ctrl+V` in each field. Split a table or several lines of text to paste one cell or line at a time.
+- **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links or shows them as QR codes, reads QR codes in images, reveals files in Finder/Explorer, and displays source-app icons on macOS and Windows—click one to see only what that app copied.
 - **Three crafted themes & tray access** — Paper (light), Ink (dark), and Petal themes that follow your system, compact single-column or split preview layouts, plus a menu bar / tray menu for quick copy-only access. You can also set a click on the icon to open QuickBar.
-- **Offline by design, private by default** — No account, no tracking. Your clipboard history stays on your computer. ClipLeaf skips clips marked as sensitive and filters common private keys and API tokens. Photos can be copied without their location, and copied links can have tracking parameters removed.
+- **No account, history on your own computer** — No tracking. Clips leave your computer only when you set up sync or connect a phone, and transfers are encrypted. ClipLeaf skips clips marked as sensitive and filters common private keys and API tokens. Photos can be copied without their location, and copied links can have tracking parameters removed.
 
 <details>
 <summary>More built-in conveniences</summary>
@@ -39,7 +41,7 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 - Right-click a clip to edit its label or text. Depending on the clip, you can also copy paths, show a QR code, or clean links.
 - Hide recent clips in the tray. The labels-only option hides unlabeled favorites and image thumbnails.
 - Background update checks with download progress (you decide when to restart)
-- Undo a single deletion within five seconds. New installations keep 500 non-favorites by default. Upgrades preserve your limit. Optionally expire non-favorites after 24 hours, 7 days, or 30 days.
+- Undo a single deletion within eight seconds. New installations keep 5,000 non-favorites by default. Upgrades preserve your limit. Optionally expire non-favorites after 24 hours, 7 days, or 30 days.
 - Custom storage directory, disk usage view, favorites export/import, and old backup cleanup
 - Launch at startup and instant auto-saved settings
 - English and Chinese UI (auto-detects system language)
@@ -61,7 +63,7 @@ Or download `ClipLeaf_2.10.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.1_x6
 
 > **macOS first launch & Accessibility permission**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
-> - **Auto-paste:** Enable ClipLeaf under **System Settings → Privacy & Security → Accessibility** to paste straight back into your app, or copy from QuickBar and press `Cmd+V` yourself.
+> - **Auto-paste:** Enable ClipLeaf under **System Settings → Privacy & Security → Accessibility** to paste straight back into your app (on macOS 27.3 and later, add it under **System & App Protection Override**; ClipLeaf guides you through it), or copy from QuickBar and press `Cmd+V` yourself.
 
 ### Windows (Windows 10 / 11, 64-bit)
 
@@ -83,7 +85,9 @@ Or download `ClipLeaf_2.10.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.1_x6
 | Flip plain-text paste once | `Option+Enter` on Mac / `Alt+Enter` on Windows & Linux |
 | Multi-select & merge paste | `⇧↑/↓`, `⇧`-click, or Cmd/Ctrl-click, then `Enter` |
 | Paste in order | Select multiple clips, choose **Paste in order**, then press `⌘V` or `Ctrl+V` for each clip. Normal paste resumes after the last clip or when you press `Esc`. |
-| Open the clip menu | Right-click a clip or press `Shift+F10` in QuickBar |
+| Open the clip menu | Right-click a clip, or press `Cmd+K` (Mac) or `Ctrl+K` (Windows & Linux) in QuickBar |
+| Open with `Win+V` (Windows) | Turn it on under **Settings → Shortcuts** |
+| Paste the previous item | Set a shortcut under **Settings → Shortcuts** |
 | Pause or resume recording | In QuickBar, press `Cmd+Shift+P` (Mac) or `Ctrl+Shift+P` (Windows & Linux) |
 | Show or hide the preview | In QuickBar, press `Cmd+Shift+I` (Mac) or `Ctrl+Shift+I` (Windows & Linux) |
 | Copy-only quick access | Choose a clip from the menu bar or system tray |
@@ -91,7 +95,10 @@ Or download `ClipLeaf_2.10.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.1_x6
 ## FAQ
 
 **Does ClipLeaf support cross-device sync?**
-Each computer keeps its own history. To take your favorite snippets with you, export them and import them on the other computer.
+Yes. Pair your computers with a code under **Settings → Devices**. macOS, Windows, and Linux can sync with each other, and each computer needs version 3.0 or later. Everything is end-to-end encrypted. Computers connect directly when they can. Otherwise a relay forwards the data without storing it.
+
+**What should I know before upgrading from 2.x?**
+ClipLeaf 3.0 upgrades your history database the first time it opens. Version 2.x can’t open it afterwards. ClipLeaf backs up the original database first.
 
 **How lightweight is it?**
 ClipLeaf uses the system webview. The Mac installer is about 6 MB, the Windows MSI about 4 MB, and the Linux AppImage about 83 MB.
@@ -120,7 +127,6 @@ See [docs/adr/](docs/adr/) for design decisions.
 
 ## Roadmap
 
-- [ ] Configurable image compression (AVIF / WebP / MozJPEG)
 - [ ] Custom filter rules
 - [ ] Plugin system
 - [ ] CLI tool
