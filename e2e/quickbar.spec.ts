@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { encode as encodeQrCode } from 'uqr';
 import { calls, expectFixedWindow, expectInternalScroll } from './tauri-mock';
 import {
@@ -1755,7 +1755,7 @@ test('release highlights can be dismissed and restart supersedes the available b
   const news = page.getByRole('button', { name: 'What’s new' });
   await news.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('transform text');
+  await expect(dialog).toContainText('Split paste');
   await expect(dialog).not.toContainText('ClipLeaf 2.9.0');
   await expect(dialog).not.toContainText('Set retention period');
   await page.keyboard.press('Escape');
@@ -1770,18 +1770,85 @@ test('release highlights can be dismissed and restart supersedes the available b
   await expect(page.locator('.settings-sheet h2')).toHaveText('About');
 });
 
-test('upgrades show completed 3.0 features without phone transfer', async ({ page }) => {
+async function openNews(page: Page) {
   await page.evaluate(() => localStorage.setItem('last-run-version', '2.8.0'));
   await page.reload();
   await page.getByRole('button', { name: 'What’s new' }).click();
-  const dialog = page.getByRole('dialog');
-  for (const text of ['ClipLeaf 3.0', 'Drag out', 'Computer sync', 'Split paste', 'Templates'])
-    await expect(dialog).toContainText(text);
+  return page.getByRole('dialog', { name: 'What’s new in ClipLeaf 3.0' });
+}
+
+test('What’s new opens each feature from the dialog and from About', async ({ page }) => {
+  const dialog = await openNews(page);
   const linux = await page.evaluate(() => /linux/i.test(navigator.userAgent));
-  for (const title of ['Text in images', 'Keep open']) {
-    await expect(dialog.getByText(title, { exact: true })).toHaveCount(linux ? 0 : 1);
-  }
-  await expect(dialog).not.toContainText(/phone|ClipLeaf 2\./i);
+  const titles = [
+    'Connect phone',
+    'Sync computers',
+    linux ? 'Image annotations' : 'Image text and annotations',
+    'Split paste',
+    'Paste previous item',
+  ];
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(titles);
+  await expect(dialog.locator('li').getByRole('button')).toHaveCount(4);
+  await expect(dialog).not.toContainText('history items');
+  await dialog.getByRole('button', { name: 'Show QR code' }).click();
+  const phone = page.getByRole('dialog', { name: 'Connect phone' });
+  await expect(phone.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
+  await expect(phone).toContainText('send text, images, and files both ways');
+  await page.evaluate(() => (window as any).connectPhone());
+  await expect(phone).toHaveCount(0);
+  expect(await calls(page, 'send_to_phone')).toEqual([]);
+  await expect(page.getByRole('combobox')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'What’s new' })).toHaveCount(0);
+
+  const title = page.locator('.settings-sheet h2');
+  const about = async () => {
+    await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'about'));
+    await page.locator('.settings-sheet summary').click();
+    await expect(page.locator('.settings-sheet h3').first()).toBeVisible();
+  };
+  await about();
+  await expect(page.locator('.settings-sheet li h3')).toHaveText(titles);
+  await page.getByRole('button', { name: 'Set up sync' }).click();
+  await expect(title).toHaveText('Devices');
+  await about();
+  await page.getByRole('button', { name: 'Set shortcut' }).click();
+  await expect(title).toHaveText('Shortcuts');
+  await expect(page.locator('#previousShortcut-record')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await about();
+  await page.getByRole('button', { name: 'View images' }).click();
+  await expect(title).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Images', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await expect(page.locator('#clipboard-results')).toHaveAttribute('aria-rowcount', '2');
+});
+
+test('What’s new raises a low history limit and reports a failed save', async ({ page }) => {
+  const dialog = await openNews(page);
+  await page.evaluate(() =>
+    (window as any).__TAURI_INTERNALS__.invoke('update_settings', {
+      settings: { maxHistoryItems: 500 },
+    })
+  );
+  await expect(dialog).toContainText('ClipLeaf keeps up to 500 history items');
+  await page.evaluate(() => ((window as any).failSettings = true));
+  const raise = dialog.getByRole('button', { name: 'Change to 5000' });
+  await raise.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Failed to save');
+  await expect(dialog).toContainText('ClipLeaf keeps up to 500 history items');
+  await expect(dialog.getByRole('status')).toHaveCount(0);
+  await page.evaluate(() => ((window as any).failSettings = false));
+  await raise.click();
+  await expect(dialog.getByRole('status')).toHaveText('Changed to 5000');
+  await expect(dialog).toContainText('ClipLeaf keeps up to 5000 history items');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(raise).toHaveCount(0);
+  expect((await calls(page, 'update_settings')).slice(1).map((call) => call.args)).toEqual([
+    { settings: { maxHistoryItems: 5000 } },
+    { settings: { maxHistoryItems: 5000 } },
+  ]);
 });
 
 test('tips count only sustained views and stop after three views', async ({ page }) => {

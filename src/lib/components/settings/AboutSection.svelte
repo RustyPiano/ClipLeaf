@@ -19,9 +19,15 @@
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import appIcon from '../../../../src-tauri/icons/128x128.png';
+  import type { FeatureId } from '$lib/i18n/guide';
   import type { SettingsControls, UpdateInfo, UpdateProgress } from '$lib/types';
 
-  let { settings, save, highlight }: SettingsControls = $props();
+  let {
+    settings,
+    save,
+    highlight,
+    onOpenFeature,
+  }: SettingsControls & { onOpenFeature: (feature: FeatureId) => void } = $props();
 
   const t = $derived(i18n.t);
 
@@ -256,7 +262,7 @@
     </label>
   </div>
 
-  <WhatsNew {highlight} />
+  <WhatsNew {highlight} onOpen={onOpenFeature} />
 
   <section class="space-y-2">
     <h3 {@attach highlight(t.diagnostics)} class="text-muted-foreground">{t.diagnostics}</h3>

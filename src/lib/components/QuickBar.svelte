@@ -4,7 +4,7 @@
   import Toast from './Toast.svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
-  import { guide } from '$lib/i18n/guide';
+  import { guide, type FeatureId } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
   import PhoneLinkDialog from './PhoneLinkDialog.svelte';
   import { phoneLink } from '$lib/stores/phone.svelte';
@@ -206,6 +206,29 @@
     selectionStore.cancelUse();
     view = { kind: 'settings', tab, content: menu ? { kind: 'list' } : content };
     if (selectionStore.panel !== 'recent') clipboardStore.syncQuickbarPanel('recent');
+  }
+
+  function closeNews() {
+    acknowledgeFeatures();
+    showNews = false;
+    view = content;
+  }
+
+  async function openFeature(feature: FeatureId) {
+    if (view.kind === 'news') closeNews();
+    if (feature === 'image' && view.kind === 'settings') leaveSettings();
+    await tick();
+    if (feature === 'sync') openSettings('devices');
+    else if (feature === 'previous') openSettings('previousShortcut');
+    else if (feature === 'image') {
+      if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
+      resetPanel('recent');
+      clipboardStore.setFilter('image');
+    } else if (phoneLink.connected || phoneLink.reconnecting) openSettings('phone');
+    else {
+      focusSearch();
+      phoneLink.openDialog();
+    }
   }
 
   function closeContent() {
@@ -1447,17 +1470,16 @@
       />
     {/if}
     {#if view.kind === 'settings'}
-      <SettingsPage bind:this={settingsPage} initialTab={view.tab} onBack={leaveSettings} />
+      <SettingsPage
+        bind:this={settingsPage}
+        initialTab={view.tab}
+        onBack={leaveSettings}
+        onOpenFeature={openFeature}
+      />
     {/if}
   {/key}
   {#if onboardingOpen || view.kind === 'settings'}<Toast />{/if}
-  {#if view.kind === 'news'}<WhatsNew
-      onClose={() => {
-        acknowledgeFeatures();
-        showNews = false;
-        view = content;
-      }}
-    />{/if}
+  {#if view.kind === 'news'}<WhatsNew onOpen={openFeature} onClose={closeNews} />{/if}
   {#if phoneLink.dialog}<PhoneLinkDialog />{/if}
 </div>
 {#key quickbarOpen || content.kind === 'annotate'}

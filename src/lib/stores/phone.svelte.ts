@@ -32,7 +32,7 @@ export function sendSummary(item: ClipItem) {
 
 class PhoneLink {
   status = $state.raw<PhoneStatus>({ state: 'idle', phone: null, url: null, sessionId: null });
-  dialog = $state.raw<{ pending: ClipItem; sessionId?: string } | null>(null);
+  dialog = $state.raw<{ pending?: ClipItem; sessionId?: string } | null>(null);
   readonly progress = new SvelteMap<string, number>();
   private preparing = new Map<string, ClipItem>();
   private retries = new Map<string, () => void>();
@@ -94,7 +94,7 @@ class PhoneLink {
     const { pending } = this.dialog;
     this.closeDialog();
     toastStore.add(this.title, 'success');
-    void this.transmit(pending);
+    if (pending) void this.transmit(pending);
   }
 
   async start() {
@@ -102,7 +102,7 @@ class PhoneLink {
     const request = this.reads.next();
     const status = await invoke<PhoneStatus>('start_phone_link');
     if (dialog && dialog === this.dialog && status.sessionId)
-      this.dialog = { pending: dialog.pending, sessionId: status.sessionId };
+      this.dialog = { ...dialog, sessionId: status.sessionId };
     if (this.reads.isCurrent(request)) this.update(status);
     else this.sendAfterPairing();
     return status.sessionId;
@@ -112,6 +112,10 @@ class PhoneLink {
     void invoke('cancel_phone_link', { sessionId }).catch((error) =>
       toastStore.add(userError(error), 'error')
     );
+  }
+
+  openDialog() {
+    this.dialog = {};
   }
 
   closeDialog() {
@@ -155,7 +159,7 @@ class PhoneLink {
   invalidate(id: string) {
     this.retries.get(id)?.();
     this.retries.delete(id);
-    if (this.dialog?.pending.id === id) this.closeDialog();
+    if (this.dialog?.pending?.id === id) this.closeDialog();
     this.preparing.delete(id);
   }
 

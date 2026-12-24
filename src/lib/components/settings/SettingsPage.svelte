@@ -23,7 +23,7 @@
   import { isMac, isWindows, isLinux } from '$lib/utils/platform';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { deviceText } from '$lib/i18n/devices';
-  import { guide } from '$lib/i18n/guide';
+  import { guide, type FeatureId } from '$lib/i18n/guide';
   import ShortcutSettings, { actionLabel, windowKeys } from './ShortcutSettings.svelte';
   import GeneralSettings, { themes, traySliders } from './GeneralSettings.svelte';
   import ClipboardSettings from './ClipboardSettings.svelte';
@@ -32,7 +32,15 @@
   import AboutSection from './AboutSection.svelte';
   import PhoneSettings from './PhoneSettings.svelte';
 
-  let { initialTab, onBack }: { initialTab: string; onBack: () => void } = $props();
+  let {
+    initialTab,
+    onBack,
+    onOpenFeature,
+  }: {
+    initialTab: string;
+    onBack: () => void;
+    onOpenFeature: (feature: FeatureId) => void;
+  } = $props();
   let sidebar: ReturnType<typeof Sidebar>;
   let storage = $state<ReturnType<typeof StorageSettings>>();
 
@@ -558,7 +566,7 @@
                 {changeDataLocation}
               />
             {:else if activeTab === 'about'}
-              <AboutSection {settings} {save} {highlight} />
+              <AboutSection {settings} {save} {highlight} {onOpenFeature} />
             {/if}
           </div>{/key}
       {:else}

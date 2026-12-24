@@ -84,6 +84,7 @@ class ClipboardStore {
   private orderChanged = false;
   autoPaste = $state(true);
   pasteFormat = $state<PasteFormat>('original');
+  maxHistoryItems = $state<number>();
   capturePaused = $state(false);
   onboardingCompleted = $state(true);
   globalShortcut = $state('');
@@ -440,6 +441,7 @@ class ClipboardStore {
       this.onboardingCompleted = settings.onboardingCompleted;
       this.globalShortcut = settings.globalShortcut;
       this.pasteFormat = settings.pasteFormat;
+      this.maxHistoryItems = settings.maxHistoryItems;
       i18n.setLocale(settings.locale);
     } catch (error) {
       if (this.settingsRequests.isCurrent(request))

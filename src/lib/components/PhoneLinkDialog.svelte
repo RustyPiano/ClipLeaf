@@ -33,7 +33,7 @@
     <div class="space-y-1">
       <h3 id="phone-link-title" class="text-base font-semibold">{labels.connect}</h3>
       <p id="phone-link-guide" class="text-sm text-muted-foreground">
-        {labels.scanToSend}
+        {pending ? labels.scanToSend : labels.cardText}
       </p>
     </div>
     {#if pending}
