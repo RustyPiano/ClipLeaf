@@ -9,8 +9,8 @@
   let bubble: HTMLDivElement;
   let trigger: HTMLElement | null = null;
   let timer: ReturnType<typeof setTimeout>;
-  let pointerX = 0;
-  let pointerY = 0;
+  let pointerX: number | undefined;
+  let pointerY: number | undefined;
   let text = $state('');
   let keys = $state<string>();
   let shown = $state(false);
@@ -99,17 +99,20 @@
   });
 
   $effect(() => {
-    if (!clipboardStore.quickbarOpen) dismiss();
+    if (clipboardStore.quickbarOpen) return;
+    dismiss();
+    trigger = null;
+    pointerX = pointerY = undefined;
   });
 </script>
 
 <svelte:window onblur={dismiss} onresize={dismiss} />
 <svelte:document
-  onpointermove={({ target: element, pointerType, buttons, screenX, screenY }) => {
-    if (pointerType === 'touch' || buttons || (screenX === pointerX && screenY === pointerY))
-      return;
-    pointerX = screenX;
-    pointerY = screenY;
+  onpointermove={({ target: element, pointerType, buttons, clientX, clientY }) => {
+    const moved = pointerX !== undefined && (clientX !== pointerX || clientY !== pointerY);
+    pointerX = clientX;
+    pointerY = clientY;
+    if (!moved || pointerType === 'touch' || buttons) return;
     target((element as Element).closest('[data-tip]'));
   }}
   onpointerout={({ target: element, relatedTarget }) => {

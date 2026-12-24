@@ -511,7 +511,7 @@ test('tray disclosure stays still on press and reverses from its current height'
           turn = heights.length - 1;
           button.click();
         }
-      } while (performance.now() - start < 300);
+      } while (performance.now() - start < 300 || panel.getAnimations().length);
       return { heights, turn };
     }, reverseAt);
 
