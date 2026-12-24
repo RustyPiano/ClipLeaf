@@ -3,6 +3,7 @@
   import { selectionActions, actionGroups, runQuickAction, type ActionHost } from '$lib/actions';
   import { ArrowLeft, ChevronRight } from 'lucide-svelte';
   import { actionIcons } from './action-icons';
+  import { createHighlight } from './highlight';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { matchesAction, type MenuEntry } from '$lib/actions';
@@ -151,11 +152,16 @@
     input.focus({ preventScroll: true });
   }
   let indicator = $state<HTMLDivElement>()!;
+  const highlight = $derived.by(() => {
+    void parentId;
+    void query;
+    return createHighlight();
+  });
   $effect(() => {
     void visible;
     if (!active) return;
     const row = menu.querySelector<HTMLElement>('[data-active=true]')!;
-    indicator.style.transform = `translateY(${row.offsetTop}px)`;
+    highlight(indicator, active.id, row.offsetTop);
     indicator.style.height = row.offsetHeight + 'px';
   });
 

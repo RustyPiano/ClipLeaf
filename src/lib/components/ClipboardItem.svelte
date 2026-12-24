@@ -299,8 +299,12 @@
       {@render thumbnail()}
     {:else if clip.color}
       <span class="swatch" style:background-color={clip.color.css}></span>
-    {:else if item.contentType === 'files' && clip.kind !== 'folder' && paths.length}
-      <FileBadge path={paths[0]} />
+    {:else if item.contentType === 'files' && paths.length}
+      <FileBadge
+        path={paths[0]}
+        directory={clipDetails.fileInfo(item.id)?.[0]?.directory}
+        next={paths[1]}
+      />
     {:else if !appIcon}
       <ClipGlyph {clip} size={22} />
     {/if}

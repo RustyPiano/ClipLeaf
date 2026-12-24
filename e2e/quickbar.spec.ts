@@ -1550,6 +1550,9 @@ test('moving the highlight across a scrolled list keeps rows in place', async ({
     const box = (await row.boundingBox())!;
     await page.mouse.move(150, box.y + box.height / 2);
     await expect(row).toHaveAttribute('data-active', 'true');
+    await indicator.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((animation) => animation.finished));
+    });
     expect(await grid.evaluate((el) => el.scrollTop)).toBe(scroll);
   }
 });

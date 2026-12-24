@@ -8,7 +8,7 @@
   import FileBadge from '../FileBadge.svelte';
   import { isMac } from '$lib/utils/platform';
   import { decodeFilePaths, fileBasename, fileDirname } from '$lib/utils/clip-items';
-  import { Check, Copy, Folder, FolderOpen } from 'lucide-svelte';
+  import { Check, Copy, FolderOpen } from 'lucide-svelte';
 
   let {
     item,
@@ -56,10 +56,8 @@
       >
         {#if photo && !unavailable}
           <img src={photo} class="photo" alt="" draggable="false" />
-        {:else if isDir}
-          <Folder class="h-8 w-8 flex-none text-muted-foreground" strokeWidth={1.5} />
         {:else}
-          <FileBadge {path} />
+          <FileBadge {path} directory={isDir} />
         {/if}
         <span class="min-w-0 flex-1">
           <span class="name block text-sm text-foreground">
@@ -168,13 +166,9 @@
   .solo .file > span {
     max-width: 100%;
   }
-  .solo .file :global(.extension) {
-    scale: 2;
-    margin: 26px;
-  }
-  .solo .file :global(svg) {
-    width: 60px;
-    height: 60px;
+  .solo .file :global(.file-badge) {
+    width: 82px;
+    height: 96px;
   }
   .solo .name {
     font-size: 16px;

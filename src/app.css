@@ -765,6 +765,10 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  [data-glide] {
+    transition: transform 140ms var(--qb-ease);
+  }
+
   .qb-tabs[data-sliding]::before,
   .qb-filters[data-sliding]::before {
     transition:

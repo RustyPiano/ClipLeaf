@@ -12,6 +12,7 @@
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { i18n } from '$lib/i18n';
+  import { createHighlight } from './highlight';
   import { getNow } from '$lib/utils/now.svelte';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { userError } from '$lib/utils/user-error';
@@ -65,6 +66,8 @@
   );
   const history = $derived(clipboardStore.copyHistory);
   const multiCount = $derived(selectionStore.selectedIds.size);
+
+  const highlight = createHighlight();
 
   let resultsScroller: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
@@ -632,7 +635,7 @@
       <div
         class="row-indicator"
         aria-hidden="true"
-        style:transform={`translateY(${rowTop(selectedIndex)}px)`}
+        {@attach (node) => highlight(node, displayItems[selectedIndex].id, rowTop(selectedIndex))}
       ></div>
     {/if}
     <div style:height={leadingSpace + 'px'} aria-hidden="true"></div>
