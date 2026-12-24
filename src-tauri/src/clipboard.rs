@@ -229,6 +229,30 @@ fn wait_for_clipboard_content(
     None
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn settle(mut shape: impl FnMut() -> usize, mut wait: impl FnMut(Duration)) {
+    let mut before = shape();
+    loop {
+        wait(Duration::from_millis(10));
+        let after = shape();
+        if after == before {
+            return;
+        }
+        before = after;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn pasteboard_shape() -> usize {
+    objc2::rc::autoreleasepool(|_| {
+        objc2_app_kit::NSPasteboard::generalPasteboard()
+            .pasteboardItems()
+            .map_or(0, |items| {
+                items.iter().map(|item| 1 + item.types().len()).sum()
+            })
+    })
+}
+
 pub(crate) fn current_in_history(state: &AppState, empty_only: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     let empty = objc2_app_kit::NSPasteboard::generalPasteboard()
@@ -420,7 +444,10 @@ impl ClipboardHandler for Handler {
         #[cfg(target_os = "macos")]
         let Some((snapshot, mut source)) = wait_for_clipboard_content(
             !is_excluded,
-            || read_clipboard_snapshot(&mut clipboard),
+            || {
+                settle(pasteboard_shape, std::thread::sleep);
+                read_clipboard_snapshot(&mut clipboard)
+            },
             || {
                 settings = state.settings.get();
                 if settings.capture_paused {
@@ -2032,6 +2059,14 @@ mod tests {
         );
         assert!(result.is_none());
         assert_eq!((checks.get(), reads), (3, 2));
+    }
+
+    #[test]
+    fn reading_waits_until_every_item_is_written() {
+        let mut shapes = [0, 2, 4, 4].into_iter();
+        let mut waits = 0;
+        settle(|| shapes.next().unwrap(), |_| waits += 1);
+        assert_eq!((shapes.next(), waits), (None, 3));
     }
 
     #[test]
