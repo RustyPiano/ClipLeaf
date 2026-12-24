@@ -1486,6 +1486,27 @@ test('labeled rows keep a one-line preview next to the label', async ({ page }) 
   await expect(labeled).toContainText('bun run check');
 });
 
+test('moving the highlight across a scrolled list keeps rows in place', async ({ page }) => {
+  const grid = page.locator('#clipboard-results');
+  await page.locator('#clip-item-clip-6').hover();
+  await expect(page.locator('[data-active=true]')).toHaveId('clip-item-clip-6');
+  const scroll = await grid.evaluate((el) => {
+    el.scrollTop = 234;
+    return el.scrollTop;
+  });
+  expect(scroll).toBeGreaterThan(0);
+  for (const index of [7, 8, 9, 10, 9, 8, 7, 6]) {
+    const row = page.locator(`#clip-item-clip-${index}`);
+    const box = (await row.boundingBox())!;
+    await page.mouse.move(150, box.y + box.height / 2);
+    await expect(row).toHaveAttribute('data-active', 'true');
+    await grid.locator('.row-indicator').evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((animation) => animation.finished));
+    });
+    expect(await grid.evaluate((el) => el.scrollTop)).toBe(scroll);
+  }
+});
+
 for (const [dwell, expected] of [
   [120, 'clip-1'],
   [160, 'clip-3'],

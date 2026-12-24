@@ -731,6 +731,7 @@
   }
   .row-indicator {
     position: absolute;
+    overflow-anchor: none;
     inset: 0 8px auto;
     height: var(--row-height);
     border-radius: 11px;

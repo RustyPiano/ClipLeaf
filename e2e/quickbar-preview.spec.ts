@@ -321,14 +321,27 @@ for (const sequence of [false, true]) {
   );
 }
 
-test('extensionless files use local metadata instead of a directory guess', async ({ page }) => {
+test('extensionless file names stay in place as sizes load', async ({ page }) => {
   await page.evaluate(() => {
     const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    const pending = new Promise<void>((resolve) => (w.release = resolve));
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      if (cmd === 'file_info' || cmd === 'get_clip') await pending;
+      return invoke(cmd, args);
+    };
     w.loadFolder();
     w.fileInfo = { folder: [{ directory: false, bytes: 2048 }] };
   });
   await page.locator('#clip-item-folder').hover();
-  await expect(page.locator('aside li')).toContainText('2.0 KB');
+  const file = page.locator('aside li');
+  const name = file.locator('.name');
+  await expect(name).toHaveText('Projects');
+  const before = await name.boundingBox();
+  await expect(file).toHaveText('Projects');
+  await page.evaluate(() => (window as any).release());
+  await expect(file).toContainText('2.0 KB');
+  expect(await name.boundingBox()).toEqual(before);
   await page.keyboard.press('Control+k');
   await expect(page.locator('#action-sendToPhone')).toBeVisible();
 });

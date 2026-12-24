@@ -65,28 +65,26 @@
           <span class="name block text-sm text-foreground">
             {info?.name ?? (fileBasename(path) || path)}
           </span>
-          {#if unavailable}
-            <span class="text-xs text-destructive" title={path}>{labels.missing}</span>
-          {:else if size != null}
-            <span class="text-xs tabular-nums text-muted-foreground">{formatBytes(size)}</span>
-          {:else if info}
-            <span class="text-xs tabular-nums text-muted-foreground">
+          <span class="block min-h-5 text-xs leading-5 tabular-nums text-muted-foreground">
+            {#if unavailable}
+              <span class="text-destructive" title={path}>{labels.missing}</span>
+            {:else if size != null}
+              {formatBytes(size)}
+            {:else if info}
               {isDir
                 ? info.bytes > 0
                   ? `${labels.folder} · ${formatBytes(info.bytes)}`
                   : labels.folder
                 : formatBytes(info.bytes)}
-            </span>
-          {:else if fileDirname(path)}
-            <span class="block truncate text-[12.5px] text-muted-foreground">
-              {fileDirname(path)}
-            </span>
-          {/if}
-          {#if withoutLocation}
-            <span class="ml-2 text-xs text-muted-foreground">
-              {i18n.locale === 'zh-CN' ? '粘贴时不带位置' : 'Location removed on paste'}
-            </span>
-          {/if}
+            {:else if files?.[index]}
+              <span class="block truncate">{fileDirname(path)}</span>
+            {/if}
+            {#if withoutLocation}
+              <span class="ml-2">
+                {i18n.locale === 'zh-CN' ? '粘贴时不带位置' : 'Location removed on paste'}
+              </span>
+            {/if}
+          </span>
         </span>
       </button>
       {#if !remote || (!clipDetails.needsDownload(item) && full?.filePaths[index])}
@@ -106,7 +104,7 @@
             <Copy class="h-4 w-4" />
           {/if}
         </button>
-        {#if !full || full.truncated || filePaths.length - missingFiles.size > 1}
+        {#if full?.truncated || item.fileCount - missingFiles.size > 1}
           <button
             type="button"
             class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote
