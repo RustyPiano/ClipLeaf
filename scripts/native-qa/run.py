@@ -108,6 +108,9 @@ def main():
         if not storage_only:
             ctl('focus', TARGET)
             wait(lambda: front(TARGET), 'TextEdit did not become foreground')
+            if ctl('panel', QA).strip() == 'true':
+                ctl('key', TARGET, 9, 'cmd', 'shift')
+                check_dismissed()
 
         def captured(value):
             with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as conn:
