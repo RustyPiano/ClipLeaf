@@ -133,7 +133,7 @@
   );
 
   const appIcon = $derived(
-    !item.sourceDevice && item.contentType !== 'files' && item.sourceApp
+    item.contentType === 'text' && !clip.color && !item.sourceDevice && item.sourceApp
       ? appIconStore.get(item.sourceApp)
       : null
   );
@@ -324,12 +324,7 @@
     {/if}
     {@render deviceBadge()}
     {#if appIcon}
-      <img
-        class={clip.color || item.contentType === 'image' ? 'badge' : 'app'}
-        src={appIcon}
-        draggable="false"
-        alt={item.sourceApp ?? ''}
-      />
+      <img class="app" src={appIcon} draggable="false" alt={item.sourceApp ?? ''} />
     {/if}
   </span>
 {/snippet}
@@ -722,13 +717,17 @@
     transition: opacity 100ms;
   }
   .app {
-    width: 28px;
-    height: 28px;
+    width: 20px;
+    height: 20px;
+  }
+  .tile :global(.file-badge) {
+    width: 26px;
+    height: 31px;
   }
   .shot {
-    width: 44px;
+    width: 40px;
     max-width: none;
-    height: 36px;
+    height: 32px;
     object-fit: cover;
     object-position: left top;
     border-radius: 6px;
@@ -765,9 +764,9 @@
     border-radius: 50%;
   }
   .swatch {
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
   }
   .clip-check {
