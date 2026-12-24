@@ -370,6 +370,23 @@ test('word selection survives expanding and panning an image', async ({ page }) 
     .toEqual([{ cmd: 'use_draft', args: { text: 'Review', mode: 'paste' } }]);
 });
 
+test('Make field leaves existing fields and adjacent braces intact', async ({ page }) => {
+  const original = 'Hello {{first name}}! {city}';
+  await showTemplate(page, original);
+  await page.keyboard.press('Control+e');
+  const text = page.locator('aside textarea');
+  for (const label of ['first name', 'irs', 'city']) {
+    const start = original.indexOf(label);
+    await text.evaluate(
+      (node: HTMLTextAreaElement, [a, b]) => node.setSelectionRange(a, b),
+      [start, start + label.length]
+    );
+    await page.getByRole('button', { name: 'Make field' }).click();
+    await expect(text).toHaveValue(original);
+    await expect(page.locator('.qb-toast-pill').first()).toContainText('braces');
+  }
+});
+
 test('making a field uses editor offsets after a Windows line break', async ({ page }) => {
   await showTemplate(page, 'A\r\n姓名');
   await page.keyboard.press('Control+e');

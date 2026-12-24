@@ -48,6 +48,7 @@
       {missing}
       onEdit={() => (missing = undefined)}
       template={form.template}
+      initialValues={form.values}
       bind:values
       onSubmit={submit}
     />

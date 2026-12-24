@@ -27,6 +27,7 @@ type Entry = { id: string; text: string; template: Template | null };
 class SelectionOutput {
   private entries = $state.raw<Entry[]>([]);
   private fields = $state.raw<Template['fields']>([]);
+  initialValues = $state.raw<string[]>([]);
   values = $state<string[]>([]);
   option = $state(0);
   private direction = $state<boolean>();
@@ -149,6 +150,7 @@ class SelectionOutput {
     if (!words.length) {
       this.entries = [];
       this.fields = [];
+      this.initialValues = [];
       this.values = [];
     }
     if (!items.length) this.option = 0;
@@ -204,10 +206,16 @@ class SelectionOutput {
     if (fields.length === previous.size && fields.every(({ name }, i) => previous.get(name) === i))
       return;
     this.fields = fields;
-    this.values = templateValues({ fields, parts: [] }, clipboard, new Date()).map((value, i) => {
-      const index = previous.get(fields[i].name);
-      return index === undefined ? value : this.values[index];
-    });
+    const initial = templateValues({ fields, parts: [] }, clipboard, new Date());
+    const values = initial.slice();
+    for (const [i, field] of fields.entries()) {
+      const index = previous.get(field.name);
+      if (index === undefined) continue;
+      initial[i] = this.initialValues[index];
+      values[i] = this.values[index];
+    }
+    this.initialValues = initial;
+    this.values = values;
   }
 }
 

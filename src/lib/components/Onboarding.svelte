@@ -60,9 +60,12 @@
     if (saving) return;
     selectionStore.panel = 'recent';
     selectionStore.clearSelection();
-    await clipboardStore.clearSearch({ resetFilter: true, reload: false });
-    selectionStore.setSelectedIndex(0, clipboardStore.recentItems);
     practice.open = true;
+    const ready = clipboardStore.clearSearch({ resetFilter: true, reload: false });
+    const revision = selectionStore.beginUse();
+    await ready;
+    if (selectionStore.isCurrentUse(revision))
+      selectionStore.setSelectedIndex(0, clipboardStore.recentItems);
   }
 
   onMount(() => {
@@ -70,7 +73,7 @@
     const subscription = listen('onboarding-open', showRecent);
     return () => {
       practice.result = null;
-      practice.open = false;
+      practice.close();
       void subscription.then((stop) => stop());
     };
   });

@@ -1,24 +1,23 @@
-import { invoke } from '@tauri-apps/api/core';
 import type { ClipItem } from '$lib/types';
+import { selectionStore } from './selection.svelte';
+
+type PracticeResult = Pick<ClipItem, 'content' | 'id' | 'imageVersion'>;
 
 class Practice {
   open = $state(false);
-  result = $state.raw<Pick<ClipItem, 'content' | 'id' | 'imageVersion'> | null>(null);
+  result = $state.raw<PracticeResult | null>(null);
 
   close() {
+    if (!this.open) return;
+    selectionStore.cancelUse();
     this.open = false;
   }
 
-  async take(item: ClipItem) {
-    await invoke('copy_to_system_clipboard', { clipId: item.id, action: 'copy' });
-    this.result = item;
+  take(result: PracticeResult | string) {
+    if (!this.open) return false;
+    this.result = typeof result === 'string' ? { content: result, id: '' } : result;
     this.close();
-  }
-
-  async takeText(text: string) {
-    await invoke('copy_plain_text', { text });
-    this.result = { content: text, id: '' };
-    this.close();
+    return true;
   }
 }
 

@@ -6,6 +6,7 @@
 
   let {
     template,
+    initialValues,
     values = $bindable(),
     name,
     missing,
@@ -13,6 +14,7 @@
     onSubmit,
   }: {
     template: Template;
+    initialValues: string[];
     values: string[];
     name?: string;
     missing?: number;
@@ -22,9 +24,6 @@
 
   let root: HTMLParagraphElement;
   const fields = $derived(template.fields);
-  const readOnly = $derived(
-    fields.map((field, i) => !!field.automatic && untrack(() => !!values[i]))
-  );
   const parts = $derived.by(() => {
     const occurrences = new Map<string, number>();
     return template.parts.map((part) => {
@@ -96,7 +95,7 @@
 </script>
 
 <p bind:this={root} class="fields">
-  {#each parts as { part, key } (key)}{#if part.field === undefined}{part.text}{:else if readOnly[part.field]}<span
+  {#each parts as { part, key } (key)}{#if part.field === undefined}{part.text}{:else if initialValues[part.field]}<span
         class="automatic"
       >
         {values[part.field]}

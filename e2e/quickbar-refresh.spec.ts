@@ -298,6 +298,29 @@ test('a removed transformation cannot redirect Enter to another command', async 
   expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
 });
 
+test('editing a field cancels a pending copy without losing its mode', async ({ page }) => {
+  await page.evaluate(() => (window as any).loadTemplate('Order {{Ref}}', ''));
+  for (const id of ['template', 'clip-5'])
+    await page.locator('#clip-item-' + id + ' .clip-glyph').click();
+  await page.getByRole('combobox').press('Meta+c');
+  const field = page.locator('[data-selection] textarea');
+  await expect(field).toBeFocused();
+  await field.fill('Alpha');
+  const read = await hold(page, 'preview_table_cells');
+  await sync(page);
+  await read.waiting();
+  await field.press('Enter');
+  await field.fill('Bet');
+  await read.release();
+  await expect(page.locator('[data-selection] [aria-busy=true]')).toHaveCount(0);
+  expect(await calls(page, 'use_draft')).toEqual([]);
+  await field.fill('Beta');
+  await field.press('Enter');
+  await expect
+    .poll(() => calls(page, 'use_draft'))
+    .toMatchObject([{ args: { mode: 'copy', text: expect.stringMatching(/^Order Beta\n/) } }]);
+});
+
 test('merge keeps the focused field and caret through a sync read', async ({ page }) => {
   await page.evaluate(() => (window as any).loadTemplate('Dear {{Name}}', ''));
   for (const id of ['template', 'clip-0'])
@@ -563,6 +586,28 @@ test('only the latest history choices survive a new selection or a reopened wind
   ]);
 });
 
+test('Escape during a failed save preserves the draft across reopening', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, ...args: unknown[]) =>
+      cmd === 'update_clip_content'
+        ? new Promise((_, reject) => (w.failSave = () => reject('Disk full')))
+        : invoke(cmd, ...args);
+  });
+  await page.keyboard.press('Meta+e');
+  const editor = page.locator('aside textarea');
+  await editor.fill('unsaved draft');
+  await editor.press('Meta+s');
+  await page.waitForFunction(() => !!(window as any).failSave);
+  await editor.press('Escape');
+  await page.evaluate(() => (window as any).failSave());
+  await expect(page.getByText('Operation failed')).toBeVisible();
+  await expect(page.getByText('Changes discarded')).toHaveCount(0);
+  await reopen(page);
+  await expect(editor).toHaveValue('unsaved draft');
+});
+
 for (const [index, command] of [
   [10, 'update_clip_content'],
   [3, 'save_plain_copy'],
@@ -575,6 +620,8 @@ for (const [index, command] of [
     await editor.fill('first edit');
     await editor.press('Control+s');
     await gate.waiting();
+    await editor.press('Escape');
+    await expect(editor).toBeFocused();
     if (index === 10) await reopen(page);
     await editor.fill('second draft');
     await gate.release();

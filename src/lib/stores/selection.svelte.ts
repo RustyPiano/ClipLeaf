@@ -142,6 +142,7 @@ class SelectionStore {
   }
 
   editFields() {
+    this.beginUse();
     this.selectionRevision++;
     if (this.pendingSelection) this.pendingSelection.missing = undefined;
   }
@@ -164,10 +165,10 @@ class SelectionStore {
   }
 
   cancelUse() {
+    this.pendingTake = undefined;
     this.beginUse();
   }
   beginUse() {
-    this.pendingTake = undefined;
     return this.uses.next();
   }
   isCurrentUse(revision: number) {

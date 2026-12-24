@@ -83,6 +83,8 @@ function resetStore() {
   clipboardStore.recentRemaining = 0;
   clipboardStore.isLoadingMore = false;
   clipboardStore.autoPaste = true;
+  clipboardStore.settingsLoaded = true;
+  clipboardStore.onboardingCompleted = true;
   clipboardStore.pasteFormat = 'original';
   clipboardStore.newFavoriteOpen = false;
   clipboardStore.newFavoriteLabel = '';
@@ -593,6 +595,20 @@ describe('clipboard store races', () => {
       'read_clipboard_text',
     ]);
     expect(selectionStore.pendingTake).toBeUndefined();
+  });
+
+  test('QuickBar cannot send output before settings and onboarding are complete', async () => {
+    const calls: string[] = [];
+    installTauriInvoke((cmd) => calls.push(cmd));
+    clipboardStore.settingsLoaded = false;
+    expect(await clipActions.useClip(clip({}))).toBe(false);
+    clipboardStore.onboardingCompleted = false;
+    clipboardStore.settingsLoaded = true;
+    expect(await clipActions.copyPlainText('private')).toBe(false);
+    expect(await clipActions.copyToClipboard(clip({}))).toBe(false);
+    expect(await clipActions.useDraft('private')).toBe(false);
+    expect(await clipActions.startFragments(['one', 'two'])).toBe(false);
+    expect(calls).toEqual([]);
   });
 
   test('useClip forwards the plain flag, defaulting to the paste format', async () => {

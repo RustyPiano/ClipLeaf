@@ -45,7 +45,10 @@
   const ids = $derived(items.map((item) => item.id));
   const kind = $derived(selectionKind(items));
   const stitch = $derived(kind === 'stitch');
-  const sequential = $derived(kind === 'sequence');
+  const pendingTake = $derived(selectionStore.pendingSelection);
+  const sequential = $derived(
+    pendingTake ? pendingTake.intent === 'start_paste_sequence' : kind === 'sequence'
+  );
   const busy = $derived(clipboardStore.interactionPending || clipActions.isUsing);
   const pinned = $derived(items.every((item) => item.isPinned));
   const sequenceHint = $derived(
@@ -53,21 +56,24 @@
   );
   const pinLabel = $derived(pinned ? t.batchUnpin : t.batchPin);
   const sequence = $derived(sequenceAction());
-  const paste = $derived(clipboardStore.autoPaste);
-  const pendingTake = $derived(selectionStore.pendingSelection);
+  const paste = $derived(clipActions.selectionMode() === 'paste');
   const template = $derived(selectionOutput.template);
   const option = $derived(stitch ? Number(selectionOutput.horizontal) : selectionOutput.option);
   const text = $derived(sequential ? '' : selectionOutput.text);
   const options = $derived(
     stitch
       ? mergeAction?.options
-      : kind !== 'merge'
+      : kind !== 'merge' || sequential || pendingTake?.options?.layout
         ? undefined
         : zh
           ? ['换行', '空行', '逗号', '不分隔']
           : ['New line', 'Blank line', 'Comma', 'None']
   );
-  const primary = $derived(mergeAction?.label ?? (paste ? t.paste : t.copy));
+  const primary = $derived.by(() => {
+    if (sequential) return sequence.label;
+    if (!pendingTake && mergeAction) return mergeAction.label;
+    return paste ? t.paste : t.copy;
+  });
   let imageError = $state('');
   const error = $derived(
     stitch ? imageError : !menuOpen && selectionOutput.error ? userError(selectionOutput.error) : ''
@@ -139,19 +145,20 @@
     };
   });
 
-  export async function take(mode: PasteMode = clipActions.mode()) {
+  export async function take(mode: PasteMode = clipActions.selectionMode()) {
     if (busy || dragging || error) return;
+    if (sequential && pendingTake && mode !== 'paste') return;
     if (stitch) {
       const revision = selectionStore.beginUse();
       const result = await prepare?.();
       if (!result || !selectionStore.isCurrentUse(revision)) return;
       const used = await clipActions.useImage(result, mode);
       if (!used || clipboardStore.keepOpen) retry++;
-    } else await clipActions.useSelectedClips(mode);
+    } else await clipActions.submitSelection(mode);
   }
 
   function choose(index: number) {
-    selectionStore.cancelUse();
+    selectionStore.beginUse();
     if (stitch) selectionOutput.horizontal = index === 1;
     else selectionOutput.option = index;
   }
@@ -363,8 +370,9 @@
               missing={pendingTake?.missing}
               onEdit={() => selectionStore.editFields()}
               {template}
+              initialValues={selectionOutput.initialValues}
               bind:values={selectionOutput.values}
-              onSubmit={(opposite) => clipActions.submitSelection(opposite)}
+              onSubmit={(opposite) => take(clipActions.selectionMode(opposite))}
             />
           {:else}{text.slice(0, 1048576)}{#if text.length > 1048576}<p>
                 {t.previewTruncated}
@@ -420,7 +428,7 @@
           disabled={busy || !!error}
           data-tip={paste ? t.copy : t.paste}
           data-tip-keys={quickbarLabel('oppositeAction')}
-          onclick={() => take(clipActions.mode(true))}
+          onclick={() => take(clipActions.selectionMode(true))}
         >
           {paste ? t.copy : t.paste}
         </button>
@@ -430,10 +438,12 @@
         class="qb-go"
         {@attach growButton}
         disabled={busy || !!error}
+        data-tip={primary}
+        data-tip-keys={shortcutLabel('Enter')}
         onclick={() => take()}
       >
         {#if sequential}<ListOrdered size={16} />{/if}<span>
-          {clipActions.feedback || primary}
+          {pendingTake ? primary : clipActions.feedback || primary}
         </span><kbd>{shortcutLabel('Enter')}</kbd>
       </button>
     {/if}

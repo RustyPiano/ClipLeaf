@@ -130,6 +130,14 @@
   );
   const listInert = $derived(layer === 'template' || (narrow && showPreview));
   $effect.pre(() => {
+    if (!onboardingOpen || view.kind === 'list' || view.kind === 'settings') return;
+    if (view.kind === 'annotate' && untrack(() => !quickbarOpen || editor?.hasDraft())) {
+      practice.open = true;
+      return;
+    }
+    view = { kind: 'list' };
+  });
+  $effect.pre(() => {
     const pending = selectionStore.pendingTake;
     if (!pending) return;
     if ('template' in pending) {
@@ -301,7 +309,11 @@
       settingsReturnFocus = null;
       if (target?.isConnected && !target.closest('[inert], :disabled')) {
         target.focus({ preventScroll: true });
-      } else if (!editing && selectionStore.pendingSelection?.missing === undefined) focusSearch();
+      } else if (
+        current === 'onboarding' ||
+        (!editing && selectionStore.pendingSelection?.missing === undefined)
+      )
+        focusSearch();
     });
   });
 
@@ -675,7 +687,7 @@
   }
 
   async function useSelection(
-    mode: PasteMode = clipActions.mode(),
+    mode: PasteMode = clipActions.selectionMode(),
     alternate = false,
     slot?: number
   ) {
@@ -695,7 +707,7 @@
     }
     if (slot === undefined && multiCount && (!alternate || multiCount > 1)) {
       if (selectionView) return selectionView.take(mode);
-      await clipActions.useSelectedClips(mode);
+      await clipActions.submitSelection(mode);
     } else {
       const item =
         slot === undefined && multiCount === 1
@@ -713,7 +725,8 @@
   }
 
   function copySelection() {
-    if (mergeAction?.id === 'sequence') void clipActions.copySelectedClips();
+    if (mergeAction?.id === 'sequence' && !selectionStore.pendingSelection?.options)
+      void clipActions.copySelectedClips();
     else void useSelection('copy');
   }
 
@@ -989,10 +1002,15 @@
       event.preventDefault();
       if (repeat) return;
       const opposite = action === 'oppositeAction';
-      if (opposite && clipboardStore.autoPaste && mergeAction?.id === 'sequence')
+      if (
+        opposite &&
+        clipboardStore.autoPaste &&
+        mergeAction?.id === 'sequence' &&
+        !selectionStore.pendingSelection
+      )
         return copySelection();
       void useSelection(
-        clipActions.mode(opposite),
+        clipActions.selectionMode(opposite),
         action === 'pasteFormat' || (opposite && altKey)
       );
     } else if (action === 'slot') {

@@ -7,11 +7,13 @@ useTauriMock('main', () => {
   const params = new URLSearchParams(location.search);
   w.accessibility = params.get('permission') ?? 'full';
   w.autoPaste = true;
+  const sample = params.get('sample') ?? 'sample';
   return async (cmd: string, args: any) => {
     if (cmd === 'get_settings')
       return {
         autoPaste: w.autoPaste,
         autoCheckUpdates: true,
+        ignoredApps: [],
         maxHistoryItems: 100,
         capturePaused: false,
         pasteFormat: 'original',
@@ -41,21 +43,23 @@ useTauriMock('main', () => {
       w.emitTestEvent('clipboard-changed', {
         id: 'example',
         contentType: 'text',
-        content: 'sample',
+        content: sample,
         timestamp: Date.now() / 1000,
-        isPinned: false,
+        isPinned: sample.includes('{{'),
         pinOrder: null,
         label: null,
         sourceApp: 'ClipLeaf',
         hasHtml: false,
-        contentBytes: 6,
+        contentBytes: sample.length,
         fileCount: 0,
         isLink: false,
       });
       return null;
     }
+    if (cmd === 'get_clip' && params.has('delay') && !w.releaseDetail)
+      await new Promise<void>((resolve) => (w.releaseDetail = resolve));
     if (cmd === 'get_clip')
-      return { id: args.id, contentType: 'text', text: 'sample', truncated: false, filePaths: [] };
+      return { id: args.id, contentType: 'text', text: sample, truncated: false, filePaths: [] };
     if (cmd === 'get_recent_clips') return { items: [], remaining: 0 };
     if (cmd === 'get_pinned_clips') return [];
     return null;
@@ -249,8 +253,74 @@ test('welcome practices copying and taking a real sample without sending keys ou
       'paste_clip',
       'complete_onboarding'
     )
-  ).toEqual([
-    { cmd: 'copy_example', args: { sample: 'link' } },
-    { cmd: 'copy_to_system_clipboard', args: { clipId: 'example', action: 'copy' } },
-  ]);
+  ).toEqual([{ cmd: 'copy_example', args: { sample: 'link' } }]);
 });
+
+for (const next of ['practice', 'regular use']) {
+  test('late practice detail cannot change ' + next, async ({ page }) => {
+    await page.goto('/?delay');
+    await page.locator('.samples button').first().click();
+    await page.locator('.welcome .open').click();
+    const input = page.getByRole('combobox');
+    await input.press('Enter');
+    await page.waitForFunction(() => !!(window as any).releaseDetail);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#onboarding-start')).toBeFocused();
+    if (next === 'practice') await page.locator('.welcome .open').click();
+    else await page.locator('#onboarding-start').click();
+    await expect(input).toBeFocused();
+    await page.evaluate(() => (window as any).releaseDetail());
+    await expect(page.locator('aside')).toContainText('sample');
+    await expect(input).toBeFocused();
+    expect(await calls(page, 'paste_clip', 'copy_to_system_clipboard')).toEqual([]);
+    await input.press('Enter');
+    if (next === 'practice') await expect(page.locator('.paper')).toHaveText('sample');
+    else await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
+  });
+}
+
+for (const layer of ['menu', 'result', 'split', 'template', 'copy']) {
+  test('practice returns focus to welcome from ' + layer, async ({ page }) => {
+    const sample = layer === 'template' ? 'Hi {{Name}}' : 'one, two';
+    await page.goto('/?sample=' + encodeURIComponent(sample));
+    await page.locator('.samples button').first().click();
+    await page.locator('.welcome .open').click();
+    const input = page.getByRole('combobox');
+    await expect(input).toBeFocused();
+    let result = sample;
+    if (layer === 'template') {
+      await input.press('Enter');
+      await page.locator('aside textarea').fill('Jay');
+      result = 'Hi Jay';
+    } else if (layer !== 'copy') {
+      await input.press('Control+k');
+      if (layer === 'split') {
+        await page.locator('#action-split').click();
+        await page.getByRole('button', { name: 'Comma', exact: true }).click();
+        await page.locator('section.quickbar-panel [role=option]').first().click();
+        result = 'two';
+      } else {
+        await page.getByPlaceholder('Search actions').fill('uppercase');
+        await expect(page.locator('[data-result=upper] pre').first()).toContainText('ONE');
+        if (layer === 'result') await page.locator('#action-upper').click();
+        result = sample.toUpperCase();
+      }
+    }
+    await page.keyboard.press(layer === 'copy' ? 'Control+c' : 'Enter');
+    await expect(page.locator('.paper')).toHaveText(result);
+    await expect(page.locator('#onboarding-start')).toBeFocused();
+    await expect(
+      page.locator('[role=menu], section.quickbar-panel, [data-result], aside textarea')
+    ).toHaveCount(0);
+    expect(
+      await calls(
+        page,
+        'copy_plain_text',
+        'copy_to_system_clipboard',
+        'use_draft',
+        'paste_clip',
+        'complete_onboarding'
+      )
+    ).toEqual([]);
+  });
+}

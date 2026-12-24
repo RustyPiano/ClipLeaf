@@ -1133,6 +1133,26 @@ test('closing the selection releases a stitch result that arrives after unmount'
     .toEqual([{ cmd: 'discard_image', args: { token: 1 } }]);
 });
 
+test('a manually filled clipboard field stays editable after reopening preview', async ({
+  page,
+}) => {
+  await page.evaluate(() => (window as any).loadTemplate('{{date}} {{clipboard}}', ''));
+  await page.locator('#clip-item-template .clip-glyph').click();
+  const panel = page.locator('[data-selection]');
+  const field = panel.getByRole('textbox', { name: 'clipboard' });
+  await field.fill('draft');
+  await page.keyboard.press('Control+Shift+i');
+  await expect(page.locator('aside')).toHaveCount(0);
+  await page.getByRole('combobox').press('Control+Shift+i');
+  await expect(field).toHaveValue('draft');
+  await expect(panel.locator('.automatic')).toHaveCount(1);
+  await field.fill('final');
+  await field.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip'))[0]?.args.templateText)
+    .toMatch(/ final$/);
+});
+
 test('a checked template keeps the filled value when preview is hidden', async ({ page }) => {
   await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}}', ''));
   await page.locator('#clip-item-template .clip-glyph').click();
@@ -1150,7 +1170,7 @@ for (const action of ['copy', 'copyFile', 'column', 'sequence', 'change'])
     await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}}', ''));
     for (const id of ['template', 'clip-5'])
       await page.locator('#clip-item-' + id + ' .clip-glyph').click();
-    const input = page.getByRole('combobox');
+    const input = page.locator('#quickbar-search');
     if (action === 'copy' || action === 'change') await input.press('Control+c');
     else {
       await input.press('Control+k');
@@ -1166,7 +1186,16 @@ for (const action of ['copy', 'copyFile', 'column', 'sequence', 'change'])
     await expect(page.locator('.qb-toast-pill')).toContainText('Some fields are empty');
     if (action === 'change') await page.locator('#clip-item-clip-0 .clip-glyph').click();
     await field.fill('Jay');
-    await field.press('Enter');
+    const footer = page.locator('[data-selection] footer');
+    if (action === 'copy') {
+      await expect(footer.locator('.qb-go')).toContainText('Copy');
+      const alternate = footer.getByRole('button', { name: 'Paste', exact: true });
+      await expect(alternate).toHaveAttribute('data-tip', 'Paste');
+      await expect(alternate).toHaveAttribute('data-tip-keys', /⌘↵|Ctrl\+Enter/);
+      await field.press('Control+Enter');
+    } else if (action === 'column') await footer.locator('.qb-go').click();
+    else if (action === 'copyFile') await input.press('Enter');
+    else await field.press('Enter');
     const output = () =>
       calls(page, 'use_draft', 'use_clip_file', 'start_paste_sequence', 'paste_clips');
     await expect.poll(output).toHaveLength(1);
@@ -1185,7 +1214,8 @@ for (const action of ['copy', 'copyFile', 'column', 'sequence', 'change'])
       expect(result).toMatchObject({
         cmd: action === 'copyFile' ? 'use_clip_file' : 'use_draft',
         args: {
-          mode: action === 'change' ? 'paste' : 'copy',
+          mode: action === 'change' || action === 'copy' ? 'paste' : 'copy',
+          ...(action === 'copyFile' && { name: 'Merged text.txt' }),
           text: expect.stringMatching(/^Hi Jay\n周会/),
         },
       });

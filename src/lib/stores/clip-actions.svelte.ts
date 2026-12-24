@@ -171,7 +171,8 @@ class ClipActions {
     const used = await this.performUse(
       'paste_clip',
       { id: item.id, mode, plain: true, templateText },
-      mode
+      mode,
+      [item]
     );
     if (used) finishTip('favorite');
     return used;
@@ -202,13 +203,40 @@ class ClipActions {
     mode: PasteMode,
     items: ClipItem[] = []
   ) {
-    if (this.isUsing || clipboardStore.interactionPending) return false;
+    if (this.isUsing || clipboardStore.interactionPending || !clipboardStore.settingsLoaded)
+      return false;
     const revision = selectionStore.beginUse();
+    if (!clipboardStore.onboardingCompleted) {
+      if (!practice.open) return false;
+      if (typeof args.templateText === 'string') return practice.take(args.templateText);
+      if (
+        (command === 'use_draft' || command === 'copy_plain_text') &&
+        typeof args.text === 'string'
+      )
+        return practice.take(args.text);
+      if (
+        (command === 'paste_clip' || command === 'copy_to_system_clipboard') &&
+        (!args.action || args.action === 'copy')
+      ) {
+        const item = items[0];
+        if (item.contentType !== 'text') return practice.take(item);
+        try {
+          const detail = await clipDetails.forActions(item.id);
+          return !!detail && selectionStore.isCurrentUse(revision) && practice.take(detail.text);
+        } catch (error) {
+          if (selectionStore.isCurrentUse(revision)) toastStore.add(userError(error), 'error');
+          return false;
+        }
+      }
+      toastStore.add(settingsText[i18n.locale].chooseRecent, 'info');
+      return false;
+    }
     if (
       items.some(isRemoteFileClip) &&
       (!(await this.ensureRemoteFiles(items, revision)) || !selectionStore.isCurrentUse(revision))
     )
       return false;
+    selectionStore.pendingTake = undefined;
     this.isUsing = true;
     this.useNotice = '';
     this.feedback = '';
@@ -217,22 +245,6 @@ class ClipActions {
       command === 'start_fragment_sequence' ||
       command === 'start_file_sequence';
     try {
-      if (practice.open && command !== 'copy_to_system_clipboard') {
-        if (
-          command === 'paste_clip' &&
-          items.length === 1 &&
-          (!args.action || args.action === 'copy')
-        ) {
-          await practice.take(items[0]);
-          return true;
-        }
-        if (command === 'use_draft' && typeof args.text === 'string') {
-          await practice.takeText(args.text);
-          return true;
-        }
-        toastStore.add(settingsText[i18n.locale].chooseRecent, 'info');
-        return false;
-      }
       if (sequence) {
         await invoke(command, args);
         return true;
@@ -364,14 +376,14 @@ class ClipActions {
     return used;
   }
 
-  submitSelection(opposite: boolean) {
+  selectionMode(opposite = false): PasteMode {
+    const mode = selectionStore.pendingSelection?.mode ?? this.mode();
+    return opposite ? (mode === 'paste' ? 'copy' : 'paste') : mode;
+  }
+
+  submitSelection(mode: PasteMode) {
     const pending = selectionStore.pendingSelection;
-    const mode = pending?.mode ?? this.mode();
-    return this.useSelection(
-      pending?.intent ?? 'paste_clips',
-      opposite ? (mode === 'paste' ? 'copy' : 'paste') : mode,
-      pending?.options
-    );
+    return this.useSelection(pending?.intent ?? 'paste_clips', mode, pending?.options);
   }
 
   async startSequence() {
@@ -464,7 +476,12 @@ class ClipActions {
       }
       const missing = emptyField(selectionOutput.values, warned);
       if (missing !== undefined) {
-        selectionStore.pendingTake = { intent, mode, options, missing };
+        selectionStore.pendingTake = {
+          intent: sequence ? 'start_paste_sequence' : intent,
+          mode: sequence ? 'paste' : mode,
+          options,
+          missing,
+        };
         return false;
       }
     }
@@ -537,16 +554,8 @@ class ClipActions {
     return succeeded;
   }
 
-  async copyPlainText(text: string): Promise<boolean> {
-    selectionStore.cancelUse();
-    try {
-      await invoke('copy_plain_text', { text });
-      return true;
-    } catch (error) {
-      if (error === 'use_cancelled') return false;
-      toastStore.add(userError(error), 'error');
-      return false;
-    }
+  copyPlainText(text: string) {
+    return this.performUse('copy_plain_text', { text }, 'copy');
   }
 }
 

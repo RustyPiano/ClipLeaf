@@ -81,6 +81,61 @@ test.describe('image annotation', () => {
     await expect(editor(page).getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
   });
 
+  async function practiceAnnotation(page: Page) {
+    await page.evaluate(async () => {
+      const path = '/src/lib/stores/clipboard.svelte.ts';
+      const { clipboardStore } = await import(path);
+      clipboardStore.onboardingCompleted = false;
+    });
+    await expect(page.locator('#onboarding-start')).toBeFocused();
+    await page.evaluate(() => (window as any).emitTestEvent('onboarding-open'));
+    const input = page.getByRole('combobox');
+    await input.press('ArrowDown');
+    await input.press('ArrowDown');
+    await input.press('Control+e');
+    await ready(page);
+    await drag(page);
+  }
+
+  test('practice shows the saved annotation and refocuses welcome', async ({ page }) => {
+    await practiceAnnotation(page);
+    await page.keyboard.press('Enter');
+    await expect(editor(page)).toHaveCount(0);
+    await expect(page.locator('#onboarding-start')).toBeFocused();
+    await expect(page.locator('.paper img')).toHaveAttribute('src', /v=annotation-/);
+    expect(await calls(page, 'paste_clip', 'copy_to_system_clipboard')).toEqual([]);
+  });
+
+  test('a failed automatic save keeps the practice drawing on reopen', async ({ page }) => {
+    await practiceAnnotation(page);
+    await page.evaluate(() => ((window as any).failAnnotation = true));
+    await hideWithoutAnimation(page);
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+    await expect(editor(page).getByRole('alert')).toContainText('Could not save');
+    await page.evaluate(() => ((window as any).failAnnotation = false));
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#onboarding-start')).toBeFocused();
+    await expect(page.locator('.paper img')).toHaveAttribute('src', /v=annotation-/);
+  });
+
+  test('a late annotation save cannot dismiss the next practice menu', async ({ page }) => {
+    await practiceAnnotation(page);
+    await page.evaluate(() => ((window as any).holdAnnotation = true));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !!(window as any).finishAnnotation);
+    const toggle = () => page.evaluate(() => (window as any).emitTestEvent('onboarding-open'));
+    await toggle();
+    await expect(page.locator('#onboarding-start')).toBeFocused();
+    await toggle();
+    await page.getByRole('combobox').press('Control+k');
+    const search = page.getByPlaceholder('Search actions');
+    await expect(search).toBeFocused();
+    await page.evaluate(() => (window as any).finishAnnotation());
+    await expect(page.locator('#clip-item-clip-2 [data-tip="Annotated"]')).toHaveCount(1);
+    await expect(search).toBeFocused();
+    expect(await calls(page, 'paste_clip', 'copy_to_system_clipboard')).toEqual([]);
+  });
+
   test('rectangle saves before Enter takes the image', async ({ page }) => {
     await page.keyboard.press('Control+e');
     await ready(page);

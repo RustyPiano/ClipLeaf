@@ -611,18 +611,21 @@
     const text = tool === 'select' ? selectedText : '';
     try {
       const current = timeline.current;
+      let output = item;
       if (changed) {
-        const patch = await saveAnnotation(item.id, image, current);
+        const patch = await saveAnnotation(sourceId, image, current);
+        clipboardStore.annotationChanged(sourceId, patch);
+        if (!overlay?.isConnected) return;
+        output = { ...output, ...patch };
         recognized = [];
         clearText();
         range = null;
         saved = current;
-        clipboardStore.annotationChanged(item.id, patch);
       }
       if (mode && selectionStore.isCurrentUse(revision)) {
         const used = text
           ? await clipActions.useDraft(text, mode)
-          : await clipActions.useClip(item, mode);
+          : await clipActions.useClip(output, mode);
         if (!used) return;
       }
       close();
@@ -631,6 +634,10 @@
     } finally {
       busy = false;
     }
+  }
+
+  export function hasDraft() {
+    return !busy && canSave;
   }
 
   export function hide() {

@@ -27,6 +27,19 @@
     const start = editor.selectionStart;
     const end = editor.selectionEnd;
     const label = editor.value.slice(start, end).trim();
+    const insideField = parseTemplate(editor.value)?.parts.some(
+      (part) =>
+        part.field !== undefined && start < part.start + part.text.length && end > part.start
+    );
+    if (insideField || /[{}]/.test(editor.value.charAt(start - 1) + editor.value.charAt(end))) {
+      toastStore.add(
+        i18n.locale === 'zh-CN'
+          ? '请选择填空以外、不紧挨花括号的文字'
+          : 'Select text outside a field and away from braces.',
+        'info'
+      );
+      return;
+    }
     const slot = '{{' + label + '}}';
     if (parseTemplate(slot)?.fields[0]?.name !== label) {
       toastStore.add(
@@ -45,6 +58,7 @@
   const contentDraft = $derived(clipboardStore.contentDrafts[itemId]?.text ?? '');
 
   function cancelEditContent() {
+    if (savingContent) return;
     const id = itemId;
     const draft = contentDraft;
     if (draft !== original)
