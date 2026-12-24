@@ -116,6 +116,7 @@
   const showPreview = $derived(
     !!form || !!result || !!selectionStore.pendingSelection || previewVisible
   );
+  const listInert = $derived(layer === 'template' || (narrow && showPreview));
   $effect.pre(() => {
     const pending = selectionStore.pendingTake;
     if (!pending) return;
@@ -1274,10 +1275,7 @@
     aria-hidden={bodyInert}
     inert={bodyInert}
   >
-    <main
-      inert={layer === 'template' || (narrow && showPreview)}
-      class="flex min-w-0 min-h-0 flex-1 flex-col"
-    >
+    <main inert={listInert} class="flex min-w-0 min-h-0 flex-1 flex-col">
       <SearchBar
         {controls}
         activeId={list?.isVisible(selectedItem?.id) ? selectedItem?.id : undefined}
@@ -1361,29 +1359,32 @@
         menuId={menu?.anchor === 'row' ? menu.id : undefined}
         onMenu={(index) => openMenu(index, 'row')}
       />
-      {#if !showPreview || history || activeTip || (clipboardStore.keepOpen && clipActions.useNotice)}
-        <div class="shrink-0 px-3 py-1.5 text-[11px] text-muted-foreground">
-          <QuickBarHints
-            holding={!!holdId}
-            {cyclingLabel}
-            {pasteTarget}
-            {activeTip}
-            onLearn={tips.learn}
-            editing={!!form || editing}
-            {labelEditorVisible}
-            {selectedItem}
-            counts={{ selected: multiCount, skippedImages, skippedFiles }}
-            primaryLabel={mergeLabel}
-            backToList={narrow && showPreview}
-          />
-        </div>
-      {/if}
     </main>
+    {#if !showPreview || history || activeTip || (clipboardStore.keepOpen && clipActions.useNotice)}
+      <div
+        inert={listInert}
+        class="col-start-1 row-start-2 min-w-0 px-3 py-1.5 text-[11px] text-muted-foreground"
+      >
+        <QuickBarHints
+          holding={!!holdId}
+          {cyclingLabel}
+          {pasteTarget}
+          {activeTip}
+          onLearn={tips.learn}
+          editing={!!form || editing}
+          {labelEditorVisible}
+          {selectedItem}
+          counts={{ selected: multiCount, skippedImages, skippedFiles }}
+          primaryLabel={mergeLabel}
+          backToList={narrow && showPreview}
+        />
+      </div>
+    {/if}
 
     {#if showPreview}
       <aside
         class="qb-preview min-w-0 overflow-hidden {narrow
-          ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-2'
+          ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-3'
           : 'col-start-2 row-span-2'}"
       >
         {#if form}

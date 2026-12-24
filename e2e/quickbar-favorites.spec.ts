@@ -183,6 +183,8 @@ test('reorder discovery requires two favorites and stops after dismissal', async
   await expect(page.getByRole('row')).toHaveCount(2);
   await page.clock.fastForward(1000);
   await expect(hint).toContainText(text);
+  const toast = (await page.locator('.qb-toast-pill').last().boundingBox())!;
+  expect(toast.y + toast.height).toBeLessThanOrEqual((await hint.boundingBox())!.y);
   await hint.getByRole('button', { name: 'Got it' }).click();
   expect(await page.evaluate(() => localStorage.getItem('learned-reorder'))).toBe('3');
 });
