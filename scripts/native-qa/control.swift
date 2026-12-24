@@ -225,7 +225,9 @@ case "copy":
 case "copyfiles":
   let urls = args.dropFirst(2).map { NSURL(fileURLWithPath: $0) }
   NSPasteboard.general.clearContents()
-  print(NSPasteboard.general.writeObjects(urls))
+  let written = NSPasteboard.general.writeObjects(urls)
+  RunLoop.current.run(until: Date().addingTimeInterval(1))
+  print(written)
 case "readfiles":
   let files = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
   print(String(decoding: try JSONEncoder().encode(files.map { $0.path }), as: UTF8.self))
