@@ -2,7 +2,7 @@ name: Phone
 
 on:
   push:
-    branches: ['3.0']
+    branches: ['3.0', main]
     paths: &phone_paths
       - 'phone/**'
       - 'src-tauri/src/phone/**'
@@ -80,12 +80,12 @@ jobs:
       - run: bunx playwright install --with-deps chromium webkit
       - run: bunx playwright test --config phone/e2e/real/playwright.config.ts
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name == 'push' && github.ref == 'refs/heads/3.0'
+        if: github.event_name == 'push'
         with:
           path: phone/dist
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/3.0'
+    if: github.event_name == 'push'
     needs: test
     runs-on: ubuntu-latest
     permissions:
