@@ -59,7 +59,7 @@ type TakeOptions = {
 };
 
 class ClipActions {
-  form = $state.raw<TemplateForm | null>(null);
+  openTemplate?: (form: TemplateForm) => void;
   isUsing = $state(false);
   dragging = $state(false);
   useNotice = $state('');
@@ -139,7 +139,7 @@ class ClipActions {
             ? this.useTemplate(item, mode, text)
             : this.useDraft(text, mode);
         }
-        this.form = { item, template, mode, values, start, draft };
+        this.openTemplate!({ item, template, mode, values, start, draft });
         return false;
       }
     }
@@ -167,10 +167,7 @@ class ClipActions {
       { id: item.id, mode, plain: true, templateText },
       mode
     );
-    if (used) {
-      this.form = null;
-      finishTip('favorite');
-    }
+    if (used) finishTip('favorite');
     return used;
   }
 

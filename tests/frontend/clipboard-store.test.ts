@@ -503,15 +503,16 @@ describe('clipboard store races', () => {
       expect(saved).toEqual(['learned-favorite=3']);
       clipboard = '';
       calls.length = 0;
+      const fields: string[][] = [];
+      clipActions.openTemplate = (form) => fields.push(form.values);
       await clipActions.useClip(item, 'default', { plain: false });
-      expect(clipActions.form?.values).toEqual(['', '']);
+      expect(fields).toEqual([['', '']]);
       expect(calls.map(([cmd]) => cmd)).toEqual(['read_clipboard_text']);
-      clipActions.form = null;
       await clipActions.useClip(item, 'default', { literal: true });
       expect(calls.map(([cmd]) => cmd)).toEqual(['read_clipboard_text', 'paste_clip']);
       expect(calls.at(-1)?.[1]?.templateText).toBeUndefined();
     } finally {
-      clipActions.form = null;
+      clipActions.openTemplate = undefined;
       if (original) Object.defineProperty(globalThis, 'localStorage', original);
       else Reflect.deleteProperty(globalThis, 'localStorage');
     }
@@ -534,15 +535,21 @@ describe('clipboard store races', () => {
       }
       return 'copied';
     });
-    await clipActions.copyToClipboard(clip({ id: 'partial', isPinned: true }));
-    await clipActions.useClip(clip({ id: 'cancelled', isPinned: true }));
+    const forms: string[] = [];
+    clipActions.openTemplate = (form) => forms.push(form.item.id);
+    try {
+      await clipActions.copyToClipboard(clip({ id: 'partial', isPinned: true }));
+      await clipActions.useClip(clip({ id: 'cancelled', isPinned: true }));
+    } finally {
+      clipActions.openTemplate = undefined;
+    }
     expect(calls).toEqual([
       'get_clip',
       'copy_to_system_clipboard',
       'get_clip',
       'read_clipboard_text',
     ]);
-    expect(clipActions.form).toBeNull();
+    expect(forms).toEqual([]);
   });
 
   test('useClip forwards the plain flag, defaulting to the paste format', async () => {

@@ -5,7 +5,6 @@
   import { i18n } from '$lib/i18n';
   import { phoneText } from '$lib/i18n/phone';
   import { phoneLink, sendSummary } from '$lib/stores/phone.svelte';
-  let { restoreFocus }: { restoreFocus: () => void } = $props();
 
   const labels = $derived(phoneText[i18n.locale]);
   const t = $derived(i18n.t);
@@ -16,7 +15,6 @@
     dialog.showModal();
     return () => {
       if (dialog.open) dialog.close();
-      restoreFocus();
     };
   });
 </script>

@@ -1,13 +1,18 @@
 interface HoverContext {
   displayItems: readonly { id: string }[];
-  selectedIndex: number;
+  layer: string;
+  multiCount: number;
   showPreview: boolean;
-  menuOpen: boolean;
   blocked: boolean;
 }
 
-export function createQuickbarHover(context: () => HoverContext, select: (index: number) => void) {
-  let hoverSelectArmed = false;
+export function createQuickbarHover(
+  context: () => HoverContext,
+  selectedIndex: () => number,
+  scrollPosition: () => number | undefined,
+  select: (index: number) => void
+) {
+  let armed: { index: number; scrollTop: number | undefined } | undefined;
   let directionX = 0;
   let directionY = 0;
   let lastMove = 0;
@@ -28,6 +33,7 @@ export function createQuickbarHover(context: () => HoverContext, select: (index:
   }
 
   function pointerMove(event: PointerEvent) {
+    if (event.clientX === pointerX && event.clientY === pointerY) return;
     if (event.timeStamp - lastMove > 90) {
       directionX = 0;
       directionY = 0;
@@ -38,41 +44,47 @@ export function createQuickbarHover(context: () => HoverContext, select: (index:
     pointerX = event.clientX;
     pointerY = event.clientY;
     cancel();
-    const { displayItems, selectedIndex, showPreview, menuOpen, blocked } = context();
-    if (event.pointerType !== 'mouse' || event.buttons || menuOpen || blocked) return;
-    if (!hoverSelectArmed) {
-      if (Math.hypot(pointerX - disarmedX, pointerY - disarmedY) <= 6) return;
-      hoverSelectArmed = true;
-    }
+    const { showPreview, blocked } = context();
+    if (event.pointerType !== 'mouse' || event.buttons || blocked) return;
+    if (!armed && Math.hypot(pointerX - disarmedX, pointerY - disarmedY) <= 6) return;
     const row = (event.target as HTMLElement).closest<HTMLElement>('.clip-row');
-    if (!row) return;
+    const list = row?.parentElement;
+    const scrollTop = list ? list.scrollTop : scrollPosition();
+    armed = { index: selectedIndex(), scrollTop };
+    if (!row || !list) return;
     const index = Number(row.getAttribute('aria-rowindex')) - 1;
-    if (index === selectedIndex) return;
+    if (index === armed.index) return;
+    const choose = () => {
+      armed = { index, scrollTop };
+      select(index);
+    };
     if (showPreview && directionX > 0 && directionX >= Math.abs(directionY) * 0.3) {
-      const id = displayItems[index]?.id;
-      const list = row.parentElement!;
-      const scroll = list.scrollTop;
       hoverTimer = setTimeout(() => {
-        const current = context();
-        if (
-          list.scrollTop === scroll &&
-          row.matches(':hover') &&
-          id === current.displayItems[index]?.id &&
-          !current.blocked &&
-          !current.menuOpen
-        )
-          select(index);
+        if (list.scrollTop === scrollTop && row.matches(':hover')) choose();
       }, 140);
-    } else select(index);
+    } else choose();
   }
 
   function disarm() {
     cancel();
     lastMove = 0;
-    hoverSelectArmed = false;
+    armed = undefined;
     disarmedX = pointerX;
     disarmedY = pointerY;
   }
 
-  return { pointerMove, pointerDown, disarm, cancel };
+  $effect(() => {
+    context();
+    return disarm;
+  });
+
+  $effect(() => {
+    if (selectedIndex() !== armed?.index) disarm();
+  });
+
+  $effect(() => {
+    if (scrollPosition() !== armed?.scrollTop) disarm();
+  });
+
+  return { pointerMove, pointerDown };
 }

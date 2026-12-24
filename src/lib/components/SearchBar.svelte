@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { practice } from '$lib/stores/practice.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { onMount, type Snippet } from 'svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -154,7 +153,7 @@
     {@render controls()}
   </header>
 {:else}
-  <header class="qb-header" inert={!clipboardStore.onboardingCompleted && !practice.open}>
+  <header class="qb-header">
     {#if !source}
       {#if slow}
         <Loader2 class="size-4 shrink-0 animate-spin" />

@@ -272,6 +272,7 @@ test('Tab reaches controls and screenshots cover both panel sizes', async ({
     animations: 'disabled',
     path: testInfo.outputPath('quickbar-image-preview.png'),
   });
+  await page.mouse.move(400, 20);
   await page.locator('#clip-item-clip-0').hover();
   await expect(page.locator('aside footer').getByRole('button', { name: 'Split' })).toBeVisible();
   await page.evaluate(() => {
@@ -805,6 +806,13 @@ test('tray clear opens the same cancellable confirmation as QuickBar', async ({ 
   await requestClear();
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await expect(dialog).not.toContainText('Only this computer');
+  await page.keyboard.press('ArrowDown');
+  await page.evaluate(() => {
+    (window as any).emitTestEvent('quickbar-key', { key: 'ArrowDown' });
+    (window as any).emitTestEvent('quickbar-key', { key: 'Enter' });
+  });
+  await expect(page.locator('#clip-item-clip-0')).toHaveAttribute('data-active', 'true');
+  expect(await calls(page, 'paste_clip')).toEqual([]);
   await page.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
   expect(await calls(page, 'clear_non_pinned_history')).toEqual([]);
@@ -1547,6 +1555,26 @@ test('moving the highlight across a scrolled list keeps rows in place', async ({
     });
     expect(await grid.evaluate((el) => el.scrollTop)).toBe(scroll);
   }
+});
+
+test('keyboard selection survives stationary pointer events until the mouse moves', async ({
+  page,
+}) => {
+  const row = page.locator('#clip-item-clip-1');
+  const box = (await row.boundingBox())!;
+  const x = Math.floor(box.x + 100);
+  const y = Math.floor(box.y + box.height / 2);
+  await page.mouse.move(x, y);
+  await expect(row).toHaveAttribute('data-active', 'true');
+  await page.keyboard.press('ArrowDown');
+  const next = page.locator('#clip-item-clip-2');
+  await expect(next).toHaveAttribute('data-active', 'true');
+  for (const clientX of [x, x - 2]) {
+    await row.dispatchEvent('pointermove', { pointerType: 'mouse', clientX, clientY: y });
+    await expect(next).toHaveAttribute('data-active', 'true');
+  }
+  await page.mouse.move(x - 10, y);
+  await expect(row).toHaveAttribute('data-active', 'true');
 });
 
 for (const [dwell, expected] of [

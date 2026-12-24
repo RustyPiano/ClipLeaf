@@ -150,6 +150,11 @@ test.describe('Keep open', () => {
     await label.fill('Label in progress');
     await page.evaluate(() => window.dispatchEvent(new Event('blur')));
     await expect(label).toHaveValue('Label in progress');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByPlaceholder('Search settings')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(label).toBeFocused();
+    await expect(label).toHaveValue('Label in progress');
     expect(await calls(page, 'hide_quickbar', 'update_clip_content', 'set_clip_label')).toEqual([]);
   });
 

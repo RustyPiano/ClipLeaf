@@ -19,11 +19,9 @@
   import { toastStore } from '$lib/stores/toast.svelte';
 
   let {
-    onDone,
     shortcutFailed,
     onChangeShortcut,
   }: {
-    onDone: () => void;
     shortcutFailed: boolean;
     onChangeShortcut: () => void;
   } = $props();
@@ -60,10 +58,12 @@
     selectionStore.clearSelection();
     await clipboardStore.clearSearch({ resetFilter: true, reload: false });
     selectionStore.setSelectedIndex(0, clipboardStore.recentItems);
-    await practice.show();
+    practice.open = true;
   }
 
   onMount(() => {
+    void checkAccessibility();
+    invoke('show_quickbar').catch((error) => toastStore.add(userError(error), 'error'));
     const subscription = listen('onboarding-open', showRecent);
     return () => {
       practice.result = null;
@@ -97,13 +97,6 @@
     saving = true;
     await clipboardStore.completeOnboarding(autoPaste);
     saving = false;
-    if (clipboardStore.onboardingCompleted) onDone();
-  }
-
-  function focusOnMount(node: HTMLElement) {
-    node.focus();
-    void checkAccessibility();
-    invoke('show_quickbar').catch((error) => toastStore.add(userError(error), 'error'));
   }
 </script>
 
@@ -176,7 +169,6 @@
         onclick={start}
         disabled={saving}
         aria-disabled={hasAccessibility === null || saving}
-        {@attach focusOnMount}
       >
         {hasAccessibility === null
           ? t.checking

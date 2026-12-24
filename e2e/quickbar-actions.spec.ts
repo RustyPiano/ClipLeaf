@@ -571,6 +571,9 @@ test('QR shows only Done and JSON formatting stays beside the list', async ({ pa
   await page.locator('aside footer').getByRole('button', { name: 'Format JSON' }).click();
   await expect(page.locator('[data-result=formatJson]')).toBeVisible();
   await expect(page.locator('aside pre').first()).toContainText('"autoPaste": true');
+  await page.locator('[data-result=formatJson] button').first().focus();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('combobox')).toBeFocused();
   expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
 });
 

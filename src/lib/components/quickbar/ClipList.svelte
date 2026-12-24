@@ -30,7 +30,6 @@
     showPreview,
     featured,
     onAction,
-    onDragEnd,
     onReordered,
     shortcutFailed,
     focusSearch,
@@ -49,7 +48,6 @@
     showPreview: boolean;
     featured: Action[];
     onAction: (action: Action) => void;
-    onDragEnd: () => void;
     onReordered: () => void;
     shortcutFailed: boolean;
     focusSearch: () => void;
@@ -72,6 +70,7 @@
 
   let resultsScroller: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
+  export { scrollTop };
   let viewportWidth = $state(0);
   let viewportHeight = $state(440);
   let rowHeight = $state(ROW_HEIGHT_REM * 16);
@@ -200,7 +199,6 @@
     if (resultsScroller?.hasPointerCapture(drag.pointer))
       resultsScroller.releasePointerCapture(drag.pointer);
     drag = undefined;
-    onDragEnd();
   }
 
   function beginReorder(item: ClipItem, from: number, press: PointerEvent, event: PointerEvent) {

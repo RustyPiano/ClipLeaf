@@ -28,15 +28,7 @@
         if (clipboardStore.editingClipId === id) clipboardStore.editingClipId = null;
         close();
       }
-    } else await clipActions.useTemplate(form.item, mode, text);
-  }
-
-  export function handleKey(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      if (!clipActions.isUsing) close();
-    }
+    } else if (await clipActions.useTemplate(form.item, mode, text)) close();
   }
 </script>
 

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { practice } from '$lib/stores/practice.svelte';
   import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
   import { sequenceAction } from '$lib/actions';
@@ -32,7 +31,6 @@
   } = $props();
 
   const t = $derived(i18n.t);
-  const onboardingOpen = $derived(!clipboardStore.onboardingCompleted && !practice.open);
   const pinned = $derived(selectionStore.panel === 'pinned');
   const multiCount = $derived(selectionStore.selectedIds.size);
   const selectedAllPinned = $derived(
@@ -49,10 +47,7 @@
   ]);
 </script>
 
-<div
-  class="qb-filter-bar flex h-[34px] flex-none items-center justify-between px-2.5"
-  inert={onboardingOpen}
->
+<div class="qb-filter-bar flex h-[34px] flex-none items-center justify-between px-2.5">
   <div
     {@attach slidingIndicator}
     class="qb-filters flex h-full min-w-0 items-center"
@@ -88,7 +83,7 @@
   </button>
 </div>
 {#if multiCount && !showPreview}
-  <div class="qb-filter-bar flex h-[34px] flex-none items-center px-2.5" inert={onboardingOpen}>
+  <div class="qb-filter-bar flex h-[34px] flex-none items-center px-2.5">
     <div class="selection flex min-w-0 flex-1 items-center gap-1 text-xs whitespace-nowrap">
       <span class="mr-1 font-medium tabular-nums">
         {i18n.format(t.selectedCount, { n: multiCount })}
