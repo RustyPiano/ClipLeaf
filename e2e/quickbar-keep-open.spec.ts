@@ -111,7 +111,8 @@ test.describe('Keep open', () => {
     await expect(grid).toHaveAttribute('aria-rowcount', '1000');
     await search.press('ArrowDown');
     const selected = await search.getAttribute('aria-activedescendant');
-    await page.getByRole('button', { name: 'Settings', exact: true }).focus();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByPlaceholder('Search settings')).toBeFocused();
     await page.evaluate(() => {
       window.dispatchEvent(new Event('blur'));
       (window as any).emitTestEvent('quickbar-focus-search');

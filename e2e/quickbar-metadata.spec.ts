@@ -14,7 +14,7 @@ test('preview metadata keeps labels for screen readers and puts the full time in
   await page.evaluate(async (sourceUrl) => {
     const path = '/src/lib/stores/clipboard.svelte.ts';
     const { clipboardStore } = await import(path);
-    (window as any).emitTestEvent('clipboard-changed', {
+    (window as any).capture({
       ...clipboardStore.recentItems[0],
       copiedAt: 946728000.25,
       sourceUrl,
@@ -178,7 +178,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
   await page.evaluate(async (sourceApp) => {
     const path = '/src/lib/stores/clipboard.svelte.ts';
     const { clipboardStore } = await import(path);
-    (window as any).emitTestEvent('clipboard-changed', {
+    (window as any).capture({
       ...clipboardStore.recentItems.find((item: { id: string }) => item.id === 'meta-notes'),
       sourceApp,
     });

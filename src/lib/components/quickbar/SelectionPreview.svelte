@@ -329,37 +329,41 @@
         {/each}
       </div>
     {/if}
-    <div
-      class="min-h-0 flex-1 overflow-auto text-[14.5px] leading-[1.75] whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
-      aria-busy={pending}
-    >
-      {#if error}<p role="alert">{error}</p>
-      {:else if image}<figure class="flex h-full flex-col items-center justify-center gap-1">
-          <img
-            class="min-h-0 max-w-full rounded-lg object-contain"
-            src={image.url}
-            alt={mergeAction?.label}
-          />
-          <figcaption class="text-xs tabular-nums text-muted-foreground">
-            {image.width} × {image.height}
-          </figcaption>
-        </figure>
-      {:else if pending}<p class="qb-wait">{t.loading}</p>
-      {:else if template}
-        {#key template.fields}
-          <TemplateFields
-            missing={pendingTake?.missing}
-            onEdit={() => {
-              if (pendingTake) pendingTake.missing = undefined;
-            }}
-            {template}
-            bind:values={selectionOutput.values}
-            onSubmit={(opposite) => clipActions.submitSelection(opposite)}
-          />
-        {/key}
-      {:else}{text.slice(0, 1048576)}{#if text.length > 1048576}<p>
-            {t.previewTruncated}
-          </p>{/if}{/if}
+    <div class="min-h-0 flex-1 [container-type:inline-size]">
+      <div
+        class="-mr-[22px] h-full overflow-auto text-[14.5px] leading-[1.75] whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+        aria-busy={pending}
+      >
+        <div class="h-full w-[100cqw]">
+          {#if error}<p role="alert">{error}</p>
+          {:else if image}<figure class="flex h-full flex-col items-center justify-center gap-1">
+              <img
+                class="min-h-0 max-w-full rounded-lg object-contain"
+                src={image.url}
+                alt={mergeAction?.label}
+              />
+              <figcaption class="text-xs tabular-nums text-muted-foreground">
+                {image.width} × {image.height}
+              </figcaption>
+            </figure>
+          {:else if pending}<p class="qb-wait">{t.loading}</p>
+          {:else if template}
+            {#key template.fields}
+              <TemplateFields
+                missing={pendingTake?.missing}
+                onEdit={() => {
+                  if (pendingTake) pendingTake.missing = undefined;
+                }}
+                {template}
+                bind:values={selectionOutput.values}
+                onSubmit={(opposite) => clipActions.submitSelection(opposite)}
+              />
+            {/key}
+          {:else}{text.slice(0, 1048576)}{#if text.length > 1048576}<p>
+                {t.previewTruncated}
+              </p>{/if}{/if}
+        </div>
+      </div>
     </div>
   </div>
   <footer class="qb-takebar">
@@ -440,6 +444,9 @@
     gap: 6px;
     padding: 1px;
     scrollbar-width: none;
+  }
+  .cards::-webkit-scrollbar {
+    display: none;
   }
   .card {
     display: flex;

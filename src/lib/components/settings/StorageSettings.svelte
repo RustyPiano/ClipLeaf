@@ -555,8 +555,8 @@
   </section>
 
   <section class="space-y-2">
-    <h3 {@attach highlight(t.currentLocation)} class="text-muted-foreground">
-      {t.currentLocation}
+    <h3 {@attach highlight(t.dataLocation)} class="text-muted-foreground">
+      {t.dataLocation}
     </h3>
     <div class="space-y-3">
       {#if dataPathError}

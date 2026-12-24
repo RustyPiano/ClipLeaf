@@ -54,7 +54,8 @@ useTauriMock('main', () => {
     }
     if (cmd === 'get_clip')
       return { id: args.id, contentType: 'text', text: 'sample', truncated: false, filePaths: [] };
-    if (cmd === 'get_recent_clips' || cmd === 'get_pinned_clips') return [];
+    if (cmd === 'get_recent_clips') return { items: [], remaining: 0 };
+    if (cmd === 'get_pinned_clips') return [];
     return null;
   };
 });

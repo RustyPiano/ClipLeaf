@@ -29,7 +29,7 @@
   oncancel={() => confirmStore.cancel()}
   class={compact
     ? 'settings-dialog w-[calc(100%-2rem)] max-w-72 space-y-4 p-5'
-    : 'm-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow-lg backdrop:bg-background/80 backdrop:backdrop-blur-sm'}
+    : 'm-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow-lg'}
 >
   {#if confirmStore.options}
     <h3 id={TITLE_ID} class="font-semibold" class:text-lg={!compact}>

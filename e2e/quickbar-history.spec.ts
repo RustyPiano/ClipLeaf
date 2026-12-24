@@ -4,10 +4,28 @@ import { useQuickbarMock, showInHistory, searchForHistoryAnchor } from './quickb
 
 useQuickbarMock();
 
+test('repeating or evicting an unloaded item keeps the total accurate', async ({ page }) => {
+  const count = page.locator('.qb-count');
+  await expect(count).toHaveText('1001 items');
+  await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    const item = { ...clipboardStore.recentItems[0], id: 'clip-400', timestamp: Date.now() / 1000 };
+    (window as any).capture(item);
+  });
+  await expect(page.locator('#clip-item-clip-400')).toBeVisible();
+  await expect(count).toHaveText('1001 items');
+  await page.evaluate(() => (window as any).trim('clip-1000'));
+  await expect(count).toHaveText('1000 items');
+});
+
 test('copy history centers the copy, keeps both page boundaries stable and restores the search', async ({
   page,
 }) => {
+  const count = page.locator('.qb-count');
+  await expect(count).toHaveText('1001 items');
   await searchForHistoryAnchor(page);
+  await expect(count).toHaveText('1000+ items');
   const grid = page.locator('#clipboard-results');
   const scroll = await grid.evaluate((el) => {
     el.scrollTop -= 32;
@@ -20,6 +38,7 @@ test('copy history centers the copy, keeps both page boundaries stable and resto
   await expect(grid).toHaveAttribute('aria-multiselectable', 'false');
   const copied = await page.locator('aside dl dd[title]').first().innerText();
   await expect(page.locator('#clip-item-clip-22 .row-meta')).toContainText(copied);
+  await expect(count).toHaveCount(0);
   await expect(grid).toHaveAttribute('aria-rowcount', '101');
   await expect(page.locator('#clip-item-clip-22')).toHaveAttribute('data-active', 'true');
   await expect(
@@ -232,7 +251,7 @@ test('opening settings invalidates an unfinished remote paste', async ({ page })
   await page.keyboard.press('Escape');
   await expect(page.getByRole('combobox')).toBeFocused();
   expect(await calls(page, 'paste_clip')).toEqual([]);
-  expect((await calls(page, 'set_settings_open')).map((c) => c.args.open)).toEqual([true, false]);
+  expect(await calls(page, 'set_window_held')).toEqual([]);
 });
 
 test('a paused sequence continues only on request and capture errors persist until recovery', async ({

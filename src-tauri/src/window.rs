@@ -19,15 +19,15 @@ pub(crate) mod target;
 mod win_focus;
 
 static WINDOW_PINNED: AtomicBool = AtomicBool::new(false);
-static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn settings_open() -> bool {
-    SETTINGS_OPEN.load(Ordering::SeqCst)
-}
+static WINDOW_HELD: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
-pub fn set_settings_open(open: bool) {
-    SETTINGS_OPEN.store(open, Ordering::SeqCst);
+pub fn set_window_held(held: bool) {
+    WINDOW_HELD.store(held, Ordering::SeqCst);
+}
+
+fn keep_window_open() -> bool {
+    window_pinned() || WINDOW_HELD.load(Ordering::SeqCst)
 }
 
 static TEMPORARY_HOLD: AtomicBool = AtomicBool::new(false);
@@ -196,12 +196,6 @@ pub fn toggle_quickbar_with_panel(
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
     let visible = quickbar.is_visible().map_err(to_string)?;
     let focused = quickbar.is_focused().map_err(to_string)?;
-    if visible && settings_open() {
-        if focused {
-            return hide_quickbar_and_restore(app, foreground_store);
-        }
-        return show_quickbar_with_panel(app, foreground_store, panel_store, panel);
-    }
     let no_focus_open = {
         #[cfg(windows)]
         {
@@ -278,7 +272,7 @@ fn show_quickbar_internal(
     app.state::<crate::AppState>().sequence.pause();
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
-    if window_pinned() && !settings_open() && quickbar.is_visible().map_err(to_string)? {
+    if window_pinned() && quickbar.is_visible().map_err(to_string)? {
         focus_quickbar(&quickbar)?;
         return quickbar
             .emit("quickbar-focus-search", ())
@@ -331,7 +325,7 @@ fn show_quickbar_internal(
     if geometry_changed {
         invalidate_panel_shadow(&quickbar);
     }
-    set_settings_open(false);
+    set_window_held(false);
     *panel_store.lock().unwrap() = panel;
     app.emit(
         "quickbar-opened",
@@ -451,7 +445,7 @@ impl HideReason {
 }
 
 fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bool, String> {
-    if !reason.should_hide(window_pinned() || settings_open()) {
+    if !reason.should_hide(keep_window_open()) {
         return Ok(false);
     }
     if reason == HideReason::Blur {
@@ -470,7 +464,7 @@ fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bo
     window.state::<crate::AppState>().sequence.discard_paused();
     window.hide().map_err(to_string)?;
     WINDOW_PINNED.store(false, Ordering::SeqCst);
-    set_settings_open(false);
+    set_window_held(false);
     window.emit(QUICKBAR_HIDDEN_EVENT, ()).map_err(to_string)?;
     Ok(true)
 }
@@ -738,9 +732,6 @@ pub fn previous_quickbar_focused(app: &AppHandle) -> Result<Option<bool>, String
     }
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
     let focused = quickbar.is_focused().map_err(to_string)?;
-    if settings_open() {
-        return Ok((!focused).then_some(false));
-    }
     #[cfg(windows)]
     if !focused
         && !window_pinned()
@@ -753,8 +744,7 @@ pub fn previous_quickbar_focused(app: &AppHandle) -> Result<Option<bool>, String
 }
 
 pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
-    if !window_pinned()
-        && !settings_open()
+    if !keep_window_open()
         && get_window(app, QUICKBAR_WINDOW_LABEL)?
             .is_visible()
             .map_err(to_string)?
@@ -1022,7 +1012,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_or_pinned_window_survives_blur_and_use_until_dismissed() {
+    fn held_or_pinned_window_survives_blur_and_use_until_dismissed() {
         for reason in [HideReason::Blur, HideReason::Use] {
             assert!(!reason.should_hide(true));
             assert!(reason.should_hide(false));

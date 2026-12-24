@@ -69,6 +69,10 @@
     };
   });
 
+  export function pairingOpen() {
+    return pairing !== null;
+  }
+
   function start(mode: 'show' | 'enter') {
     failure = '';
     pairing = mode;

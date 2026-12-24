@@ -35,23 +35,11 @@
   let { initialTab, onBack }: { initialTab: string; onBack: () => void } = $props();
   let sidebar: ReturnType<typeof Sidebar>;
   let storage = $state<ReturnType<typeof StorageSettings>>();
-  let shell: HTMLDivElement;
-  let leaving = $state(false);
-  let entrance: Animation | undefined;
 
-  async function leave() {
-    if (leaving || changingDataPath) return;
-    if (entrance && !prefersReducedMotion.current) {
-      leaving = true;
-      entrance.reverse();
-      const finished = await entrance.finished.then(
-        () => true,
-        () => false
-      );
-      if (!finished || !shell?.isConnected) return;
-    }
-    onBack();
+  function leave() {
+    if (!changingDataPath) onBack();
   }
+
   let query = $state('');
   const labels = $derived(settingsText[i18n.locale]);
 
@@ -77,6 +65,19 @@
   let loadingDataPath = $state(true);
   let dataPathError = $state('');
   let changingDataPath = $state(false);
+  let devicesPage = $state<ReturnType<typeof DeviceSettings>>();
+  const held = $derived(changingDataPath || !!devicesPage?.pairingOpen());
+
+  $effect(() => {
+    if (!held) return;
+    const setHeld = (held: boolean) =>
+      void invoke('set_window_held', { held }).catch((error) =>
+        toastStore.add(userError(error), 'error')
+      );
+    setHeld(true);
+    return () => setHeld(false);
+  });
+
   let newDataPath = $state('');
   let deleteOldData = $state(false);
   let migrationDialog: HTMLDialogElement;
@@ -123,10 +124,10 @@
         labels.preserve,
         labels.plain,
         labels.alwaysPlain,
-        t.pasteFormat,
+        t.pasteFormatOriginalDesc,
         t.pasteFormatTakePlainDesc,
         t.pasteFormatGlobalPlainDesc,
-        '格式 纯文本',
+        '格式 纯文本 plain text paste format',
       ],
       [
         labels.theme,
@@ -137,7 +138,7 @@
       ],
       [t.language, '简体中文 English language'],
       [t.autostart, '启动 登录 startup'],
-      [t.settingsTray, '菜单栏 tray'],
+      [t.settingsTray, '菜单栏图标 托盘菜单 menu bar icon tray menu'],
       ...(!isLinux ? [[t.trayClickOpensQuickbar, t.trayClickOpensQuickbarDesc]] : []),
       [labels.trayLabelsOnly],
       [labels.hideTrayRecent],
@@ -215,7 +216,7 @@
         '删除 清空 delete remove clear',
       ],
       [t.oldBackups, t.deleteOldBackups, t.oldBackupsDesc],
-      [t.currentLocation, t.selectDataLocation, t.changeLocation, t.openFolder, '位置'],
+      [t.dataLocation, t.selectDataLocation, t.changeLocation, t.openFolder, '位置'],
       [
         t.favoritesBackup,
         t.favoritesBackupDesc,
@@ -301,7 +302,6 @@
 
   function handleKey(event: KeyboardEvent) {
     if (
-      leaving ||
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
@@ -333,7 +333,7 @@
       if (query) {
         query = '';
         sidebar.focusSearch();
-      } else void leave();
+      } else leave();
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault();
       sidebar.focusSearch();
@@ -371,13 +371,6 @@
   }
 
   onMount(() => {
-    if (!prefersReducedMotion.current) {
-      entrance = shell.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: 160,
-        easing: 'ease-in-out',
-        fill: 'both',
-      });
-    }
     void refreshSettings();
     void loadDataPath();
     openTab(initialTab);
@@ -396,7 +389,6 @@
     return () => {
       disposed = true;
       reads.next();
-      entrance?.cancel();
       unlisteners.forEach((stop) => stop());
     };
   });
@@ -516,7 +508,7 @@
 
 <svelte:window onkeydown={handleKey} />
 
-<div class="settings-shell" bind:this={shell} inert={leaving}>
+<div class="settings-shell">
   <Sidebar
     bind:this={sidebar}
     {tabLabels}
@@ -549,7 +541,7 @@
             {:else if activeTab === 'clipboard'}
               <ClipboardSettings {settings} {save} {highlight} {apps} {match} />
             {:else if activeTab === 'devices'}
-              <DeviceSettings {highlight} />
+              <DeviceSettings bind:this={devicesPage} {highlight} />
             {:else if activeTab === 'phone'}
               <PhoneSettings
                 focusAction={() => !query && (initialTab === 'phone' || !sidebar.isSearching())}
@@ -639,6 +631,8 @@
     border-radius: 16px;
   }
   .settings-sheet {
+    --inset: 22px;
+    container-type: inline-size;
     display: flex;
     min-width: 0;
     flex-direction: column;
@@ -655,7 +649,7 @@
     align-items: center;
     flex: none;
     height: 46px;
-    padding-inline: 22px;
+    padding-inline: var(--inset);
     font-size: 13.5px;
     font-weight: 600;
   }
@@ -664,9 +658,12 @@
     overflow: auto;
     overscroll-behavior: contain;
     overflow-anchor: none;
-    padding: 0 22px 20px;
+    padding: 0 0 20px var(--inset);
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
+  }
+  main > * {
+    width: calc(100cqw - 2 * var(--inset));
   }
   .pane :global(.settings-rows > *) {
     padding: 8px 0;
@@ -730,9 +727,8 @@
     .settings-shell {
       grid-template-columns: min(31%, 200px) minmax(0, 1fr);
     }
-    main,
-    h2 {
-      padding-inline: 12px;
+    .settings-sheet {
+      --inset: 12px;
     }
   }
   @media (max-width: 470px) {

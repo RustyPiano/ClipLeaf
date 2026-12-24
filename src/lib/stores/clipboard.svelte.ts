@@ -16,6 +16,7 @@ import type {
   ClipFilter,
   ClipItem,
   PasteFormat,
+  RecentClipsPage,
   ReorderDirection,
   Settings,
   SyncStatus,
@@ -37,7 +38,7 @@ class ClipboardStore {
   pinnedItems = $state.raw<ClipItem[]>([]);
   isLoading = $state(false);
   historyError = $state<string | null>(null);
-  hasMoreRecent = $state(false);
+  recentRemaining = $state(0);
   isLoadingMore = $state(false);
   lastDeleted = $state.raw<{ id: string } | null>(null);
   private static readonly PAGE_SIZE = 100;
@@ -99,12 +100,10 @@ class ClipboardStore {
     return selectionStore.panel === 'pinned' ? this.pinnedDisplayItems : this.recentDisplayItems;
   }
 
-  get hasMoreDisplayItems() {
-    if (this.copyHistory) return this.copyHistory.hasNewer || this.copyHistory.hasOlder;
-    return (
-      this.searchHasMore ||
-      (!this.activeSearchQuery && selectionStore.panel === 'recent' && this.hasMoreRecent)
-    );
+  get displayCount() {
+    const remaining =
+      !this.activeSearchQuery && selectionStore.panel === 'recent' ? this.recentRemaining : 0;
+    return this.panelItems.length + remaining;
   }
 
   get historyBackLabel() {
@@ -218,22 +217,22 @@ class ClipboardStore {
     await listen('settings-changed', () => {
       void this.refreshSettings();
     });
-    await listen<ClipItem>('clipboard-changed', async (event) => {
+    await listen<ClipItem>('clipboard-changed', async ({ payload }) => {
       selectionStore.cancelUse();
-      clipDetails.invalidate(event.payload.id);
-      selectionOutput.invalidate(event.payload.id);
-      this.copyHistory?.capture(event.payload);
-      if (this.orderChanged || this.searchQuery.trim()) {
+      clipDetails.invalidate(payload.id);
+      selectionOutput.invalidate(payload.id);
+      this.copyHistory?.capture(payload);
+      if (this.orderChanged || this.searchQuery.trim() || this.recentRemaining) {
         await this.reloadFromBackend();
         return;
       }
 
-      this.applyIncomingItem(event.payload);
+      this.applyIncomingItem(payload);
     });
 
     await listen<string[]>('history-trimmed', async ({ payload }) => {
       this.removeClipsLocally(payload);
-      if (this.searchHasMore) await this.reloadFromBackend();
+      if (this.searchHasMore || this.recentRemaining) await this.reloadFromBackend();
     });
 
     await listen<string[]>('history-cleared', async ({ payload }) => {
@@ -304,19 +303,16 @@ class ClipboardStore {
     }
 
     try {
-      const [recentRaw, pinned] = await Promise.all([
-        invoke<ClipItem[]>('get_recent_clips', {
-          limit: pageLimit + 1,
+      const [page, pinned] = await Promise.all([
+        invoke<RecentClipsPage>('get_recent_clips', {
+          limit: pageLimit,
           ...this.filterArgs,
         }),
         invoke<ClipItem[]>('get_pinned_clips'),
       ]);
 
       if (this.historyRead === read) {
-        const hasMore = recentRaw.length > pageLimit;
-        const recent = hasMore ? recentRaw.slice(0, pageLimit) : recentRaw;
-
-        let nextItems = { recentItems: recent, pinnedItems: pinned };
+        let nextItems = { recentItems: page.items, pinnedItems: pinned };
         for (const incoming of read.incoming) {
           nextItems = applyClipboardChanged({
             ...nextItems,
@@ -332,7 +328,7 @@ class ClipboardStore {
         this.pinnedItems = read.removed.size
           ? nextItems.pinnedItems.filter(keep)
           : nextItems.pinnedItems;
-        this.hasMoreRecent = hasMore;
+        this.recentRemaining = page.remaining;
         this.isLoadingMore = false;
         this.historyError = null;
         if (!this.searchQuery.trim()) {
@@ -356,12 +352,12 @@ class ClipboardStore {
   }
 
   async loadMoreRecent() {
-    if (this.interactionPending || this.isLoadingMore || !this.hasMoreRecent) return;
+    if (this.interactionPending || this.isLoadingMore || !this.recentRemaining) return;
     if (this.searchQuery.trim() || this.activeSearchQuery.trim()) return;
 
     const cursor = this.recentItems[this.recentItems.length - 1];
     if (!cursor) {
-      this.hasMoreRecent = false;
+      this.recentRemaining = 0;
       return;
     }
 
@@ -370,8 +366,8 @@ class ClipboardStore {
     const requestId = this.pageRequests.next();
 
     try {
-      const page = await invoke<ClipItem[]>('get_recent_clips', {
-        limit: ClipboardStore.PAGE_SIZE + 1,
+      const page = await invoke<RecentClipsPage>('get_recent_clips', {
+        limit: ClipboardStore.PAGE_SIZE,
         beforeTimestamp: cursor.timestamp,
         beforeId: cursor.id,
         ...this.filterArgs,
@@ -379,13 +375,10 @@ class ClipboardStore {
 
       if (!this.pageRequests.isCurrent(requestId)) return;
 
-      const hasMore = page.length > ClipboardStore.PAGE_SIZE;
-      const pageItems = hasMore ? page.slice(0, ClipboardStore.PAGE_SIZE) : page;
-
       const existingIds = new Set(this.recentItems.map((item) => item.id));
-      const olderItems = pageItems.filter((item) => !existingIds.has(item.id));
+      const olderItems = page.items.filter((item) => !existingIds.has(item.id));
       this.recentItems = [...this.recentItems, ...olderItems];
-      this.hasMoreRecent = hasMore;
+      this.recentRemaining = page.remaining;
       this.historyError = null;
     } catch (error) {
       if (this.pageRequests.isCurrent(requestId)) {
@@ -403,8 +396,8 @@ class ClipboardStore {
     this.pageRequests.next();
     this.isLoadingMore = false;
     if (this.recentItems.length > ClipboardStore.PAGE_SIZE) {
+      this.recentRemaining += this.recentItems.length - ClipboardStore.PAGE_SIZE;
       this.recentItems = this.recentItems.slice(0, ClipboardStore.PAGE_SIZE);
-      this.hasMoreRecent = true;
     }
   }
 
@@ -458,7 +451,7 @@ class ClipboardStore {
       void this.search(this.searchQuery);
     } else {
       this.recentItems = [];
-      this.hasMoreRecent = false;
+      this.recentRemaining = 0;
       this.pendingFilter = this.loadHistory({ showLoading: false });
     }
   }

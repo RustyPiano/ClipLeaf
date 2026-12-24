@@ -38,6 +38,7 @@
   let active = false;
   let disposed = false;
   const remaining = $derived(code ? Math.max(0, Math.ceil(code.expiresAt - now / 1000)) : 0);
+  const expired = $derived(errorCode === 'pairing_expired' || (!!code && remaining === 0));
   const time = $derived(Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0'));
   const canRetry = $derived(
     mode === 'enter' &&
@@ -92,7 +93,7 @@
   });
 
   $effect(() => {
-    if (mode === 'show' && code && remaining === 0 && !peer) {
+    if (mode === 'show' && expired && !peer) {
       void tick().then(() => {
         if (!disposed && !dialog.contains(document.activeElement)) {
           dialog.querySelector<HTMLButtonElement>('[data-regenerate]')?.focus();
@@ -130,8 +131,10 @@
     const key = reason instanceof Error ? reason.message : String(reason);
     errorCode = key;
     error =
-      mode === 'enter' && key === 'pairing_expired'
-        ? labels.errors.pairing_expired_enter
+      key === 'pairing_expired'
+        ? mode === 'enter'
+          ? labels.errors.pairing_expired_enter
+          : ''
         : message(reason);
     if (mode === 'enter') {
       input.focus();
@@ -259,7 +262,7 @@
           spellcheck="false"
           readonly={connecting}
           class={[
-            'settings-input-bare w-full rounded-lg border px-4 py-3.5 text-center font-mono text-[clamp(1.25rem,5.5vw,1.75rem)] font-semibold uppercase tracking-[0.08em] [word-spacing:0.25em] transition-colors placeholder:text-muted-foreground/40 focus-visible:outline-none focus-visible:ring-2',
+            'settings-input-bare w-full rounded-lg border px-4 py-3.5 text-left font-mono text-[clamp(1.25rem,5.5vw,1.75rem)] font-semibold uppercase tracking-[0.08em] [word-spacing:0.25em] transition-colors placeholder:text-muted-foreground/40 focus-visible:outline-none focus-visible:ring-2',
             connecting
               ? 'cursor-wait bg-muted/60 text-muted-foreground'
               : 'bg-[var(--settings-control-bg)] text-foreground',
@@ -278,10 +281,7 @@
           }}
         />
         {#if connecting}
-          <p
-            role="status"
-            class="flex items-center justify-center gap-2 py-1 text-sm text-muted-foreground"
-          >
+          <p role="status" class="flex items-center gap-2 py-1 text-sm text-muted-foreground">
             <Loader2 class="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
             <span>{labels.connecting}</span>
           </p>
@@ -310,45 +310,42 @@
     <div class="space-y-4">
       <div class="space-y-1">
         <h3 id="pairing-title" class="text-base font-semibold">{labels.add}</h3>
-        {#if (!code && !error) || (code && remaining > 0)}
+        {#if code || !error}
           <p class="text-sm text-muted-foreground">{labels.guide}</p>
         {/if}
       </div>
-      {#if code && remaining > 0}
-        <div class="rounded-lg border border-border bg-muted/45 px-4 py-5">
-          <p
-            class="cursor-text select-text whitespace-nowrap text-center font-mono text-[clamp(1.25rem,5.5vw,1.875rem)] font-semibold tracking-[0.08em] [word-spacing:0.25em] text-foreground"
-          >
-            {group(code.code)}
-          </p>
-          <p
-            class="mt-3 flex items-center justify-center gap-2 text-xs tabular-nums text-muted-foreground"
-          >
-            <span
-              class="pairing-pulse h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success-accent)]"
-              aria-hidden="true"
-            ></span>
-            <span>{labels.waiting}</span>
-            <span aria-hidden="true">·</span>
-            <span class={remaining <= 60 ? 'font-medium text-[var(--pin-accent)]' : ''}>
-              {i18n.format(labels.remaining, { time })}
-            </span>
-          </p>
-        </div>
-      {:else if code}
+      {#if code || !error}
         <div
-          class="flex min-h-[7rem] flex-col items-center justify-center gap-2 rounded-lg border border-border bg-muted/45 px-4 py-6 text-center"
+          class="flex min-h-[7.25rem] flex-col justify-center gap-3 rounded-lg border border-border bg-muted/45 px-4"
         >
-          <Clock class="h-5 w-5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-          <p role="status" class="text-sm font-medium text-foreground">{labels.expiredTitle}</p>
-        </div>
-      {:else if !error}
-        <div
-          role="status"
-          class="flex min-h-[7.25rem] items-center justify-center gap-2 rounded-lg border border-border bg-muted/45 px-4 py-6 text-sm text-muted-foreground"
-        >
-          <Loader2 class="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-          <span>{labels.generating}</span>
+          {#if expired}
+            <p role="status" class="flex items-center gap-2 text-sm font-medium text-foreground">
+              <Clock class="h-5 w-5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              {labels.expiredTitle}
+            </p>
+          {:else if code}
+            <p
+              class="cursor-text select-text whitespace-nowrap font-mono text-[clamp(1.25rem,5.5vw,1.875rem)] font-semibold tracking-[0.08em] [word-spacing:0.25em] text-foreground"
+            >
+              {group(code.code)}
+            </p>
+            <p class="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
+              <span
+                class="pairing-pulse h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success-accent)]"
+                aria-hidden="true"
+              ></span>
+              <span>{labels.waiting}</span>
+              <span aria-hidden="true">·</span>
+              <span class={remaining <= 60 ? 'font-medium text-[var(--pin-accent)]' : ''}>
+                {i18n.format(labels.remaining, { time })}
+              </span>
+            </p>
+          {:else}
+            <p role="status" class="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 class="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              {labels.generating}
+            </p>
+          {/if}
         </div>
       {/if}
       {#if error}
@@ -362,9 +359,9 @@
       {/if}
       <div class="flex flex-wrap justify-end gap-2 pt-1">
         <Button variant="outline" size="sm" class="rounded-lg" onclick={close}>
-          {code && remaining > 0 ? t.cancel : !code && !error ? t.cancel : t.close}
+          {expired || (!code && error) ? t.close : t.cancel}
         </Button>
-        {#if code && remaining > 0}
+        {#if code && !expired}
           <Button size="sm" onclick={copyCode} class="gap-1.5 rounded-lg">
             {#if copied}
               <Check class="h-3.5 w-3.5" aria-hidden="true" />
@@ -374,7 +371,7 @@
               {t.copy}
             {/if}
           </Button>
-        {:else if error || code}
+        {:else if error || expired}
           <Button size="sm" data-regenerate onclick={generate} class="gap-1.5 rounded-lg">
             <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
             {labels.regenerate}

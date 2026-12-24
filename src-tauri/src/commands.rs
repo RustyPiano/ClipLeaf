@@ -46,17 +46,16 @@ pub async fn get_recent_clips(
     before_id: Option<String>,
     filter: Option<String>,
     source_app: Option<String>,
-) -> Result<Vec<FrontendClipItem>, String> {
+) -> Result<crate::storage::RecentClipsPage, String> {
+    if limit == 0 {
+        return Err("Invalid history page size".into());
+    }
     let filter = ClipFilter::from_optional(filter.as_deref())?;
     with_reader(&state, move |storage| {
         let before = before_timestamp.zip(before_id.as_deref());
-        let items = storage
+        storage
             .get_recent_clip_previews_page(limit, before, filter, source_app.as_deref())
-            .map_err(|e| e.to_string())?;
-        Ok(items
-            .into_iter()
-            .map(FrontendClipItem::from_preview)
-            .collect())
+            .map_err(|e| e.to_string())
     })
     .await
 }

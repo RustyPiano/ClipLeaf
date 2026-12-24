@@ -47,15 +47,6 @@
   function gap(id: SettingsTab, index: number) {
     return index > 0 && !query && (id === 'phone' || id === 'about');
   }
-  const offset = $derived.by(() => {
-    let y = 0;
-    for (const [index, tab] of filtered.entries()) {
-      if (gap(tab, index)) y += 13;
-      if (tab === activeTab) return y;
-      y += 40;
-    }
-    return null;
-  });
 
   let search: HTMLInputElement;
   let nav: HTMLElement;
@@ -117,11 +108,6 @@
   </div>
   <div class="subject">{t.settings}</div>
   <nav id="settings-tabs" bind:this={nav} aria-label={t.settings}>
-    {#if offset !== null}<div
-        class="indicator"
-        style:transform={`translateY(${offset}px)`}
-        aria-hidden="true"
-      ></div>{/if}
     {#each filtered as tab, i (tab)}
       {@const Icon = icons[tab]}
       <button
@@ -194,7 +180,6 @@
     font-size: 13px;
   }
   nav {
-    position: relative;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -216,16 +201,8 @@
     background: var(--qb-hover);
     color: var(--foreground);
   }
-  .indicator {
-    position: absolute;
-    overflow-anchor: none;
-    left: 0;
-    right: 0;
-    top: 4px;
-    height: 40px;
-    border-radius: 10px;
+  button[aria-current] {
     background: var(--qb-selection);
-    pointer-events: none;
   }
   @media (max-width: 470px) {
     aside {
@@ -241,12 +218,6 @@
       grid-column: 2;
       grid-row: 1;
       margin: 0;
-    }
-    .indicator {
-      display: none;
-    }
-    button[aria-current] {
-      background: var(--qb-selection);
     }
   }
   button.gap {
@@ -272,11 +243,6 @@
       gap: 6px;
       padding: 0 6px;
       font-size: 13px;
-    }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .indicator {
-      transition: transform 120ms var(--qb-ease);
     }
   }
 </style>

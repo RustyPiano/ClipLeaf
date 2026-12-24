@@ -63,8 +63,8 @@ useTauriMock('main', () => {
       return new Promise<void>((resolve) => {
         w.finishDisable = resolve;
       });
-    if (cmd === 'get_recent_clips' || cmd === 'get_pinned_clips' || cmd === 'shortcut_failures')
-      return [];
+    if (cmd === 'get_recent_clips') return { items: [], remaining: 0 };
+    if (cmd === 'get_pinned_clips' || cmd === 'shortcut_failures') return [];
     if (cmd === 'get_settings') {
       if (w.failLoad) throw new Error('load unavailable');
       return structuredClone(w.settings);
@@ -188,6 +188,19 @@ async function openSettings(page: Page) {
   await page.getByRole('button', { name: /^(Settings|设置)$/ }).click();
   await expect(page.locator('.settings-shell')).toBeVisible();
 }
+
+test('ordinary settings allow blur to hide the window and reopen on the list', async ({ page }) => {
+  await openSettings(page);
+  await expect(page.getByPlaceholder('Search settings')).toBeFocused();
+  expect(await calls(page, 'set_window_held')).toEqual([]);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'));
+    (window as any).emitTestEvent('quickbar-hidden');
+  });
+  await expect(page.locator('.settings-shell')).toHaveCount(0);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  await expect(page.getByRole('combobox')).toBeFocused();
+});
 
 test('failed settings load cannot expose or save invented defaults; retry reads backend', async ({
   page,
@@ -504,10 +517,15 @@ test('sidebar changes without fading and only announces active saves', async ({ 
   await expect(sidebar.getByRole('status')).toBeEmpty();
   const general = sidebar.getByRole('button', { name: 'General' });
   const about = sidebar.getByRole('button', { name: 'About' });
+  const selected = await general.evaluate((button) => getComputedStyle(button).backgroundColor);
+  expect(selected).not.toBe('rgba(0, 0, 0, 0)');
   await about.hover();
+  await expect(about).not.toHaveCSS('background-color', selected);
   await expect(about).toHaveCSS('transition-duration', '0s');
   await about.click();
   await expect(about).toHaveAttribute('aria-current', 'page');
+  await expect(about).toHaveCSS('background-color', selected);
+  await expect(general).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(general).not.toHaveAttribute('aria-current');
   await expect(general).toHaveCSS('transition-duration', '0s');
 });
@@ -875,6 +893,30 @@ test('an installed update keeps the restart button after switching tabs', async 
   await expect(page.getByRole('button', { name: 'Install update', exact: true })).toHaveCount(0);
 });
 
+test('expanding What’s New keeps About content in place when the scrollbar appears', async ({
+  page,
+}) => {
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  await page.addStyleTag({
+    content: `
+      .settings-sheet main { scrollbar-width: auto; scrollbar-color: auto; }
+      .settings-sheet main::-webkit-scrollbar { width: 12px; }
+    `,
+  });
+  const main = page.locator('.settings-sheet main');
+  const measure = () =>
+    main.evaluate((node) => {
+      const { left, right } = node.querySelector('summary')!.getBoundingClientRect();
+      return { left, right, scrolls: node.scrollHeight > node.clientHeight };
+    });
+  await expect(main.locator('summary')).toBeVisible();
+  const before = await measure();
+  expect(before.scrolls).toBe(false);
+  await main.locator('summary').click();
+  expect(await measure()).toEqual({ ...before, scrolls: true });
+});
+
 test('wheel scrolling stays inside the settings page', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 360 });
   await openSettings(page);
@@ -1014,6 +1056,13 @@ test.describe('Devices', () => {
     });
     await expect(dialog).toContainText('ABCD 2345 EFGH');
     expect(await calls(page, 'cancel_pairing')).toEqual([]);
+    expect((await calls(page, 'set_window_held')).map((call) => call.args.held)).toEqual([true]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect((await calls(page, 'set_window_held')).map((call) => call.args.held)).toEqual([
+      true,
+      false,
+    ]);
   });
 
   test('one-time code expires, regenerates and cancels on close or window hide', async ({
@@ -1247,20 +1296,14 @@ test.describe('Devices', () => {
     }
   });
 
-  test('a phone connects without paired computers, survives blur and disconnects', async ({
-    page,
-  }) => {
+  test('a phone connects without paired computers and disconnects', async ({ page }) => {
     const connect = page.getByRole('button', { name: 'Connect phone' });
     await expect(connect).toHaveCount(1);
     await connect.click();
     const dialog = page.locator('.settings-shell main');
     await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
     await expect(dialog).toContainText('Scan with your phone camera');
-    await page.evaluate(() => {
-      window.dispatchEvent(new Event('blur'));
-      window.dispatchEvent(new Event('focus'));
-    });
-    await expect(dialog.getByRole('img')).toBeVisible();
+    expect(await calls(page, 'set_window_held')).toEqual([]);
     expect(await calls(page, 'cancel_phone_link')).toHaveLength(0);
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
     await expect(dialog.getByRole('img')).toBeHidden();

@@ -64,7 +64,7 @@
 {#if onClose}
   <dialog
     aria-labelledby="whats-new-title"
-    class="m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md flex-col rounded-xl border border-border bg-card p-5 text-card-foreground shadow-lg backdrop:bg-black/25 open:flex"
+    class="m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md flex-col rounded-xl border border-border bg-card p-5 text-card-foreground shadow-lg open:flex"
     onclose={onClose}
     {@attach showDialog}
   >

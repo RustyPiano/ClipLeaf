@@ -316,28 +316,24 @@ test.describe('image annotation', () => {
       'true'
     );
     await page.keyboard.press('Escape');
-    await dialog.getByRole('button', { name: 'Discard', exact: true }).click();
-    await expect(editor(page)).toHaveCount(0);
+    const discarded = await dialog
+      .getByRole('button', { name: 'Discard', exact: true })
+      .evaluate(async (button: HTMLButtonElement) => {
+        button.click();
+        await new Promise(requestAnimationFrame);
+        return !document.querySelector('section.quickbar-panel');
+      });
+    expect(discarded).toBe(true);
     await expect(page.getByRole('combobox')).toBeFocused();
     expect(await calls(page, 'save_annotation', 'remove_annotation')).toEqual([]);
     expect(await calls(page, 'paste_clip')).toEqual([]);
   });
 
-  test('unchanged Escape closes directly and blocks input until the exit animation ends', async ({
-    page,
-  }) => {
+  test('Escape closes unchanged and fully undone edits without saving', async ({ page }) => {
     await page.keyboard.press('Control+e');
     await ready(page);
-    await editor(page).evaluate((panel) => {
-      panel.addEventListener('outrostart', () => {
-        const key = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
-        window.dispatchEvent(key);
-        (window as any).blockedDuringExit = panel.hasAttribute('inert') && key.defaultPrevented;
-      });
-    });
     await page.keyboard.press('Escape');
     await expect(editor(page)).toHaveCount(0);
-    expect(await page.evaluate(() => (window as any).blockedDuringExit)).toBe(true);
     await expect(page.getByRole('combobox')).toBeFocused();
     await page.keyboard.press('Control+e');
     await ready(page);

@@ -63,8 +63,15 @@ mod imp {
             }
             let app_for_main = app.clone();
             let dispatch = app.run_on_main_thread(move || {
-                if crate::window::settings_open() {
-                    return;
+                match crate::window::get_window(&app_for_main, crate::window::QUICKBAR_WINDOW_LABEL)
+                    .and_then(|window| window.is_visible().map_err(|e| e.to_string()))
+                {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(error) => {
+                        log::error!("Failed to check onboarding visibility: {error}");
+                        return;
+                    }
                 }
                 let state = app_for_main.state::<AppState>();
                 if let Err(e) = crate::window::show_quickbar(

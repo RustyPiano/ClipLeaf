@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import type { ClipItem } from '../../src/lib/types';
+import type { ClipItem, RecentClipsPage } from '../../src/lib/types';
 
 type InvokeHandler = (cmd: string, args?: Record<string, unknown>) => unknown;
 
@@ -29,6 +29,10 @@ const { clipDetails } = await import('../../src/lib/stores/clip-details.svelte')
 const { selectionStore } = await import('../../src/lib/stores/selection.svelte');
 const { toastStore } = await import('../../src/lib/stores/toast.svelte');
 const { i18n } = await import('../../src/lib/i18n');
+
+function recentPage(items: ClipItem[], remaining = 0): RecentClipsPage {
+  return { items, remaining };
+}
 
 function clip(overrides: Partial<ClipItem>): ClipItem {
   return {
@@ -76,7 +80,7 @@ function resetStore() {
   clipboardStore.isSearchPending = false;
   clipboardStore.historyError = null;
   clipboardStore.searchError = null;
-  clipboardStore.hasMoreRecent = false;
+  clipboardStore.recentRemaining = 0;
   clipboardStore.isLoadingMore = false;
   clipboardStore.autoPaste = true;
   clipboardStore.pasteFormat = 'original';
@@ -249,7 +253,8 @@ describe('clipboard store races', () => {
     installTauriInvoke((cmd) => {
       invoked.push(cmd);
       if (cmd === 'search_clips') return [clip({ id: 'stale' })];
-      if (cmd === 'get_recent_clips' || cmd === 'get_pinned_clips') return [];
+      if (cmd === 'get_recent_clips') return recentPage([]);
+      if (cmd === 'get_pinned_clips') return [];
       return null;
     });
 
@@ -271,7 +276,8 @@ describe('clipboard store races', () => {
         return { id: String(args?.id), contentType: 'text', text: 'full', imageVersion: null };
       }
       if (cmd === 'delete_clip') return null;
-      if (cmd === 'get_recent_clips' || cmd === 'get_pinned_clips') return [];
+      if (cmd === 'get_recent_clips') return recentPage([]);
+      if (cmd === 'get_pinned_clips') return [];
       return null;
     });
 
@@ -294,7 +300,7 @@ describe('clipboard store races', () => {
     installTauriInvoke((cmd) => {
       invoked.push(cmd);
       if (cmd === 'delete_clip') return null;
-      if (cmd === 'get_recent_clips') return [deleted, keptRecent];
+      if (cmd === 'get_recent_clips') return recentPage([deleted, keptRecent]);
       if (cmd === 'get_pinned_clips') return [keptPinned];
       return null;
     });
@@ -326,7 +332,9 @@ describe('clipboard store races', () => {
     installTauriInvoke((cmd) => {
       if (cmd === 'delete_clip') return new Promise<void>((resolve) => (finishDelete = resolve));
       if (cmd === 'get_recent_clips')
-        return new Promise<ClipItem[]>((resolve) => (finishFilter = resolve));
+        return new Promise<RecentClipsPage>(
+          (resolve) => (finishFilter = (items) => resolve(recentPage(items)))
+        );
       if (cmd === 'search_clips')
         return new Promise<ClipItem[]>((resolve) => (finishSearch = resolve));
       return [];
@@ -434,8 +442,8 @@ describe('clipboard store races', () => {
 
     installTauriInvoke((cmd) => {
       if (cmd === 'get_recent_clips') {
-        return new Promise<ClipItem[]>((resolve) => {
-          resolveRecent = resolve;
+        return new Promise<RecentClipsPage>((resolve) => {
+          resolveRecent = (items) => resolve(recentPage(items));
         });
       }
       if (cmd === 'get_pinned_clips') {
@@ -467,7 +475,7 @@ describe('clipboard store races', () => {
 
     installTauriInvoke((cmd) => {
       invoked.push(cmd);
-      if (cmd === 'get_recent_clips') return [copied, oldItem];
+      if (cmd === 'get_recent_clips') return recentPage([copied, oldItem]);
       if (cmd === 'get_pinned_clips') return [];
       if (cmd === 'search_clips') return [copied];
       return null;
@@ -766,8 +774,8 @@ describe('clipboard store races', () => {
     let resolveRecent: (items: ClipItem[]) => void = () => {};
     installTauriInvoke((cmd) => {
       if (cmd === 'get_recent_clips') {
-        return new Promise<ClipItem[]>((resolve) => {
-          resolveRecent = resolve;
+        return new Promise<RecentClipsPage>((resolve) => {
+          resolveRecent = (items) => resolve(recentPage(items));
         });
       }
       if (cmd === 'get_pinned_clips') return [];
@@ -873,11 +881,11 @@ describe('clipboard store races', () => {
     installTauriInvoke((cmd, args) => {
       if (cmd === 'get_recent_clips') {
         calls.push(args);
-        return [
+        return recentPage([
           clip({ id: 'p1a', timestamp: 5 }),
           clip({ id: 'p2a', timestamp: 3 }),
           clip({ id: 'p2b', timestamp: 2 }),
-        ];
+        ]);
       }
       return null;
     });
@@ -886,13 +894,13 @@ describe('clipboard store races', () => {
       clip({ id: 'p1a', timestamp: 5 }),
       clip({ id: 'p1b', timestamp: 4 }),
     ];
-    clipboardStore.hasMoreRecent = true;
+    clipboardStore.recentRemaining = 3;
 
     await clipboardStore.loadMoreRecent();
 
-    expect(calls).toEqual([{ limit: 101, beforeTimestamp: 4, beforeId: 'p1b' }]);
+    expect(calls).toEqual([{ limit: 100, beforeTimestamp: 4, beforeId: 'p1b' }]);
     expect(clipboardStore.recentItems.map((item) => item.id)).toEqual(['p1a', 'p1b', 'p2a', 'p2b']);
-    expect(clipboardStore.hasMoreRecent).toBe(false);
+    expect(clipboardStore.recentRemaining).toBe(0);
     expect(clipboardStore.isLoadingMore).toBe(false);
   });
 
@@ -905,11 +913,11 @@ describe('clipboard store races', () => {
 
     clipboardStore.recentItems = [clip({ id: 'only' })];
 
-    clipboardStore.hasMoreRecent = false;
+    clipboardStore.recentRemaining = 0;
     await clipboardStore.loadMoreRecent();
     expect(calls).toBe(0);
 
-    clipboardStore.hasMoreRecent = true;
+    clipboardStore.recentRemaining = 3;
     clipboardStore.searchQuery = 'needle';
     clipboardStore.activeSearchQuery = 'needle';
     await clipboardStore.loadMoreRecent();
@@ -921,7 +929,7 @@ describe('clipboard store races', () => {
       clip({ id: `item-${index}`, timestamp: 1000 - index })
     );
     clipboardStore.recentItems = many;
-    clipboardStore.hasMoreRecent = false;
+    clipboardStore.recentRemaining = 7;
     clipboardStore.isLoadingMore = true;
 
     clipboardStore.resetRecentPagination();
@@ -929,7 +937,7 @@ describe('clipboard store races', () => {
     expect(clipboardStore.recentItems.length).toBe(100);
     expect(clipboardStore.recentItems[0].id).toBe('item-0');
     expect(clipboardStore.recentItems[99].id).toBe('item-99');
-    expect(clipboardStore.hasMoreRecent).toBe(true);
+    expect(clipboardStore.recentRemaining).toBe(57);
     expect(clipboardStore.isLoadingMore).toBe(false);
   });
 
@@ -938,8 +946,11 @@ describe('clipboard store races', () => {
     installTauriInvoke((cmd, args) => {
       if (cmd === 'get_recent_clips') {
         calls.push(args);
-        return Array.from({ length: 101 }, (_, index) =>
-          clip({ id: `r-${index}`, timestamp: 1000 - index })
+        return recentPage(
+          Array.from({ length: 100 }, (_, index) =>
+            clip({ id: `r-${index}`, timestamp: 1000 - index })
+          ),
+          901
         );
       }
       if (cmd === 'get_pinned_clips') return [];
@@ -948,8 +959,8 @@ describe('clipboard store races', () => {
 
     await clipboardStore.loadHistory({ showLoading: false });
 
-    expect(calls).toEqual([{ limit: 101 }]);
-    expect(clipboardStore.hasMoreRecent).toBe(true);
+    expect(calls).toEqual([{ limit: 100 }]);
+    expect(clipboardStore.recentRemaining).toBe(901);
     expect(clipboardStore.recentItems.length).toBe(100);
   });
 
@@ -967,7 +978,7 @@ describe('clipboard store races', () => {
         }
         if (cmd === 'get_recent_clips') {
           reads++;
-          return rows;
+          return recentPage(rows);
         }
         if (cmd === 'get_pinned_clips') return [];
         if (cmd === 'get_settings')
@@ -1027,7 +1038,8 @@ describe('clipboard store races', () => {
           pasteFormat: 'original',
           locale: 'en',
         };
-      if (cmd === 'get_recent_clips' || cmd === 'get_pinned_clips') return [];
+      if (cmd === 'get_recent_clips') return recentPage([]);
+      if (cmd === 'get_pinned_clips') return [];
       return null;
     });
 
@@ -1060,8 +1072,8 @@ describe('clipboard store races', () => {
     let finish!: (items: ClipItem[]) => void;
     installTauriInvoke((cmd) =>
       cmd === 'get_recent_clips'
-        ? new Promise<ClipItem[]>((resolve) => {
-            finish = resolve;
+        ? new Promise<RecentClipsPage>((resolve) => {
+            finish = (items) => resolve(recentPage(items));
           })
         : []
     );
@@ -1252,10 +1264,10 @@ describe('clipboard store races', () => {
       if (cmd === 'get_recent_clips') {
         historyCalls++;
         if (historyCalls === 1)
-          return new Promise<ClipItem[]>((resolve) => {
-            finishHistory = resolve;
+          return new Promise<RecentClipsPage>((resolve) => {
+            finishHistory = (items) => resolve(recentPage(items));
           });
-        return [clip({ id: 'latest' })];
+        return recentPage([clip({ id: 'latest' })]);
       }
       if (cmd === 'search_clips') {
         searchCalls++;
@@ -1290,7 +1302,7 @@ describe('clipboard store races', () => {
     const freshItem = clip({ id: 'arrived-during-pin', timestamp: 20 });
     installTauriInvoke((cmd) => {
       if (cmd === 'toggle_pin' && fail) throw new Error('db locked');
-      if (cmd === 'get_recent_clips') return fail ? [freshItem] : [];
+      if (cmd === 'get_recent_clips') return recentPage(fail ? [freshItem] : []);
       if (cmd === 'get_pinned_clips') return [{ ...item, isPinned: true, pinOrder: 1 }];
       return null;
     });
@@ -1320,7 +1332,7 @@ describe('clipboard store races', () => {
         if (fail) throw new Error('write failed');
         return (args?.ids as string[]).length;
       }
-      if (cmd === 'get_recent_clips') return fail ? [recent] : [];
+      if (cmd === 'get_recent_clips') return recentPage(fail ? [recent] : []);
       if (cmd === 'get_pinned_clips')
         return fail ? [pinned] : [pinned, { ...recent, isPinned: true, pinOrder: 2 }];
       return null;
@@ -1365,13 +1377,13 @@ describe('clipboard store races', () => {
     const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
     installTauriInvoke((cmd, args) => {
       calls.push({ cmd, args });
-      return [];
+      return cmd === 'get_recent_clips' ? recentPage([]) : [];
     });
 
     clipboardStore.setFilter('image', 'Editor');
     await Promise.resolve();
     expect(calls.find((c) => c.cmd === 'get_recent_clips')?.args).toEqual({
-      limit: 101,
+      limit: 100,
       filter: 'image',
       sourceApp: 'Editor',
     });

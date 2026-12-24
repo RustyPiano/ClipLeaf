@@ -284,7 +284,7 @@ test('remote clips show the computer in the list and keep the source filter in t
     const { clipboardStore } = await import(path);
     const w = window as any;
     w.syncStatus.devices = [w.peer];
-    w.emitTestEvent('clipboard-changed', {
+    w.capture({
       ...clipboardStore.recentItems[0],
       sourceDevice: w.peer.name,
     });

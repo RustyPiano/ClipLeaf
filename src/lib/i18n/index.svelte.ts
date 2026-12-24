@@ -1,4 +1,9 @@
+import { isMac } from '../utils/platform';
+import { shortcutLabel } from '../utils/shortcut';
+
 export type Locale = 'zh-CN' | 'en';
+
+const pasteKey = shortcutLabel('CommandOrControl+V');
 
 const zh = {
   copiedOnly: '已复制，自动粘贴未完成，请在目标应用手动粘贴。',
@@ -59,7 +64,7 @@ const zh = {
   settingsDevices: '设备',
   onlyThisComputer: '仅清除这台电脑上的记录。',
   settingsAppearance: '外观',
-  settingsTray: '托盘菜单',
+  settingsTray: isMac ? '菜单栏图标' : '托盘菜单',
   settingsStorage: '存储',
   settingsAbout: '关于',
 
@@ -103,10 +108,10 @@ const zh = {
   copyOnce: '复制一次',
   confirmShrinkHistory: '将立即删除最早的 {count} 条未收藏记录，删除后无法恢复。',
   autoPaste: '自动粘贴',
-  pasteFormat: '粘贴格式',
-  pasteFormatTakePlainDesc: '通过 ClipLeaf 复制或粘贴时使用纯文本，系统粘贴不受影响。',
-  pasteFormatGlobalPlainDesc:
-    '复制时自动去除格式，直接使用系统粘贴也是纯文本。未被记录的内容除外。',
+  pasteFormat: '换一种格式粘贴',
+  pasteFormatOriginalDesc: '粘贴后保留字体、颜色和链接。',
+  pasteFormatTakePlainDesc: `从 ClipLeaf 粘贴只留文字，按 ${pasteKey} 粘贴仍有格式。`,
+  pasteFormatGlobalPlainDesc: `ClipLeaf 记录后，按 ${pasteKey} 粘贴也只留文字。`,
   ignoreConcealed: '不记录系统标记的敏感内容',
   ignoreConcealedDesc: '跳过系统标记为密码、临时或不可记录的剪贴板内容。',
 
@@ -117,12 +122,13 @@ const zh = {
   themeSystem: '跟随系统',
   language: '语言',
 
-  trayClickOpensQuickbar: '点击图标打开 QuickBar',
+  trayClickOpensQuickbar: '点击图标打开 ClipLeaf',
   trayClickOpensQuickbarDesc: '打开后右键点击图标显示菜单',
   trayTextLength: '文本长度',
   maxPinnedInTray: '收藏数量',
   maxRecentInTray: '最近记录数量',
 
+  dataLocation: '数据位置',
   currentLocation: '当前位置',
   changeLocation: '更改位置',
   openFolder: '打开文件夹',
@@ -182,7 +188,7 @@ const zh = {
   fileCount: '{n} 个文件',
 
   ignoredApps: '不记录指定应用',
-  ignoredAppsDesc: '应用名称或标识匹配任一已开启的规则时，不记录复制内容。',
+  ignoredAppsDesc: '在这些应用里复制的内容不会记录。',
   ignoredAppsPlaceholder: '输入应用名称，如 1Password',
   addIgnoredApp: '添加',
 
@@ -285,7 +291,7 @@ const zh = {
   downloadProgress: '正在下载 {percent}%',
   restartNow: '立即重启',
   resetSettings: '恢复默认设置',
-  resetSettingsDesc: '快捷键、粘贴、隐私和托盘设置恢复为默认值，不影响历史记录、收藏和数据位置。',
+  resetSettingsDesc: `快捷键、粘贴、隐私和${isMac ? '菜单栏图标' : '托盘'}设置恢复为默认值，不影响历史记录、收藏和数据位置。`,
   storageUsage: '占用空间',
   usageSummary: '{count} 条记录，其中 {pinned} 条收藏、{images} 张图片',
   favoritesBackup: '收藏备份',
@@ -405,7 +411,7 @@ const en: Translations = {
   settingsDevices: 'Devices',
   onlyThisComputer: 'Only this computer’s history will be cleared.',
   settingsAppearance: 'Appearance',
-  settingsTray: 'Tray menu',
+  settingsTray: isMac ? 'Menu bar icon' : 'Tray menu',
   settingsStorage: 'Storage',
   settingsAbout: 'About',
 
@@ -450,11 +456,10 @@ const en: Translations = {
   confirmShrinkHistory:
     'The oldest {count} non-favorite items will be deleted now. This cannot be undone.',
   autoPaste: 'Auto-paste',
-  pasteFormat: 'Paste format',
-  pasteFormatTakePlainDesc:
-    'Use plain text when copying or pasting from ClipLeaf. Your usual Paste command keeps the original formatting.',
-  pasteFormatGlobalPlainDesc:
-    'Strip formatting when ClipLeaf records a copy, even for pastes outside ClipLeaf. Items excluded from history keep their formatting.',
+  pasteFormat: 'Paste in the other format',
+  pasteFormatOriginalDesc: 'Keep fonts, colors, and links when pasting.',
+  pasteFormatTakePlainDesc: `ClipLeaf pastes plain text. ${pasteKey} keeps formatting.`,
+  pasteFormatGlobalPlainDesc: `Once ClipLeaf records a copy, ${pasteKey} also pastes plain text.`,
   ignoreConcealed: 'Skip content marked as sensitive',
   ignoreConcealedDesc:
     'Skip clipboard items marked as passwords, temporary, or excluded from history.',
@@ -466,12 +471,13 @@ const en: Translations = {
   themeSystem: 'System',
   language: 'Language',
 
-  trayClickOpensQuickbar: 'Click icon to open QuickBar',
+  trayClickOpensQuickbar: 'Click icon to open ClipLeaf',
   trayClickOpensQuickbarDesc: 'When on, right-click the icon to show the menu',
   trayTextLength: 'Text length',
   maxPinnedInTray: 'Number of favorites',
   maxRecentInTray: 'Number of recent items',
 
+  dataLocation: 'Data location',
   currentLocation: 'Current location',
   changeLocation: 'Change location',
   openFolder: 'Open folder',
@@ -534,7 +540,7 @@ const en: Translations = {
   fileCount: '{n} files',
 
   ignoredApps: 'Exclude apps from history',
-  ignoredAppsDesc: 'Skip recording when the app name or ID matches any enabled rule.',
+  ignoredAppsDesc: 'ClipLeaf won’t record anything you copy in these apps.',
   ignoredAppsPlaceholder: 'App name, e.g. 1Password',
   addIgnoredApp: 'Add',
 
@@ -640,8 +646,7 @@ const en: Translations = {
   downloadProgress: 'Downloading {percent}%',
   restartNow: 'Restart now',
   resetSettings: 'Restore defaults',
-  resetSettingsDesc:
-    'Resets shortcuts, paste, privacy, and tray settings. History, favorites, and the data location are kept.',
+  resetSettingsDesc: `Resets shortcuts, paste, privacy, and ${isMac ? 'menu bar icon' : 'tray'} settings. History, favorites, and the data location are kept.`,
   storageUsage: 'Storage used',
   usageSummary: '{count} items, including {pinned} favorites and {images} images',
   favoritesBackup: 'Favorites backup',

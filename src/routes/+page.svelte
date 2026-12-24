@@ -2,6 +2,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { themeStore } from '$lib/stores/theme.svelte';
   import { i18n } from '$lib/i18n';
+  import { isWindows, isLinux } from '$lib/utils/platform';
   import QuickBar from '$lib/components/QuickBar.svelte';
   import SequencePanel from '$lib/components/SequencePanel.svelte';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
@@ -39,6 +40,8 @@
 {#if windowLabel === 'sequence'}
   <SequencePanel />
 {:else}
-  <ConfirmDialog />
-  <QuickBar />
+  <div class="contents" data-os={isWindows ? 'win' : isLinux ? 'linux' : 'mac'}>
+    <ConfirmDialog />
+    <QuickBar />
+  </div>
 {/if}

@@ -61,14 +61,14 @@
   ] as const);
 
   const formats = $derived([
-    { value: 'original', label: labels.preserve },
-    { value: 'takePlain', label: labels.plain },
-    { value: 'globalPlain', label: labels.alwaysPlain },
+    { value: 'original', label: labels.preserve, description: t.pasteFormatOriginalDesc },
+    { value: 'takePlain', label: labels.plain, description: t.pasteFormatTakePlainDesc },
+    { value: 'globalPlain', label: labels.alwaysPlain, description: t.pasteFormatGlobalPlainDesc },
   ] as const);
 </script>
 
 <div class="setting" {@attach highlight(labels.onSelect)}>
-  <span id="on-select">{labels.onSelect}</span>
+  <span id="on-select" class="font-medium">{labels.onSelect}</span>
   <SegmentedControl
     labelledBy="on-select"
     options={[
@@ -92,23 +92,23 @@
   {/if}
 </div>
 <div class="setting" {@attach highlight(labels.richContent)}>
-  <span id="paste-format-label">{labels.richContent}</span>
+  <span id="paste-format-label" class="font-medium">{labels.richContent}</span>
   <SegmentedControl
     labelledBy="paste-format-label"
     options={formats}
     value={settings.pasteFormat}
     onSelect={(value) => save({ pasteFormat: value })}
   />
-  {#if settings.pasteFormat !== 'original'}
-    <p class="w-full text-xs text-muted-foreground">
-      {settings.pasteFormat === 'globalPlain'
-        ? t.pasteFormatGlobalPlainDesc
-        : t.pasteFormatTakePlainDesc}
-    </p>
-  {/if}
+  <div class="grid w-full text-xs text-muted-foreground">
+    {#each formats as format (format.value)}
+      <p class="col-start-1 row-start-1" class:invisible={settings.pasteFormat !== format.value}>
+        {format.description}
+      </p>
+    {/each}
+  </div>
 </div>
 <div class="setting" {@attach highlight(labels.theme)}>
-  <span id="theme-label">{labels.theme}</span>
+  <span id="theme-label" class="font-medium">{labels.theme}</span>
   <div class="themes" role="radiogroup" aria-labelledby="theme-label">
     {#each themes as theme (theme.value)}
       <label onpointerdown={(event) => (pointer = event)}>
@@ -135,7 +135,7 @@
   </div>
 </div>
 <div class="setting" {@attach highlight(t.language)}>
-  <span id="lang-label">{t.language}</span>
+  <span id="lang-label" class="font-medium">{t.language}</span>
   <SegmentedControl
     labelledBy="lang-label"
     options={languages}
@@ -147,21 +147,16 @@
   />
 </div>
 
-<div class="settings-rows divide-y divide-border">
-  <label
-    {@attach highlight(t.autostart)}
-    class="flex cursor-pointer items-center justify-between gap-4"
-  >
-    <span class="text-sm font-medium leading-snug text-foreground">{t.autostart}</span>
-    <Switch
-      id="enable-autostart"
-      bind:checked={() => settings.enableAutostart, (value) => save({ enableAutostart: value })}
-    />
-  </label>
-</div>
+<label {@attach highlight(t.autostart)} class="setting cursor-pointer">
+  <span class="text-sm font-medium leading-snug text-foreground">{t.autostart}</span>
+  <Switch
+    id="enable-autostart"
+    bind:checked={() => settings.enableAutostart, (value) => save({ enableAutostart: value })}
+  />
+</label>
 
-<details class="advanced">
-  <summary {@attach highlight(t.settingsTray)}>{t.settingsTray}</summary>
+<details class="advanced border-b border-border">
+  <summary class="py-4 font-medium" {@attach highlight(t.settingsTray)}>{t.settingsTray}</summary>
   <div class="settings-rows divide-y divide-border">
     {#if !isLinux}
       <label
@@ -240,7 +235,7 @@
   </div>
 </details>
 
-<div {@attach highlight(t.resetSettings)} class="flex flex-wrap items-center justify-between gap-4">
+<div {@attach highlight(t.resetSettings)} class="setting">
   <div class="min-w-0 flex-1 space-y-0.5">
     <span class="block text-sm font-medium leading-snug text-foreground">{t.resetSettings}</span>
     <p class="text-xs leading-relaxed text-muted-foreground">{t.resetSettingsDesc}</p>
@@ -264,6 +259,8 @@
     gap: 8px;
     min-height: 54px;
     padding: 8px 0;
+  }
+  .setting:not(:last-child) {
     border-bottom: 1px solid var(--border);
   }
   .themes {

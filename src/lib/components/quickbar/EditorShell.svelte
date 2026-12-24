@@ -2,8 +2,6 @@
   import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import Toast from '../Toast.svelte';
   import type { Snippet } from 'svelte';
-  import { prefersReducedMotion } from 'svelte/motion';
-  import { fade } from 'svelte/transition';
   import { growButton } from './grow-button';
   import { i18n } from '$lib/i18n';
   import { confirmStore } from '$lib/stores/confirm.svelte';
@@ -43,22 +41,11 @@
   } = $props();
   const primary = $derived(primaryLabel ?? (clipboardStore.autoPaste ? i18n.t.paste : i18n.t.copy));
   const alternate = $derived(clipboardStore.autoPaste ? i18n.t.copy : i18n.t.paste);
-  let panel: HTMLElement;
-  function panelTransition(node: HTMLElement, enter: boolean) {
-    const duration =
-      prefersReducedMotion.current || !clipboardStore.quickbarOpen ? 0 : enter ? 180 : 100;
-    if (!onSave) return fade(node, { duration });
-    const color = getComputedStyle(node).backgroundColor;
-    return {
-      duration: duration && (enter ? 160 : 170),
-      css: (t: number) => `background-color:color-mix(in srgb, ${color} ${t * 100}%, transparent)`,
-    };
-  }
 
   function handleKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    if (panel.inert || confirmStore.open) {
-      if (panel.inert || event.metaKey || event.ctrlKey) event.preventDefault();
+    if (confirmStore.open) {
+      if (event.metaKey || event.ctrlKey) event.preventDefault();
       return;
     }
     if (busy) return;
@@ -84,9 +71,7 @@
 
 <svelte:window onkeydown={handleKey} />
 <section
-  bind:this={panel}
-  in:panelTransition|global={true}
-  out:panelTransition|global={false}
+  class:annotating={!!onSave}
   aria-label={label}
   class="quickbar-panel fixed inset-0 z-40 flex flex-col overflow-hidden rounded-xl"
   aria-busy={busy}
@@ -102,7 +87,6 @@
     </div>{/if}
   {#if clipboardStore.quickbarOpen}<Toast inline />{/if}
   <footer
-    class:tools-enter={!!onSave}
     class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs whitespace-nowrap"
     inert={busy || !ready}
   >
@@ -166,7 +150,15 @@
     padding: 9px 14px;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .tools-enter {
+    .annotating {
+      animation: background-in 160ms linear;
+    }
+    @keyframes background-in {
+      from {
+        background-color: transparent;
+      }
+    }
+    .annotating footer {
       animation: tools-in 200ms var(--qb-ease);
     }
     @keyframes tools-in {

@@ -11,6 +11,7 @@ export type { ImagePreview } from './bindings/ImagePreview';
 export type { ImageQrState } from './bindings/ImageQrState';
 export type { ImageTextLine } from './bindings/ImageTextLine';
 export type { ImageTextSegment } from './bindings/ImageTextSegment';
+export type { RecentClipsPage } from './bindings/RecentClipsPage';
 export type { CopyHistoryCursor } from './bindings/CopyHistoryCursor';
 export type { CopyHistoryPage } from './bindings/CopyHistoryPage';
 export type { SearchHighlights } from './bindings/SearchHighlights';

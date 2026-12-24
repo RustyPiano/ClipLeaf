@@ -69,7 +69,6 @@
   let resultView = $state<ActionResult>();
   let repeating = $state(false);
   let editor = $state<AnnotationEditor>();
-  let splitEditor = $state<SplitEditor>();
 
   type Content =
     | { kind: 'list' }
@@ -97,8 +96,7 @@
   const layer = $derived.by(() => {
     if (confirmStore.open) return 'confirm';
     if (phoneLink.dialog) return 'phone';
-    if (editor) return 'annotate';
-    if (splitEditor) return 'split';
+    if (content.kind === 'annotate' || content.kind === 'split') return content.kind;
     if (view.kind === 'list' && onboardingOpen) return 'onboarding';
     return view.kind;
   });
@@ -193,8 +191,10 @@
   let captureFailed = $state(false);
   let dismissSequence: (() => void) | undefined;
 
-  function setSettingsOpen(open: boolean) {
-    void invoke('set_settings_open', { open }).catch(reportError);
+  function leaveSettings() {
+    view = content;
+    if (selectionStore.panel !== 'recent') clipboardStore.syncQuickbarPanel(selectionStore.panel);
+    void checkShortcuts();
   }
 
   function openSettings(tab = 'general') {
@@ -204,7 +204,7 @@
       current instanceof HTMLElement && current.closest('[data-row-editor]') ? current : null;
     selectionStore.cancelUse();
     view = { kind: 'settings', tab, content: menu ? { kind: 'list' } : content };
-    setSettingsOpen(true);
+    if (selectionStore.panel !== 'recent') clipboardStore.syncQuickbarPanel('recent');
   }
 
   function closeContent() {
@@ -1076,7 +1076,14 @@
         target: 'main',
       }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
-      listen('quickbar-focus-search', focusSearch),
+      listen('quickbar-focus-search', async () => {
+        if (view.kind === 'settings') {
+          settingsReturnFocus = null;
+          leaveSettings();
+          await tick();
+        }
+        focusSearch();
+      }),
       listen<BackendKey>('quickbar-key', ({ payload }) => {
         const target = document.getElementById(SEARCH_INPUT_ID) ?? document.body;
         target.dispatchEvent(
@@ -1150,7 +1157,6 @@
 <div
   bind:this={quickbar}
   style:opacity={quickbarOpen || isMac ? undefined : 0}
-  data-os={isWindows ? 'win' : isLinux ? 'linux' : 'mac'}
   inert={editorOpen || !!closing}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
@@ -1172,10 +1178,10 @@
     {/if}
   </div>
   {#snippet controls()}
-    {#if displayItems.length && !clipboardStore.sourceApp}
+    {#if displayItems.length && !history && !clipboardStore.sourceApp}
       <span class="qb-count shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
-        {displayItems.length}{clipboardStore.hasMoreDisplayItems ? '+' : ''}
-        {i18n.locale === 'zh-CN' ? '条' : displayItems.length === 1 ? 'item' : 'items'}
+        {clipboardStore.displayCount}{clipboardStore.searchHasMore ? '+' : ''}
+        {i18n.locale === 'zh-CN' ? '条' : clipboardStore.displayCount === 1 ? 'item' : 'items'}
       </span>
     {/if}
     <div class="flex shrink-0 items-center text-[12px]">
@@ -1441,15 +1447,7 @@
       />
     {/if}
     {#if view.kind === 'settings'}
-      <SettingsPage
-        bind:this={settingsPage}
-        initialTab={view.tab}
-        onBack={() => {
-          view = content;
-          setSettingsOpen(false);
-          void checkShortcuts();
-        }}
-      />
+      <SettingsPage bind:this={settingsPage} initialTab={view.tab} onBack={leaveSettings} />
     {/if}
   {/key}
   {#if onboardingOpen || view.kind === 'settings'}<Toast />{/if}
@@ -1464,12 +1462,7 @@
 </div>
 {#key quickbarOpen || content.kind === 'annotate'}
   {#if content.kind === 'split'}
-    <SplitEditor
-      bind:this={splitEditor}
-      full={content.full}
-      hasHtml={content.hasHtml}
-      close={closeContent}
-    />
+    <SplitEditor full={content.full} hasHtml={content.hasHtml} close={closeContent} />
   {:else if content.kind === 'annotate'}
     <AnnotationEditor
       initialSelection={preview?.imageSelection()}

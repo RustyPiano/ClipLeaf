@@ -172,6 +172,14 @@ pub enum CopyHistoryCursor {
 #[derive(Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
+pub struct RecentClipsPage {
+    pub items: Vec<FrontendClipItem>,
+    pub remaining: usize,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct CopyHistoryPage {
     pub items: Vec<FrontendClipItem>,
     pub has_newer: bool,

@@ -482,7 +482,7 @@ test('macOS leaves the opening fade to the native window even on rapid reopen', 
   });
   await page.reload();
   await expect(page.getByRole('row').first()).toBeVisible();
-  const panel = page.locator('.quickbar-panel[data-os=mac]');
+  const panel = page.locator('[data-os=mac] .quickbar-panel');
   const frames = await panel.evaluate(async (el) => {
     const emit = (window as any).emitTestEvent;
     const results = [];
@@ -1387,7 +1387,7 @@ test('duplicate file preview paths render both entries and keep the total count'
   page,
 }) => {
   await page.evaluate(() => {
-    (window as any).emitTestEvent('clipboard-changed', {
+    (window as any).capture({
       id: 'duplicate-files',
       contentType: 'files',
       content: JSON.stringify(['/qa/report.pdf', '/qa/report.pdf']),

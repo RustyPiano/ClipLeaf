@@ -167,7 +167,7 @@
     if (row !== null && !next.delete(row)) next.add(row);
     chosen = next;
   }
-  function imageFly(node: HTMLElement, duration: number) {
+  function imageFly(node: HTMLElement) {
     const frame = document.querySelector<HTMLElement>('[data-preview-image]');
     if (
       !frame ||
@@ -183,7 +183,7 @@
     const x = start.left - rect.left - origin.x * ratio;
     const y = start.top - rect.top - origin.y * ratio;
     return {
-      duration,
+      duration: 220,
       easing: cubicOut,
       css: (_t: number, u: number) =>
         `transform-origin:0 0;transform:translate(${x * u}px,${y * u}px) scale(${1 + (ratio - 1) * u})`,
@@ -633,7 +633,6 @@
   }
 
   export function hide() {
-    if (overlay.closest('section[inert]')) return;
     confirmStore.cancel();
     space = false;
     selectionStore.cancelUse();
@@ -673,11 +672,7 @@
     >
       {#if image && width && height}
         {@const origin = toScreen(area, view)}
-        <div
-          class="pointer-events-none absolute inset-0"
-          in:imageFly|global={220}
-          out:imageFly|global={170}
-        >
+        <div class="pointer-events-none absolute inset-0" in:imageFly|global>
           <div
             class="absolute shadow-md"
             style:left={origin.x + 'px'}

@@ -471,7 +471,7 @@ html.quickbar-window body {
   padding-left: 2px;
 }
 
-.quickbar-panel[data-os='win'] {
+[data-os='win'] .quickbar-panel {
   font-family:
     'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --font-mono: 'Cascadia Mono', Consolas, 'SF Mono', monospace;
@@ -736,13 +736,16 @@ summary:active {
     0 0 0 0.5px rgba(255, 255, 255, 0.08);
 }
 
-.settings-dialog::backdrop {
+dialog::backdrop {
+  border-radius: 16px;
   background: rgba(0, 0, 0, 0.26);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
 }
 
-.dark .settings-dialog::backdrop {
+[data-os='win'] dialog::backdrop {
+  border-radius: 8px;
+}
+
+.dark dialog::backdrop {
   background: rgba(0, 0, 0, 0.54);
 }
 
@@ -972,7 +975,9 @@ html.switching-theme::view-transition-new(root) {
 
 @media (prefers-reduced-motion: no-preference) {
   .qb-body > main > :is(.qb-filter-bar, #clipboard-results) {
-    transition: opacity 130ms, translate 180ms var(--qb-ease);
+    transition:
+      opacity 130ms,
+      translate 180ms var(--qb-ease);
   }
   .qb-body.side > main > :is(.qb-filter-bar, #clipboard-results) {
     opacity: 0;

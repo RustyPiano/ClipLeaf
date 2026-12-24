@@ -330,6 +330,7 @@ test('settings replaces the list and restores the current query on return', asyn
   await expect(page.getByRole('grid')).toHaveAttribute('aria-rowcount', '1000');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const settings = page.locator('.settings-shell');
+  expect(await settings.evaluate((node) => node.getAnimations().length)).toBe(0);
   await expect(settings.locator('h2')).toHaveText('General');
   await expect(settings.locator('nav button')).toHaveCount(7);
   await expect(page.locator('.qb-body').first()).toHaveJSProperty('inert', true);
@@ -338,30 +339,6 @@ test('settings replaces the list and restores the current query on return', asyn
   await expect(search).toHaveValue('many');
   await expect(search).toBeFocused();
   expect(await calls(page, 'paste_clip')).toHaveLength(0);
-});
-
-test('returning midway through opening settings reverses from the current frame', async ({
-  page,
-}) => {
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const settings = page.locator('.settings-shell');
-  const opacity = await settings.evaluate((node) => {
-    const [animation] = node.getAnimations();
-    animation.pause();
-    animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
-    const before = getComputedStyle(node).opacity;
-    node.querySelector<HTMLButtonElement>('.back')!.click();
-    return [before, getComputedStyle(node).opacity];
-  });
-  expect(Number(opacity[0])).toBeCloseTo(0.5);
-  expect(opacity[1]).toBe(opacity[0]);
-  await expect(settings).toHaveCount(0);
-  await expect(page.getByRole('combobox')).toBeFocused();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  expect(await settings.evaluate((node) => node.getAnimations().length)).toBe(0);
-  await page.keyboard.press('Escape');
-  await expect(settings).toHaveCount(0);
 });
 
 for (const [platform, visible] of [

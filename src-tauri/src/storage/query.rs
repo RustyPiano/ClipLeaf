@@ -5,7 +5,7 @@ use super::{
     join_file_paths, png_data_url, split_file_paths, string_to_rusqlite_error, ClipFilter,
     ClipItem, ClipPreviewItem, ClipStorage, ContentType, FrontendClipDetail, MAX_TEXT_DETAIL_BYTES,
 };
-use super::{CopyHistoryCursor, CopyHistoryPage, FrontendClipItem};
+use super::{CopyHistoryCursor, CopyHistoryPage, FrontendClipItem, RecentClipsPage};
 
 #[derive(PartialEq)]
 pub(crate) enum PreviousCandidate {
@@ -52,6 +52,14 @@ fn pinned_previews_sql() -> String {
 }
 
 impl ClipFilter {
+    fn recent_condition(self) -> String {
+        format!(
+            "is_pinned = 0 AND ({}) AND (?1 IS NULL OR source_app = ?1)
+             AND (timestamp, id) < (?2, ?3)",
+            self.sql_clause()
+        )
+    }
+
     pub(super) fn sql_clause(self) -> &'static str {
         match self {
             Self::All => "1 = 1",
@@ -81,28 +89,26 @@ impl ClipStorage {
     }
 
     pub fn get_recent_clip_previews(&self, limit: usize) -> Result<Vec<ClipPreviewItem>> {
-        self.get_recent_clip_previews_filtered(limit, ClipFilter::All, None)
+        self.get_recent_clip_previews_filtered(limit, None, ClipFilter::All, None)
     }
 
-    pub fn get_recent_clip_previews_filtered(
+    fn get_recent_clip_previews_filtered(
         &self,
         limit: usize,
+        before: Option<(f64, &str)>,
         filter: ClipFilter,
         source_app: Option<&str>,
     ) -> Result<Vec<ClipPreviewItem>> {
-        let mut items = {
-            let columns = preview_columns(TEXT_HEAD_PREVIEW);
-            let filter_sql = filter.sql_clause();
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT {columns}
-                 FROM clip_outputs
-                 WHERE is_pinned = 0 AND ({filter_sql}) AND (?2 IS NULL OR source_app = ?2)
-                 ORDER BY timestamp DESC, id DESC
-                 LIMIT ?1"
-            ))?;
-            let items = stmt.query_map(params![limit, source_app], Self::preview_from_row)?;
-            items.collect::<Result<Vec<_>>>()?
-        };
+        let columns = preview_columns(TEXT_HEAD_PREVIEW);
+        let (time, id) = before.unwrap_or((f64::INFINITY, ""));
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {columns} FROM clip_outputs WHERE {}
+             ORDER BY timestamp DESC, id DESC LIMIT ?4",
+            filter.recent_condition()
+        ))?;
+        let mut items = stmt
+            .query_map(params![source_app, time, id, limit], Self::preview_from_row)?
+            .collect::<Result<Vec<_>>>()?;
         self.fill_image_details(&mut items)?;
         Ok(items)
     }
@@ -113,32 +119,27 @@ impl ClipStorage {
         before: Option<(f64, &str)>,
         filter: ClipFilter,
         source_app: Option<&str>,
-    ) -> Result<Vec<ClipPreviewItem>> {
-        let Some((before_timestamp, before_id)) = before else {
-            return self.get_recent_clip_previews_filtered(limit, filter, source_app);
+    ) -> Result<RecentClipsPage> {
+        let items = self.get_recent_clip_previews_filtered(limit, before, filter, source_app)?;
+        let remaining = if let Some(last) = items.last().filter(|_| items.len() == limit) {
+            self.conn.query_row(
+                &format!(
+                    "SELECT count(*) FROM clips WHERE {}",
+                    filter.recent_condition()
+                ),
+                params![source_app, last.timestamp, last.id],
+                |row| row.get(0),
+            )?
+        } else {
+            0
         };
-
-        let mut items = {
-            let columns = preview_columns(TEXT_HEAD_PREVIEW);
-            let filter_sql = filter.sql_clause();
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT {columns}
-                 FROM clip_outputs
-                 WHERE is_pinned = 0
-                   AND ({filter_sql})
-                   AND (?4 IS NULL OR source_app = ?4)
-                   AND (timestamp < ?1 OR (timestamp = ?1 AND id < ?2))
-                 ORDER BY timestamp DESC, id DESC
-                 LIMIT ?3"
-            ))?;
-            let items = stmt.query_map(
-                params![before_timestamp, before_id, limit, source_app],
-                Self::preview_from_row,
-            )?;
-            items.collect::<Result<Vec<_>>>()?
-        };
-        self.fill_image_details(&mut items)?;
-        Ok(items)
+        Ok(RecentClipsPage {
+            items: items
+                .into_iter()
+                .map(FrontendClipItem::from_preview)
+                .collect(),
+            remaining,
+        })
     }
 
     pub fn get_labeled_favorites(&self, limit: usize) -> Result<Vec<(String, String)>> {
@@ -858,7 +859,8 @@ mod tests {
         storage.insert(&next, 100).unwrap();
         let page = storage
             .get_recent_clip_previews_page(1, None, ClipFilter::All, None)
-            .unwrap();
+            .unwrap()
+            .items;
         assert_eq!(page[0].id, "a-next");
         let rest = storage
             .get_recent_clip_previews_page(
@@ -867,7 +869,8 @@ mod tests {
                 ClipFilter::All,
                 None,
             )
-            .unwrap();
+            .unwrap()
+            .items;
         assert_eq!(
             rest.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
             ["z-first", "legacy"]
@@ -918,7 +921,8 @@ mod tests {
             let before = cursor.as_ref().map(|(ts, id)| (*ts, id.as_str()));
             let page = storage
                 .get_recent_clip_previews_page(page_size, before, ClipFilter::All, None)
-                .unwrap();
+                .unwrap()
+                .items;
             let Some(last) = page.last() else {
                 break;
             };
@@ -934,6 +938,34 @@ mod tests {
 
         drop(storage);
         cleanup_db(&db_path);
+    }
+
+    #[test]
+    fn remaining_counts_only_matching_rows_after_the_page_cursor() {
+        let path = temp_db_path("recent_remaining");
+        let storage = ClipStorage::new(&path).unwrap();
+        for id in ["a", "b", "c", "d", "e", "f"] {
+            let content = if id == "a" {
+                id.to_string()
+            } else {
+                format!("https://{id}")
+            };
+            let mut item = test_item(id, content.as_bytes(), 5, id == "c", None);
+            item.source_app = Some(if id == "b" { "Notes" } else { "Safari" }.into());
+            storage.insert(&item, 100).unwrap();
+        }
+        let page = storage
+            .get_recent_clip_previews_page(1, Some((5.0, "f")), ClipFilter::Link, Some("Safari"))
+            .unwrap();
+        assert_eq!(page.items[0].id, "e");
+        assert_eq!(page.remaining, 1);
+        let last = storage
+            .get_recent_clip_previews_page(1, Some((5.0, "e")), ClipFilter::Link, Some("Safari"))
+            .unwrap();
+        assert_eq!(last.items[0].id, "d");
+        assert_eq!(last.remaining, 0);
+        drop(storage);
+        cleanup_db(&path);
     }
 
     #[test]
@@ -1379,7 +1411,8 @@ mod tests {
 
         let page1 = storage
             .get_recent_clip_previews_page(1, None, ClipFilter::Link, None)
-            .unwrap();
+            .unwrap()
+            .items;
         assert_eq!(page1.len(), 1);
         assert_eq!(page1[0].id, "url2");
         let page2 = storage
@@ -1389,7 +1422,8 @@ mod tests {
                 ClipFilter::Link,
                 None,
             )
-            .unwrap();
+            .unwrap()
+            .items;
         assert_eq!(
             page2.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
             vec!["url1"]
@@ -1397,7 +1431,7 @@ mod tests {
 
         assert_eq!(
             storage
-                .get_recent_clip_previews_filtered(10, ClipFilter::Image, None)
+                .get_recent_clip_previews_filtered(10, None, ClipFilter::Image, None)
                 .unwrap()
                 .iter()
                 .map(|i| i.id.as_str())
@@ -1406,7 +1440,7 @@ mod tests {
         );
         assert_eq!(
             storage
-                .get_recent_clip_previews_filtered(10, ClipFilter::Files, None)
+                .get_recent_clip_previews_filtered(10, None, ClipFilter::Files, None)
                 .unwrap()
                 .iter()
                 .map(|i| i.id.as_str())
@@ -1442,7 +1476,8 @@ mod tests {
         let safari = Some("Safari");
         let recent = storage
             .get_recent_clip_previews_page(1, None, ClipFilter::All, safari)
-            .unwrap();
+            .unwrap()
+            .items;
         assert_eq!(recent[0].id, "url1");
         let older = storage
             .get_recent_clip_previews_page(
@@ -1451,7 +1486,8 @@ mod tests {
                 ClipFilter::All,
                 safari,
             )
-            .unwrap();
+            .unwrap()
+            .items;
         assert_eq!(older[0].id, "t1");
         for query in ["al", "alpha"] {
             let hits = storage

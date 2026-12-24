@@ -140,10 +140,11 @@ pub fn update_settings_blocking(
             || settings.tray_text_length < old.tray_text_length;
         if let Err(error) = crate::tray::refresh_menu(app, restricted, None) {
             log::error!("Could not apply tray settings: {error}");
-            let message = if settings.locale == "zh-CN" {
-                "设置已保存，但托盘菜单更新失败。请重启 ClipLeaf。"
-            } else {
-                "Settings were saved, but the tray menu could not be updated. Restart ClipLeaf."
+            let message = match (settings.locale.as_str(), cfg!(target_os = "macos")) {
+                ("zh-CN", true) => "设置已保存，但菜单栏图标更新失败。请重启 ClipLeaf。",
+                ("zh-CN", false) => "设置已保存，但托盘菜单更新失败。请重启 ClipLeaf。",
+                (_, true) => "Settings were saved, but the menu bar icon could not be updated. Restart ClipLeaf.",
+                (_, false) => "Settings were saved, but the tray menu could not be updated. Restart ClipLeaf.",
             };
             crate::notify_issue(app, "ClipLeaf", message);
         }

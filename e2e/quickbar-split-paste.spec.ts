@@ -31,7 +31,6 @@ test.describe('split paste', () => {
   }
 
   async function open(page: Page) {
-    await expect(page.locator('section.quickbar-panel')).toHaveCount(0);
     const input = page.getByRole('combobox');
     await input.press('Control+k');
     await page.getByPlaceholder('Search actions').fill('cfzt');
@@ -57,8 +56,7 @@ test.describe('split paste', () => {
     await expectListOnReopen(page);
   });
 
-  test('reduced motion skips editor transitions and returns focus to search', async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' });
+  test('split paste opens opaque and returns focus to search immediately', async ({ page }) => {
     await selectExample(page, 'A\nB');
     await open(page);
     const closed = await editor(page).evaluate((panel) => {
@@ -371,10 +369,6 @@ test.describe('split paste', () => {
     const table = region.locator('.cells');
     const cells = table.getByRole('gridcell');
     await expect(cells).toHaveCount(13);
-    await region.evaluate((el) =>
-      Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished))
-    );
-    await expect(region).toHaveCSS('transform', 'none');
     const metrics = await table.evaluate((el) => {
       const box = el.getBoundingClientRect();
       const scroller = el.closest('.reader')!;

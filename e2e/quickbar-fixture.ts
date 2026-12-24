@@ -228,6 +228,19 @@ export function useQuickbarMock() {
       });
       w.emitTestEvent('clips-used', null);
     };
+    const forget = (id: string) => {
+      const index = clips.findIndex((item) => item.id === id);
+      if (index >= 0) clips.splice(index, 1);
+    };
+    w.capture = (item: (typeof clips)[number]) => {
+      forget(item.id);
+      clips.unshift(item);
+      w.emitTestEvent('clipboard-changed', item);
+    };
+    w.trim = (id: string) => {
+      forget(id);
+      w.emitTestEvent('history-trimmed', [id]);
+    };
     w.splitExample = (text: string, html: string | null) => {
       const bytes = new TextEncoder().encode(text);
       clips[1] = {
@@ -442,7 +455,8 @@ export function useQuickbarMock() {
         await new Promise((resolve) => setTimeout(resolve, 30));
         const pool = clips.filter((item) => !item.isPinned && matchesFilter(item, args.filter));
         const start = args.beforeId ? pool.findIndex((item) => item.id === args.beforeId) + 1 : 0;
-        return structuredClone(pool.slice(start, start + args.limit));
+        const items = structuredClone(pool.slice(start, start + args.limit));
+        return { items, remaining: pool.length - start - items.length };
       }
       if (cmd === 'get_copy_history') {
         type Clip = (typeof clips)[number];

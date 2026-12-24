@@ -662,7 +662,7 @@
 
 {#if item}
   <fieldset
-    class="flex h-full min-w-0 flex-col text-foreground"
+    class="flex h-full min-w-0 flex-col text-foreground [container-type:inline-size]"
     class:tinted={!!tint}
     style:--tint={tint}
     style:--ink={tint ? colorInk(tint) : undefined}
@@ -747,7 +747,7 @@
         <div
           bind:this={body}
           class:animate
-          class="preview-body min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] pt-1 pb-5"
+          class="preview-body min-h-0 flex-1 overflow-auto overscroll-contain pl-[22px] pt-1 pb-5"
           aria-busy={loading}
         >
           {#if item.contentType === 'image'}
@@ -1070,14 +1070,21 @@
     --primary-foreground: var(--tint);
   }
   .preview-body {
+    --content-width: calc(100cqw - 44px);
     scrollbar-width: thin;
     scrollbar-color: var(--qb-divider) transparent;
+  }
+  .preview-body > :global(:not(.cells)) {
+    width: var(--content-width);
   }
   .preview-body :global(.cells) {
     border: 0;
     border-radius: 0;
     background: none;
-    min-width: 100%;
+    min-width: var(--content-width);
+  }
+  .preview-body :global(.single-col) {
+    max-width: var(--content-width);
   }
   .preview-body :global(.cell) {
     border-right: 0;

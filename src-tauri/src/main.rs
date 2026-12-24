@@ -537,7 +537,7 @@ fn main() {
             sequence::resume_paste_sequence,
             sequence::get_paste_progress,
             window::sequence_pointer_inside,
-            window::set_settings_open,
+            window::set_window_held,
             window::set_quickbar_keep_open,
             window::quickbar_target_name,
             window::request_quickbar_focus,
