@@ -67,7 +67,6 @@
   const selectedItem = $derived(history?.loading ? history.anchor : displayItems[selectedIndex]);
   let list: ClipList | undefined = $state();
   let resultView = $state<ActionResult>();
-  let repeating = $state(false);
   let editor = $state<AnnotationEditor>();
 
   type Content =
@@ -768,7 +767,6 @@
       return;
     }
     if (clipActions.dragging) return;
-    repeating = repeat;
     const mod = event.metaKey || event.ctrlKey;
     const plain = !mod && !altKey;
     const vertical = key === 'ArrowUp' || key === 'ArrowDown';
@@ -1031,7 +1029,6 @@
           cancelHold();
           closing?.cancel();
           closing = undefined;
-          repeating = false;
           const opening = !quickbarOpen;
           if (opening) {
             practice.close();
@@ -1135,7 +1132,6 @@
   onkeydowncapture={handleKey}
   onresize={() => (viewportWidth = window.innerWidth)}
   onpointermove={hover.pointerMove}
-  onkeyup={() => (repeating = false)}
   onpointerdowncapture={(event) => {
     cancelHold();
     const target = event.target as Element | null;
@@ -1336,7 +1332,6 @@
       <ClipList
         bind:this={list}
         {displayItems}
-        {repeating}
         onUse={(item, index) => {
           if (item.id === selectedItem?.id) {
             if (resultView) return void resultView.take();
@@ -1410,7 +1405,6 @@
           />
         {:else}
           <ClipPreview
-            {repeating}
             onOpenImage={() => void showDetail('view')}
             {cyclingLabel}
             {pasteTarget}

@@ -712,17 +712,6 @@
   .pane :global(button.border:not(.settings-no-press):hover) {
     background: var(--qb-selection);
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .pane {
-      animation: reveal 140ms var(--qb-ease);
-    }
-    @keyframes reveal {
-      from {
-        opacity: 0.65;
-        translate: 0 3px;
-      }
-    }
-  }
   @media (max-width: 759px) {
     .settings-shell {
       grid-template-columns: min(31%, 200px) minmax(0, 1fr);

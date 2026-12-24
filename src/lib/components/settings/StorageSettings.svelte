@@ -361,7 +361,7 @@
         {#if cleanupResult && !cleanupOpen}
           <div
             role="status"
-            class="qb-status-enter mt-3 flex items-center gap-2 rounded-lg border border-[var(--success-accent)]/25 bg-[var(--success-accent)]/8 px-3 py-2 text-xs text-foreground"
+            class="qb-fade-enter mt-3 flex items-center gap-2 rounded-lg border border-[var(--success-accent)]/25 bg-[var(--success-accent)]/8 px-3 py-2 text-xs text-foreground"
           >
             <Check class="h-3.5 w-3.5 shrink-0 text-[var(--success-accent)]" aria-hidden="true" />
             <span class="tabular-nums">
@@ -372,7 +372,7 @@
 
         {#if cleanupOpen}
           <div
-            class="qb-status-enter mt-3.5 space-y-3 rounded-xl border border-border bg-muted/30 p-3.5"
+            class="qb-fade-enter mt-3.5 space-y-3 rounded-xl border border-border bg-muted/30 p-3.5"
           >
             {#if loadingOptions}
               <div

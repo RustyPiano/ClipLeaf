@@ -82,7 +82,6 @@
     onMenu,
     pasteTarget,
     cyclingLabel,
-    repeating,
     onOpenImage,
     previewTransfer,
     onUseSelection,
@@ -98,7 +97,6 @@
     onMenu: () => void;
     pasteTarget?: string | null;
     cyclingLabel?: string | null;
-    repeating: boolean;
     onOpenImage: () => void;
     previewTransfer?: RemoteFilesProgress;
     onUseSelection: () => void;
@@ -696,7 +694,7 @@
         {host}
       />
       {#if transferCompleted()}
-        <Check class="qb-success-text qb-transfer-enter h-3.5 w-3.5 flex-none" aria-hidden="true" />
+        <Check class="qb-success-text qb-fade-enter h-3.5 w-3.5 flex-none" aria-hidden="true" />
       {:else if slowLoad}
         <Loader2 class="h-3.5 w-3.5 flex-none animate-spin" aria-label={t.loading} />
       {/if}
@@ -743,10 +741,8 @@
       <ClipEditor {item} original={full?.text} {onLearn} />
     {:else}
       {#key item.id}
-        {@const animate = untrack(() => !repeating && item.contentType !== 'image')}
         <div
           bind:this={body}
-          class:animate
           class="preview-body min-h-0 flex-1 overflow-auto overscroll-contain pl-[22px] pt-1 pb-5"
           aria-busy={loading}
         >
@@ -841,7 +837,7 @@
               : 'danger'}
         {#key statusKey}
           <div
-            class="qb-status-enter flex-none border-t border-border px-4 py-2 text-xs {stripTone ===
+            class="qb-fade-enter flex-none border-t border-border px-4 py-2 text-xs {stripTone ===
             'danger'
               ? 'qb-status-danger'
               : stripTone === 'warn'
@@ -919,7 +915,7 @@
 
       <footer class="qb-takebar">
         {#if previewTransfer}
-          <div class="qb-transfer-enter flex min-w-0 flex-1 items-center gap-2 pl-1">
+          <div class="qb-fade-enter flex min-w-0 flex-1 items-center gap-2 pl-1">
             <TransferProgress progress={previewTransfer} variant="preview" />
             <button
               type="button"
@@ -1154,16 +1150,8 @@
     padding-inline: 5px;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .preview-body.animate {
-      animation: preview-show 110ms var(--qb-ease);
-    }
     .pinned :global(svg) {
       animation: preview-pop 220ms var(--qb-ease);
-    }
-    @keyframes preview-show {
-      from {
-        opacity: 0.65;
-      }
     }
     @keyframes preview-pop {
       from {

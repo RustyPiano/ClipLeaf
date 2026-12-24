@@ -823,36 +823,6 @@ dialog::backdrop {
     animation: qb-progress-indeterminate 1.15s ease-in-out infinite alternate;
   }
 
-  @keyframes qb-transfer-enter {
-    from {
-      opacity: 0;
-      translate: 0 2px;
-    }
-    to {
-      opacity: 1;
-      translate: 0 0;
-    }
-  }
-
-  .qb-transfer-enter {
-    animation: qb-transfer-enter 130ms ease-out both;
-  }
-
-  @keyframes qb-status-enter {
-    from {
-      opacity: 0;
-      translate: 0 3px;
-    }
-    to {
-      opacity: 1;
-      translate: 0 0;
-    }
-  }
-
-  .qb-status-enter {
-    animation: qb-status-enter 140ms ease-out both;
-  }
-
   @keyframes qb-fade-enter {
     from {
       opacity: 0;

@@ -368,7 +368,7 @@
   </div>
   <footer class="qb-takebar">
     {#if previewTransfer}
-      <div class="qb-transfer-enter flex min-w-0 flex-1 items-center gap-2 pl-1">
+      <div class="qb-fade-enter flex min-w-0 flex-1 items-center gap-2 pl-1">
         <TransferProgress progress={previewTransfer} />
         <button
           type="button"

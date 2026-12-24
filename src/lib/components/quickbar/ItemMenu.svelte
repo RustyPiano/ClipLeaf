@@ -150,7 +150,6 @@
     filter();
     input.focus({ preventScroll: true });
   }
-  let sliding = $state(false);
   let indicator = $state<HTMLDivElement>()!;
   $effect(() => {
     void visible;
@@ -173,7 +172,6 @@
   function filter() {
     query = input.value;
     parentId = selectedId = '';
-    sliding = false;
     reveal();
   }
 
@@ -186,7 +184,6 @@
   function back() {
     selectionStore.cancelUse();
     if (!parentId) return close();
-    sliding = false;
     selectedId = parentId;
     parentId = '';
     reveal();
@@ -194,7 +191,6 @@
   }
 
   function openChildren(entry: MenuEntry) {
-    sliding = false;
     parentId = entry.id;
     selectedId = '';
     reveal();
@@ -207,7 +203,6 @@
     const row = event.currentTarget;
     const choose = () => {
       if (layer.inert || !row.matches(':hover')) return;
-      sliding = true;
       selectedId = entry.id;
     };
     if (event.movementX > 0 && event.movementX >= Math.abs(event.movementY) * 0.3)
@@ -227,7 +222,6 @@
       )
     ) {
       selectedId = entry.id;
-      sliding = true;
       if (event) preview?.handleKey(event);
       else input.focus();
       return;
@@ -319,7 +313,6 @@
             ? options.length - 1
             : (index + (key === 'ArrowUp' ? -1 : 1) + options.length) % options.length;
       selectedId = options[next].id;
-      sliding = !event.repeat;
       reveal();
     } else return;
     event.preventDefault();
@@ -385,7 +378,7 @@
       aria-activedescendant={active ? 'action-' + active.id : undefined}
     >
       {#if active}
-        <div class="indicator" class:sliding bind:this={indicator} aria-hidden="true"></div>
+        <div class="indicator" bind:this={indicator} aria-hidden="true"></div>
       {/if}
       {#each visible as group, i (group[0].id)}
         {#if i}<hr class="mx-3 my-1.5" />{/if}
@@ -498,9 +491,6 @@
   }
   :global(.dark) .indicator {
     background: #303034;
-  }
-  .sliding {
-    transition: transform 120ms var(--qb-ease);
   }
   @media (forced-colors: active) {
     .indicator {

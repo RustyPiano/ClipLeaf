@@ -306,7 +306,7 @@
     {/if}
     {#if item.sourceDevice}
       <span class="badge">
-        {#if transferCompleted()}<Check size={16} class="qb-success-text qb-transfer-enter" />
+        {#if transferCompleted()}<Check size={16} class="qb-success-text qb-fade-enter" />
         {:else if remoteOffline}<MonitorOff size={16} />
         {:else}<Monitor size={16} />{/if}
       </span>
@@ -462,7 +462,7 @@
                   {/if}
                 </span>
                 {#if transfer}
-                  <span class="qb-transfer-enter mt-0.5 flex h-4 w-full min-w-0 items-center">
+                  <span class="qb-fade-enter mt-0.5 flex h-4 w-full min-w-0 items-center">
                     <TransferProgress progress={transfer} variant="row" />
                   </span>
                 {:else if !item.label}

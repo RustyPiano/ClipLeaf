@@ -22,7 +22,6 @@
 
   let {
     displayItems,
-    repeating,
     onUse,
     selectedIndex,
     previewTransferId,
@@ -40,7 +39,6 @@
     suggestMenu,
   }: {
     displayItems: ClipItem[];
-    repeating: boolean;
     onUse: (item: ClipItem, position: number) => void;
     selectedIndex: number;
     previewTransferId?: string;
@@ -633,7 +631,6 @@
     {#if !gallery && !drag && selectedIndex >= 0 && selectedIndex < displayItems.length}
       <div
         class="row-indicator"
-        class:still={repeating}
         aria-hidden="true"
         style:transform={`translateY(${rowTop(selectedIndex)}px)`}
       ></div>
@@ -764,9 +761,6 @@
     cursor: grabbing;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .row-indicator:not(.still) {
-      transition: transform 120ms var(--qb-ease);
-    }
     .ordering :global(.clip-row:not(.reordering)) {
       transition: translate 130ms ease-out;
     }
