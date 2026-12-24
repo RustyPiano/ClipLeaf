@@ -1657,10 +1657,12 @@ test('screenshots cover theme reveal from pointer and keyboard', async ({ page }
   const root = page.locator('html');
   const dark = page.locator('label').filter({ has: page.getByRole('radio', { name: 'Dark' }) });
   const box = (await dark.boundingBox())!;
-  const style = await page.addStyleTag({
-    content:
-      'html.switching-theme::view-transition-new(root) { animation-play-state: paused; animation-delay: -100ms; }',
-  });
+  const pause = () =>
+    page.addStyleTag({
+      content:
+        'html.switching-theme::view-transition-new(root) { animation-play-state: paused; animation-delay: -100ms; }',
+    });
+  let style = await pause();
   const x = Math.floor(box.x + 24);
   const y = Math.floor(box.y + box.height / 2);
   await page.mouse.click(x, y);
@@ -1681,9 +1683,11 @@ test('screenshots cover theme reveal from pointer and keyboard', async ({ page }
   await expect(root).not.toHaveClass(/switching-theme/);
   const pink = page.locator('label').filter({ has: page.getByRole('radio', { name: 'Pink' }) });
   const rect = (await pink.boundingBox())!;
+  style = await pause();
   await page.getByRole('radio', { name: 'Dark' }).press('ArrowRight');
   await expect(root).toHaveClass(/light-pink/);
   expect(await origin()).toBe(rect.x + rect.width / 2 + 'px ' + (rect.y + rect.height / 2) + 'px');
+  await style.evaluate((el) => el.parentNode!.removeChild(el));
   await expect(root).not.toHaveClass(/switching-theme/);
 });
 
