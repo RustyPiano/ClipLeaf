@@ -117,6 +117,7 @@ test('one-time QR, bidirectional phone transfers and refresh', async ({ page }, 
     }
     await page.goto(sessionURL);
     await expect.poll(() => sessionState(page)).toEqual(connected);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await desktop.request('disconnect');
     await expect.poll(() => sessionState(page)).toMatchObject({ kind: 'closed', reason: 'ended' });
   } finally {

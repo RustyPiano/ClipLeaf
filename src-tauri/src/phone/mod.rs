@@ -30,6 +30,7 @@ use transfer::Transfers;
 use ts_rs::TS;
 
 const IDLE: Duration = Duration::from_secs(3600);
+const CLOSING_GRACE: Duration = Duration::from_secs(10);
 
 pub(crate) fn is_phone_name(name: &str) -> bool {
     matches!(name, "iPhone" | "iPad" | "Android" | "手机" | "Phone")
@@ -240,10 +241,16 @@ impl Server {
 
     async fn serve(self: Arc<Self>, endpoint: Endpoint) {
         let slots = Arc::new(Semaphore::new(8));
+        let closing = async {
+            self.until_stopped().await;
+            tokio::time::sleep(CLOSING_GRACE).await;
+        };
+        tokio::pin!(closing);
         loop {
+            let stopped = *self.stopped.borrow();
             let incoming = tokio::select! {
-                _ = self.until_stopped() => break,
-                _ = tokio::time::sleep(self.transfers.remaining()) => {
+                _ = &mut closing => break,
+                _ = tokio::time::sleep(self.transfers.remaining()), if !stopped => {
                     if self.transfers.remaining().is_zero() {
                         self.stop(EXPIRED, false);
                     }
