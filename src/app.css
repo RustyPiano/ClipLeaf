@@ -453,8 +453,8 @@ html.quickbar-window body {
   scale: 0.98;
 }
 
-.qb-go:disabled,
-.qb-action:disabled {
+.qb-go[disabled],
+.qb-action[disabled] {
   opacity: 0.45;
 }
 

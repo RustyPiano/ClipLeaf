@@ -156,6 +156,7 @@
 
   $effect(() => {
     void clipboardStore.activeSearchQuery;
+    void clipboardStore.activeFilter;
     untrack(() => list?.scrollToTop());
   });
 
@@ -485,7 +486,6 @@
     filter(app: string) {
       clipboardStore.leaveCopyHistory();
       clipboardStore.setFilter(clipboardStore.filter, app);
-      list?.scrollToTop();
     },
   };
 
@@ -907,7 +907,6 @@
     ) {
       event.preventDefault();
       clipboardStore.setFilter(clipboardStore.filter, null);
-      list?.scrollToTop();
     } else if (action === 'switchPanel' && !(altKey && query)) {
       event.preventDefault();
       if (repeat) return;
@@ -1294,8 +1293,8 @@
           onMoreActions={() => openMenu(selectedIndex, 'preview')}
           onMerge={() => void useSelection()}
           onFilter={(filter) => {
-            clipboardStore.setFilter(filter);
-            list?.scrollToTop();
+            if (filter === clipboardStore.filter) list?.scrollToTop();
+            else clipboardStore.setFilter(filter);
           }}
         />
       {/if}

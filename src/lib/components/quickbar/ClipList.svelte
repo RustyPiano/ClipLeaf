@@ -77,13 +77,7 @@
   let rowHeight = $state(ROW_HEIGHT_REM * 16);
   const OVERSCAN = 4;
   const DAY_HEIGHT = 30;
-  const gallery = $derived(
-    !history &&
-      showPreview &&
-      clipboardStore.filter === 'image' &&
-      (!clipboardStore.interactionPending ||
-        displayItems.every((item) => item.contentType === 'image'))
-  );
+  const gallery = $derived(!history && showPreview && clipboardStore.activeFilter.type === 'image');
   const itemHeight = $derived(gallery ? 120 : rowHeight);
   const listInset = $derived(gallery ? 6 : 4);
   const today = $derived(new Date(getNow()).setHours(0, 0, 0, 0));
@@ -442,36 +436,26 @@
     animation.oncancel = animation.onfinish = () => copy.remove();
   }
 
-  let previousFilter = '';
   let previousOrder = '';
   let previousDelete = clipboardStore.lastDeleted;
-  let oldPositions: Map<string, DOMRect> | null = null;
   $effect.pre(() => {
-    const next = [clipboardStore.filter, clipboardStore.sourceApp, selectionStore.panel].join('/');
     const removed = clipboardStore.lastDeleted;
     const deleting = !!removed && removed !== previousDelete && !gallery;
     const order = canReorder ? displayItems.map((item) => item.id).join('/') : '';
     const reordered = previousOrder && order && order !== previousOrder && !drag;
     previousOrder = order;
-    const changed = (previousFilter && next !== previousFilter) || deleting || reordered;
-    previousFilter = next;
     previousDelete = removed;
     if (!clipboardStore.quickbarOpen || prefersReducedMotion.current || !resultsScroller) {
-      oldPositions = null;
       modifier = false;
       return;
     }
-    if (changed) {
-      const rows = resultsScroller.querySelectorAll<HTMLElement>('.clip-row');
-      if (deleting) {
-        const row = document.getElementById('clip-item-' + removed.id);
-        if (row && resultsScroller.contains(row)) collapse(row);
-      }
-      oldPositions = new Map(Array.from(rows, (row) => [row.id, row.getBoundingClientRect()]));
+    if ((!deleting && !reordered) || clipboardStore.interactionPending) return;
+    const rows = resultsScroller.querySelectorAll<HTMLElement>('.clip-row');
+    if (deleting) {
+      const row = document.getElementById('clip-item-' + removed.id);
+      if (row && resultsScroller.contains(row)) collapse(row);
     }
-    if (clipboardStore.interactionPending || !oldPositions) return;
-    const positions = oldPositions;
-    oldPositions = null;
+    const positions = new Map(Array.from(rows, (row) => [row.id, row.getBoundingClientRect()]));
     void tick().then(() => {
       if (!clipboardStore.quickbarOpen || !resultsScroller) return;
       const rows = resultsScroller.querySelectorAll('.clip-row');

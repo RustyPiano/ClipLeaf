@@ -591,6 +591,55 @@ test('filter indicator slides and the Favorites toggle preserves the active filt
   expect(await group.evaluate((node) => node.getAnimations().length)).toBe(0);
 });
 
+for (const searching of [false, true]) {
+  test(
+    'image grid switches directly to links during ' + (searching ? 'search' : 'history browsing'),
+    async ({ page }) => {
+      const filters = page.locator('.qb-filters');
+      const grid = page.locator('#clipboard-results');
+      const preview = page.locator('aside');
+      if (searching) {
+        await page.getByRole('combobox').fill('many');
+        await expect(grid).toHaveAttribute('aria-rowcount', '1000');
+      }
+      await filters.getByText('Images').click();
+      await expect(grid).toHaveClass(/gallery/);
+      await grid.locator('#clip-item-clip-9').hover();
+      await expect(preview.locator('[data-preview-image="clip-9"] img:visible')).toBeVisible();
+      await page.evaluate(() => {
+        const w = window as any;
+        const invoke = w.__TAURI_INTERNALS__.invoke;
+        const pending = new Promise<void>((resolve) => (w.releaseFilter = resolve));
+        w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+          if ((cmd === 'get_recent_clips' || cmd === 'search_clips') && args.filter === 'link')
+            await pending;
+          return invoke(cmd, args);
+        };
+        const animate = Element.prototype.animate;
+        w.rowAnimations = 0;
+        Element.prototype.animate = function (...args) {
+          if (this.matches('.clip-row')) w.rowAnimations++;
+          return animate.apply(this, args);
+        };
+      });
+      await filters.getByText('Links').click();
+      await expect(grid).toHaveAttribute('aria-busy', 'true');
+      await expect(grid).toHaveClass(/gallery/);
+      await expect(grid.locator('.photo')).toHaveCount(2);
+      await expect(grid.locator('#clip-item-clip-9')).toHaveAttribute('data-active', 'true');
+      await expect(preview.locator('[data-preview-image="clip-9"]')).toBeVisible();
+      await expect(preview.locator('.qb-go')).toBeDisabled();
+      await expect(preview.locator('.qb-go')).toHaveCSS('opacity', '1');
+      await page.evaluate(() => (window as any).releaseFilter());
+      await expect(grid).toHaveAttribute('aria-busy', 'false');
+      await expect(grid).not.toHaveClass(/gallery/);
+      await expect(grid.locator('#clip-item-clip-1')).toHaveAttribute('data-active', 'true');
+      await expect(preview.locator('strong')).toHaveText('developer.apple.com');
+      expect(await page.evaluate(() => (window as any).rowAnimations)).toBe(0);
+    }
+  );
+}
+
 test('image filter uses two columns with keyboard focus and numbered selection', async ({
   page,
 }) => {

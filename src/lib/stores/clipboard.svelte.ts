@@ -54,6 +54,10 @@ class ClipboardStore {
   activeSearchQuery = $state('');
   filter = $state<ClipFilter>('all');
   sourceApp = $state<string | null>(null);
+  activeFilter = $state.raw<{ type: ClipFilter; sourceApp: string | null }>({
+    type: 'all',
+    sourceApp: null,
+  });
   isSearchPending = $state(false);
   searchError = $state<string | null>(null);
   searchHasMore = $state(false);
@@ -171,7 +175,9 @@ class ClipboardStore {
         searchResults: this.searchResults,
         recentItems: this.recentItems,
         pinnedItems: this.pinnedItems,
-      }).filter((item) => matchesClipFilter(item, this.filter, this.sourceApp))
+      }).filter((item) =>
+        matchesClipFilter(item, this.activeFilter.type, this.activeFilter.sourceApp)
+      )
   );
 
   pinnedDisplayItems = $derived(
@@ -180,7 +186,9 @@ class ClipboardStore {
       searchResults: this.searchResults,
       recentItems: this.recentItems,
       pinnedItems: this.pinnedItems,
-    }).filter((item) => matchesClipFilter(item, this.filter, this.sourceApp))
+    }).filter((item) =>
+      matchesClipFilter(item, this.activeFilter.type, this.activeFilter.sourceApp)
+    )
   );
 
   async setKeepOpen(enabled: boolean) {
@@ -337,7 +345,10 @@ class ClipboardStore {
       }
     } catch (error) {
       if (this.historyRead === read) {
-        if (this.pendingFilterItems) this.recentItems = [];
+        if (this.pendingFilterItems) {
+          this.recentItems = [];
+          this.recentRemaining = 0;
+        }
         this.historyError = userError(error, 'loadHistoryFailed');
         toastStore.add(this.historyError, 'error');
       }
@@ -347,6 +358,7 @@ class ClipboardStore {
         this.pendingFilterItems = null;
         this.historyRead = null;
         this.pendingFilter = null;
+        this.applyFilter();
       }
     }
   }
@@ -435,6 +447,14 @@ class ClipboardStore {
     }
   }
 
+  private applyFilter() {
+    if (this.isSearchPending || this.pendingFilterItems) return;
+    if (this.activeFilter.type === this.filter && this.activeFilter.sourceApp === this.sourceApp)
+      return;
+    this.activeFilter = { type: this.filter, sourceApp: this.sourceApp };
+    selectionStore.resetCursor();
+  }
+
   setFilter(next: ClipFilter, sourceApp: string | null = this.sourceApp, panelChanged = false) {
     const changed = this.filter !== next || this.sourceApp !== sourceApp;
     const searching = !!this.searchQuery.trim();
@@ -445,13 +465,11 @@ class ClipboardStore {
     this.filter = next;
     this.sourceApp = sourceApp;
     this.pendingSearch = null;
-    selectionStore.resetCursor();
     if (searching) {
       if (changed) this.filterChangedDuringSearch = true;
       void this.search(this.searchQuery);
     } else {
       this.recentItems = [];
-      this.recentRemaining = 0;
       this.pendingFilter = this.loadHistory({ showLoading: false });
     }
   }
@@ -559,6 +577,7 @@ class ClipboardStore {
       if (this.searchRead === read) {
         this.searchRead = null;
         this.isSearchPending = false;
+        this.applyFilter();
       }
     }
   }
