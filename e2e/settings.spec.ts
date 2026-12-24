@@ -189,6 +189,42 @@ async function openSettings(page: Page) {
   await expect(page.locator('.settings-shell')).toBeVisible();
 }
 
+test.describe('macOS Accessibility', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' });
+
+  for (const source of ['settings', 'notice', 'paste failure']) {
+    test(
+      'granting access from ' + source + ' returns to QuickBar with feedback',
+      async ({ page }) => {
+        await openSettings(page);
+        if (source === 'settings') {
+          await page.getByRole('button', { name: 'Open System Settings' }).click();
+        } else {
+          await page.keyboard.press('Escape');
+          if (source === 'notice') await page.getByRole('button', { name: 'Grant access' }).click();
+          else
+            await page.evaluate(() =>
+              (window as any).emitTestEvent('accessibility-permission-required')
+            );
+        }
+        if (source !== 'paste failure')
+          expect(await calls(page, 'open_accessibility_settings')).toHaveLength(1);
+        await page.evaluate(() => {
+          const w = window as any;
+          w.emitTestEvent('quickbar-hidden');
+          w.hasAccess = true;
+          w.emitTestEvent('quickbar-opened');
+          w.emitTestEvent('accessibility-permission-granted');
+        });
+        await expect(page.getByText('Auto-paste is on')).toBeVisible();
+        await expect(page.getByText('Allow auto-paste')).toHaveCount(0);
+        await expect(page.locator('#quickbar-search')).toBeFocused();
+        expect(await calls(page, 'complete_onboarding', 'update_settings')).toEqual([]);
+      }
+    );
+  }
+});
+
 test('ordinary settings allow blur to hide the window and reopen on the list', async ({ page }) => {
   await openSettings(page);
   await expect(page.getByPlaceholder('Search settings')).toBeFocused();

@@ -5,6 +5,7 @@
   import { isWindows, isLinux } from '$lib/utils/platform';
   import QuickBar from '$lib/components/QuickBar.svelte';
   import SequencePanel from '$lib/components/SequencePanel.svelte';
+  import AccessibilityGuide from '$lib/components/AccessibilityGuide.svelte';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
 
   const windowLabel = getCurrentWindow().label;
@@ -39,6 +40,8 @@
 
 {#if windowLabel === 'sequence'}
   <SequencePanel />
+{:else if windowLabel === 'accessibility'}
+  <AccessibilityGuide />
 {:else}
   <div class="contents" data-os={isWindows ? 'win' : isLinux ? 'linux' : 'mac'}>
     <ConfirmDialog />

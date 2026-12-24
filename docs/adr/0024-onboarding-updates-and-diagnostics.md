@@ -6,8 +6,10 @@
 
 - `settings.onboarding_completed` 记录是否看过欢迎页。`settings.json` 不存在或为空、默认数据目录里也没有历史数据库（`clipleaf.db` 或 `clipman.db`）时才是首次启动，取值为 `false`，并立即写入 `settings.json`，用户没点“开始使用”就退出时下次仍显示欢迎页。旧版本一直使用默认设置时不会写 `settings.json`，所以要同时看数据库；旧版本保存的设置缺少这个字段时也按已完成处理，升级用户不会看到欢迎页。`Settings::default()` 取 `true`，恢复默认设置不会重新触发引导。这个字段只由 `complete_onboarding` 修改，`update_settings` 和重置都保留现值。
 - 欢迎页叠在 QuickBar 上（`Onboarding.svelte`），页面加载后自己调用 `show_quickbar`。不在 `setup()` 里显示：应用启动激活的过程中窗口会失去焦点，被失焦隐藏的逻辑立即收起。用户点击“开始使用”或选择“仅使用复制”后完成引导。按 Esc 只隐藏窗口，下次打开仍显示欢迎页。欢迎页背后的控件设为 `inert`。“更改快捷键”在同一窗口打开快捷键录入框，返回时恢复欢迎页和开始按钮的焦点。
-- 点击“开启自动粘贴”会切到系统设置，QuickBar 因失焦隐藏。欢迎页未完成时，后端在 180 秒内每 500 ms 检查一次辅助功能权限，授权后仅在窗口隐藏时重新显示 QuickBar（`show_onboarding_when_trusted`）。
-- 欢迎页、权限提示和“常规”页共用 QuickBar 的辅助功能权限状态，窗口重新获得焦点时按需检查。macOS 上申请辅助功能权限时调用 `AXIsProcessTrustedWithOptions`（带 prompt），再打开系统设置的辅助功能页。只打开设置页时，ClipLeaf 不在列表里，用户要手动添加。仅复制模式不显示常驻授权提示。实际自动粘贴因缺少权限而失败时，原生弹窗补充更新后重新授权的步骤。
+- macOS 的欢迎页、权限提示条、“常规”页和粘贴失败弹窗都通过 `request_access` 申请辅助功能权限。调用 `AXIsProcessTrustedWithOptions` 时显式传入 `kAXTrustedCheckOptionPrompt = false`，缺少权限时只打开系统设置的辅助功能页。[Apple 文档](https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions)只说明该选项控制系统提示。[有开发者观察到](https://stackoverflow.com/questions/43469739/difference-between-axisprocesstrustedwithoptions-and-nsworkspace-openurl-for-cha)静默调用也能让应用出现在列表中，系统没有保证这一点。
+- QuickBar 失焦收起，已钉住时也收起，避免挡住设置。引导浮窗 `accessibility` 复用连续粘贴浮窗的原生阴影和非聚焦显示方式。浮窗宽 176 个逻辑像素，贴近光标所在屏幕的左边缘，避开设置右侧的列表。拖动文字区域可移动浮窗。从应用包运行时，拖动图标可通过 `drag_out` 添加当前 `.app`，路径只由后端获取。浮窗和粘贴失败弹窗都提示开关已打开仍无效时先移除再添加。
+- 后端每 500 毫秒调用一次 `AXIsProcessTrusted`，最长 180 秒。关闭浮窗或超时就停止，再次申请时旧请求失效。授权后关闭浮窗、显示 QuickBar，再发送 `accessibility-permission-granted`。未完成引导时返回欢迎页，仍需点击“开始使用”。仅复制模式只提示权限已授予，保留复制偏好。QuickBar 重新获得焦点时仍按需检查，过期结果不能覆盖新状态。
+- macOS 27.3 的 SDK 在 `AXUIElement.h` 中说明，仅获准控制个别应用时 `AXIsProcessTrusted` 也可能返回真。提示沿用[自动粘贴](0012-copy-and-paste.md)的权限判断，实际能否粘贴还取决于目标应用。
 - 首次使用可复制地址、链接或图片。示例沿用剪贴板写锁、自身写入标记和采集流程。欢迎页显示时按主快捷键会触发 `onboarding-open`，练习时使用完整的 QuickBar 选择记录。单条取用通过 `copy_to_system_clipboard` 写入系统剪贴板，文字片段使用 `copy_plain_text`。成功后回到欢迎页显示结果，不向其他应用发送粘贴按键。每次打开 QuickBar 最多展示一项提示。连续显示两秒才计一次，每项最多三次，使用该功能或点“知道了”后停止。旧版的提示标记无法区分看过和用过，按一次展示计。
 - QuickBar 在本机保存上次运行版本和升级起点。升级时显示“新功能”入口，首次安装不提示。未读入口跨重启保留，可从“关于”重看。
 - “新功能”弹窗和“关于”页的折叠内容共用 `WhatsNew.svelte`，文案在 `guide.ts`。页面只介绍连接手机、同步电脑、图中文字与标注、拆分粘贴和粘贴上一条，其余功能通过“完整更新记录”查看。每项最多一个按钮，由 QuickBar 打开对应功能。拆分粘贴需要先选记录，不提供按钮。Linux 只介绍图片标注。

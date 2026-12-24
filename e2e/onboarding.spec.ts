@@ -110,6 +110,14 @@ test.describe('macOS Accessibility', () => {
       window.dispatchEvent(new Event('focus'));
     });
     await expect(page.getByText('Allow auto-paste')).toHaveCount(0);
+    await page.evaluate(() => {
+      const w = window as any;
+      w.accessibility = true;
+      w.emitTestEvent('accessibility-permission-granted');
+    });
+    await expect(page.getByText('Accessibility access granted')).toBeVisible();
+    await expect(page.getByText('Auto-paste is on')).toHaveCount(0);
+    expect(await calls(page, 'complete_onboarding')).toHaveLength(1);
   });
 
   test('permission granted on return enables auto-paste and it can later be turned off', async ({
@@ -120,9 +128,15 @@ test.describe('macOS Accessibility', () => {
     expect(await calls(page, 'open_accessibility_settings')).toHaveLength(1);
     expect(await calls(page, 'complete_onboarding')).toHaveLength(0);
     await page.evaluate(() => {
-      (window as any).accessibility = true;
-      window.dispatchEvent(new Event('focus'));
+      const w = window as any;
+      w.emitTestEvent('quickbar-hidden');
+      w.accessibility = true;
+      w.emitTestEvent('quickbar-opened');
+      w.emitTestEvent('accessibility-permission-granted');
     });
+    await expect(page.getByText('Auto-paste is on')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Get started' })).toBeFocused();
+    expect(await calls(page, 'complete_onboarding')).toHaveLength(0);
     await page.getByRole('button', { name: 'Get started' }).click();
     await expect(page.locator('#quickbar-search')).toBeFocused();
     await page.evaluate(() => {

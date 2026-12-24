@@ -28,6 +28,7 @@
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { userError } from '$lib/utils/user-error';
+  import { RequestSequencer } from '$lib/utils/request-sequencer';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
@@ -980,6 +981,7 @@
     }
   }
 
+  const accessibilityChecks = new RequestSequencer();
   const needsAccessibility = $derived(
     isMac &&
       clipboardStore.settingsLoaded &&
@@ -987,9 +989,12 @@
   );
   async function checkAccessibility() {
     if (!needsAccessibility) return;
+    const request = accessibilityChecks.next();
     try {
-      accessibility.granted = await invoke<boolean>('check_accessibility_permission');
+      const granted = await invoke<boolean>('check_accessibility_permission');
+      if (accessibilityChecks.isCurrent(request)) accessibility.granted = granted;
     } catch (error) {
+      if (!accessibilityChecks.isCurrent(request)) return;
       if (!clipboardStore.onboardingCompleted) accessibility.granted = false;
       reportError(error);
     }
@@ -1013,7 +1018,18 @@
         clipDetails.updateProgress(payload)
       ),
       listen<boolean>('capture-failed', ({ payload }) => (captureFailed = payload)),
-      listen('accessibility-permission-required', () => (accessibility.granted = false)),
+      listen('accessibility-permission-required', () => {
+        accessibilityChecks.next();
+        accessibility.granted = false;
+      }),
+      listen('accessibility-permission-granted', () => {
+        accessibilityChecks.next();
+        accessibility.granted = true;
+        toastStore.add(
+          clipboardStore.autoPaste ? t.autoPasteEnabled : t.accessibilityGranted,
+          'success'
+        );
+      }),
       listen('shortcuts-registered', () => void checkShortcuts()),
       listen<number>('sequence-paused', ({ payload: count }) => {
         if (!quickbarOpen) return;

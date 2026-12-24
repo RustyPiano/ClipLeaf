@@ -459,15 +459,8 @@ pub async fn check_accessibility_permission() -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn open_accessibility_settings(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    crate::accessibility::request_access(&app)?;
-    if !state.settings.get().onboarding_completed {
-        crate::accessibility::show_onboarding_when_trusted(&app);
-    }
-    Ok(())
+pub async fn open_accessibility_settings(app: AppHandle) -> Result<(), String> {
+    crate::accessibility::request_access(&app)
 }
 
 #[tauri::command]

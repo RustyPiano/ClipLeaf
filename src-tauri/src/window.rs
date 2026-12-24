@@ -531,29 +531,63 @@ fn quickbar_monitor(window: &WebviewWindow) -> Option<tauri::Monitor> {
         .or_else(|| window.primary_monitor().ok().flatten())
 }
 
+fn floating_window(
+    app: &AppHandle,
+    label: &str,
+    width: f64,
+    height: f64,
+    interactive: bool,
+) -> Result<WebviewWindow, String> {
+    if let Some(window) = app.get_webview_window(label) {
+        return Ok(window);
+    }
+    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::default())
+        .title("ClipLeaf")
+        .inner_size(width, height)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .visible(false)
+        .focused(false)
+        .focusable(false)
+        .accept_first_mouse(interactive)
+        .build()
+        .map_err(to_string)
+}
+
+#[cfg(target_os = "macos")]
+pub const ACCESSIBILITY_WINDOW_LABEL: &str = "accessibility";
+
+#[cfg(target_os = "macos")]
+pub fn show_accessibility_guide(app: &AppHandle) -> Result<(), String> {
+    const HEIGHT: f64 = 216.0;
+    let bar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
+    let monitor = quickbar_monitor(&bar).ok_or("No monitor for Accessibility guidance")?;
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let x = area.position.x + (10.0 * scale).round() as i32;
+    let y =
+        area.position.y + (area.size.height as i32 - (HEIGHT * scale).round() as i32).max(0) / 2;
+    let guide = floating_window(app, ACCESSIBILITY_WINDOW_LABEL, 176.0, HEIGHT, true)?;
+    guide
+        .set_position(PhysicalPosition::new(x, y))
+        .map_err(to_string)?;
+    if window_pinned() && bar.is_visible().map_err(to_string)? {
+        hide_quickbar_window(&bar, HideReason::Dismiss)?;
+    }
+    show_floating_panel(&guide)
+}
+
 pub fn sequence_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     const WIDTH: f64 = 328.0;
     const HEIGHT: f64 = 100.0;
     const MARGIN: f64 = 18.0;
     let bar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
-    let window = match app.get_webview_window("sequence") {
-        Some(window) => window,
-        None => tauri::WebviewWindowBuilder::new(app, "sequence", tauri::WebviewUrl::default())
-            .title("ClipLeaf")
-            .inner_size(WIDTH, HEIGHT)
-            .resizable(false)
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .visible_on_all_workspaces(true)
-            .visible(false)
-            .focused(false)
-            .focusable(false)
-            .build()
-            .map_err(to_string)?,
-    };
+    let window = floating_window(app, "sequence", WIDTH, HEIGHT, false)?;
     window.set_ignore_cursor_events(true).map_err(to_string)?;
     if !bar.is_visible().map_err(to_string)? {
         return Err("QuickBar closed before starting the sequence".into());
@@ -600,22 +634,27 @@ pub fn show_sequence_window(window: &WebviewWindow) -> Result<(), String> {
     {
         let handle = window.clone();
         run_action_on_main_thread(window.app_handle(), "show_sequence_window", move || {
-            use objc2_app_kit::NSWindowCollectionBehavior;
-            let panel = ns_window(&handle)?;
-            panel.setHasShadow(true);
-            panel.setHidesOnDeactivate(false);
-            panel.setCollectionBehavior(
-                NSWindowCollectionBehavior::CanJoinAllSpaces
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary
-                    | NSWindowCollectionBehavior::IgnoresCycle,
-            );
-            panel.orderFrontRegardless();
-            panel.invalidateShadow();
-            Ok(())
+            show_floating_panel(&handle)
         })
     }
     #[cfg(not(target_os = "macos"))]
     window.show().map_err(to_string)
+}
+
+#[cfg(target_os = "macos")]
+fn show_floating_panel(window: &WebviewWindow) -> Result<(), String> {
+    use objc2_app_kit::NSWindowCollectionBehavior;
+    let panel = ns_window(window)?;
+    panel.setHasShadow(true);
+    panel.setHidesOnDeactivate(false);
+    panel.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    panel.orderFrontRegardless();
+    panel.invalidateShadow();
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

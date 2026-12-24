@@ -126,6 +126,54 @@ fn hide_after_drag(result: &DragResult) -> bool {
     matches!(result, DragResult::Dropped)
 }
 
+fn drag_files(window: &WebviewWindow, files: DragFiles) -> Result<DragResult, String> {
+    let (send, receive) = mpsc::channel();
+    let source = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if let Err(error) = start(&source, files, send.clone()) {
+                let _ = send.send(Err(error));
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    receive.recv().map_err(|e| e.to_string())?
+}
+
+#[cfg(target_os = "macos")]
+fn application_bundle() -> Result<Option<PathBuf>, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let Some(directory) = exe.parent().filter(|path| path.ends_with("Contents/MacOS")) else {
+        return Ok(None);
+    };
+    Ok(directory
+        .ancestors()
+        .nth(2)
+        .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .map(PathBuf::from))
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn accessibility_guide_info(state: State<'_, AppState>) -> Result<(String, bool), String> {
+    Ok((state.settings.get().locale, application_bundle()?.is_some()))
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn drag_application(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != window::ACCESSIBILITY_WINDOW_LABEL {
+        return Err("Unexpected drag source".into());
+    }
+    let files = DragFiles {
+        paths: vec![application_bundle()?.ok_or("Not running from an app bundle")?],
+        icon: include_bytes!("../icons/32x32.png").to_vec(),
+    };
+    tauri::async_runtime::spawn_blocking(move || drag_files(&window, files))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn drag_clips(
     app: AppHandle,
@@ -140,16 +188,7 @@ pub async fn drag_clips(
             &app,
             |window| {
                 let files = prepare(&storage, &source_id, items, &output)?;
-                let (send, receive) = mpsc::channel();
-                let source = window.clone();
-                window
-                    .run_on_main_thread(move || {
-                        if let Err(error) = start(&source, files, send.clone()) {
-                            let _ = send.send(Err(error));
-                        }
-                    })
-                    .map_err(|e| e.to_string())?;
-                receive.recv().map_err(|e| e.to_string())?
+                drag_files(window, files)
             },
             hide_after_drag,
         )?;

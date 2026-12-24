@@ -517,6 +517,10 @@ fn main() {
             check_clipboard_permission,
             check_accessibility_permission,
             open_accessibility_settings,
+            #[cfg(target_os = "macos")]
+            drag_out::accessibility_guide_info,
+            #[cfg(target_os = "macos")]
+            drag_out::drag_application,
             clear_non_pinned_history,
             commands::read_clipboard_text,
             copy_plain_text,

@@ -174,6 +174,11 @@ const zh = {
   recheck: '重新检查',
 
   accessibilityTitle: '允许自动粘贴',
+  accessibilityEnable: '在列表里打开 ClipLeaf',
+  accessibilityDrag: '列表里没有？\n把这个图标拖进列表',
+  accessibilityReadd: '已经打开还是不行？先移除 ClipLeaf，再重新添加。',
+  accessibilityGranted: '辅助功能已授权',
+  autoPasteEnabled: '自动粘贴已开启',
   accessibilityDesc: '在系统设置中开启 ClipLeaf 的辅助功能权限。未授权时仍可正常复制。',
   openSettings: '打开系统设置',
 
@@ -525,6 +530,11 @@ const en: Translations = {
   recheck: 'Re-check',
 
   accessibilityTitle: 'Allow auto-paste',
+  accessibilityEnable: 'Turn on ClipLeaf in the list',
+  accessibilityDrag: 'Not listed? Drag this icon into the list.',
+  accessibilityReadd: 'Already on but still not working? Remove ClipLeaf and add it again.',
+  accessibilityGranted: 'Accessibility access granted',
+  autoPasteEnabled: 'Auto-paste is on',
   accessibilityDesc:
     'Enable Accessibility for ClipLeaf in System Settings. You can still copy without it.',
   openSettings: 'Open System Settings',
