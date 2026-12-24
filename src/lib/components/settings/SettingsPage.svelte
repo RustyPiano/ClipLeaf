@@ -7,7 +7,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { prefersReducedMotion } from 'svelte/motion';
-  import { onMount, tick } from 'svelte';
+  import { getAbortSignal, onMount, tick, untrack } from 'svelte';
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
@@ -20,8 +20,12 @@
   import type { Settings, SettingsTab, SettingsUpdateResult } from '$lib/types';
 
   import Sidebar from './Sidebar.svelte';
-  import ShortcutSettings from './ShortcutSettings.svelte';
-  import GeneralSettings from './GeneralSettings.svelte';
+  import { isMac, isWindows, isLinux } from '$lib/utils/platform';
+  import { quickbarLabels } from '$lib/i18n/quickbar';
+  import { deviceText } from '$lib/i18n/devices';
+  import { guide } from '$lib/i18n/guide';
+  import ShortcutSettings, { actionLabel, windowKeys } from './ShortcutSettings.svelte';
+  import GeneralSettings, { themes, traySliders } from './GeneralSettings.svelte';
   import ClipboardSettings from './ClipboardSettings.svelte';
   import DeviceSettings from './DeviceSettings.svelte';
   import StorageSettings from './StorageSettings.svelte';
@@ -49,7 +53,6 @@
     onBack();
   }
   let query = $state('');
-  let empty = $state(false);
   const labels = $derived(settingsText[i18n.locale]);
 
   const t = $derived(i18n.t);
@@ -58,8 +61,8 @@
     shortcuts: t.shortcutsTitle,
     clipboard: labels.record,
     storage: t.settingsStorage,
-    devices: labels.computers,
     phone: phoneText[i18n.locale].connect,
+    devices: labels.computers,
     about: t.settingsAbout,
   } satisfies Record<SettingsTab, string>);
 
@@ -83,13 +86,211 @@
   const MIGRATION_CANCEL_ID = 'migration-dialog-cancel';
 
   let activeTab = $state<SettingsTab>('general');
+  const search = $derived(query.trim().toLowerCase());
+  const needsApps = $derived((isMac || isWindows) && (!!search || activeTab === 'clipboard'));
+  $effect(() => {
+    if (!needsApps) return;
+    const signal = getAbortSignal();
+    void invoke<string[]>('recent_source_apps')
+      .then((names) => {
+        if (!signal.aborted) recentApps = names;
+      })
+      .catch((error) => {
+        if (!signal.aborted) toastStore.add(userError(error), 'error');
+      });
+  });
+
+  const apps = $derived.by(() => {
+    const names = new Map<string, string>();
+    for (const app of [...recentApps, ...(settings?.ignoredApps ?? [])])
+      names.set(app.toLowerCase(), app);
+    return Array.from(names.values());
+  });
+  const phone = $derived(phoneText[i18n.locale]);
+  const devices = $derived(deviceText[i18n.locale]);
+  const entries = $derived({
+    general: [
+      [
+        labels.onSelect,
+        t.paste,
+        t.copy,
+        t.autoPaste,
+        isMac ? labels.accessibilityRequired : '',
+        '复制 粘贴 paste copy',
+      ],
+      [
+        labels.richContent,
+        labels.preserve,
+        labels.plain,
+        labels.alwaysPlain,
+        t.pasteFormat,
+        t.pasteFormatTakePlainDesc,
+        t.pasteFormatGlobalPlainDesc,
+        '格式 纯文本',
+      ],
+      [
+        labels.theme,
+        t.settingsAppearance,
+        t.themeMode,
+        ...themes.map((theme) => t[theme.labelKey]),
+        '浅色 深色 粉色 theme dark light pink',
+      ],
+      [t.language, '简体中文 English language'],
+      [t.autostart, '启动 登录 startup'],
+      [t.settingsTray, '菜单栏 tray'],
+      ...(!isLinux ? [[t.trayClickOpensQuickbar, t.trayClickOpensQuickbarDesc]] : []),
+      [labels.trayLabelsOnly],
+      [labels.hideTrayRecent],
+      ...traySliders.map(({ field }) =>
+        field === 'maxRecentInTray' && settings?.hideTrayRecent
+          ? [labels.hideTrayRecent, t[field]]
+          : [t[field]]
+      ),
+      [t.resetSettings, t.resetSettingsDesc],
+    ],
+    shortcuts: [
+      [t.openClipLeaf, '快捷键 键盘 keyboard shortcut'],
+      [t.pinnedShortcut],
+      [t.previousShortcut, t.previousShortcutHint],
+      ...(isWindows ? [[t.winVOpensQuickbar, t.winVOpensQuickbarDesc, 'win+v']] : []),
+      [labels.inWindow],
+      ...windowKeys.map((key) => [actionLabel(key)]),
+    ],
+    clipboard: [
+      [quickbarLabels[i18n.locale].pause, '暂停 pause'],
+      [
+        t.retention,
+        t.noExpiry,
+        t.oneDay,
+        i18n.format(t.retentionDays, { days: 7 }),
+        labels.month,
+        labels.year,
+        '保留 retention',
+      ],
+      [labels.privacy, '隐私 privacy'],
+      [t.ignoreConcealed, t.ignoreConcealedDesc],
+      [t.skipSecrets, t.skipSecretsDesc, '密码 password'],
+      [labels.links, '链接'],
+      [t.cleanTrackingLinks, t.cleanTrackingLinksDesc, '跟踪 tracking'],
+      [
+        t.trackingExcludedDomains,
+        t.trackingExcludedDomainsDesc,
+        t.trackingExcludedDomainsPlaceholder,
+        '域名',
+        ...(settings?.trackingExcludedDomains ?? []),
+      ],
+      [labels.capacity, '容量 限制 limit'],
+      [labels.historyLimit, t.maxHistoryItems],
+      [t.maxTextBytes, t.maxTextBytesDesc],
+      [t.maxImageDimension, t.maxImageDimensionDesc],
+      ...(isMac || isWindows
+        ? [
+            [
+              t.ignoredApps,
+              t.ignoredAppsDesc,
+              labels.chooseApp,
+              labels.exclusionRules,
+              '应用 apps',
+            ],
+            ...apps.map((app) => [app]),
+          ]
+        : []),
+      [labels.record, t.settingsClipboard, '记录 history'],
+    ],
+    storage: [
+      [
+        t.storageUsage,
+        labels.totalUsage,
+        labels.imagesUsage,
+        labels.receivedUsage,
+        labels.exportUsage,
+        labels.otherUsage,
+        '空间 storage',
+      ],
+      [labels.cleanImages, labels.cleanImagesDesc, '清理 图片 images'],
+      [
+        t.clearHistoryTitle,
+        t.clearHistoryAction,
+        t.clearHistoryDesc,
+        '删除 清空 delete remove clear',
+      ],
+      [t.oldBackups, t.deleteOldBackups, t.oldBackupsDesc],
+      [t.currentLocation, t.selectDataLocation, t.changeLocation, t.openFolder, '位置'],
+      [
+        t.favoritesBackup,
+        t.favoritesBackupDesc,
+        t.exportFavorites,
+        t.importFavorites,
+
+        '导出 导入 备份 backup import export',
+      ],
+    ],
+    phone: [
+      [
+        phone.connect,
+        phone.scan,
+        phone.cardText,
+        phone.disconnect,
+        '扫码 二维码 互传 手机 phone iphone android qr',
+      ],
+    ],
+    devices: [
+      [
+        devices.pasteHere,
+        devices.pasteHereDesc,
+        devices.receive,
+        devices.clipboard,
+        devices.history,
+        '共享',
+      ],
+      [devices.syncFavorites, devices.favoritesMergeHint, '收藏 favorites'],
+      [devices.add, devices.emptyTitle, devices.intro, '配对 pair'],
+      [devices.enter],
+      [devices.computers, devices.rename, devices.leave, devices.remove],
+      [
+        labels.computers,
+        t.settingsDevices,
+        '设备 同步 电脑 devices sync',
+        ...Object.values(devices).filter((value) => typeof value === 'string'),
+      ],
+    ],
+    about: [
+      [t.checkUpdate, t.installUpdate, t.restartNow, '版本 更新 version update'],
+      [t.autoCheckUpdates, t.autoCheckUpdatesDesc],
+      [guide[i18n.locale].whatsNew],
+      [t.copyDiagnostics],
+      [t.openLogs, '日志 log'],
+      [labels.feedback, labels.feedbackHint, '反馈 feedback'],
+      [t.diagnostics, t.diagnosticsDesc, '诊断'],
+    ],
+  });
+  const tabs = $derived(Object.keys(tabLabels) as SettingsTab[]);
+  const matches = $derived.by(() => {
+    const found = new Map<SettingsTab, string>();
+    for (const tab of tabs) {
+      const rows = [...entries[tab], [tabLabels[tab]]];
+      const row =
+        rows.find(([label]) => label.toLowerCase() === search) ??
+        rows.find((values) => values.some((value) => value.toLowerCase().includes(search)));
+      if (row) found.set(tab, row[0]);
+    }
+    return found;
+  });
+  const filtered = $derived(search ? [...matches.keys()] : tabs);
+  const empty = $derived(!filtered.length);
+  const match = $derived(search && matches.get(activeTab));
+  const first = $derived(filtered[0]);
+  $effect(() => {
+    if (search && first) untrack(() => void switchTab(first));
+  });
+
   let content: HTMLElement;
   let shortcuts = $state<ReturnType<typeof ShortcutSettings>>();
   let shortcutRequest: 'globalShortcut' | 'pinnedShortcut' | 'previousShortcut' | null = null;
   const scrollPositions: Partial<Record<SettingsTab, number>> = {};
 
   export function openTab(value: string) {
-    sidebar.clearQuery();
+    query = '';
     if (value === 'globalShortcut' || value === 'pinnedShortcut' || value === 'previousShortcut') {
       shortcutRequest = value;
       void switchTab('shortcuts');
@@ -130,7 +331,7 @@
       if (storage?.cancelCleanup()) return;
       if (event.repeat) return;
       if (query) {
-        sidebar.clearQuery();
+        query = '';
         sidebar.focusSearch();
       } else void leave();
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
@@ -139,32 +340,30 @@
     }
   }
 
+  function highlight(...labels: string[]) {
+    if (!match || !labels.includes(match)) return;
+    void search;
+    return (node: HTMLElement) => {
+      const group = node.closest('details');
+      if (group) group.open = true;
+      node.scrollIntoView({ block: 'nearest' });
+      const animation = node.animate(
+        [{ background: 'var(--qb-pick)' }, { background: 'transparent' }],
+        {
+          duration: 1600,
+          easing: prefersReducedMotion.current ? 'steps(1)' : 'ease-out',
+        }
+      );
+      return () => animation.cancel();
+    };
+  }
+
   async function switchTab(tab: SettingsTab) {
     scrollPositions[activeTab] = content.scrollTop;
     activeTab = tab;
     await tick();
     if (!content || activeTab !== tab) return;
-    content.scrollTop = scrollPositions[tab] ?? 0;
-    if (query.trim()) {
-      const search = query.trim().toLowerCase();
-      const matches = (node: HTMLElement) => node.textContent?.toLowerCase().includes(search);
-      const target =
-        Array.from(content.querySelectorAll<HTMLElement>('label, summary')).find(matches) ??
-        Array.from(content.querySelectorAll<HTMLElement>('h3,button,span,p')).find(matches);
-      if (target) {
-        const group = target.closest('details');
-        if (group) group.open = true;
-        target.scrollIntoView({ block: 'nearest' });
-        if (!prefersReducedMotion.current)
-          (target.closest('.settings-rows > *, .setting,li') ?? target).animate(
-            [{ background: 'var(--qb-pick)' }, { background: 'transparent' }],
-            {
-              duration: 1600,
-              easing: 'ease-out',
-            }
-          );
-      }
-    }
+    if (!search) content.scrollTop = scrollPositions[tab] ?? 0;
     if (shortcutRequest && shortcuts) {
       void shortcuts.startRecording(shortcutRequest);
       shortcutRequest = null;
@@ -323,19 +522,14 @@
     {tabLabels}
     {activeTab}
     onBack={leave}
-    apps={[
-      ...recentApps,
-      ...(settings?.ignoredApps ?? []),
-      ...(settings?.trackingExcludedDomains ?? []),
-    ]}
+    {filtered}
     onSelect={switchTab}
     bind:query
-    bind:empty
     saving={!!saving}
   />
   <section class="settings-sheet" inert={changingDataPath}>
     {#if !empty && settings}
-      <h2>{tabLabels[activeTab]}</h2>
+      <h2 {@attach highlight(tabLabels[activeTab])}>{tabLabels[activeTab]}</h2>
     {/if}
     <main bind:this={content}>
       {#if empty}
@@ -349,13 +543,13 @@
       {:else if settings}
         {#key activeTab}<div class="pane">
             {#if activeTab === 'general'}
-              <GeneralSettings {settings} {save} {resetSettings} />
+              <GeneralSettings {settings} {save} {highlight} {resetSettings} />
             {:else if activeTab === 'shortcuts'}
-              <ShortcutSettings bind:this={shortcuts} {settings} {save} />
+              <ShortcutSettings bind:this={shortcuts} {settings} {save} {highlight} />
             {:else if activeTab === 'clipboard'}
-              <ClipboardSettings {settings} {save} bind:recentApps />
+              <ClipboardSettings {settings} {save} {highlight} {apps} {match} />
             {:else if activeTab === 'devices'}
-              <DeviceSettings />
+              <DeviceSettings {highlight} />
             {:else if activeTab === 'phone'}
               <PhoneSettings
                 focusAction={() => !query && (initialTab === 'phone' || !sidebar.isSearching())}
@@ -363,6 +557,7 @@
             {:else if activeTab === 'storage'}
               <StorageSettings
                 bind:this={storage}
+                {highlight}
                 {currentDataPath}
                 {loadingDataPath}
                 {dataPathError}
@@ -371,7 +566,7 @@
                 {changeDataLocation}
               />
             {:else if activeTab === 'about'}
-              <AboutSection {settings} {save} />
+              <AboutSection {settings} {save} {highlight} />
             {/if}
           </div>{/key}
       {:else}
@@ -430,7 +625,6 @@
 <style>
   .settings-shell {
     --settings-segment-track: var(--qb-hover);
-    --settings-card-shadow: none;
     display: grid;
     grid-template-columns: min(43%, 352px) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -478,11 +672,11 @@
     padding: 8px 0;
     min-height: 54px;
   }
-  .pane :global(.space-y-6 > *) {
+  .pane :global(.settings-sections > *) {
     margin-block-end: 14px;
   }
-  .pane :global(.space-y-6 > section > h3) {
-    padding-inline: 0;
+  .pane :global(.settings-sections > section > h3) {
+    line-height: calc(4 / 3);
     font-size: 12.5px;
     font-weight: 500;
     margin-bottom: 4px;
@@ -513,12 +707,6 @@
     max-width: 100%;
     flex-wrap: wrap;
   }
-  .pane :global(button[role='radio']) {
-    font-weight: 400;
-    font-size: 13px;
-    line-height: 1.5;
-    padding: 5px 10px;
-  }
   .pane :global(button.border:not(.settings-no-press)) {
     border-color: transparent;
     background: var(--qb-hover);
@@ -545,10 +733,6 @@
     main,
     h2 {
       padding-inline: 12px;
-    }
-    .pane :global(button[role='radio']) {
-      font-size: 12px;
-      padding: 5px 7px;
     }
   }
   @media (max-width: 470px) {

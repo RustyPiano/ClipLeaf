@@ -138,6 +138,25 @@ test('saving rich text creates a separate plain copy and undo removes only the c
   await expect(panel.getByRole('button', { name: 'Paste as plain text' })).toBeVisible();
 });
 
+test('oversized repeated template input keeps the last valid value for paste', async ({ page }) => {
+  await showTemplate(page, '{{Name}}'.repeat(100));
+  await page.keyboard.press('Enter');
+  const field = page.locator('aside textarea').first();
+  await field.fill('Jay');
+  await field.evaluate((input: HTMLTextAreaElement) => {
+    input.value = 'x'.repeat(500001);
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  await expect(page.getByText('Merged content cannot exceed 50 MB.')).toBeVisible();
+  await expect(field).toHaveValue('Jay');
+  await field.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip'))[0]?.args.templateText)
+    .toBe('Jay'.repeat(100));
+  await expect(field).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'wait' });
+});
+
 test('Tab and Shift+Tab visit a repeated template field once', async ({ page }) => {
   await showTemplate(page, '{{Name}} {{City}} {{Name}} {{Date of visit}}');
   await page.keyboard.press('Enter');

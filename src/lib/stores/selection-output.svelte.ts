@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { untrack } from 'svelte';
 import { i18n } from '$lib/i18n';
 import type { ClipItem } from '$lib/types';
-import { userError } from '$lib/utils/user-error';
+import { MERGE_LIMIT_ERROR } from '$lib/utils/user-error';
 import {
   canBeTemplate,
   fillTemplate,
@@ -13,7 +13,6 @@ import {
   type Template,
 } from '$lib/utils/template';
 import { selectionStore } from './selection.svelte';
-import { toastStore } from './toast.svelte';
 
 export function selectionKind(items: ClipItem[]) {
   if (items.length < 2) return 'single';
@@ -39,13 +38,20 @@ class SelectionOutput {
     localStorage.setItem('action-option-stitch', value ? '1' : '0');
   }
   pending = $state(false);
-  private loadError = $state('');
-  error = $derived(this.loadError || this.expansionError());
-
-  private expansionError() {
+  private loadError = $state.raw<unknown>();
+  get error() {
     const template = this.template;
-    return template && !templateFits(template, this.values) ? i18n.t.mergeTooLarge : '';
+    return (
+      this.loadError ??
+      (template && !templateFits(template, this.values) ? MERGE_LIMIT_ERROR : undefined)
+    );
   }
+
+  preview = async () => {
+    await this.read();
+    if (this.error) throw this.error;
+    return this.text;
+  };
 
   private texts = new Map<string, { timestamp: number; text: Promise<string> }>();
   private words: ClipItem[] = [];
@@ -62,13 +68,21 @@ class SelectionOutput {
       this.pending = true;
       this.request = this.load(words)
         .catch((error) => {
-          if (this.words === words) this.loadError = userError(error);
+          if (this.words === words) this.loadError = error;
         })
         .finally(() => {
           if (this.words === words) this.pending = false;
         });
     }
     return this.request;
+  }
+
+  async check(revision: number) {
+    const request = this.read();
+    await request;
+    if (this.request !== request || !selectionStore.isCurrentUse(revision)) return false;
+    if (this.error) throw this.error;
+    return true;
   }
 
   get separator() {
@@ -108,14 +122,6 @@ class SelectionOutput {
 
   text = $derived(this.error ? '' : this.lines.join(this.separator));
 
-  async check(revision: number) {
-    const request = this.read();
-    await request;
-    if (this.request !== request || !selectionStore.isCurrentUse(revision)) return false;
-    if (this.error) toastStore.add(this.error, 'error');
-    return !this.error;
-  }
-
   refresh(items: ClipItem[]) {
     selectionStore.pendingTake = undefined;
     const words = items.filter((item) => item.contentType === 'text');
@@ -127,7 +133,7 @@ class SelectionOutput {
     this.entries = [];
     this.request = words.length ? undefined : Promise.resolve();
     this.pending = false;
-    this.loadError = '';
+    this.loadError = undefined;
     if (!words.some(canBeTemplate)) {
       this.fields = [];
       this.values = [];
@@ -137,8 +143,7 @@ class SelectionOutput {
 
   private async load(items: ClipItem[]) {
     if (items.reduce((size, item) => size + item.contentBytes, 0) > MAX_MERGE_BYTES) {
-      this.loadError = i18n.t.mergeTooLarge;
-      return;
+      throw new Error(MERGE_LIMIT_ERROR);
     }
     const missing = items.filter(({ id }) => !this.texts.has(id));
     if (missing.length) {

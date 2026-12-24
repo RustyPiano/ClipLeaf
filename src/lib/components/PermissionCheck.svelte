@@ -1,7 +1,5 @@
-<script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+<script lang="ts" module>
   import { invoke } from '@tauri-apps/api/core';
-  import { listen } from '@tauri-apps/api/event';
   import { SEARCH_INPUT_ID } from '$lib/constants';
   import { i18n } from '$lib/i18n';
   import { guide } from '$lib/i18n/guide';
@@ -9,6 +7,21 @@
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
+  export const accessibility = $state<{ granted: boolean | null }>({
+    granted: isMac ? null : true,
+  });
+
+  export async function openAccessibilitySettings() {
+    try {
+      await invoke('open_accessibility_settings');
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    }
+  }
+</script>
+
+<script lang="ts">
+  import { onMount, type Snippet } from 'svelte';
   import Button from './ui/Button.svelte';
   import { AlertTriangle, RefreshCw } from 'lucide-svelte';
 
@@ -16,8 +29,6 @@
 
   let isChecking = $state(true);
   let errorMessage = $state('');
-
-  let hasAccessibility = $state(true);
 
   async function checkPermission() {
     isChecking = true;
@@ -31,23 +42,6 @@
     }
   }
 
-  async function checkAccessibility() {
-    if (!isMac || !clipboardStore.autoPaste) return;
-    try {
-      hasAccessibility = await invoke<boolean>('check_accessibility_permission');
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-    }
-  }
-
-  async function openAccessibilitySettings() {
-    try {
-      await invoke('open_accessibility_settings');
-    } catch (e) {
-      toastStore.add(userError(e), 'error');
-    }
-  }
-
   async function useCopyOnly() {
     await clipboardStore.completeOnboarding(false);
     if (!clipboardStore.autoPaste) {
@@ -55,27 +49,10 @@
     }
   }
 
-  onMount(() => {
-    checkPermission();
-
-    if (!isMac) return;
-    const subscription = listen('accessibility-permission-required', () => {
-      hasAccessibility = false;
-    });
-    return () => void subscription.then((stop) => stop());
-  });
-
-  $effect(() => {
-    void checkAccessibility();
-  });
+  onMount(() => void checkPermission());
 </script>
 
-<svelte:window
-  onfocus={() => {
-    void checkPermission();
-    void checkAccessibility();
-  }}
-/>
+<svelte:window onfocus={checkPermission} />
 
 {#snippet notice(title: string, desc: string, hint: string, actions: Snippet)}
   <div class="mx-3 mt-3 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
@@ -113,6 +90,6 @@
   {@render notice(t.clipboardAccessTitle, errorMessage, t.clipboardAccessHint, clipboardActions)}
 {/if}
 
-{#if clipboardStore.autoPaste && !hasAccessibility}
+{#if clipboardStore.autoPaste && accessibility.granted === false}
   {@render notice(t.accessibilityTitle, t.accessibilityDesc, '', accessibilityActions)}
 {/if}

@@ -41,7 +41,7 @@ export interface Action {
   optionPinyin?: string[];
   outputFile?: string;
   imagePreview?: (option: number, signal: AbortSignal) => Promise<ImagePreview | undefined>;
-  preview?: (option?: number) => string | Promise<string | null>;
+  preview?: (option?: number) => string | Promise<string>;
   compareOriginal?: boolean;
   options?: string[];
   availableOptions?: number;
@@ -368,7 +368,7 @@ function imageActions(item: ClipItem, imageText: ClipDetail['imageText'] | undef
       )
     : undefined;
   const scan = textResult('scan', name('识别二维码', 'Read QR code'), 'shi bie er wei ma', () =>
-    clipActions.decodeQrCode(item.id)
+    invoke<string | null>('decode_qr_code', { id: item.id }).then((text) => text ?? '')
   );
   return { recognized, scan };
 }
@@ -803,13 +803,7 @@ export function primarySelectionAction(items: ClipItem[]): Action {
             : t.mergeCopy,
       pinyin: store.autoPaste ? 'he bing zhan tie' : 'he bing fu zhi',
       take: 'default',
-      preview:
-        kind === 'bundle'
-          ? undefined
-          : async () => {
-              await selectionOutput.read();
-              return selectionOutput.error ? null : selectionOutput.text;
-            },
+      preview: kind === 'bundle' ? undefined : selectionOutput.preview,
       run: (mode) => clipActions.useSelectedClips(mode),
     };
   }
@@ -830,8 +824,7 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
     const withFiles = items.filter((item) => item.contentType !== 'image');
     const includePaths = withFiles.some((item) => item.contentType === 'files');
     const cells = async () => {
-      await selectionOutput.read();
-      if (selectionOutput.error) throw new Error(selectionOutput.error);
+      await selectionOutput.preview();
       if (!includePaths) return selectionOutput.lines;
       const values = await invoke<string[]>('preview_table_cells', {
         ids: withFiles.map((item) => item.id),
@@ -885,10 +878,7 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
         label: name('转为文件', 'Convert to file'),
         pinyin: 'zhuan wei wen jian',
         take: 'default',
-        preview: async () => {
-          await selectionOutput.read();
-          return selectionOutput.error ? null : selectionOutput.text;
-        },
+        preview: selectionOutput.preview,
         run: (mode) => clipActions.useSelectedClips(mode, { fileName: outputFile }),
       });
     }

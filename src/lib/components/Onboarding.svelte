@@ -8,6 +8,7 @@
   import picture from '../../assets/practice.jpg';
   import { practice } from '$lib/stores/practice.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
+  import { accessibility, openAccessibilitySettings } from './PermissionCheck.svelte';
   import Button from './ui/Button.svelte';
   import { i18n } from '$lib/i18n';
   import { guide } from '$lib/i18n/guide';
@@ -30,7 +31,6 @@
   const labels = $derived(guide[i18n.locale]);
   const shortcutKeys = $derived(formatShortcut(clipboardStore.globalShortcut));
 
-  let hasAccessibility = $state<boolean | null>(isMac ? null : true);
   let saving = $state(false);
   type Sample = 'address' | 'link' | 'image';
   const examples = ['address', 'link', 'image'] as const;
@@ -62,7 +62,6 @@
   }
 
   onMount(() => {
-    void checkAccessibility();
     invoke('show_quickbar').catch((error) => toastStore.add(userError(error), 'error'));
     const subscription = listen('onboarding-open', showRecent);
     return () => {
@@ -72,26 +71,6 @@
     };
   });
 
-  async function checkAccessibility() {
-    if (!isMac) return;
-    try {
-      hasAccessibility = await invoke<boolean>('check_accessibility_permission');
-    } catch (error) {
-      hasAccessibility = false;
-      toastStore.add(userError(error), 'error');
-    }
-  }
-
-  async function start() {
-    if (hasAccessibility === null) return;
-    if (hasAccessibility) return finish(true);
-    try {
-      await invoke('open_accessibility_settings');
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-    }
-  }
-
   async function finish(autoPaste: boolean) {
     if (saving) return;
     saving = true;
@@ -99,8 +78,6 @@
     saving = false;
   }
 </script>
-
-<svelte:window onfocus={checkAccessibility} />
 
 <section aria-labelledby="onboarding-title" class="welcome" hidden={practice.open}>
   <div class="practice">
@@ -153,8 +130,8 @@
     {/if}
 
     <div class="flex w-full flex-wrap items-center justify-end gap-3">
-      {#if isMac && hasAccessibility !== null}
-        {#if !hasAccessibility}
+      {#if isMac && accessibility.granted !== null}
+        {#if !accessibility.granted}
           <span class="min-w-40 flex-1 text-xs text-muted-foreground">
             {t.welcomeAccessibilityDesc}
           </span>
@@ -166,13 +143,16 @@
       <Button
         id={ONBOARDING_START_ID}
         class="rounded-[9px]"
-        onclick={start}
+        onclick={() => {
+          if (accessibility.granted !== null)
+            void (accessibility.granted ? finish(true) : openAccessibilitySettings());
+        }}
         disabled={saving}
-        aria-disabled={hasAccessibility === null || saving}
+        aria-disabled={accessibility.granted === null || saving}
       >
-        {hasAccessibility === null
+        {accessibility.granted === null
           ? t.checking
-          : hasAccessibility
+          : accessibility.granted
             ? t.getStarted
             : labels.enablePaste}
       </Button>

@@ -13,9 +13,6 @@ export function remoteMessage(notice: RemoteNotice, device: string) {
 export const previewLabels = {
   'zh-CN': {
     back: '返回列表',
-    pasteSelection: '粘贴已选项',
-    copySelection: '复制已选项',
-    merge: '{action} {n} 项',
     missing: '文件不可用',
     offline: '「{name}」不在线，联网后可取用',
     deleted: '原电脑上的文件已删除',
@@ -31,9 +28,6 @@ export const previewLabels = {
   },
   en: {
     back: 'Back to list',
-    pasteSelection: 'Paste selected item',
-    copySelection: 'Copy selected item',
-    merge: '{action} · {n}',
     missing: 'File unavailable',
     offline: '{name} is offline. Bring it online to use.',
     deleted: 'Original file was deleted',

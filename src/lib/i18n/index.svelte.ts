@@ -103,13 +103,8 @@ const zh = {
   copyOnce: '复制一次',
   confirmShrinkHistory: '将立即删除最早的 {count} 条未收藏记录，删除后无法恢复。',
   autoPaste: '自动粘贴',
-  autoPasteDesc: '选中内容后自动粘贴到原应用。关闭后仅复制。',
   pasteFormat: '粘贴格式',
-  pasteFormatOriginal: '保留原格式',
-  pasteFormatOriginalDesc: '保留字体、颜色等格式。',
-  pasteFormatTakePlain: '仅在 ClipLeaf 中去除格式',
   pasteFormatTakePlainDesc: '通过 ClipLeaf 复制或粘贴时使用纯文本，系统粘贴不受影响。',
-  pasteFormatGlobalPlain: '始终使用纯文本',
   pasteFormatGlobalPlainDesc:
     '复制时自动去除格式，直接使用系统粘贴也是纯文本。未被记录的内容除外。',
   ignoreConcealed: '不记录系统标记的敏感内容',
@@ -171,8 +166,6 @@ const zh = {
   clipboardAccessDesc: 'ClipLeaf 暂时无法读取系统剪贴板，新复制的内容可能不会被记录。',
   clipboardAccessHint: '请稍后重试；若持续出现，检查是否有其他剪贴板工具正在占用剪贴板。',
   recheck: '重新检查',
-  details: '查看详情',
-  errorLabel: '错误',
 
   accessibilityTitle: '允许自动粘贴',
   accessibilityDesc: '在系统设置中开启 ClipLeaf 的辅助功能权限。未授权时仍可正常复制。',
@@ -180,7 +173,6 @@ const zh = {
 
   paste: '粘贴',
   slot: '快速选择',
-  switchPanel: '切换',
   close: '关闭',
   reorder: '排序',
   pastePlain: '纯文本粘贴',
@@ -193,8 +185,6 @@ const zh = {
   ignoredAppsDesc: '应用名称或标识匹配任一已开启的规则时，不记录复制内容。',
   ignoredAppsPlaceholder: '输入应用名称，如 1Password',
   addIgnoredApp: '添加',
-  removeIgnoredApp: '移除',
-  noIgnoredApps: '尚未添加应用',
 
   skipSecrets: '自动跳过疑似密钥',
   skipSecretsDesc: '不记录疑似私钥、API 密钥等敏感内容。',
@@ -285,13 +275,8 @@ const zh = {
   plainTextFormat: '纯文本',
   colorPreview: '颜色',
   shortcutsTitle: '快捷键',
-  welcomeTitle: '欢迎使用 ClipLeaf',
-  welcomeIntro: '随时找回复制过的文字、图片和文件。',
   welcomeAccessibilityDesc: '允许 ClipLeaf 使用辅助功能，即可将内容粘贴到原应用。',
-  welcomeAccessibilityGranted: '已允许',
   grantAccess: '授权',
-  welcomeTryTitle: '试一试',
-  welcomeTryDesc: '复制任意内容，按回车粘贴，按 {shortcut} 收藏。',
   getStarted: '开始使用',
   emptyHistoryHint: '复制任意文字、图片或文件，它会出现在这里。',
   newVersionBadge: '新版本 {version}',
@@ -465,14 +450,9 @@ const en: Translations = {
   confirmShrinkHistory:
     'The oldest {count} non-favorite items will be deleted now. This cannot be undone.',
   autoPaste: 'Auto-paste',
-  autoPasteDesc: 'Paste the selected item into the app you were using. Turn off to copy only.',
   pasteFormat: 'Paste format',
-  pasteFormatOriginal: 'Keep original formatting',
-  pasteFormatOriginalDesc: 'Keep fonts, colors, and other formatting.',
-  pasteFormatTakePlain: 'Plain text only in ClipLeaf',
   pasteFormatTakePlainDesc:
     'Use plain text when copying or pasting from ClipLeaf. Your usual Paste command keeps the original formatting.',
-  pasteFormatGlobalPlain: 'Always use plain text',
   pasteFormatGlobalPlainDesc:
     'Strip formatting when ClipLeaf records a copy, even for pastes outside ClipLeaf. Items excluded from history keep their formatting.',
   ignoreConcealed: 'Skip content marked as sensitive',
@@ -537,8 +517,6 @@ const en: Translations = {
   clipboardAccessHint:
     'Try again shortly. If it keeps happening, check whether another clipboard tool is holding the clipboard.',
   recheck: 'Re-check',
-  details: 'Details',
-  errorLabel: 'Error',
 
   accessibilityTitle: 'Allow auto-paste',
   accessibilityDesc:
@@ -547,7 +525,6 @@ const en: Translations = {
 
   paste: 'Paste',
   slot: 'Quick select',
-  switchPanel: 'Switch',
   close: 'Close',
   reorder: 'Reorder',
   pastePlain: 'Paste as plain text',
@@ -560,8 +537,6 @@ const en: Translations = {
   ignoredAppsDesc: 'Skip recording when the app name or ID matches any enabled rule.',
   ignoredAppsPlaceholder: 'App name, e.g. 1Password',
   addIgnoredApp: 'Add',
-  removeIgnoredApp: 'Remove',
-  noIgnoredApps: 'No apps added',
 
   skipSecrets: 'Skip likely secrets',
   skipSecretsDesc: 'Skip items that look like private keys, API keys, or other secrets.',
@@ -654,14 +629,9 @@ const en: Translations = {
   plainTextFormat: 'Plain text',
   colorPreview: 'Color',
   shortcutsTitle: 'Shortcuts',
-  welcomeTitle: 'Welcome to ClipLeaf',
-  welcomeIntro: 'Find the text, images, and files you copied.',
   welcomeAccessibilityDesc:
     'Allow ClipLeaf to use Accessibility to paste into the app you were using.',
-  welcomeAccessibilityGranted: 'Allowed',
   grantAccess: 'Grant access',
-  welcomeTryTitle: 'Try it',
-  welcomeTryDesc: 'Copy anything. Press Enter to paste or {shortcut} to save a favorite.',
   getStarted: 'Get started',
   emptyHistoryHint: 'Copy any text, image, or file and it shows up here.',
   newVersionBadge: 'Version {version} available',

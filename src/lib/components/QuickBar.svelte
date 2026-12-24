@@ -52,7 +52,7 @@
   import ClipList from './quickbar/ClipList.svelte';
   import SearchBar from '$lib/components/SearchBar.svelte';
   import ClipPreview from '$lib/components/ClipPreview.svelte';
-  import PermissionCheck from '$lib/components/PermissionCheck.svelte';
+  import PermissionCheck, { accessibility } from '$lib/components/PermissionCheck.svelte';
   import Onboarding from '$lib/components/Onboarding.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import SettingsPage from './settings/SettingsPage.svelte';
@@ -953,6 +953,23 @@
     }
   }
 
+  const needsAccessibility = $derived(
+    isMac &&
+      clipboardStore.settingsLoaded &&
+      (!clipboardStore.onboardingCompleted || clipboardStore.autoPaste || view.kind === 'settings')
+  );
+  async function checkAccessibility() {
+    if (!needsAccessibility) return;
+    try {
+      accessibility.granted = await invoke<boolean>('check_accessibility_permission');
+    } catch (error) {
+      if (!clipboardStore.onboardingCompleted) accessibility.granted = false;
+      reportError(error);
+    }
+  }
+
+  $effect(() => void checkAccessibility());
+
   onMount(() => {
     document.documentElement.classList.add('quickbar-window');
     void clipboardStore.initialize().then(() => {
@@ -969,6 +986,7 @@
         clipDetails.updateProgress(payload)
       ),
       listen<boolean>('capture-failed', ({ payload }) => (captureFailed = payload)),
+      listen('accessibility-permission-required', () => (accessibility.granted = false)),
       listen('shortcuts-registered', () => void checkShortcuts()),
       listen<number>('sequence-paused', ({ payload: count }) => {
         if (!quickbarOpen) return;
@@ -1119,6 +1137,7 @@
   }}
   onpointerdown={handleWindowPointerDown}
   onfocus={() => {
+    void checkAccessibility();
     fileRefresh++;
     targetRevision++;
   }}
@@ -1159,7 +1178,7 @@
         {i18n.locale === 'zh-CN' ? '条' : displayItems.length === 1 ? 'item' : 'items'}
       </span>
     {/if}
-    <div class="qb-controls flex shrink-0 items-center text-[12px]">
+    <div class="flex shrink-0 items-center text-[12px]">
       {#if clipboardStore.update?.latestVersion}
         <button
           type="button"

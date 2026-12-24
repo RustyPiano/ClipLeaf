@@ -86,8 +86,6 @@
 
   --scrollbar-thumb: rgba(0, 0, 0, 0.16);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.3);
-  --settings-sidebar: #f3f3f4;
-  --settings-card-shadow: 0 1px 2px rgb(0 0 0 / 3.5%);
   --settings-switch-off: rgba(0, 0, 0, 0.16);
   --settings-segment-track: rgba(0, 0, 0, 0.055);
   --settings-segment-active: #ffffff;
@@ -150,8 +148,6 @@
 
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
-  --settings-sidebar: #17171a;
-  --settings-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --settings-switch-off: rgba(255, 255, 255, 0.18);
   --settings-segment-track: rgba(255, 255, 255, 0.07);
   --settings-segment-active: #46464d;
@@ -214,8 +210,6 @@
 
   --scrollbar-thumb: rgba(130, 68, 90, 0.18);
   --scrollbar-thumb-hover: rgba(130, 68, 90, 0.34);
-  --settings-sidebar: #f6eff2;
-  --settings-card-shadow: 0 1px 2px rgb(110 50 72 / 5%);
   --settings-switch-off: rgba(110, 50, 72, 0.17);
   --settings-segment-track: rgba(110, 50, 72, 0.065);
   --settings-segment-active: #fffdfe;
@@ -553,11 +547,6 @@ html.quickbar-window body {
   border-radius: 9999px;
 }
 
-.qb-progress::-moz-progress-bar {
-  background: var(--qb-progress-fill);
-  border-radius: 9999px;
-}
-
 .qb-progress:indeterminate {
   background-image: linear-gradient(
     90deg,
@@ -572,10 +561,6 @@ html.quickbar-window body {
 }
 
 .qb-progress:indeterminate::-webkit-progress-value {
-  background: transparent;
-}
-
-.qb-progress:indeterminate::-moz-progress-bar {
   background: transparent;
 }
 
@@ -734,32 +719,6 @@ summary:active {
   transform: scale(1.1);
 }
 
-.settings-slider::-moz-range-track {
-  height: 4px;
-  border-radius: 9999px;
-  background: var(--settings-slider-track);
-}
-
-.settings-slider::-moz-range-progress {
-  height: 4px;
-  border-radius: 9999px;
-  background: var(--primary);
-}
-
-.settings-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border-radius: 9999px;
-  background: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.14);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 16%);
-}
-
-.dark .settings-slider::-moz-range-thumb {
-  background: #f4f4f5;
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
 .settings-dialog {
   margin: auto;
   border-radius: 0.75rem;
@@ -854,10 +813,6 @@ summary:active {
   }
 
   .qb-progress::-webkit-progress-value {
-    transition: inline-size 160ms ease-out;
-  }
-
-  .qb-progress::-moz-progress-bar {
     transition: inline-size 160ms ease-out;
   }
 

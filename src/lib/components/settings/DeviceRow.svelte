@@ -60,7 +60,7 @@
   }
 </script>
 
-<div class="flex items-center gap-3.5 px-4 py-3.5 sm:px-5">
+<div class="flex items-center gap-3.5">
   {#if remote}
     <Monitor class="h-5 w-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
   {:else}

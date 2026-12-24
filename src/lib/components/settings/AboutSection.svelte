@@ -21,7 +21,7 @@
   import appIcon from '../../../../src-tauri/icons/128x128.png';
   import type { SettingsControls, UpdateInfo, UpdateProgress } from '$lib/types';
 
-  let { settings, save }: SettingsControls = $props();
+  let { settings, save, highlight }: SettingsControls = $props();
 
   const t = $derived(i18n.t);
 
@@ -128,9 +128,9 @@
   }
 </script>
 
-<div class="space-y-6">
+<div class="settings-sections">
   <div class="settings-rows divide-y divide-border">
-    <div class="flex items-center gap-2 px-4 py-4 sm:gap-4 sm:px-5">
+    <div {@attach highlight(t.checkUpdate)} class="flex items-center gap-2 sm:gap-4">
       <img src={appIcon} alt="" class="size-8 sm:size-12 shrink-0 rounded-xl shadow-xs" />
       <div class="min-w-0 flex-1 space-y-0.5">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -231,7 +231,7 @@
       </div>
     </div>
     {#if status?.available && status.body && !status.readyToRestart}
-      <div class="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40 p-3">
+      <div class="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40">
         <p class="mb-1 text-xs font-medium text-muted-foreground">{t.releaseNotes}</p>
         <p class="whitespace-pre-wrap text-xs leading-relaxed text-foreground">
           {status.body}
@@ -239,7 +239,10 @@
       </div>
     {/if}
 
-    <label class="flex cursor-pointer items-center justify-between gap-4">
+    <label
+      {@attach highlight(t.autoCheckUpdates)}
+      class="flex cursor-pointer items-center justify-between gap-4"
+    >
       <div class="min-w-0 space-y-0.5">
         <span class="block text-sm font-medium leading-snug text-foreground">
           {t.autoCheckUpdates}
@@ -253,10 +256,10 @@
     </label>
   </div>
 
-  <WhatsNew />
+  <WhatsNew {highlight} />
 
   <section class="space-y-2">
-    <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.diagnostics}</h3>
+    <h3 {@attach highlight(t.diagnostics)} class="text-muted-foreground">{t.diagnostics}</h3>
     <div class="space-y-3">
       <p class="text-xs leading-relaxed text-muted-foreground">{t.diagnosticsDesc}</p>
       <div class="flex flex-wrap items-center gap-2">
@@ -264,17 +267,25 @@
           variant="outline"
           size="sm"
           class="gap-1.5 rounded-lg"
+          {@attach highlight(t.copyDiagnostics)}
           onclick={() => copyDiagnostics()}
         >
           <ClipboardCopy class="h-3.5 w-3.5" aria-hidden="true" />{t.copyDiagnostics}
         </Button>
-        <Button variant="outline" size="sm" class="gap-1.5 rounded-lg" onclick={openLogs}>
+        <Button
+          variant="outline"
+          size="sm"
+          class="gap-1.5 rounded-lg"
+          {@attach highlight(t.openLogs)}
+          onclick={openLogs}
+        >
           <FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />{t.openLogs}
         </Button>
         <Button
           variant="outline"
           size="sm"
           class="gap-1.5 rounded-lg"
+          {@attach highlight(settingsText[i18n.locale].feedback)}
           onclick={() => copyDiagnostics(true)}
           title={settingsText[i18n.locale].feedbackHint}
         >

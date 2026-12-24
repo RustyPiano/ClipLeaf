@@ -1,26 +1,8 @@
-<script lang="ts">
-  import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
-  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
-  import { themeStore } from '$lib/stores/theme.svelte';
-  import { i18n } from '$lib/i18n';
-  import { settingsText } from '$lib/i18n/settings';
-  import Button from '$lib/components/ui/Button.svelte';
-  import Slider from '$lib/components/ui/Slider.svelte';
-  import Switch from '$lib/components/ui/Switch.svelte';
-  import { isMac, isLinux } from '$lib/utils/platform';
-  import { toastStore } from '$lib/stores/toast.svelte';
-  import { userError } from '$lib/utils/user-error';
-  import type { SettingsControls } from '$lib/types';
-
-  let { settings, save, resetSettings }: SettingsControls & { resetSettings: () => void } =
-    $props();
-  const sliding = $state<Record<string, number>>({});
-  const traySliders = [
+<script module lang="ts">
+  export const traySliders = [
     {
       id: 'tray-text-length',
       field: 'trayTextLength',
-      labelKey: 'trayTextLength',
       min: 10,
       max: 200,
       step: 5,
@@ -28,7 +10,6 @@
     {
       id: 'max-pinned',
       field: 'maxPinnedInTray',
-      labelKey: 'maxPinnedInTray',
       min: 0,
       max: 50,
       step: 1,
@@ -36,24 +17,42 @@
     {
       id: 'max-recent',
       field: 'maxRecentInTray',
-      labelKey: 'maxRecentInTray',
       min: 0,
       max: 100,
       step: 1,
     },
   ] as const;
 
-  const t = $derived(i18n.t);
-  const labels = $derived(settingsText[i18n.locale]);
-  let pointer: PointerEvent | undefined;
-  let hasAccess = $state<boolean | null>(null);
-
-  const themes = [
+  export const themes = [
     { value: 'system', labelKey: 'themeSystem' },
     { value: 'light', labelKey: 'themeLight' },
     { value: 'dark', labelKey: 'themeDark' },
     { value: 'light-pink', labelKey: 'themePink' },
   ] as const;
+</script>
+
+<script lang="ts">
+  import { accessibility, openAccessibilitySettings } from '../PermissionCheck.svelte';
+  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
+  import { themeStore } from '$lib/stores/theme.svelte';
+  import { i18n } from '$lib/i18n';
+  import { settingsText } from '$lib/i18n/settings';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Slider from '$lib/components/ui/Slider.svelte';
+  import Switch from '$lib/components/ui/Switch.svelte';
+  import { isLinux } from '$lib/utils/platform';
+  import type { SettingsControls } from '$lib/types';
+
+  let {
+    settings,
+    save,
+    highlight,
+    resetSettings,
+  }: SettingsControls & { resetSettings: () => void } = $props();
+  const sliding = $state<Record<string, number>>({});
+  const t = $derived(i18n.t);
+  const labels = $derived(settingsText[i18n.locale]);
+  let pointer: PointerEvent | undefined;
 
   const languages = $derived([
     { value: 'system', label: t.themeSystem },
@@ -66,26 +65,9 @@
     { value: 'takePlain', label: labels.plain },
     { value: 'globalPlain', label: labels.alwaysPlain },
   ] as const);
-
-  onMount(checkAccess);
-
-  function checkAccess() {
-    if (!isMac) return;
-    invoke<boolean>('check_accessibility_permission')
-      .then((value) => (hasAccess = value))
-      .catch((error) => toastStore.add(userError(error), 'error'));
-  }
-
-  function requestAccess() {
-    invoke('open_accessibility_settings').catch((error) =>
-      toastStore.add(userError(error), 'error')
-    );
-  }
 </script>
 
-<svelte:window onfocus={checkAccess} />
-
-<div class="setting">
+<div class="setting" {@attach highlight(labels.onSelect)}>
   <span id="on-select">{labels.onSelect}</span>
   <SegmentedControl
     labelledBy="on-select"
@@ -96,20 +78,20 @@
     value={settings.autoPaste ? 'paste' : 'copy'}
     onSelect={(mode) => save({ autoPaste: mode === 'paste' })}
   />
-  {#if settings.autoPaste && hasAccess === false}
+  {#if settings.autoPaste && accessibility.granted === false}
     <div role="status" class="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
       <span class="text-muted-foreground">{labels.accessibilityRequired}</span>
       <button
         type="button"
         class="font-medium text-primary underline underline-offset-2"
-        onclick={requestAccess}
+        onclick={openAccessibilitySettings}
       >
         {t.openSettings}
       </button>
     </div>
   {/if}
 </div>
-<div class="setting">
+<div class="setting" {@attach highlight(labels.richContent)}>
   <span id="paste-format-label">{labels.richContent}</span>
   <SegmentedControl
     labelledBy="paste-format-label"
@@ -125,7 +107,7 @@
     </p>
   {/if}
 </div>
-<div class="setting">
+<div class="setting" {@attach highlight(labels.theme)}>
   <span id="theme-label">{labels.theme}</span>
   <div class="themes" role="radiogroup" aria-labelledby="theme-label">
     {#each themes as theme (theme.value)}
@@ -152,7 +134,7 @@
     {/each}
   </div>
 </div>
-<div class="setting">
+<div class="setting" {@attach highlight(t.language)}>
   <span id="lang-label">{t.language}</span>
   <SegmentedControl
     labelledBy="lang-label"
@@ -166,7 +148,10 @@
 </div>
 
 <div class="settings-rows divide-y divide-border">
-  <label class="flex cursor-pointer items-center justify-between gap-4">
+  <label
+    {@attach highlight(t.autostart)}
+    class="flex cursor-pointer items-center justify-between gap-4"
+  >
     <span class="text-sm font-medium leading-snug text-foreground">{t.autostart}</span>
     <Switch
       id="enable-autostart"
@@ -176,10 +161,13 @@
 </div>
 
 <details class="advanced">
-  <summary>{t.settingsTray}</summary>
+  <summary {@attach highlight(t.settingsTray)}>{t.settingsTray}</summary>
   <div class="settings-rows divide-y divide-border">
     {#if !isLinux}
-      <label class="flex cursor-pointer items-center justify-between gap-4">
+      <label
+        {@attach highlight(t.trayClickOpensQuickbar)}
+        class="flex cursor-pointer items-center justify-between gap-4"
+      >
         <div class="min-w-0 space-y-0.5">
           <span class="block text-sm font-medium leading-snug text-foreground">
             {t.trayClickOpensQuickbar}
@@ -195,7 +183,10 @@
         />
       </label>
     {/if}
-    <label class="flex cursor-pointer items-center justify-between gap-4">
+    <label
+      {@attach highlight(labels.trayLabelsOnly)}
+      class="flex cursor-pointer items-center justify-between gap-4"
+    >
       <span class="text-sm font-medium leading-snug text-foreground">
         {labels.trayLabelsOnly}
       </span>
@@ -204,7 +195,10 @@
         bind:checked={() => settings.trayLabelsOnly, (value) => save({ trayLabelsOnly: value })}
       />
     </label>
-    <label class="flex cursor-pointer items-center justify-between gap-4">
+    <label
+      {@attach highlight(labels.hideTrayRecent)}
+      class="flex cursor-pointer items-center justify-between gap-4"
+    >
       <span class="text-sm font-medium leading-snug text-foreground">
         {labels.hideTrayRecent}
       </span>
@@ -215,10 +209,10 @@
     </label>
     {#each traySliders as slider (slider.id)}
       {#if !(slider.field === 'maxRecentInTray' && settings.hideTrayRecent)}
-        <div class="space-y-2">
+        <div {@attach highlight(t[slider.field])} class="space-y-2">
           <div class="flex items-center justify-between gap-3">
             <label for={slider.id} class="text-sm font-medium leading-snug text-foreground">
-              {t[slider.labelKey]}
+              {t[slider.field]}
             </label>
             <span
               class="min-w-9 rounded-md bg-muted px-2 py-0.5 text-center text-xs font-medium tabular-nums text-foreground"
@@ -246,7 +240,7 @@
   </div>
 </details>
 
-<div class="flex flex-wrap items-center justify-between gap-4">
+<div {@attach highlight(t.resetSettings)} class="flex flex-wrap items-center justify-between gap-4">
   <div class="min-w-0 flex-1 space-y-0.5">
     <span class="block text-sm font-medium leading-snug text-foreground">{t.resetSettings}</span>
     <p class="text-xs leading-relaxed text-muted-foreground">{t.resetSettingsDesc}</p>
@@ -254,7 +248,7 @@
   <Button
     variant="outline"
     size="sm"
-    class="shrink-0 rounded-lg hover:border-destructive/40 hover:bg-destructive/8 hover:text-destructive"
+    class="shrink-0 rounded-lg hover:text-destructive"
     onclick={resetSettings}
   >
     {t.reset}
@@ -291,7 +285,6 @@
   .themes label:has(:checked) {
     background: var(--settings-segment-active);
     color: var(--foreground);
-    font-weight: 500;
     box-shadow: var(--settings-segment-shadow);
   }
   .themes label:has(:focus-visible) {

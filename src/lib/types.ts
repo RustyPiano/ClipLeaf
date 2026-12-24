@@ -59,7 +59,10 @@ export interface Toast {
   action?: { label: string; run: () => void };
 }
 
+export type HighlightSetting = (...labels: string[]) => ((node: HTMLElement) => void) | undefined;
+
 export type SettingsControls = {
+  highlight: HighlightSetting;
   settings: Settings;
   save: (
     changes: Partial<Omit<Settings, 'customDataPath' | 'capturePaused' | 'onboardingCompleted'>>

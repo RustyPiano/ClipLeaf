@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { isWindows, isLinux, isMac } from '$lib/utils/platform';
   import { tick } from 'svelte';
   import {
     ArrowLeft,
@@ -14,200 +13,45 @@
   } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import { settingsText } from '$lib/i18n/settings';
-  import { deviceText } from '$lib/i18n/devices';
-  import { phoneText } from '$lib/i18n/phone';
-  import { quickbarLabels } from '$lib/i18n/quickbar';
-  import { quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
   import type { SettingsTab } from '$lib/types';
 
   let {
     activeTab,
     tabLabels,
-    apps,
+    filtered,
     saving,
     onBack,
     onSelect,
     query = $bindable(),
-    empty = $bindable(),
   }: {
     activeTab: SettingsTab;
     tabLabels: Record<SettingsTab, string>;
-    apps: string[];
+    filtered: SettingsTab[];
     saving: boolean;
     onBack: () => void;
     onSelect: (tab: SettingsTab) => void;
     query: string;
-    empty: boolean;
   } = $props();
 
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
-  const tabs = $derived([
-    {
-      id: 'general',
-      icon: Settings,
-      keywords: [
-        t.settingsAppearance,
-        t.autoPaste,
-        t.autostart,
-        t.settingsTray,
-        ...(!isLinux ? [t.trayClickOpensQuickbar, t.trayClickOpensQuickbarDesc] : []),
-        t.trayTextLength,
-        t.maxPinnedInTray,
-        t.maxRecentInTray,
-        t.themeSystem,
-        t.themeLight,
-        t.themeDark,
-        t.themePink,
-        labels.onSelect,
-        labels.richContent,
-        labels.preserve,
-        labels.plain,
-        labels.alwaysPlain,
-        t.pasteFormatTakePlainDesc,
-        t.pasteFormatGlobalPlainDesc,
-        t.resetSettingsDesc,
-        ...(isMac ? [labels.accessibilityRequired] : []),
-        t.themeMode,
-        t.language,
-        t.pasteFormat,
-        t.resetSettings,
-        labels.trayLabelsOnly,
-        labels.hideTrayRecent,
-        '启动 登录 复制 粘贴 格式 纯文本 浅色 深色 粉色 菜单栏 theme language dark light pink paste copy startup tray',
-      ],
-    },
-    {
-      id: 'shortcuts',
-      icon: Keyboard,
-      keywords: [
-        t.openClipLeaf,
-        t.pinnedShortcut,
-        t.previousShortcut,
-        t.previousShortcutHint,
-        ...(isWindows ? [t.winVOpensQuickbar, t.winVOpensQuickbarDesc, 'win+v'] : []),
-        labels.inWindow,
-        labels.switchPanel,
-        ...(Object.keys(quickbarShortcuts) as (keyof typeof quickbarShortcuts)[]).map((key) =>
-          key === 'pause' || key === 'previewShortcut' ? quickbarLabels[i18n.locale][key] : t[key]
-        ),
-        '快捷键 键盘 keyboard shortcut',
-      ],
-    },
-    {
-      id: 'clipboard',
-      icon: ClipboardList,
-      keywords: [
-        t.settingsClipboard,
-        t.retention,
-        t.cleanTrackingLinks,
-        t.maxTextBytes,
-        t.maxImageDimension,
-        labels.historyLimit,
-        t.skipSecrets,
-        t.ignoreConcealed,
-        t.ignoreConcealedDesc,
-        t.skipSecretsDesc,
-        ...(!isLinux
-          ? [
-              t.ignoredApps,
-              t.ignoredAppsDesc,
-              labels.chooseApp,
-              labels.exclusionRules,
-              ...apps,
-              '应用 apps',
-            ]
-          : []),
-        t.cleanTrackingLinksDesc,
-        t.trackingExcludedDomains,
-        t.trackingExcludedDomainsDesc,
-        t.maxTextBytesDesc,
-        t.maxImageDimensionDesc,
-        labels.capacity,
-        labels.links,
-        labels.privacy,
-        labels.month,
-        labels.year,
-        t.noExpiry,
-        t.oneDay,
-        quickbarLabels[i18n.locale].pause,
-        '记录 暂停 保留 密码 隐私 链接 跟踪 域名 容量 限制 history pause retention privacy password tracking limit',
-      ],
-    },
-    {
-      id: 'storage',
-      icon: Database,
-      keywords: [
-        t.selectDataLocation,
-        labels.cleanImages,
-        labels.cleanImagesDesc,
-        t.storageUsage,
-        t.currentLocation,
-        t.changeLocation,
-        t.openFolder,
-        t.favoritesBackup,
-        t.exportFavorites,
-        t.importFavorites,
-        t.clearHistoryTitle,
-        t.clearHistoryAction,
-        t.deleteOldBackups,
-        t.oldBackups,
-        '删除 清空 清理 图片 空间 位置 导出 导入 备份 delete remove clear storage images backup import export',
-      ],
-    },
-    {
-      id: 'phone',
-      icon: Smartphone,
-      keywords: [
-        phoneText[i18n.locale].scan,
-        phoneText[i18n.locale].cardText,
-        phoneText[i18n.locale].disconnect,
-        '扫码 二维码 互传 手机 phone iphone android qr',
-      ],
-    },
-    {
-      id: 'devices',
-      icon: Laptop,
-      keywords: [
-        t.settingsDevices,
-        ...Object.values(deviceText[i18n.locale]).filter((value) => typeof value === 'string'),
-        '设备 同步 电脑 共享 收藏 配对 devices sync pair favorites',
-      ],
-    },
-    {
-      id: 'about',
-      icon: Info,
-      keywords: [
-        t.checkUpdate,
-        t.diagnostics,
-        labels.feedback,
-        t.autoCheckUpdates,
-        t.autoCheckUpdatesDesc,
-        t.copyDiagnostics,
-        t.diagnosticsDesc,
-        t.openLogs,
-        t.installUpdate,
-        t.restartNow,
-        '版本 更新 反馈 日志 诊断 version update feedback log',
-      ],
-    },
-  ] as const);
-  const filtered = $derived(
-    tabs.filter((tab) =>
-      [tabLabels[tab.id], ...tab.keywords]
-        .join(' ')
-        .toLowerCase()
-        .includes(query.trim().toLowerCase())
-    )
-  );
+  const icons = {
+    general: Settings,
+    shortcuts: Keyboard,
+    clipboard: ClipboardList,
+    storage: Database,
+    phone: Smartphone,
+    devices: Laptop,
+    about: Info,
+  };
   function gap(id: SettingsTab, index: number) {
     return index > 0 && !query && (id === 'phone' || id === 'about');
   }
   const offset = $derived.by(() => {
     let y = 0;
     for (const [index, tab] of filtered.entries()) {
-      if (gap(tab.id, index)) y += 13;
-      if (tab.id === activeTab) return y;
+      if (gap(tab, index)) y += 13;
+      if (tab === activeTab) return y;
       y += 40;
     }
     return null;
@@ -224,17 +68,6 @@
     search.focus({ preventScroll: true });
   }
 
-  export function clearQuery() {
-    query = '';
-    empty = false;
-  }
-
-  function filter(value: string) {
-    query = value;
-    empty = !filtered.length;
-    if (filtered.length) onSelect(query.trim() ? filtered[0].id : activeTab);
-  }
-
   async function handleKey(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229 || !filtered.length) return;
     if (event.key === 'Enter' && event.target === search) {
@@ -244,10 +77,10 @@
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const current = filtered.findIndex((tab) => tab.id === activeTab);
+    const current = filtered.indexOf(activeTab);
     const next =
       (current + (event.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length;
-    onSelect(filtered[next].id);
+    onSelect(filtered[next]);
     await tick();
     const currentButton = nav?.querySelector<HTMLButtonElement>('[aria-current]');
     currentButton?.scrollIntoView({ block: 'nearest' });
@@ -276,9 +109,9 @@
       autocomplete="off"
       spellcheck="false"
       oninput={(event) => {
-        if (!(event instanceof InputEvent && event.isComposing)) filter(event.currentTarget.value);
+        if (!(event instanceof InputEvent && event.isComposing)) query = event.currentTarget.value;
       }}
-      oncompositionend={(event) => filter(event.currentTarget.value)}
+      oncompositionend={(event) => (query = event.currentTarget.value)}
       onkeydown={handleKey}
     />
   </div>
@@ -289,17 +122,18 @@
         style:transform={`translateY(${offset}px)`}
         aria-hidden="true"
       ></div>{/if}
-    {#each filtered as tab, i (tab.id)}
+    {#each filtered as tab, i (tab)}
+      {@const Icon = icons[tab]}
       <button
         type="button"
-        aria-current={activeTab === tab.id ? 'page' : undefined}
+        aria-current={activeTab === tab ? 'page' : undefined}
         class="settings-no-press"
-        class:gap={gap(tab.id, i)}
+        class:gap={gap(tab, i)}
         onkeydown={handleKey}
-        onclick={() => onSelect(tab.id)}
+        onclick={() => onSelect(tab)}
       >
-        <tab.icon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span class="truncate">{tabLabels[tab.id]}</span>
+        <Icon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span class="truncate">{tabLabels[tab]}</span>
       </button>
     {/each}
   </nav>

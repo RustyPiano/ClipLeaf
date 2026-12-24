@@ -79,7 +79,9 @@
     return mergeAction?.label ?? (paste ? t.paste : t.copy);
   });
   let imageError = $state('');
-  const error = $derived(stitch ? imageError : selectionOutput.error);
+  const error = $derived(
+    stitch ? imageError : !menuOpen && selectionOutput.error ? userError(selectionOutput.error) : ''
+  );
   let image = $state.raw<ImagePreview>();
   let loadingImage = $state(false);
   const pending = $derived(loadingImage || selectionOutput.pending);

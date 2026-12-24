@@ -27,9 +27,16 @@
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { formatBytes } from '$lib/utils/format-bytes';
   import { RequestSequencer } from '$lib/utils/request-sequencer';
-  import type { BackupFile, ExportResult, ImportResult, StorageUsage } from '$lib/types';
+  import type {
+    HighlightSetting,
+    BackupFile,
+    ExportResult,
+    ImportResult,
+    StorageUsage,
+  } from '$lib/types';
 
   let {
+    highlight,
     currentDataPath,
     loadingDataPath,
     dataPathError,
@@ -37,6 +44,7 @@
     changingDataPath,
     changeDataLocation,
   }: {
+    highlight: HighlightSetting;
     currentDataPath: string;
     loadingDataPath: boolean;
     dataPathError: string;
@@ -266,9 +274,9 @@
   }
 </script>
 
-<div class="space-y-6">
+<div class="settings-sections">
   <section class="space-y-2">
-    <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.storageUsage}</h3>
+    <h3 {@attach highlight(t.storageUsage)} class="text-muted-foreground">{t.storageUsage}</h3>
     <div class="settings-rows divide-y divide-border">
       <div class="space-y-3">
         {#if usageError}
@@ -325,7 +333,7 @@
         {/if}
       </div>
 
-      <div>
+      <div {@attach highlight(labels.cleanImages)}>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0 flex-1 space-y-0.5">
             <span class="block text-sm font-medium leading-snug text-foreground">
@@ -521,7 +529,10 @@
         {/if}
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-3">
+      <div
+        {@attach highlight(t.clearHistoryTitle)}
+        class="flex flex-wrap items-center justify-between gap-3"
+      >
         <div class="min-w-0 flex-1 space-y-0.5">
           <span class="block text-sm font-medium leading-snug text-foreground">
             {t.clearHistoryTitle}
@@ -533,7 +544,7 @@
         <Button
           variant="outline"
           size="sm"
-          class="shrink-0 gap-1.5 rounded-lg border-destructive/30 text-destructive hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive"
+          class="shrink-0 gap-1.5 rounded-lg text-destructive hover:text-destructive"
           disabled={busy || cleaningImages}
           onclick={clearHistory}
         >
@@ -544,7 +555,9 @@
   </section>
 
   <section class="space-y-2">
-    <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.currentLocation}</h3>
+    <h3 {@attach highlight(t.currentLocation)} class="text-muted-foreground">
+      {t.currentLocation}
+    </h3>
     <div class="space-y-3">
       {#if dataPathError}
         <p role="alert" class="cursor-text text-xs leading-relaxed text-destructive select-text">
@@ -593,7 +606,12 @@
   </section>
 
   <section class="space-y-2">
-    <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.favoritesBackup}</h3>
+    <h3
+      {@attach highlight(t.favoritesBackup, ...(backups.length ? [] : [t.oldBackups]))}
+      class="text-muted-foreground"
+    >
+      {t.favoritesBackup}
+    </h3>
     <div class="flex flex-wrap items-center justify-between gap-3">
       <p class="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
         {t.favoritesBackupDesc}
@@ -623,7 +641,7 @@
 
   {#if backups.length}
     <section class="space-y-2">
-      <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.oldBackups}</h3>
+      <h3 {@attach highlight(t.oldBackups)} class="text-muted-foreground">{t.oldBackups}</h3>
       <div class="settings-rows divide-y divide-border">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <p class="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">

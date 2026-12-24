@@ -122,6 +122,52 @@ test('actions transform the full clip beyond the detail limit', async ({ page })
     .toBe('LONG TAIL');
 });
 
+test('failed QR preview explains the unreadable code once in the result', async ({ page }) => {
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = (cmd: string, args: unknown) =>
+      cmd === 'decode_qr_code'
+        ? Promise.reject('Found a QR code but could not read its content')
+        : invoke(cmd, args);
+  });
+  await page.locator('#clip-item-clip-2 .clip-hit').click({ button: 'right' });
+  await page.locator('#action-scan').click();
+  await expect(page.locator('[data-result=scan] [role=status]')).toHaveText(
+    'A QR code was found, but its contents could not be read.'
+  );
+  await expect(page.locator('.qb-toast-pill')).toHaveCount(0);
+});
+
+test('hover keeps the parent menu until ArrowRight opens the submenu', async ({ page }) => {
+  await page.keyboard.press('Shift+F10');
+  const transform = page.locator('#action-transform');
+  await page.clock.install();
+  await transform.hover();
+  await expect(transform).toHaveAttribute('data-active', 'true');
+  await page.clock.fastForward(600);
+  await expect(transform).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#action-upper')).toBeVisible();
+  await expect(transform).toHaveCount(0);
+});
+
+test('moving diagonally from the menu to its result keeps the current action', async ({ page }) => {
+  await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
+  await page.locator('#action-transform').click();
+  const upper = page.locator('#action-upper');
+  await upper.hover();
+  await expect(upper).toHaveAttribute('data-active', 'true');
+  const from = (await upper.boundingBox())!;
+  const x = from.x + from.width - 60;
+  const y = from.y + from.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.move(x + 100, y + 90, { steps: 10 });
+  await expect(page.locator('[data-result=upper]')).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(upper).toHaveAttribute('data-active', 'true');
+});
+
 test('late QR preview cannot take a result after canceling the result', async ({ page }) => {
   await page.evaluate(() => {
     const w = window as any;

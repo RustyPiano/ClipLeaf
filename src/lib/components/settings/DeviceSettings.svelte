@@ -9,13 +9,14 @@
   import { toastStore } from '$lib/stores/toast.svelte';
   import { userError } from '$lib/utils/user-error';
   import { RequestSequencer } from '$lib/utils/request-sequencer';
-  import type { SyncDevice, SyncStatus } from '$lib/types';
+  import type { HighlightSetting, SyncDevice, SyncStatus } from '$lib/types';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import DeviceRow from './DeviceRow.svelte';
   import PairingDialog from './PairingDialog.svelte';
 
+  let { highlight }: { highlight: HighlightSetting } = $props();
   const labels = $derived(deviceText[i18n.locale]);
   const t = $derived(i18n.t);
   const reads = new RequestSequencer();
@@ -316,7 +317,7 @@
   </div>
 {/snippet}
 
-<div class="space-y-6">
+<div class="settings-sections">
   {#if loadError}
     <div class="space-y-4 py-5">
       <div class="flex items-start gap-2.5 text-sm text-destructive">
@@ -332,7 +333,7 @@
     {#if current.devices.length}
       {#if current.receiveToClipboard === null || current.syncFavorites === null}
         {#if !pairing}
-          <div class="space-y-4 py-5">
+          <div {@attach highlight(labels.pasteHere, labels.syncFavorites)} class="space-y-4 py-5">
             <div class="space-y-1">
               <h3 class="text-sm font-semibold text-foreground">{labels.setupTitle}</h3>
               <p class="text-xs leading-relaxed text-muted-foreground">
@@ -349,6 +350,7 @@
       {:else}
         <div class="settings-rows divide-y divide-border">
           <label
+            {@attach highlight(labels.pasteHere)}
             class={[
               'flex items-center justify-between gap-4 ',
               saving ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
@@ -373,7 +375,7 @@
               onchange={(event) => save(event.currentTarget.checked, syncSwitch)}
             />
           </label>
-          <div class="space-y-2.5">
+          <div {@attach highlight(labels.syncFavorites)} class="space-y-2.5">
             <label
               class={[
                 'flex items-center justify-between gap-4',
@@ -402,10 +404,7 @@
             {#if syncSwitch}{@render kept(false)}{/if}
           </div>
           {#if failure && !pairing}
-            <p
-              role="alert"
-              class="flex items-start gap-2.5 px-4 py-3 text-sm text-destructive sm:px-5"
-            >
+            <p role="alert" class="flex items-start gap-2.5 text-sm text-destructive">
               <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span class="leading-relaxed">{failure}</span>
             </p>
@@ -413,7 +412,9 @@
         </div>
       {/if}
       <section class="space-y-2">
-        <h3 class="px-1 text-xs font-medium text-muted-foreground">{labels.computers}</h3>
+        <h3 {@attach highlight(labels.computers)} class="text-muted-foreground">
+          {labels.computers}
+        </h3>
         <div class="settings-rows divide-y divide-border">
           <DeviceRow
             device={current.device}
@@ -432,6 +433,7 @@
       <div class="flex flex-wrap items-center gap-2">
         <Button
           id="add-computer"
+          {@attach highlight(labels.add)}
           disabled={saving}
           size="sm"
           variant="outline"
@@ -443,6 +445,7 @@
         </Button>
         <Button
           id="enter-pairing-code"
+          {@attach highlight(labels.enter)}
           size="sm"
           variant="outline"
           disabled={saving}
@@ -454,7 +457,10 @@
         </Button>
       </div>
     {:else}
-      <div class="py-5">
+      <div
+        {@attach highlight(labels.computers, labels.pasteHere, labels.syncFavorites)}
+        class="py-5"
+      >
         <div class="flex flex-col gap-3.5 sm:flex-row sm:items-start">
           <div
             class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground/80"
@@ -469,6 +475,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <Button
                 id="add-computer"
+                {@attach highlight(labels.add)}
                 disabled={saving}
                 size="sm"
                 class="gap-1.5 rounded-lg"
@@ -479,6 +486,7 @@
               </Button>
               <Button
                 id="enter-pairing-code"
+                {@attach highlight(labels.enter)}
                 size="sm"
                 variant="outline"
                 disabled={saving}

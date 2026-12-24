@@ -20,9 +20,6 @@ export const phoneText = {
     sent: '已发到 {phone}',
     sending: '正在发到 {phone}',
     disconnect: '断开',
-    disconnectPhone: '断开 {phone}',
-    section: '手机',
-    cardTitle: '和手机互传',
     cardText: '用手机相机扫码，互传文字、图片和文件。',
   },
   en: {
@@ -46,9 +43,6 @@ export const phoneText = {
     sent: 'Sent to {phone}',
     sending: 'Sending to {phone}',
     disconnect: 'Disconnect',
-    disconnectPhone: 'Disconnect {phone}',
-    section: 'Phone',
-    cardTitle: 'Share with your phone',
     cardText: 'Scan with your phone camera to send text, images, and files both ways.',
   },
 };

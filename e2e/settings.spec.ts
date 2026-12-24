@@ -1939,6 +1939,32 @@ test('Win+V switch uses Chinese labels on Windows', async ({ page }) => {
   await expect(page.getByText('代替系统剪贴板历史，关闭后恢复', { exact: true })).toBeVisible();
 });
 
+test('search highlights 不清理的网站 without enabling link cleaning', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).settings.locale = 'zh-CN';
+  });
+  await openSettings(page);
+  await page.getByPlaceholder('搜索设置').fill('不清理的网站');
+  const row = page.getByText('不清理的网站', { exact: true }).locator('../..');
+  await expect(row).toBeInViewport();
+  await expect.poll(() => row.evaluate((node) => node.getAnimations().length)).toBeGreaterThan(0);
+  await expect(page.locator('#clean-tracking-links')).not.toBeChecked();
+  expect(await calls(page, 'update_settings')).toEqual([]);
+});
+
+test('search finds recent apps before visiting Clipboard', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mac' });
+  });
+  await openSettings(page);
+  expect(await calls(page, 'recent_source_apps')).toEqual([]);
+  await page.getByPlaceholder('Search settings').fill('Browser');
+  const app = page.getByText('Browser', { exact: true }).locator('xpath=ancestor::li');
+  await expect(app).toBeInViewport();
+  await expect.poll(() => app.evaluate((node) => node.getAnimations().length)).toBeGreaterThan(0);
+  expect(await calls(page, 'recent_source_apps')).toHaveLength(1);
+});
+
 test('settings search, capture pause and yearly expiration use the stored settings', async ({
   page,
 }) => {

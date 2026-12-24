@@ -98,8 +98,7 @@
       }
       const text = await action.preview!(selectedOption);
       if (signal.aborted) return;
-      if (text === null) errorMessage = t.operationFailed;
-      else if (!text && action.id === 'scan') errorMessage = labels.noQr;
+      if (!text && action.id === 'scan') errorMessage = labels.noQr;
       else result = text;
     }
     request = loadPreview(action)

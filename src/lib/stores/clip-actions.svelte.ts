@@ -431,8 +431,13 @@ class ClipActions {
       return false;
     }
     if (selected.some(canBeTemplate)) {
-      if (!(await selectionOutput.check(revision)) || !selectionStore.isCurrentUse(revision))
+      try {
+        if (!(await selectionOutput.check(revision)) || !selectionStore.isCurrentUse(revision))
+          return false;
+      } catch (error) {
+        if (selectionStore.isCurrentUse(revision)) toastStore.add(userError(error), 'error');
         return false;
+      }
       const missing = emptyField(selectionOutput.values, warned);
       if (missing !== undefined) {
         selectionStore.pendingTake = { intent, mode, options, missing };
@@ -478,7 +483,7 @@ class ClipActions {
           if (!selectionStore.isCurrentUse(revision)) return false;
           lines = values.map((value, index) => templates[ids[index]] ?? value);
         } catch (error) {
-          toastStore.add(userError(error), 'error');
+          if (selectionStore.isCurrentUse(revision)) toastStore.add(userError(error), 'error');
           return false;
         }
       }
@@ -510,15 +515,6 @@ class ClipActions {
       toastStore.add(i18n.t.copied, 'success');
     }
     return succeeded;
-  }
-
-  async decodeQrCode(id: string): Promise<string | null> {
-    try {
-      return (await invoke<string | null>('decode_qr_code', { id })) ?? '';
-    } catch (error) {
-      toastStore.add(userError(error), 'error');
-      return null;
-    }
   }
 
   async copyPlainText(text: string): Promise<boolean> {

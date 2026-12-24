@@ -1,19 +1,29 @@
+<script module lang="ts">
+  import { i18n } from '$lib/i18n';
+  import { settingsText } from '$lib/i18n/settings';
+  import { quickbarAction, quickbarLabel, quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
+  import { quickbarLabels } from '$lib/i18n/quickbar';
+  export const windowKeys = Object.keys(quickbarShortcuts) as (keyof typeof quickbarShortcuts)[];
+  export function actionLabel(action: keyof typeof quickbarShortcuts) {
+    if (action === 'pause' || action === 'previewShortcut')
+      return quickbarLabels[i18n.locale][action];
+    if (action === 'switchPanel') return settingsText[i18n.locale].switchPanel;
+    return i18n.t[action];
+  }
+</script>
+
 <script lang="ts">
   import Switch from '$lib/components/ui/Switch.svelte';
   import { onDestroy, tick } from 'svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { i18n } from '$lib/i18n';
-  import { settingsText } from '$lib/i18n/settings';
   import { isMac, isWindows } from '$lib/utils/platform';
   import { X } from 'lucide-svelte';
-  import { quickbarAction, quickbarLabel, quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
-  import { quickbarLabels } from '$lib/i18n/quickbar';
   import { formatShortcut, formatShortcutKey } from '$lib/utils/shortcut';
   import type { SettingsControls } from '$lib/types';
 
-  let { settings, save }: SettingsControls = $props();
+  let { settings, save, highlight }: SettingsControls = $props();
 
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
@@ -27,8 +37,6 @@
   let shortcutTask = Promise.resolve();
   let recordingRevision = 0;
 
-  const windowKeys = Object.keys(quickbarShortcuts) as (keyof typeof quickbarShortcuts)[];
-
   const holdKeys = $derived(
     settings.globalShortcut
       .split('+')
@@ -36,13 +44,6 @@
       .filter((key) => key !== 'Shift')
       .map(formatShortcutKey)
   );
-  function actionLabel(action: keyof typeof quickbarShortcuts) {
-    if (action === 'pause' || action === 'previewShortcut')
-      return quickbarLabels[i18n.locale][action];
-    if (action === 'switchPanel') return labels.switchPanel;
-    return t[action];
-  }
-
   export function isRecording() {
     return !!recording;
   }
@@ -151,11 +152,17 @@
       {@const value = settings[field]}
       {@const active = recording === field}
       {@const clearable = !active && field !== 'globalShortcut' && !!value}
-      <div class="space-y-2.5" role="group" aria-labelledby={field + '-label'}>
+      {@const label = field === 'globalShortcut' ? t.openClipLeaf : t[field]}
+      <div
+        {@attach highlight(label)}
+        class="space-y-2.5"
+        role="group"
+        aria-labelledby={field + '-label'}
+      >
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1 space-y-0.5">
             <span id={field + '-label'} class="block truncate text-sm font-medium leading-snug">
-              {field === 'globalShortcut' ? t.openClipLeaf : t[field]}
+              {label}
             </span>
             {#if field === 'globalShortcut' && holdKeys.length}
               <p class="text-xs leading-snug text-muted-foreground">
@@ -231,7 +238,10 @@
         {/if}
       </div>
       {#if field === 'globalShortcut' && isWindows}
-        <label class="flex cursor-pointer items-center justify-between gap-4">
+        <label
+          {@attach highlight(t.winVOpensQuickbar)}
+          class="flex cursor-pointer items-center justify-between gap-4"
+        >
           <div class="min-w-0 space-y-0.5">
             <span class="block text-sm font-medium leading-snug text-foreground">
               {t.winVOpensQuickbar}
@@ -250,12 +260,15 @@
   </div>
 </section>
 
-<h3 class="mb-1 mt-5 text-xs text-muted-foreground">{labels.inWindow}</h3>
+<h3 {@attach highlight(labels.inWindow)} class="mb-1 mt-5 text-xs text-muted-foreground">
+  {labels.inWindow}
+</h3>
 <div class="divide-y divide-border">
   {#each windowKeys as action (action)}
-    <div class="flex items-center justify-between gap-3 py-1.5">
+    {@const label = actionLabel(action)}
+    <div {@attach highlight(label)} class="flex items-center justify-between gap-3 py-1.5">
       <span>
-        {actionLabel(action)}
+        {label}
       </span>
       <kbd class="kbd-keycap">{quickbarLabel(action)}</kbd>
     </div>

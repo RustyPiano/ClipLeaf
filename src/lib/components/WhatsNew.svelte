@@ -4,9 +4,10 @@
   import { guide } from '$lib/i18n/guide';
   import { userError } from '$lib/utils/user-error';
   import { ChevronRight } from 'lucide-svelte';
+  import type { HighlightSetting } from '$lib/types';
   import Button from './ui/Button.svelte';
 
-  let { onClose }: { onClose?: () => void } = $props();
+  let { onClose, highlight }: { onClose?: () => void; highlight?: HighlightSetting } = $props();
 
   const labels = $derived(guide[i18n.locale]);
   let errorMessage = $state('');
@@ -76,7 +77,7 @@
 {:else}
   <details
     class="group rounded-xl border border-border bg-card text-card-foreground"
-    style:box-shadow="var(--settings-card-shadow)"
+    {@attach highlight?.(labels.whatsNew)}
   >
     <summary
       class="settings-no-press flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3.5 text-sm font-medium sm:px-5"

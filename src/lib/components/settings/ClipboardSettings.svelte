@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { settingsText } from '$lib/i18n/settings';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
@@ -20,8 +19,10 @@
   let {
     settings,
     save,
-    recentApps = $bindable(),
-  }: SettingsControls & { recentApps: string[] } = $props();
+    highlight,
+    apps,
+    match,
+  }: SettingsControls & { apps: string[]; match?: string } = $props();
 
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
@@ -33,20 +34,6 @@
     { value: 365, label: labels.year },
     { value: 0, label: t.noExpiry },
   ]);
-
-  const apps = $derived.by(() => {
-    const names = new Map<string, string>();
-    for (const app of [...recentApps, ...settings.ignoredApps]) names.set(app.toLowerCase(), app);
-    return Array.from(names.values());
-  });
-
-  onMount(() => {
-    if (isMac || isWindows) {
-      void invoke<string[]>('recent_source_apps')
-        .then((names) => (recentApps = names))
-        .catch((error) => toastStore.add(userError(error), 'error'));
-    }
-  });
 
   let newIgnoredApp = $state('');
   let newExcludedDomain = $state('');
@@ -186,10 +173,13 @@
   const maxTextMb = $derived(settings.maxTextBytes / BYTES_PER_MB);
 </script>
 
-<div class="space-y-6">
+<div class="settings-sections">
   <section>
     <div class="settings-rows divide-y divide-border">
-      <label class="flex items-center justify-between gap-3">
+      <label
+        {@attach highlight(quickbarLabels[i18n.locale].pause)}
+        class="flex items-center justify-between gap-3"
+      >
         {quickbarLabels[i18n.locale].pause}
         <Switch
           id="pause-recording"
@@ -198,7 +188,10 @@
           onchange={(event) => togglePause(event.currentTarget.checked)}
         />
       </label>
-      <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <div
+        {@attach highlight(t.retention)}
+        class="flex flex-wrap items-center justify-between gap-2.5"
+      >
         <div class="flex w-full items-baseline justify-between gap-2">
           <span
             id="history-retention-label"
@@ -225,9 +218,12 @@
   </section>
 
   <section class="space-y-2">
-    <h3 class="px-1 text-xs font-medium text-muted-foreground">{labels.privacy}</h3>
+    <h3 {@attach highlight(labels.privacy)} class="text-muted-foreground">{labels.privacy}</h3>
     <div class="settings-rows divide-y divide-border">
-      <label class="flex cursor-pointer items-center justify-between gap-4">
+      <label
+        {@attach highlight(t.ignoreConcealed)}
+        class="flex cursor-pointer items-center justify-between gap-4"
+      >
         <div class="min-w-0 space-y-0.5">
           <span class="block text-sm font-medium leading-snug text-foreground">
             {t.ignoreConcealed}
@@ -240,7 +236,10 @@
         />
       </label>
 
-      <label class="flex cursor-pointer items-center justify-between gap-4">
+      <label
+        {@attach highlight(t.skipSecrets)}
+        class="flex cursor-pointer items-center justify-between gap-4"
+      >
         <div class="min-w-0 space-y-0.5">
           <span class="block text-sm font-medium leading-snug text-foreground">
             {t.skipSecrets}
@@ -256,9 +255,12 @@
   </section>
 
   <section class="space-y-2">
-    <h3 class="px-1 text-xs font-medium text-muted-foreground">{labels.links}</h3>
+    <h3 {@attach highlight(labels.links)} class="text-muted-foreground">{labels.links}</h3>
     <div class="settings-rows divide-y divide-border">
-      <label class="flex cursor-pointer items-center justify-between gap-4">
+      <label
+        {@attach highlight(t.cleanTrackingLinks)}
+        class="flex cursor-pointer items-center justify-between gap-4"
+      >
         <div class="min-w-0 space-y-0.5">
           <span class="block text-sm font-medium leading-snug text-foreground">
             {t.cleanTrackingLinks}
@@ -273,8 +275,8 @@
         />
       </label>
 
-      {#if settings.cleanTrackingLinks}
-        <div class="space-y-3">
+      {#if settings.cleanTrackingLinks || match === t.trackingExcludedDomains}
+        <div {@attach highlight(t.trackingExcludedDomains)} class="space-y-3">
           <div class="space-y-0.5">
             <label
               for="excluded-domain"
@@ -332,9 +334,9 @@
   </section>
 
   <details class="advanced">
-    <summary>{labels.capacity}</summary>
+    <summary {@attach highlight(labels.capacity)}>{labels.capacity}</summary>
     <div class="settings-rows divide-y divide-border">
-      <div class="space-y-2.5">
+      <div {@attach highlight(labels.historyLimit)} class="space-y-2.5">
         <div class="flex items-center justify-between gap-4">
           <label for="max-items" class="text-sm font-medium leading-snug text-foreground">
             {labels.historyLimit}
@@ -388,7 +390,7 @@
         </div>
       </div>
 
-      <div class="flex items-start justify-between gap-4">
+      <div {@attach highlight(t.maxTextBytes)} class="flex items-start justify-between gap-4">
         <div class="min-w-0 space-y-0.5">
           <label
             for="max-text-bytes"
@@ -425,7 +427,7 @@
         />
       </div>
 
-      <div class="flex items-start justify-between gap-4">
+      <div {@attach highlight(t.maxImageDimension)} class="flex items-start justify-between gap-4">
         <div class="min-w-0 space-y-0.5">
           <label
             for="max-image-dimension"
@@ -465,7 +467,7 @@
   </details>
 
   {#if isMac || isWindows}
-    <section class="space-y-3">
+    <section class="space-y-3" {@attach highlight(t.ignoredApps)}>
       <div class="space-y-0.5">
         <label for="ignored-app" class="block text-sm font-medium leading-snug text-foreground">
           {t.ignoredApps}
@@ -500,7 +502,7 @@
         <ul class="divide-y divide-border">
           {#each apps as app (app)}
             {@const icon = appIconStore.get(app)}
-            <li>
+            <li {@attach highlight(app)}>
               <label class="flex min-h-[54px] items-center gap-3">
                 <span class="size-[26px] shrink-0">
                   {#if icon}<img src={icon} alt="" />{/if}

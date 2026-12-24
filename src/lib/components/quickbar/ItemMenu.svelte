@@ -130,6 +130,8 @@
   let layer: HTMLDivElement;
   let closing = false;
 
+  let hoverTimer: ReturnType<typeof setTimeout>;
+
   function hide() {
     closing = true;
     layer.setAttribute('aria-hidden', 'true');
@@ -149,27 +151,16 @@
     input.focus({ preventScroll: true });
   }
   let sliding = $state(false);
-  let hoverTimer: ReturnType<typeof setTimeout>;
-  let lastX = 0;
-  let lastY = 0;
-  const position = $derived.by(() => {
-    let offset = 0;
-    for (const group of visible) {
-      for (const entry of group) {
-        if (entry === active) return offset;
-        offset += 40;
-      }
-      offset += 13;
-    }
-    return 0;
+  let indicator = $state<HTMLDivElement>()!;
+  $effect(() => {
+    void visible;
+    if (!active) return;
+    const row = menu.querySelector<HTMLElement>('[data-active=true]')!;
+    indicator.style.transform = `translateY(${row.offsetTop}px)`;
+    indicator.style.height = row.offsetHeight + 'px';
   });
 
-  onMount(() => {
-    input.focus({ preventScroll: true });
-    return () => {
-      clearTimeout(hoverTimer);
-    };
-  });
+  onMount(() => input.focus({ preventScroll: true }));
 
   function side(_node: HTMLElement) {
     return {
@@ -180,7 +171,6 @@
   }
 
   function filter() {
-    clearTimeout(hoverTimer);
     query = input.value;
     parentId = selectedId = '';
     sliding = false;
@@ -211,32 +201,21 @@
     input.focus();
   }
 
-  function pointer(event: PointerEvent) {
+  function hover(entry: MenuEntry, event: PointerEvent & { currentTarget: HTMLElement }) {
     clearTimeout(hoverTimer);
-    const dx = event.clientX - lastX;
-    const dy = event.clientY - lastY;
-    lastX = event.clientX;
-    lastY = event.clientY;
-    if (layer.inert || event.buttons || event.pointerType !== 'mouse') return;
-    const row = (event.target as Element).closest<HTMLButtonElement>('[role=menuitem]');
-    if (!row || !menu.contains(row)) return;
-    const entry = options.find((candidate) => 'action-' + candidate.id === row.id);
-    if (!entry) return;
+    if (layer.inert || entry.disabled || event.buttons || event.pointerType !== 'mouse') return;
+    const row = event.currentTarget;
     const choose = () => {
-      if (!row.matches(':hover') || layer.inert) return;
+      if (layer.inert || !row.matches(':hover')) return;
       sliding = true;
       selectedId = entry.id;
-      if ('children' in entry)
-        hoverTimer = setTimeout(() => {
-          if (row.matches(':hover') && !layer.inert) openChildren(entry);
-        }, 320);
     };
-    if (dx > 0 && dx >= Math.abs(dy) * 0.3) hoverTimer = setTimeout(choose, 140);
+    if (event.movementX > 0 && event.movementX >= Math.abs(event.movementY) * 0.3)
+      hoverTimer = setTimeout(choose, 140);
     else choose();
   }
 
   function activate(entry: MenuEntry, event?: KeyboardEvent) {
-    clearTimeout(hoverTimer);
     if ('children' in entry) return openChildren(entry);
     if (entry.disabled || clipActions.isUsing) return;
     if (
@@ -347,7 +326,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} onpointermove={pointer} />
+<svelte:window onkeydown={keydown} />
 
 <div
   bind:this={layer}
@@ -406,12 +385,7 @@
       aria-activedescendant={active ? 'action-' + active.id : undefined}
     >
       {#if active}
-        <div
-          class="indicator"
-          class:sliding
-          style:transform={`translateY(${position}px)`}
-          aria-hidden="true"
-        ></div>
+        <div class="indicator" class:sliding bind:this={indicator} aria-hidden="true"></div>
       {/if}
       {#each visible as group, i (group[0].id)}
         {#if i}<hr class="mx-3 my-1.5" />{/if}
@@ -429,6 +403,7 @@
             aria-haspopup={'children' in entry ? 'menu' : undefined}
             class="op"
             class:danger={entry.id === 'delete'}
+            onpointermove={(event) => hover(entry, event)}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => activate(entry)}
           >
@@ -513,8 +488,7 @@
   .indicator {
     position: absolute;
     overflow-anchor: none;
-    inset: 4px 8px auto;
-    height: 40px;
+    inset: 0 8px auto;
     border-radius: 10px;
     background: var(--qb-preview-surface);
     box-shadow:

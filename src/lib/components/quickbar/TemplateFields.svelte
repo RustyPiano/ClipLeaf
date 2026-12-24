@@ -95,7 +95,7 @@
         data-field={part.field}
         data-start={part.start}
         tabindex={part.start === firstOccurrence[part.field] ? 0 : -1}
-        bind:value={values[part.field]}
+        value={values[part.field]}
         onkeydown={key}
         oninput={(event) => {
           const index = Number(event.currentTarget.dataset.field);
@@ -104,7 +104,9 @@
           if (!templateFits(template, next)) {
             event.currentTarget.value = values[index];
             toastStore.add(i18n.t.mergeTooLarge, 'error');
+            return;
           }
+          values[index] = next[index];
           onEdit();
         }}
         autocomplete="off"

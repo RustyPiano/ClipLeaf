@@ -1,13 +1,15 @@
 import { error as logError } from '@tauri-apps/plugin-log';
 import { i18n } from '$lib/i18n';
 
+export const MERGE_LIMIT_ERROR = 'Merge exceeds the 50 MB content limit';
+
 type MessageKey = keyof typeof i18n.t;
 
 function errorKey(message: string, fallback: MessageKey): MessageKey {
   if (message === 'Failed to remove photo location') return 'photoCopyFailed';
   if (message === 'Image exceeds pixel limit') return 'imageTooLarge';
   if (message === 'Merge paste had no text or file clips to merge') return 'mergeUnavailable';
-  if (message.includes('Merge exceeds the 50 MB content limit')) return 'mergeTooLarge';
+  if (message.includes(MERGE_LIMIT_ERROR)) return 'mergeTooLarge';
   if (message === 'Shortcut requires a modifier or function key') return 'shortcutModifierRequired';
   if (message.startsWith('Invalid shortcut:') || message.startsWith('Failed to register shortcut'))
     return 'shortcutUnavailable';

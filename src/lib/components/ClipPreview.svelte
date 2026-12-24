@@ -993,7 +993,7 @@
                     }}
                   >
                     <Icon size={16} class="shrink-0" />
-                    <span class="featured-label truncate">
+                    <span class="truncate">
                       {action.id === 'edit'
                         ? chinese
                           ? '编辑'
