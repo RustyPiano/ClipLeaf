@@ -38,8 +38,6 @@ class SelectionOutput {
     this.direction = value;
     localStorage.setItem('action-option-stitch', value ? '1' : '0');
   }
-  needsInput = $state(false);
-  warnEmpty?: () => Promise<boolean>;
   pending = $state(false);
   private loadError = $state('');
   error = $derived(this.loadError || this.expansionError());
@@ -113,15 +111,9 @@ class SelectionOutput {
   async check(revision: number) {
     const request = this.read();
     await request;
-    if (this.request !== request || !selectionStore.isCurrentUse(revision)) return 'cancelled';
-    if (this.error) {
-      toastStore.add(this.error, 'error');
-      return 'cancelled';
-    }
-    if (this.values.every((value) => value.trim())) return 'ready';
-    const missing = await this.warnEmpty!();
-    if (this.request !== request || !selectionStore.isCurrentUse(revision)) return 'cancelled';
-    return missing ? 'missing' : 'ready';
+    if (this.request !== request || !selectionStore.isCurrentUse(revision)) return false;
+    if (this.error) toastStore.add(this.error, 'error');
+    return !this.error;
   }
 
   refresh(items: ClipItem[]) {
@@ -139,7 +131,6 @@ class SelectionOutput {
     if (!words.some(canBeTemplate)) {
       this.fields = [];
       this.values = [];
-      this.needsInput = false;
     }
     if (!items.length) this.option = 0;
   }

@@ -52,14 +52,10 @@
   const pinLabel = $derived(pinned ? t.batchUnpin : t.batchPin);
   const sequence = $derived(sequenceAction());
   const paste = $derived(clipboardStore.autoPaste);
-  let fields = $state<TemplateFields>();
+  const pendingTake = $derived(selectionStore.pendingSelection);
   const template = $derived(selectionOutput.template);
   const option = $derived(stitch ? Number(selectionOutput.horizontal) : selectionOutput.option);
   const text = $derived(sequential ? '' : selectionOutput.text);
-  export function warnEmpty() {
-    return !fields || fields.warnEmpty();
-  }
-
   const options = $derived(
     stitch
       ? mergeAction?.options
@@ -121,13 +117,8 @@
     loadingImage = true;
     async function generate() {
       try {
-        const result = await clipActions.prepareImage(order, side);
-        const discard = () => clipActions.discardImage(result.token);
-        if (signal.aborted) {
-          discard();
-          return;
-        }
-        signal.addEventListener('abort', discard, { once: true });
+        const result = await clipActions.prepareImage(signal, order, side);
+        if (signal.aborted) return;
         image = result;
         return result;
       } catch (reason) {
@@ -355,7 +346,10 @@
       {:else if template}
         {#key template.fields}
           <TemplateFields
-            bind:this={fields}
+            missing={pendingTake?.missing}
+            onEdit={() => {
+              if (pendingTake) pendingTake.missing = undefined;
+            }}
             {template}
             bind:values={selectionOutput.values}
             onSubmit={(opposite) => clipActions.submitSelection(opposite)}

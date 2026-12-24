@@ -8,7 +8,6 @@ import {
   clipTextPreview,
   fileBasename,
   fileDirname,
-  formatBytes,
   formatClipTime,
   getPinnedDisplayItems,
   getRecentDisplayItems,
@@ -18,6 +17,7 @@ import {
   matchesClipFilter,
   parseColorValue,
 } from '../../src/lib/utils/clip-items';
+import { formatBytes } from '../../src/lib/utils/format-bytes';
 import type { ClipItem } from '../../src/lib/types';
 
 function clip(overrides: Partial<ClipItem>): ClipItem {

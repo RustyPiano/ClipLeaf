@@ -911,6 +911,20 @@ test('Enter reuses a pending stitch preview for the current image order', async 
   expect(await calls(page, 'prepare_image')).toHaveLength(1);
 });
 
+test('closing the selection releases a stitch result that arrives after unmount', async ({
+  page,
+}) => {
+  await page.evaluate(() => ((window as any).holdStitch = true));
+  for (const id of [2, 9]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  await page.waitForFunction(() => !!(window as any).finishStitch);
+  await page.getByRole('combobox').press('Escape');
+  await expect(page.locator('[data-selection]')).toHaveCount(0);
+  await page.evaluate(() => (window as any).finishStitch());
+  await expect
+    .poll(() => calls(page, 'discard_image', 'use_image_result'))
+    .toEqual([{ cmd: 'discard_image', args: { token: 1 } }]);
+});
+
 test('a checked template keeps the filled value when preview is hidden', async ({ page }) => {
   await page.evaluate(() => (window as any).loadTemplate('Hi {{Name}}', ''));
   await page.locator('#clip-item-template .clip-glyph').click();

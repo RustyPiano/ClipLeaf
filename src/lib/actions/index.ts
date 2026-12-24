@@ -40,7 +40,7 @@ export interface Action {
   tablePreview?: () => Promise<string[]>;
   optionPinyin?: string[];
   outputFile?: string;
-  imagePreview?: (option: number) => Promise<ImagePreview>;
+  imagePreview?: (option: number, signal: AbortSignal) => Promise<ImagePreview | undefined>;
   preview?: (option?: number) => string | Promise<string | null>;
   compareOriginal?: boolean;
   options?: string[];
@@ -496,7 +496,8 @@ export function contentActions(
         take: 'default',
         options: ['200 KB', '500 KB', '1 MB'],
         availableOptions,
-        imagePreview: (option) => clipActions.prepareImage([item.id], false, compressionKb[option]),
+        imagePreview: (option, signal) =>
+          clipActions.prepareImage(signal, [item.id], false, compressionKb[option]),
         run: (mode, _, image) =>
           clipActions.useImage(
             image!.token,
@@ -515,8 +516,8 @@ export function contentActions(
       });
   }
   if (full?.contentType === 'files' && !full.truncated) {
-    const missing = clipDetails.missingIndices(item.id);
-    const paths = full.filePaths.filter((_, index) => !missing.has(index));
+    const files = clipDetails.fileInfo(item.id);
+    const paths = full.filePaths.filter((_, index) => !files?.[index]?.missing);
     if (paths.length) {
       const reveal: Action = {
         id: 'reveal',
@@ -532,7 +533,7 @@ export function contentActions(
           pinyin: reveal.pinyin,
           featured: reveal,
           children: full.filePaths.flatMap((path, index) =>
-            missing.has(index)
+            files?.[index]?.missing
               ? []
               : [
                   {
@@ -786,7 +787,7 @@ export function primarySelectionAction(items: ClipItem[]): Action {
       pinyin: 'pin jie tu pian',
       take: 'default',
       options: [name('竖排', 'Vertical'), name('横排', 'Horizontal')],
-      imagePreview: (option) => clipActions.prepareImage(ids, option === 1),
+      imagePreview: (option, signal) => clipActions.prepareImage(signal, ids, option === 1),
       run: (mode, _, image) => clipActions.useImage(image!.token, mode),
     };
   }

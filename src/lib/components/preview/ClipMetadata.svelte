@@ -8,8 +8,8 @@
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { i18n } from '$lib/i18n';
   import { getNow } from '$lib/utils/now.svelte';
-  import { formatBytes, formatClipTime, isSingleUrl } from '$lib/utils/clip-items';
-  import { formatBytes as formatFileSize } from '$lib/utils/format-bytes';
+  import { formatClipTime, isSingleUrl } from '$lib/utils/clip-items';
+  import { formatBytes } from '$lib/utils/format-bytes';
   import { Monitor } from 'lucide-svelte';
 
   const LONG_TEXT_CHARS = 40;
@@ -99,7 +99,7 @@
     } else if (item.contentType === 'files') {
       facts.push({ label: t.files, value: i18n.fileCount(item.fileCount, singleFolder) });
       if (remoteTotalBytes !== null)
-        facts.push({ label: t.infoSize, value: formatFileSize(remoteTotalBytes) });
+        facts.push({ label: t.infoSize, value: formatBytes(remoteTotalBytes) });
     } else if (table) {
       const rows = table.cells.length / table.columns;
       facts.push({

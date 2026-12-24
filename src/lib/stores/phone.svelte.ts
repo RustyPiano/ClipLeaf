@@ -6,6 +6,7 @@ import { phoneText } from '$lib/i18n/phone';
 import { RequestSequencer } from '$lib/utils/request-sequencer';
 import { decodeFilePaths, fileBasename } from '$lib/utils/clip-items';
 import { userError } from '$lib/utils/user-error';
+import { remoteMessage } from '$lib/i18n/preview';
 import { clipDetails, isRemoteFileClip } from './clip-details.svelte';
 import { toastStore } from './toast.svelte';
 import type { ClipItem, PhoneStatus } from '$lib/types';
@@ -187,8 +188,8 @@ class PhoneLink {
         this.preparing.delete(id);
         if (ready === null) return;
         if (!ready) {
-          const reason = clipDetails.message(item);
-          if (reason) toastStore.add(reason, 'error');
+          const notice = clipDetails.remoteNotice(item.id);
+          if (notice) toastStore.add(remoteMessage(notice, item.sourceDevice!), 'error');
           return;
         }
       }

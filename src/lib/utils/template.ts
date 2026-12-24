@@ -70,6 +70,12 @@ export function templateFits(template: Template, values: string[]) {
   return true;
 }
 
+export function emptyField(values: string[], warned?: number) {
+  if (warned !== undefined) return;
+  const index = values.findIndex((value) => !value.trim());
+  if (index >= 0) return index;
+}
+
 export function fillTemplate(template: Template, values: string[]) {
   return template.parts
     .map(({ text, field }) => (field === undefined ? text : values[field]))

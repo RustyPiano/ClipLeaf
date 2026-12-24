@@ -27,27 +27,23 @@
   } from './preview/parts';
   import { onDestroy, untrack, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import type {
-    ClipItem,
-    ClipDetail,
-    PasteMode,
-    PreviewHighlights,
-    RemoteFilesProgress,
-  } from '$lib/types';
+  import type { ClipItem, PasteMode, PreviewHighlights, RemoteFilesProgress } from '$lib/types';
   import { RequestSequencer } from '$lib/utils/request-sequencer';
   import { userError } from '$lib/utils/user-error';
   import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import {
+    AUTO_LOAD_IMAGE_BYTES,
     clipDetails,
     isRemoteFileClip,
     trackSplitContent,
+    trackTransfer,
   } from '$lib/stores/clip-details.svelte';
   import TransferProgress from './TransferProgress.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
-  import { previewLabels } from '$lib/i18n/preview';
+  import { previewLabels, remoteMessage } from '$lib/i18n/preview';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import {
     clipText,
@@ -79,7 +75,6 @@
     WifiOff,
   } from 'lucide-svelte';
 
-  const AUTO_LOAD_IMAGE_BYTES = 4 * 1024 * 1024;
   let {
     item,
     host,
@@ -115,44 +110,22 @@
   } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(previewLabels[i18n.locale]);
-  let detail = $state.raw<ClipDetail | null>(null);
+  const detail = $derived(clipDetails.current);
+  const full = $derived(detail && detail.id === item?.id && 'text' in detail ? detail : null);
   let flipFormat = $state(false);
   const withoutLocation = $derived(!!item && clipDetails.withoutLocation.has(item.id));
-  let loading = $state(false);
+  const loading = $derived(clipDetails.loading);
   let slowLoad = $state(false);
   let body: HTMLDivElement | undefined = $state();
   let actionWidth = $state(0);
   let imagePreview = $state<ImagePreview>();
   let copied = $state<string | number | null>(null);
   let copyTimer: ReturnType<typeof setTimeout>;
-  let autoLoadTimer: ReturnType<typeof setTimeout>;
-  let transferDoneTimer: ReturnType<typeof setTimeout>;
-  let transferCompleted = $state(false);
-  let wasTransferring = false;
-  let trackedTransferId: string | null = null;
-  let detailRequest: Promise<ClipDetail | null> | undefined;
 
   onDestroy(() => {
-    detailRequest = undefined;
     clearTimeout(copyTimer);
-    clearTimeout(transferDoneTimer);
     onTip(null);
   });
-
-  function load(id: string): Promise<ClipDetail | null> {
-    clearTimeout(autoLoadTimer);
-    if (detailRequest) return detailRequest;
-    loading = true;
-    const request = clipDetails.fetchFullClip(id).then((loaded) => {
-      if (request !== detailRequest) return null;
-      detailRequest = undefined;
-      detail = loaded;
-      loading = false;
-      return loaded;
-    });
-    detailRequest = request;
-    return request;
-  }
 
   const itemId = $derived(item?.id ?? null);
   const itemType = $derived(item?.contentType ?? null);
@@ -163,30 +136,14 @@
   const remoteStatus = $derived(remote && item ? clipDetails.remote.get(item.id) : undefined);
   const remoteChanged = $derived(!!remoteStatus?.changed);
   const remoteResumable = $derived(!!remote && !!item && clipDetails.resumable(item.id));
-  const fileMessage = $derived(remote && item ? clipDetails.message(item) : '');
-  const remoteNotice = $derived.by(
-    (): {
-      kind: 'offline' | 'interrupted' | 'deleted' | 'noSpace' | 'error';
-      tone: 'neutral' | 'warn' | 'danger';
-      text: string;
-    } | null => {
-      if (!fileMessage || previewTransfer || !item) return null;
-      if (fileMessage === labels.deleted)
-        return { kind: 'deleted', tone: 'danger', text: fileMessage };
-      if (fileMessage === labels.noSpace)
-        return { kind: 'noSpace', tone: 'danger', text: fileMessage };
-      if (
-        item.sourceDevice &&
-        fileMessage === i18n.format(labels.offline, { name: item.sourceDevice })
-      )
-        return { kind: 'offline', tone: 'neutral', text: fileMessage };
-      if (remoteResumable && (fileMessage === labels.interrupted || fileMessage === labels.paused))
-        return { kind: 'interrupted', tone: 'warn', text: fileMessage };
-      return { kind: 'error', tone: 'danger', text: fileMessage };
-    }
+  const remoteNotice = $derived(
+    remote && item && !previewTransfer ? clipDetails.remoteNotice(item.id) : undefined
+  );
+  const interrupted = $derived(
+    remoteNotice?.kind === 'interrupted' || remoteNotice?.kind === 'paused'
   );
   const partialPercent = $derived.by(() => {
-    if (remoteNotice?.kind !== 'interrupted') return null;
+    if (!interrupted) return null;
     if (!remoteStatus || !remoteStatus.total || !remoteStatus.received) return null;
     return Math.min(
       99,
@@ -198,65 +155,15 @@
   const editingContent = $derived(!!itemId && itemId === clipboardStore.editingClipId);
   const fileMissing = $derived(itemId !== null && clipDetails.fileMissing(itemId));
 
-  $effect(() => {
-    const id = itemId;
-    const transferring = !!previewTransfer && previewTransfer.id === id;
-    const isReady = !!remote && !!ready;
-    if (id !== trackedTransferId) {
-      trackedTransferId = id;
-      wasTransferring = transferring;
-      transferCompleted = false;
-      clearTimeout(transferDoneTimer);
-      return;
-    }
-    if (transferring) {
-      wasTransferring = true;
-      transferCompleted = false;
-      clearTimeout(transferDoneTimer);
-    } else if (wasTransferring) {
-      wasTransferring = false;
-      if (isReady) {
-        transferCompleted = true;
-        clearTimeout(transferDoneTimer);
-        transferDoneTimer = setTimeout(() => (transferCompleted = false), 1500);
-      }
-    }
-  });
+  const transferCompleted = trackTransfer(() => itemId);
   $effect.pre(() => {
-    const id = itemId;
-    const type = itemType;
-    const bytes = itemBytes;
-    if (type === 'text') void clipboardStore.textRevision;
-    void item?.content;
+    void itemId;
     void itemTimestamp;
-    let cached = id ? (clipDetails.getCachedFullClip(id) ?? null) : null;
-    if (type === 'image') {
-      const version = item?.imageVersion;
-      void clipboardStore.imageRevision;
-      if (id && cached && cached.imageVersion !== version) {
-        clipDetails.invalidate(id);
-        cached = null;
-      }
-    }
+    void item?.content;
+    void item?.imageVersion;
     void ready;
-    detailRequest = undefined;
     copied = null;
-    detail = cached;
-    loading = false;
     if (body) body.scrollTop = 0;
-    if (!id || !type || cached) return;
-
-    const shouldAutoLoad =
-      remote ||
-      (type === 'text' && item?.isPinned && bytes <= MAX_TEXT_DETAIL_BYTES) ||
-      (type !== 'image' && bytes <= 256 * 1024) ||
-      (type === 'image' && bytes <= AUTO_LOAD_IMAGE_BYTES);
-    if (!shouldAutoLoad) return;
-
-    loading = true;
-    const delay = type === 'image' ? 120 : 40;
-    autoLoadTimer = setTimeout(() => void load(id), delay);
-    return () => clearTimeout(autoLoadTimer);
   });
 
   $effect(() => {
@@ -269,17 +176,6 @@
     };
   });
 
-  const full = $derived.by(() => {
-    if (!detail || detail.id !== item?.id) return null;
-    const qr = clipDetails.qrResult(detail.id);
-    if (!qr || (!detail.qrPending && qr.qrPending)) return detail;
-    return {
-      ...detail,
-      qrText: qr.qrText,
-      qrUnreadable: qr.qrUnreadable,
-      qrPending: qr.qrPending,
-    };
-  });
   const actionDetail = $derived(
     itemType === 'image' ? (imagePreview?.actionDetail() ?? full) : full
   );
@@ -456,7 +352,7 @@
   );
 
   async function expand(): Promise<void> {
-    if (item && !full) await load(item.id);
+    if (item && !full) await clipDetails.load(item.id);
   }
 
   export async function startEditContent() {
@@ -466,7 +362,7 @@
       return;
     }
     const targetId = item.id;
-    const loaded = full ?? (await load(targetId));
+    const loaded = full ?? (await clipDetails.load(targetId));
     if (!item || item.id !== targetId || clipboardStore.interactionPending) return;
     if (!loaded) {
       toastStore.add(t.loadContentFailed, 'error');
@@ -478,33 +374,6 @@
     }
     clipboardStore.setContentDraft(targetId, clipboardStore.contentDrafts[targetId] ?? loaded.text);
     clipboardStore.editingClipId = targetId;
-  }
-
-  function showSavedContent(targetId: string, nextContent: string) {
-    if (item?.id !== targetId) return;
-    detail = {
-      id: targetId,
-      contentType: 'text',
-      copiedAt: item.copiedAt,
-      sourceUrl: item.sourceUrl,
-      sourceDevice: item.sourceDevice,
-      text: nextContent,
-      filePaths: [],
-      remoteFiles: null,
-      imageVersion: null,
-      imageText: [],
-      qrText: null,
-      qrUnreadable: false,
-      qrPending: false,
-      truncated: false,
-      originalText: null,
-      removedTracking: [],
-      reportSites: [],
-      reportParams: [],
-      cleanedText: null,
-      hasPhotos: false,
-    };
-    void load(targetId);
   }
 
   function markCopied(id: string, key: string | number) {
@@ -580,7 +449,7 @@
   const blocked = $derived(
     active
       ? itemType === 'files' && itemId
-        ? ordered.some((index) => clipDetails.missingIndices(itemId).has(index))
+        ? ordered.some((index) => clipDetails.fileInfo(itemId)?.[index]?.missing)
         : fragments.length === 1 && !fragments[0].trim()
       : !!fileMissing
   );
@@ -771,7 +640,7 @@
   async function copyFilePath(index: number) {
     if (!item) return;
     const id = item.id;
-    const loaded = full ?? (await load(id));
+    const loaded = full ?? (await clipDetails.load(id));
     if (item?.id !== id || !loaded || clipboardStore.interactionPending) return;
     await copyText(loaded.filePaths[index], index);
   }
@@ -826,7 +695,7 @@
         imageDimensions={imagePreview?.size() ?? null}
         {host}
       />
-      {#if transferCompleted}
+      {#if transferCompleted()}
         <Check class="qb-success-text qb-transfer-enter h-3.5 w-3.5 flex-none" aria-hidden="true" />
       {:else if slowLoad}
         <Loader2 class="h-3.5 w-3.5 flex-none animate-spin" aria-label={t.loading} />
@@ -871,7 +740,7 @@
     </header>
 
     {#if editingContent}
-      <ClipEditor {item} original={full?.text} onSaved={showSavedContent} {onLearn} />
+      <ClipEditor {item} original={full?.text} {onLearn} />
     {:else}
       {#key item.id}
         {@const animate = untrack(() => !repeating && item.contentType !== 'image')}
@@ -964,7 +833,12 @@
         </div>
       {/key}
       {#if remoteNotice || showRemoteChanged}
-        {@const stripTone = remoteNotice?.tone ?? 'warn'}
+        {@const stripTone =
+          !remoteNotice || interrupted
+            ? 'warn'
+            : remoteNotice.kind === 'offline'
+              ? 'neutral'
+              : 'danger'}
         {#key statusKey}
           <div
             class="qb-status-enter flex-none border-t border-border px-4 py-2 text-xs {stripTone ===
@@ -991,7 +865,7 @@
                     class="mt-0.5 h-3.5 w-3.5 flex-none text-destructive"
                     aria-hidden="true"
                   />
-                {:else if remoteNotice.kind === 'interrupted'}
+                {:else if interrupted}
                   <CircleAlert
                     class="qb-pin-text mt-0.5 h-3.5 w-3.5 flex-none"
                     aria-hidden="true"
@@ -1005,7 +879,7 @@
                 <span
                   class="min-w-0 flex-1 leading-[1.45] text-foreground [overflow-wrap:anywhere]"
                 >
-                  {remoteNotice.text}
+                  {remoteMessage(remoteNotice, item.sourceDevice!)}
                 </span>
                 {#if partialPercent !== null}
                   <span

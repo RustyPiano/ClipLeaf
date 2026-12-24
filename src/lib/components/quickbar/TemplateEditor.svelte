@@ -6,19 +6,26 @@
   import { clipActions, type TemplateForm } from '$lib/stores/clip-actions.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { i18n } from '$lib/i18n';
-  import { fillTemplate } from '$lib/utils/template';
+  import { emptyField, fillTemplate } from '$lib/utils/template';
   import { shortcutLabel } from '$lib/utils/shortcut';
 
   let { form, close }: { form: TemplateForm; close: () => void } = $props();
   let values = $state(untrack(() => [...form.values]));
   let fields: TemplateFields;
+  let missing = $state<number>();
   const paste = $derived((form.mode === 'default') === clipboardStore.autoPaste);
   const t = $derived(i18n.t);
 
   onMount(() => fields.focus(undefined, form.start));
 
   async function submit(opposite = false, literal = false) {
-    if (!literal && fields.warnEmpty()) return;
+    if (!literal) {
+      const field = emptyField(values, missing);
+      if (field !== undefined) {
+        missing = field;
+        return;
+      }
+    }
     const mode = opposite ? (form.mode === 'default' ? 'opposite' : 'default') : form.mode;
     const text = literal ? undefined : fillTemplate(form.template, values);
     if (form.draft !== undefined) {
@@ -34,7 +41,14 @@
 
 <div class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground">
   <div class="min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] py-5 text-base">
-    <TemplateFields bind:this={fields} template={form.template} bind:values onSubmit={submit} />
+    <TemplateFields
+      bind:this={fields}
+      {missing}
+      onEdit={() => (missing = undefined)}
+      template={form.template}
+      bind:values
+      onSubmit={submit}
+    />
   </div>
   <footer class="qb-takebar">
     <button

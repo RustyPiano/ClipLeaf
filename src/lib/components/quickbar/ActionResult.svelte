@@ -92,11 +92,8 @@
         return;
       }
       if (action.imagePreview) {
-        const preview = await action.imagePreview(selectedOption);
-        const release = () => clipActions.discardImage(preview.token);
-        if (signal.aborted) return release();
-        signal.addEventListener('abort', release, { once: true });
-        image = preview;
+        const preview = await action.imagePreview(selectedOption, signal);
+        if (preview && !signal.aborted) image = preview;
         return;
       }
       const text = await action.preview!(selectedOption);

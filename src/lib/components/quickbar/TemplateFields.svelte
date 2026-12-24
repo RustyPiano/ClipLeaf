@@ -8,16 +8,19 @@
     template,
     values = $bindable(),
     name,
+    missing,
+    onEdit,
     onSubmit,
   }: {
     template: Template;
     values: string[];
     name?: string;
+    missing?: number;
+    onEdit: () => void;
     onSubmit?: (opposite: boolean, literal: boolean) => void;
   } = $props();
 
   let root: HTMLParagraphElement;
-  let warned = false;
   const readOnly = untrack(() =>
     template.fields.map((field, i) => !!field.automatic && !!values[i])
   );
@@ -46,14 +49,11 @@
     if (input) select(input);
   }
 
-  export function warnEmpty() {
-    const missing = inputs().find((input) => !input.value.trim());
-    if (!missing || warned) return false;
-    warned = true;
-    select(missing);
-    toastStore.add(i18n.locale === 'zh-CN' ? '还有空没填' : 'Some fields are empty');
-    return true;
-  }
+  $effect(() => {
+    if (missing === undefined) return;
+    focus(missing);
+    untrack(() => toastStore.add(i18n.locale === 'zh-CN' ? '还有空没填' : 'Some fields are empty'));
+  });
 
   function next(direction: 1 | -1) {
     const list = inputs();
@@ -105,7 +105,7 @@
             event.currentTarget.value = values[index];
             toastStore.add(i18n.t.mergeTooLarge, 'error');
           }
-          warned = false;
+          onEdit();
         }}
         autocomplete="off"
         rows="1"

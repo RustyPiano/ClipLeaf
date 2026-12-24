@@ -3,6 +3,7 @@ import { settingsText } from '$lib/i18n/settings';
 import { invoke } from '@tauri-apps/api/core';
 import { outputName, transformLines } from '$lib/actions/text';
 import { clipboardStore } from './clipboard.svelte';
+import { remoteMessage } from '$lib/i18n/preview';
 import { clipDetails, isRemoteFileClip } from './clip-details.svelte';
 import { selectionKind, selectionOutput } from './selection-output.svelte';
 import { selectionStore } from './selection.svelte';
@@ -19,6 +20,7 @@ import type {
   UseOutcome,
 } from '$lib/types';
 import {
+  emptyField,
   favoriteTemplate,
   parseTemplate,
   fillTemplate,
@@ -47,6 +49,7 @@ export type SelectionRequest = {
   intent: 'start_paste_sequence' | 'paste_clips' | 'copy';
   mode: PasteMode;
   options?: SelectionOutput;
+  missing?: number;
 };
 
 type TakeOptions = {
@@ -59,7 +62,6 @@ type TakeOptions = {
 };
 
 class ClipActions {
-  openTemplate?: (form: TemplateForm) => void;
   isUsing = $state(false);
   dragging = $state(false);
   useNotice = $state('');
@@ -139,7 +141,7 @@ class ClipActions {
             ? this.useTemplate(item, mode, text)
             : this.useDraft(text, mode);
         }
-        this.openTemplate!({ item, template, mode, values, start, draft });
+        selectionStore.pendingTake = { item, template, mode, values, start, draft };
         return false;
       }
     }
@@ -182,8 +184,8 @@ class ClipActions {
       )
         return false;
       if (!ready) {
-        const reason = clipDetails.message(item);
-        if (reason) toastStore.add(reason, 'error');
+        const notice = clipDetails.remoteNotice(item.id);
+        if (notice) toastStore.add(remoteMessage(notice, item.sourceDevice!), 'error');
         return false;
       }
     }
@@ -325,14 +327,19 @@ class ClipActions {
     }
   }
 
-  prepareImage(ids: string[], horizontal: boolean, targetKb?: number) {
-    return invoke<ImagePreview>('prepare_image', { ids, horizontal, targetKb });
-  }
-
-  discardImage(token: number) {
-    void invoke('discard_image', { token }).catch((error) =>
-      toastStore.add(userError(error), 'error')
-    );
+  async prepareImage(signal: AbortSignal, ids: string[], horizontal: boolean, targetKb?: number) {
+    const image = await invoke<ImagePreview>('prepare_image', { ids, horizontal, targetKb });
+    const release = () => {
+      void invoke('discard_image', { token: image.token }).catch((error) =>
+        toastStore.add(userError(error), 'error')
+      );
+    };
+    if (signal.aborted) {
+      release();
+      return;
+    }
+    signal.addEventListener('abort', release, { once: true });
+    return image;
   }
 
   async useImage(token: number, mode: PasteMode, name?: string) {
@@ -342,7 +349,7 @@ class ClipActions {
   }
 
   submitSelection(opposite: boolean) {
-    const pending = selectionStore.pendingTake;
+    const pending = selectionStore.pendingSelection;
     const mode = pending?.mode ?? 'default';
     return this.useSelection(
       pending?.intent ?? 'paste_clips',
@@ -399,32 +406,38 @@ class ClipActions {
               item.contentType === 'text' || (options?.includePaths && item.contentType === 'files')
           );
     const ids = items.map((item) => item.id);
+    const warned = selectionStore.pendingSelection?.missing;
+    const revision = selectionStore.beginUse();
     if (!sequence && kind === 'stitch') {
-      const revision = selectionStore.beginUse();
+      const controller = new AbortController();
       this.isUsing = true;
-      let image: ImagePreview;
+      let image;
       try {
-        image = await this.prepareImage(ids, selectionOutput.horizontal);
+        image = await this.prepareImage(controller.signal, ids, selectionOutput.horizontal);
       } catch (error) {
         if (selectionStore.isCurrentUse(revision)) toastStore.add(userError(error), 'error');
         return false;
       } finally {
         this.isUsing = false;
       }
-      if (!selectionStore.isCurrentUse(revision) || clipboardStore.interactionPending) {
-        this.discardImage(image.token);
+      if (
+        image &&
+        selectionStore.isCurrentUse(revision) &&
+        !clipboardStore.interactionPending &&
+        (await this.useImage(image.token, mode))
+      )
+        return true;
+      controller.abort();
+      return false;
+    }
+    if (selected.some(canBeTemplate)) {
+      if (!(await selectionOutput.check(revision)) || !selectionStore.isCurrentUse(revision))
+        return false;
+      const missing = emptyField(selectionOutput.values, warned);
+      if (missing !== undefined) {
+        selectionStore.pendingTake = { intent, mode, options, missing };
         return false;
       }
-      const used = await this.useImage(image.token, mode);
-      if (!used) this.discardImage(image.token);
-      return used;
-    }
-    const revision = selectionStore.beginUse();
-    if (selected.some(canBeTemplate)) {
-      const state = await selectionOutput.check(revision);
-      if (!selectionStore.isCurrentUse(revision)) return false;
-      if (state === 'missing') selectionStore.pendingTake = { intent, mode, options };
-      if (state !== 'ready') return false;
     }
     const templates = selectionOutput.replacements;
     if (kind === 'single') {

@@ -842,7 +842,7 @@ class ClipboardStore {
     if (!original || original.truncated) throw new Error(i18n.t.loadContentFailed);
     const copy = item.hasHtml || !!original.originalText;
     const previous = copy ? undefined : original.text;
-    if (previous === content) return item.id;
+    if (previous === content) return;
     let id = item.id;
     if (copy) {
       id = await invoke<string>('save_plain_copy', { id, content });
@@ -876,7 +876,6 @@ class ClipboardStore {
         toastStore.add(userError(error), 'error');
       }
     });
-    return id;
   }
 
   async createPinnedClip(): Promise<ClipItem | null> {

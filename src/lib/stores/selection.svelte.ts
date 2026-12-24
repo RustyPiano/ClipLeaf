@@ -1,4 +1,4 @@
-import type { SelectionRequest } from './clip-actions.svelte';
+import type { SelectionRequest, TemplateForm } from './clip-actions.svelte';
 import type { ClipItem } from '$lib/types';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { RequestSequencer } from '$lib/utils/request-sequencer';
@@ -14,7 +14,10 @@ class SelectionStore {
   panel = $state<QuickBarPanel>('recent');
   selectedId = $state<string | null>(null);
   selectedIds = new SvelteSet<string>();
-  pendingTake?: SelectionRequest;
+  pendingTake = $state<TemplateForm | SelectionRequest>();
+  get pendingSelection() {
+    return this.pendingTake && 'intent' in this.pendingTake ? this.pendingTake : undefined;
+  }
   private uses = new RequestSequencer();
   private span: { id: string; added: boolean }[] = [];
   private retained = new SvelteMap<string, ClipItem>();

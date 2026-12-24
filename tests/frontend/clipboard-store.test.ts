@@ -156,11 +156,7 @@ describe('clipboard store races', () => {
     expect(await preview).toEqual(pending);
     expect(await menu).toEqual(pending);
     await clipDetails.qrReady(id);
-    expect(clipDetails.qrResult(id)).toEqual({
-      qrText: 'code',
-      qrUnreadable: false,
-      qrPending: false,
-    });
+    expect(await preview).toBe(clipDetails.getCachedFullClip(id));
     expect(clipDetails.getCachedFullClip(id)).toEqual({
       ...pending,
       qrText: 'code',
@@ -170,6 +166,25 @@ describe('clipboard store races', () => {
       { cmd: 'get_clip', args: { id } },
       { cmd: 'get_image_qr', args: { id } },
     ]);
+  });
+
+  test('QR and text notifications update the same in-flight image detail', async () => {
+    const id = 'recognizing';
+    let finish!: (detail: unknown) => void;
+    const lines = [{ text: 'Ready', segments: [] }];
+    installTauriInvoke((cmd) => {
+      if (cmd === 'get_clip') return new Promise((resolve) => (finish = resolve));
+      if (cmd === 'get_image_text') return lines;
+      if (cmd === 'get_image_qr') return { qrText: 'code', qrPending: false, qrUnreadable: false };
+      throw new Error(cmd);
+    });
+    const preview = clipDetails.fetchFullClip(id);
+    const qr = clipDetails.qrReady(id);
+    const text = clipDetails.imageTextReady(id);
+    finish({ id, contentType: 'image', imageVersion: 'v1', imageText: [], qrPending: true });
+    await Promise.all([qr, text]);
+    expect(await preview).toBe(clipDetails.getCachedFullClip(id));
+    expect(await preview).toMatchObject({ imageText: lines, qrText: 'code', qrPending: false });
   });
 
   test('an invalidated QR request cannot overwrite the next image state', async () => {
@@ -200,7 +215,7 @@ describe('clipboard store races', () => {
     expect(reads).toBe(2);
     finishQr({ qrText: 'stale', qrUnreadable: false, qrPending: false });
     await pendingQr;
-    expect(clipDetails.qrResult(id)).toBeUndefined();
+    expect(current?.qrPending).toBe(true);
     expect(clipDetails.getCachedFullClip(id)?.qrText).toBeNull();
   });
 
@@ -503,16 +518,14 @@ describe('clipboard store races', () => {
       expect(saved).toEqual(['learned-favorite=3']);
       clipboard = '';
       calls.length = 0;
-      const fields: string[][] = [];
-      clipActions.openTemplate = (form) => fields.push(form.values);
       await clipActions.useClip(item, 'default', { plain: false });
-      expect(fields).toEqual([['', '']]);
+      expect(selectionStore.pendingTake).toMatchObject({ item, values: ['', ''] });
       expect(calls.map(([cmd]) => cmd)).toEqual(['read_clipboard_text']);
       await clipActions.useClip(item, 'default', { literal: true });
       expect(calls.map(([cmd]) => cmd)).toEqual(['read_clipboard_text', 'paste_clip']);
       expect(calls.at(-1)?.[1]?.templateText).toBeUndefined();
     } finally {
-      clipActions.openTemplate = undefined;
+      selectionStore.cancelUse();
       if (original) Object.defineProperty(globalThis, 'localStorage', original);
       else Reflect.deleteProperty(globalThis, 'localStorage');
     }
@@ -535,21 +548,16 @@ describe('clipboard store races', () => {
       }
       return 'copied';
     });
-    const forms: string[] = [];
-    clipActions.openTemplate = (form) => forms.push(form.item.id);
-    try {
-      await clipActions.copyToClipboard(clip({ id: 'partial', isPinned: true }));
-      await clipActions.useClip(clip({ id: 'cancelled', isPinned: true }));
-    } finally {
-      clipActions.openTemplate = undefined;
-    }
+    await clipActions.copyToClipboard(clip({ id: 'partial', isPinned: true }));
+    expect(selectionStore.pendingTake).toBeUndefined();
+    await clipActions.useClip(clip({ id: 'cancelled', isPinned: true }));
     expect(calls).toEqual([
       'get_clip',
       'copy_to_system_clipboard',
       'get_clip',
       'read_clipboard_text',
     ]);
-    expect(forms).toEqual([]);
+    expect(selectionStore.pendingTake).toBeUndefined();
   });
 
   test('useClip forwards the plain flag, defaulting to the paste format', async () => {

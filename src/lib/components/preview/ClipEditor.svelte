@@ -13,12 +13,10 @@
   let {
     item,
     original,
-    onSaved,
     onLearn,
   }: {
     item: ClipItem;
     original?: string;
-    onSaved: (id: string, content: string) => void;
     onLearn: (key: 'edit') => void;
   } = $props();
 
@@ -87,11 +85,9 @@
     if (savingContent || !contentDraft.trim()) return;
     savingContent = true;
     const targetId = itemId;
-    const nextContent = contentDraft;
     try {
-      const saved = await clipboardStore.updateClipContent(item, nextContent);
+      await clipboardStore.updateClipContent(item, contentDraft);
       finishEdit(targetId);
-      if (saved === targetId) onSaved(targetId, nextContent);
       document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
     } catch (error) {
       toastStore.add(userError(error), 'error');

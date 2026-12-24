@@ -1,6 +1,6 @@
 <script lang="ts">
   import { practice } from '$lib/stores/practice.svelte';
-  import { selectionOutput, trackSelectionOutput } from '$lib/stores/selection-output.svelte';
+  import { trackSelectionOutput } from '$lib/stores/selection-output.svelte';
   import Toast from './Toast.svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
@@ -17,7 +17,13 @@
   import { listen } from '@tauri-apps/api/event';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions, type TemplateForm } from '$lib/stores/clip-actions.svelte';
-  import { clipDetails, isRemoteFileClip, trackSplitTable } from '$lib/stores/clip-details.svelte';
+  import { MAX_TEXT_DETAIL_BYTES } from '$lib/utils/template';
+  import {
+    AUTO_LOAD_IMAGE_BYTES,
+    clipDetails,
+    isRemoteFileClip,
+    trackSplitTable,
+  } from '$lib/stores/clip-details.svelte';
   import { selectionStore, type QuickBarPanel } from '$lib/stores/selection.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
@@ -33,7 +39,6 @@
     featuredActions,
     runQuickAction,
     type Action,
-    type ActionDetail,
   } from '$lib/actions';
   import { createQuickbarTips, finishTip } from '$lib/utils/quickbar-tips.svelte';
   import { acknowledgeFeatures, recordLaunch } from '$lib/utils/feature-history';
@@ -108,12 +113,22 @@
   let previewEnabled = $state(localStorage.getItem('preview-enabled') !== 'false');
   let narrowOpen = $state(false);
   const narrow = $derived(viewportWidth < 620);
-  const showPreview = $derived(
-    !!form ||
-      !!result ||
-      selectionOutput.needsInput ||
-      (narrow ? narrowOpen && !!(selectedItem || selectedClips.length) : previewEnabled)
+  const previewVisible = $derived(
+    narrow ? narrowOpen && !!(selectedItem || selectedClips.length) : previewEnabled
   );
+  const showPreview = $derived(
+    !!form || !!result || !!selectionStore.pendingSelection || previewVisible
+  );
+  $effect.pre(() => {
+    const pending = selectionStore.pendingTake;
+    if (!pending) return;
+    if ('template' in pending) {
+      view = { kind: 'template', form: pending };
+      selectionStore.pendingTake = undefined;
+    } else if (untrack(() => view.kind === 'menu' || view.kind === 'result')) {
+      view = { kind: 'list' };
+    }
+  });
   const labelEditorVisible = $derived(list?.isVisible(clipboardStore.editingLabelId) ?? false);
   const editing = $derived(
     labelEditorVisible ||
@@ -247,7 +262,7 @@
       settingsReturnFocus = null;
       if (target?.isConnected && !target.closest('[inert], :disabled')) {
         target.focus({ preventScroll: true });
-      } else if (!editing) focusSearch();
+      } else if (!editing && selectionStore.pendingSelection?.missing === undefined) focusSearch();
     });
   });
 
@@ -275,45 +290,61 @@
     }
   }
 
-  let hiddenDetail = $state.raw<ActionDetail | null>(null);
-  $effect(() => {
-    hiddenDetail = null;
+  $effect.pre(() => {
+    const item = selectedItem;
+    const visible = showPreview;
+    clipDetails.loading = false;
     if (
-      !quickbarOpen ||
-      showPreview ||
+      !item ||
       multiCount ||
-      !selectedItem ||
-      clipDetails.needsDownload(selectedItem) ||
-      clipboardStore.interactionPending
-    )
+      result ||
+      form ||
+      (!visible && (!quickbarOpen || clipboardStore.interactionPending))
+    ) {
+      clipDetails.current = null;
       return;
-    const id = selectedItem.id;
-    const image = selectedItem.contentType === 'image';
+    }
+    const { id, contentType, contentBytes } = item;
+    const image = contentType === 'image';
+    const download = clipDetails.needsDownload(item);
+    const edited = contentType === 'text' && clipboardStore.textRevision?.id === id;
+    void item.content;
+    void item.timestamp;
     if (image) void clipboardStore.imageRevision;
-    const cached = clipDetails.getCachedFullClip(id);
-    hiddenDetail = cached ?? null;
-    if (cached && !image) return;
-    const signal = getAbortSignal();
+    let cached = clipDetails.getCachedFullClip(id);
+    if (image && cached && cached.imageVersion !== item.imageVersion) {
+      clipDetails.invalidate(id);
+      cached = undefined;
+    }
+    clipDetails.current = cached ?? null;
+    if (!visible && download) return;
+    const textOnly = !visible && image;
+    if (cached && !textOnly) return;
+    const autoLoad =
+      !visible ||
+      edited ||
+      isRemoteFileClip(item) ||
+      (contentType === 'text' && item.isPinned && contentBytes <= MAX_TEXT_DETAIL_BYTES) ||
+      contentBytes <= (image ? AUTO_LOAD_IMAGE_BYTES : 256 * 1024);
     let stop: (() => void) | undefined;
-    const timer = setTimeout(
-      () => {
-        if (image) {
+    if (autoLoad) {
+      clipDetails.loading = !textOnly;
+      const delay = visible ? (image ? 120 : 40) : cached ? 0 : 150;
+      clipDetails.autoLoadTimer = setTimeout(() => {
+        if (textOnly) {
           stop = clipDetails.watchImageText(id, !cached, (imageText) => {
-            hiddenDetail = { id, contentType: 'image', imageText };
+            clipDetails.current = { id, contentType: 'image', imageText };
           });
-        } else {
-          void clipDetails.fetchFullClip(id).then((detail) => {
-            if (!signal.aborted) hiddenDetail = detail;
-          });
-        }
-      },
-      cached ? 0 : 150
-    );
+        } else void clipDetails.load(id);
+      }, delay);
+    }
     return () => {
-      clearTimeout(timer);
+      clearTimeout(clipDetails.autoLoadTimer);
+      clipDetails.request = undefined;
       stop?.();
     };
   });
+  const rowDetail = $derived(showPreview ? null : clipDetails.current);
   const rowVisible = $derived(!!list?.rowInView(selectedIndex) && !(narrow && showPreview));
   const listReady = $derived(
     layer === 'list' && quickbarOpen && !!selectedItem && !editing && !busy
@@ -454,18 +485,18 @@
   };
 
   const rowTable = trackSplitTable(
-    () => (hiddenDetail?.contentType === 'text' ? hiddenDetail : null),
+    () => (rowDetail?.contentType === 'text' ? rowDetail : null),
     () => !!selectedItem?.hasHtml
   );
   const rowContent = $derived(
-    !showPreview && selectedItem && hiddenDetail?.id === selectedItem.id && rowTable() != null
-      ? contentActions(selectedItem, hiddenDetail, host, {
+    selectedItem && rowDetail?.id === selectedItem.id && rowTable() != null
+      ? contentActions(selectedItem, rowDetail, host, {
           table: !!rowTable(),
         })
       : []
   );
   const rowFeatured = $derived(
-    selectedItem ? featuredActions(selectedItem, hiddenDetail, host, rowContent, !!rowTable()) : []
+    selectedItem ? featuredActions(selectedItem, rowDetail, host, rowContent, !!rowTable()) : []
   );
 
   function contextMenu(event: MouseEvent) {
@@ -535,11 +566,11 @@
 
   function togglePreview() {
     if (result) return closeContent();
-    selectionStore.cancelUse();
     viewportWidth = window.innerWidth;
-    if (selectionOutput.needsInput) {
-      selectionOutput.needsInput = false;
-    } else if (narrow) {
+    const temporary = !previewVisible && selectionStore.pendingSelection;
+    selectionStore.cancelUse();
+    if (temporary) return void tick().then(focusSearch);
+    if (narrow) {
       narrowOpen = !narrowOpen;
     } else {
       resizing = true;
@@ -670,9 +701,10 @@
   }
 
   function handleEscape() {
+    if ((!previewVisible && selectionStore.pendingSelection) || (narrow && narrowOpen))
+      return togglePreview();
     selectionStore.cancelUse();
-    if (selectionOutput.needsInput || (narrow && narrowOpen)) togglePreview();
-    else if (clipboardStore.newFavoriteVisible) {
+    if (clipboardStore.newFavoriteVisible) {
       if (clipboardStore.newFavoriteSaving) return;
       clipboardStore.resetNewFavoriteDraft();
       focusSearch();
@@ -922,13 +954,6 @@
   }
 
   onMount(() => {
-    clipActions.openTemplate = (form) => (view = { kind: 'template', form });
-    selectionOutput.warnEmpty = async () => {
-      if (view.kind === 'menu' || view.kind === 'result') view = { kind: 'list' };
-      if (!showPreview) selectionOutput.needsInput = true;
-      await tick();
-      return !selectionView || selectionView.warnEmpty();
-    };
     document.documentElement.classList.add('quickbar-window');
     void clipboardStore.initialize().then(() => {
       if (clipboardStore.firstLaunch && localStorage.getItem('learned-firstUse') === null)
@@ -1072,8 +1097,6 @@
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
     return () => {
-      selectionOutput.warnEmpty = undefined;
-      clipActions.openTemplate = undefined;
       clearTimeout(previewTimer);
       disposed = true;
       unlisteners.forEach((stop) => stop());
@@ -1307,11 +1330,7 @@
         {showPreview}
         featured={rowFeatured}
         onAction={(action) =>
-          runQuickAction(
-            action,
-            host,
-            hiddenDetail?.contentType === 'text' ? hiddenDetail.text : ''
-          )}
+          runQuickAction(action, host, rowDetail?.contentType === 'text' ? rowDetail.text : '')}
         onReordered={() => tips.learn('reorder')}
         suggestMenu={!showPreview && activeTip === 'menu'}
         menuId={menu?.anchor === 'row' ? menu.id : undefined}

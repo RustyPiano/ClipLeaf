@@ -128,13 +128,20 @@
   );
   let menu: HTMLDivElement;
   let layer: HTMLDivElement;
-  function close() {
+  let closing = false;
+
+  function hide() {
+    closing = true;
     layer.setAttribute('aria-hidden', 'true');
     clearTimeout(hoverTimer);
+  }
+  function close() {
+    hide();
     dismiss();
   }
   function restore() {
-    if (layer.inert || !layer.hasAttribute('aria-hidden')) return;
+    if (layer.inert || !closing) return;
+    closing = false;
     layer.removeAttribute('aria-hidden');
     input.value = '';
     composing = false;
@@ -257,7 +264,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (!layer.inert) restore();
+    restore();
     if (
       layer.inert ||
       composing ||
@@ -347,11 +354,7 @@
   data-actions-menu
   class="qb-body absolute inset-0 z-40 grid"
   class:split={!narrow}
-  onoutrostart={() => {
-    if (!layer.inert) return;
-    layer.setAttribute('aria-hidden', 'true');
-    clearTimeout(hoverTimer);
-  }}
+  onoutrostart={() => layer.inert && hide()}
   onintrostart={restore}
   transition:side
 >

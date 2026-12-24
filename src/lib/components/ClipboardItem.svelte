@@ -33,7 +33,7 @@
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { copyTime } from '$lib/stores/copy-history.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { clipDetails } from '$lib/stores/clip-details.svelte';
+  import { clipDetails, trackTransfer } from '$lib/stores/clip-details.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
@@ -167,7 +167,6 @@
   const remoteStatus = $derived(item.sourceDevice ? clipDetails.remote.get(item.id) : undefined);
   const remoteOffline = $derived(!!remoteStatus && !remoteStatus.ready && !remoteStatus.online);
   const sending = $derived(phoneLink.progress.get(item.id));
-  const activeTransfer = $derived(clipDetails.progress.has(item.id));
   const transfer = $derived(!transferInPreview && clipDetails.progress.get(item.id));
   const saving = $derived(clipboardStore.savingLabelIds.has(item.id));
   const showActions = $derived(
@@ -190,41 +189,10 @@
     }
   }
 
-  let wasTransferring = false;
-  let trackedId = '';
-  let transferCompleted = $state(false);
-  let transferDoneTimer: ReturnType<typeof setTimeout>;
+  const transferCompleted = trackTransfer(() => item.id);
   const busy = $derived(clipActions.isUsing || clipboardStore.interactionPending || saving);
 
-  $effect(() => {
-    const id = item.id;
-    const transferring = activeTransfer;
-    const isReady = !!remoteStatus?.ready;
-    if (id !== trackedId) {
-      trackedId = id;
-      wasTransferring = transferring;
-      transferCompleted = false;
-      clearTimeout(transferDoneTimer);
-      return;
-    }
-    if (transferring) {
-      wasTransferring = true;
-      transferCompleted = false;
-      clearTimeout(transferDoneTimer);
-    } else if (wasTransferring) {
-      wasTransferring = false;
-      if (isReady) {
-        transferCompleted = true;
-        clearTimeout(transferDoneTimer);
-        transferDoneTimer = setTimeout(() => (transferCompleted = false), 1500);
-      }
-    }
-  });
-
-  onDestroy(() => {
-    clearTimeout(copyTimer);
-    clearTimeout(transferDoneTimer);
-  });
+  onDestroy(() => clearTimeout(copyTimer));
 
   function closeLabelEditor(id: string, restoreFocus = true) {
     delete clipboardStore.labelDrafts[id];
@@ -338,7 +306,7 @@
     {/if}
     {#if item.sourceDevice}
       <span class="badge">
-        {#if transferCompleted}<Check size={16} class="qb-success-text qb-transfer-enter" />
+        {#if transferCompleted()}<Check size={16} class="qb-success-text qb-transfer-enter" />
         {:else if remoteOffline}<MonitorOff size={16} />
         {:else}<Monitor size={16} />{/if}
       </span>

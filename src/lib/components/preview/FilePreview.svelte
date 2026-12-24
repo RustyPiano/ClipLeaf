@@ -32,8 +32,8 @@
   const filePaths = $derived(
     full?.remoteFiles?.map((file) => file.name) ?? full?.filePaths ?? decodeFilePaths(item)
   );
-  const missingFiles = $derived(clipDetails.missingIndices(item.id));
   const files = $derived(clipDetails.fileInfo(item.id));
+  const missingCount = $derived(files?.filter((file) => file.missing).length ?? 0);
 </script>
 
 <ul class:solo={item.fileCount === 1}>
@@ -41,7 +41,7 @@
     {@const info = full?.remoteFiles?.[index]}
     {@const path = full?.filePaths[index] ?? name}
     {@const isDir = info?.directory ?? files?.[index]?.directory}
-    {@const unavailable = missingFiles.has(index)}
+    {@const unavailable = files?.[index]?.missing}
     {@const size = files?.[index]?.bytes}
     {@const photo = files?.[index]?.thumbnail}
     <li class="group flex items-center">
@@ -104,7 +104,7 @@
             <Copy class="h-4 w-4" />
           {/if}
         </button>
-        {#if full?.truncated || item.fileCount - missingFiles.size > 1}
+        {#if full?.truncated || item.fileCount - missingCount > 1}
           <button
             type="button"
             class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote

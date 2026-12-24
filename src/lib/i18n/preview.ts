@@ -1,3 +1,15 @@
+import { i18n } from '$lib/i18n';
+import type { RemoteNotice } from '$lib/stores/clip-details.svelte';
+import { userError } from '$lib/utils/user-error';
+
+export function remoteMessage(notice: RemoteNotice, device: string) {
+  if (notice.kind === 'error') return userError(notice.error);
+  const labels = previewLabels[i18n.locale];
+  return notice.kind === 'offline'
+    ? i18n.format(labels.offline, { name: device })
+    : labels[notice.kind];
+}
+
 export const previewLabels = {
   'zh-CN': {
     back: '返回列表',

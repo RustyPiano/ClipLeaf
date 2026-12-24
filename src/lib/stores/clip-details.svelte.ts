@@ -1,12 +1,11 @@
-import { getAbortSignal } from 'svelte';
+import { getAbortSignal, untrack } from 'svelte';
+import type { ActionDetail } from '$lib/actions';
 import { splitContent, type Content } from '$lib/split/model';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
 import { toastStore } from './toast.svelte';
 import { userError } from '$lib/utils/user-error';
 import { RequestSequencer } from '$lib/utils/request-sequencer';
-import { i18n } from '$lib/i18n';
-import { previewLabels } from '$lib/i18n/preview';
 import type {
   ClipDetail,
   ClipItem,
@@ -17,6 +16,7 @@ import type {
   RemoteFilesProgress,
 } from '$lib/types';
 
+export const AUTO_LOAD_IMAGE_BYTES = 4 * 1024 * 1024;
 const FULL_CLIP_CACHE_LIMIT = 16;
 const IMAGE_DETAIL_CACHE_LIMIT = 4;
 const MAX_CACHEABLE_CONTENT_LENGTH = 256 * 1024;
@@ -24,6 +24,10 @@ const MAX_CACHEABLE_CONTENT_LENGTH = 256 * 1024;
 export function isRemoteFileClip(item: ClipItem) {
   return item.contentType === 'files' && !!item.sourceDevice && !item.localFiles;
 }
+
+export type RemoteNotice =
+  | { kind: 'deleted' | 'offline' | 'noSpace' | 'paused' | 'interrupted' }
+  | { kind: 'error'; error: string };
 
 type Transfer = {
   controller: AbortController;
@@ -36,24 +40,22 @@ class ClipDetails {
   private errors = new SvelteMap<string, string>();
   private transfers = new SvelteMap<string, Transfer>();
   readonly withoutLocation = new SvelteSet<string>();
-  private checked = $state.raw<{ id: string; files: FileInfo[] }>();
-  private missingFiles = new SvelteMap<string, ReadonlySet<number>>();
-  private qrStates = new SvelteMap<string, ImageQrState>();
-  private qrVersion = 0;
-  private qrLatest = new Map<string, number>();
+  private checked = new SvelteMap<string, FileInfo[]>();
+  current = $state.raw<ActionDetail | null>(null);
+  loading = $state(false);
+  autoLoadTimer?: ReturnType<typeof setTimeout>;
+  request?: Promise<ClipDetail | null>;
   private pendingDetails = new Map<string, Promise<ClipDetail | null>>();
   private fullClipCache = new Map<string, ClipDetail>();
   private imageDetailCache = new Map<string, ClipDetail>();
   private imageTextListeners = new Set<(id: string) => void>();
 
   fileMissing(id: string) {
-    const status = this.remote.get(id);
-    const error = this.errors.get(id);
+    const notice = this.remoteNotice(id);
     return (
-      this.missingFiles.has(id) ||
-      (status && !status.ready && !status.online) ||
-      error === 'remote_file_missing' ||
-      error === 'remote_device_offline'
+      notice?.kind === 'deleted' ||
+      notice?.kind === 'offline' ||
+      !!this.checked.get(id)?.some((file) => file.missing)
     );
   }
 
@@ -72,18 +74,16 @@ class ClipDetails {
     );
   }
 
-  message(item: ClipItem) {
-    const labels = previewLabels[i18n.locale];
-    const status = this.remote.get(item.id);
-    const error = this.errors.get(item.id);
-    if (error === 'remote_file_missing') return labels.deleted;
+  remoteNotice(id: string): RemoteNotice | undefined {
+    const status = this.remote.get(id);
+    const error = this.errors.get(id);
+    if (error === 'remote_file_missing') return { kind: 'deleted' };
     if (error === 'remote_device_offline' || (status && !status.ready && !status.online))
-      return i18n.format(labels.offline, { name: item.sourceDevice! });
-    if (error === 'remote_no_space') return labels.noSpace;
-    if (error === 'remote_cancelled') return labels.paused;
-    if (error && error !== 'remote_transfer_interrupted') return error;
-    if (this.resumable(item.id)) return labels.interrupted;
-    return '';
+      return { kind: 'offline' };
+    if (error === 'remote_no_space') return { kind: 'noSpace' };
+    if (error === 'remote_cancelled') return { kind: 'paused' };
+    if (error && error !== 'remote_transfer_interrupted') return { kind: 'error', error };
+    if (this.resumable(id)) return { kind: 'interrupted' };
   }
 
   remoteError(item: ClipItem, error: unknown) {
@@ -93,20 +93,11 @@ class ClipDetails {
       this.remote.delete(item.id);
       this.invalidate(item.id);
     }
-    const known = [
-      'remote_device_offline',
-      'remote_file_missing',
-      'remote_no_space',
-      'remote_transfer_interrupted',
-    ];
-    this.errors.set(item.id, known.includes(code) ? code : userError(error));
+    this.errors.set(item.id, code);
   }
 
   private setStatus(id: string, status: RemoteFileStatus) {
-    if (!!this.remote.get(id)?.ready !== status.ready) {
-      this.invalidate(id);
-      this.missingFiles.delete(id);
-    }
+    if (!!this.remote.get(id)?.ready !== status.ready) this.invalidate(id);
     this.remote.set(id, status);
     if (
       status.ready ||
@@ -187,12 +178,8 @@ class ClipDetails {
     }
   }
 
-  missingIndices(id: string) {
-    return this.missingFiles.get(id) ?? new Set<number>();
-  }
-
   fileInfo(id: string) {
-    return this.checked?.id === id ? this.checked.files : undefined;
+    return this.checked.get(id);
   }
 
   async toggleLocation(id: string) {
@@ -207,8 +194,7 @@ class ClipDetails {
   }
 
   clearFileStatus() {
-    this.checked = undefined;
-    this.missingFiles.clear();
+    this.checked.clear();
   }
 
   async checkFiles(item: ClipItem, signal: AbortSignal, preview: boolean) {
@@ -236,57 +222,48 @@ class ClipDetails {
     try {
       const files = await invoke<FileInfo[]>('file_info', { id, preview });
       if (signal.aborted) return;
-      this.checked = { id, files };
-      const missing = new Set<number>();
-      for (const [index, file] of files.entries()) if (file.missing) missing.add(index);
-      if (missing.size) this.missingFiles.set(id, missing);
-      else this.missingFiles.delete(id);
+      for (const [other, info] of this.checked)
+        if (!info.some((file) => file.missing)) this.checked.delete(other);
+      this.checked.set(id, files);
     } catch (error) {
       if (!signal.aborted) toastStore.add(userError(error), 'error');
     }
   }
 
   getCachedFullClip(id: string): ClipDetail | undefined {
+    const current = untrack(() => this.current);
+    if (current?.id === id && 'text' in current) return current;
     return this.fullClipCache.get(id) ?? this.imageDetailCache.get(id);
   }
 
   clearImageCache() {
+    if (this.current?.contentType === 'image') this.current = null;
     this.imageDetailCache.clear();
-    this.qrStates.clear();
-  }
-
-  qrResult(id: string) {
-    return this.qrStates.get(id);
   }
 
   async qrReady(id: string) {
-    if (
-      !this.pendingDetails.has(id) &&
-      !this.imageDetailCache.has(id) &&
-      !this.fullClipCache.has(id)
-    )
-      return;
-    const version = ++this.qrVersion;
-    this.qrLatest.set(id, version);
+    const detail = this.imageDetailCache.get(id) ?? (await this.pendingDetails.get(id));
+    if (!detail?.qrPending || this.imageDetailCache.get(id) !== detail) return;
     try {
       const result = await invoke<ImageQrState | null>('get_image_qr', { id });
-      if (!result || this.qrLatest.get(id) !== version) return;
-      const previous = this.qrStates.get(id);
-      if (result.qrPending && previous && !previous.qrPending) return;
-      this.qrStates.set(id, result);
-      for (const cache of [this.imageDetailCache, this.fullClipCache]) {
-        const cached = cache.get(id);
-        if (!cached || (result.qrPending && !cached.qrPending)) continue;
-        cache.set(id, {
-          ...cached,
-          qrText: result.qrText,
-          qrUnreadable: result.qrUnreadable,
-          qrPending: result.qrPending,
-        });
-      }
+      if (result && !result.qrPending && this.imageDetailCache.get(id) === detail)
+        Object.assign(detail, result);
     } catch (error) {
-      if (this.qrLatest.get(id) === version) toastStore.add(userError(error), 'error');
+      if (this.imageDetailCache.get(id) === detail) toastStore.add(userError(error), 'error');
     }
+  }
+
+  async load(id: string) {
+    clearTimeout(this.autoLoadTimer);
+    this.loading = true;
+    const request = this.fetchFullClip(id);
+    this.request = request;
+    const detail = await request;
+    if (this.request !== request) return null;
+    this.request = undefined;
+    this.loading = false;
+    this.current = detail;
+    return detail;
   }
 
   async fetchFullClip(id: string): Promise<ClipDetail | null> {
@@ -298,25 +275,18 @@ class ClipDetails {
     const request: Promise<ClipDetail | null> = invoke<ClipDetail | null>('get_clip', { id })
       .then((full) => {
         if (!full || this.pendingDetails.get(id) !== request) return null;
-        const qr =
-          full.contentType === 'image' && full.qrPending ? this.qrStates.get(id) : undefined;
-        if (full.contentType === 'image' && !full.qrPending) this.qrStates.delete(id);
-        const resolved = qr
-          ? {
-              ...full,
-              qrText: qr.qrText,
-              qrUnreadable: qr.qrUnreadable,
-              qrPending: qr.qrPending,
-            }
-          : full;
-        const image = resolved.contentType === 'image';
-        if (image ? !resolved.imageVersion : resolved.text.length > MAX_CACHEABLE_CONTENT_LENGTH)
-          return resolved;
+        const image = full.contentType === 'image';
+        if (image ? !full.imageVersion : full.text.length > MAX_CACHEABLE_CONTENT_LENGTH)
+          return full;
+        if (image) {
+          const detail = $state(full);
+          full = detail;
+        }
         const cache = image ? this.imageDetailCache : this.fullClipCache;
         const limit = image ? IMAGE_DETAIL_CACHE_LIMIT : FULL_CLIP_CACHE_LIMIT;
-        cache.set(id, resolved);
+        cache.set(id, full);
         if (cache.size > limit) cache.delete(cache.keys().next().value!);
-        return resolved;
+        return full;
       })
       .catch((error) => {
         if (this.pendingDetails.get(id) === request) toastStore.add(userError(error), 'error');
@@ -388,26 +358,35 @@ class ClipDetails {
   }
 
   async imageTextReady(id: string) {
-    await this.pendingDetails.get(id);
-    if (!this.imageDetailCache.get(id)?.imageText.length) this.imageDetailCache.delete(id);
+    const detail = this.imageDetailCache.get(id) ?? (await this.pendingDetails.get(id));
+    if (detail && !detail.imageText.length) {
+      try {
+        const lines = await invoke<ImageTextLine[]>('get_image_text', { id });
+        if (this.imageDetailCache.get(id) !== detail) return;
+        detail.imageText = lines;
+      } catch (error) {
+        if (this.imageDetailCache.get(id) !== detail) return;
+        this.invalidate(id);
+        toastStore.add(userError(error), 'error');
+        return;
+      }
+    }
     for (const listener of this.imageTextListeners) listener(id);
   }
 
   invalidate(id: string) {
-    this.qrLatest.delete(id);
-    this.qrStates.delete(id);
+    this.checked.delete(id);
+    if (untrack(() => this.current?.id) === id) this.current = null;
     this.pendingDetails.delete(id);
     this.fullClipCache.delete(id);
     this.imageDetailCache.delete(id);
   }
 
   remove(id: string) {
-    if (this.checked?.id === id) this.checked = undefined;
     this.transfers.get(id)?.controller.abort();
     this.remote.delete(id);
     this.errors.delete(id);
     this.invalidate(id);
-    this.missingFiles.delete(id);
   }
 
   clear(keepActive = false) {
@@ -417,8 +396,7 @@ class ClipDetails {
     }
     for (const id of this.remote.keys())
       if (!keepActive || !this.transfers.has(id)) this.remote.delete(id);
-    this.qrLatest.clear();
-    this.qrStates.clear();
+    this.current = null;
     this.pendingDetails.clear();
     this.fullClipCache.clear();
     this.clearImageCache();
@@ -427,6 +405,25 @@ class ClipDetails {
 }
 
 export const clipDetails = new ClipDetails();
+
+export function trackTransfer(itemId: () => string | null) {
+  let receiving: string | undefined;
+  let completed = $state(false);
+  $effect(() => {
+    const id = itemId();
+    const previous = receiving;
+    receiving = id && clipDetails.progress.has(id) ? id : undefined;
+    if (!id || receiving || previous !== id || !untrack(() => clipDetails.remote.get(id)?.ready))
+      return;
+    completed = true;
+    const timer = setTimeout(() => (completed = false), 1500);
+    return () => {
+      clearTimeout(timer);
+      completed = false;
+    };
+  });
+  return () => completed;
+}
 
 export function trackSplitTable(detail: () => ClipDetail | null, hasHtml: () => boolean) {
   const content = trackSplitContent(detail, hasHtml);
