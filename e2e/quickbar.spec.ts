@@ -2333,3 +2333,18 @@ test('hidden preview pastes file bundles as files with a single Enter', async ({
       },
     ]);
 });
+
+test('blank areas keep the search focused so input methods receive the first key', async ({
+  page,
+}) => {
+  const search = page.locator('#quickbar-search');
+  for (const area of ['.qb-header', '.qb-filter-bar', '.preview-body']) {
+    await search.focus();
+    const box = (await page.locator(area).first().boundingBox())!;
+    await page.mouse.click(
+      box.x + box.width / 2,
+      box.y + (area === '.preview-body' ? box.height - 4 : 2)
+    );
+    await expect(search).toBeFocused();
+  }
+});

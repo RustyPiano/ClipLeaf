@@ -751,6 +751,16 @@
     }
   }
 
+  function keepSearchFocus(event: MouseEvent) {
+    const target = event.target as Element;
+    if (
+      document.activeElement?.id === SEARCH_INPUT_ID &&
+      !target.closest('button, a, input, textarea, select') &&
+      getComputedStyle(target).getPropertyValue('-webkit-user-select') === 'none'
+    )
+      event.preventDefault();
+  }
+
   let closing = $state.raw<Animation>();
 
   async function dismiss() {
@@ -1243,6 +1253,7 @@
       requestQuickbarFocus();
   }}
   onpointerdown={handleWindowPointerDown}
+  onmousedown={keepSearchFocus}
   onfocus={() => {
     void checkAccessibility();
     fileRefresh++;
