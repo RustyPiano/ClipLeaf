@@ -47,7 +47,8 @@
 
 <button
   type="button"
-  title={zh ? '选择文字' : 'Select text'}
+  class="pressable"
+  data-tip={zh ? '选择文字' : 'Select text'}
   aria-label={zh ? '选择文字' : 'Select text'}
   aria-pressed={tool === 'select'}
   onmousedown={(event) => event.preventDefault()}
@@ -60,9 +61,11 @@
   {@const Icon = icons[i]}
   <button
     type="button"
+    class="pressable"
     aria-label={labels[i]}
     aria-pressed={tool === name}
-    title={labels[i] + ' · ' + (i + 1)}
+    data-tip={labels[i]}
+    data-tip-keys={String(i + 1)}
     onmousedown={(e) => e.preventDefault()}
     onclick={() => choose(name)}
   >
@@ -72,12 +75,12 @@
 {/each}
 <span class="divider"></span>
 {#if tool === 'select'}
-  {#if selectedText}<button class="clear" type="button" onclick={clearSelection}>
+  {#if selectedText}<button class="pressable clear" type="button" onclick={clearSelection}>
       <X size={14} />{selectedText}
     </button>{/if}
 {:else}
   {#if tool === 'crop'}
-    {#if uncrop}<button type="button" class="clear" onclick={uncrop}>
+    {#if uncrop}<button type="button" class="pressable clear" onclick={uncrop}>
         {zh ? '取消裁剪' : 'Reset crop'}
       </button>{/if}
   {:else}
@@ -85,10 +88,10 @@
       {@const name = key as Color}
       <button
         type="button"
-        class="swatch"
+        class="pressable swatch"
         class:black={name === 'black'}
         aria-label={names[i]}
-        title={names[i]}
+        data-tip={names[i]}
         aria-pressed={color === name}
         onmousedown={(e) => e.preventDefault()}
         onclick={() => paint(name)}
@@ -100,8 +103,10 @@
   <span class="divider"></span>
   <button
     type="button"
+    class="pressable"
     aria-label={i18n.t.undo}
-    title={i18n.t.undo + ' · ' + quickbarLabel('undo')}
+    data-tip={i18n.t.undo}
+    data-tip-keys={quickbarLabel('undo')}
     disabled={!canUndo}
     onmousedown={(e) => e.preventDefault()}
     onclick={() => step(false)}
@@ -110,8 +115,10 @@
   </button>
   <button
     type="button"
+    class="pressable"
     aria-label={i18n.t.redo}
-    title={i18n.t.redo + ' · ' + quickbarLabel('redo')}
+    data-tip={i18n.t.redo}
+    data-tip-keys={quickbarLabel('redo')}
     disabled={!canRedo}
     onmousedown={(event) => event.preventDefault()}
     onclick={() => step(true)}

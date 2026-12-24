@@ -208,7 +208,7 @@ test('a nonmatching capture removes an evicted link from the filtered view', asy
   await expect(page.getByRole('row')).toHaveCount(0);
 });
 
-test('keyboard reordering animates changed rows for 220 ms and honors reduced motion', async ({
+test('keyboard reordering animates changed rows for 200 ms and honors reduced motion', async ({
   page,
 }) => {
   await openFavorites(page);
@@ -224,7 +224,7 @@ test('keyboard reordering animates changed rows for 220 ms and honors reduced mo
   });
   const input = page.getByRole('combobox');
   await input.press('Control+Shift+ArrowDown');
-  await expect.poll(() => page.evaluate(() => (window as any).moves)).toContain(220);
+  await expect.poll(() => page.evaluate(() => (window as any).moves)).toContain(200);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.evaluate(() => ((window as any).moves = []));
   await input.press('Control+Shift+ArrowUp');

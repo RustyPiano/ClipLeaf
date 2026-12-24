@@ -376,7 +376,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
   await expect(sequence).toBeVisible();
   for (const label of ['Favorite selected', 'Delete selected']) {
     const button = bar.getByRole('button', { name: label });
-    await expect(button).toHaveAttribute('title', label);
+    await expect(button).toHaveAttribute('data-tip', label);
     await expect(button).toHaveText('');
     await expect(button.locator('svg')).toHaveCSS('width', '16px');
   }
@@ -400,7 +400,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 820, height: 600 });
   const result = page.locator('[data-selection]');
-  await expect(result).toHaveCSS('animation-duration', '0.12s');
+  await expect(result).toHaveCSS('animation-duration', '0.14s');
   const tabs = result.locator('.qb-tabs');
   await expect(tabs.locator('button')).toHaveText(['Vertical', 'Horizontal']);
   await tabs.getByText('Horizontal').click();
@@ -442,6 +442,28 @@ for (const layout of ['split', 'hidden', 'narrow']) {
     }
   );
 }
+
+test('one tooltip follows neighboring buttons and leaves on press', async ({ page }) => {
+  const tip = page.locator('.tip');
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const toggle = page.getByRole('button', { name: 'Toggle preview', exact: true });
+  await page.locator('aside footer [data-tip-clipped]').last().hover();
+  await page.waitForTimeout(700);
+  await expect(tip).toBeHidden();
+  await settings.hover();
+  await expect(tip).toBeHidden();
+  await expect(tip).toBeVisible();
+  await expect(tip.locator('span')).toHaveText('Settings');
+  await expect(tip.locator('kbd')).toHaveText(/^(Ctrl\+|⌘),$/);
+  await toggle.hover();
+  expect(await tip.locator('span').innerText()).toBe('Toggle preview');
+  const box = (await tip.boundingBox())!;
+  const anchor = (await toggle.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(anchor.y + anchor.height);
+  await page.mouse.down();
+  await expect(tip).toBeHidden();
+  await page.mouse.up();
+});
 
 test('preview titles match link and file counts while filters stay plural', async ({ page }) => {
   const title = page.locator('aside fieldset');
@@ -569,7 +591,7 @@ test('filter indicator slides and the Favorites toggle preserves the active filt
     });
   expect((await indicator()).duration).toBe('0s');
   await group.getByRole('button', { name: 'Links', exact: true }).click();
-  await expect.poll(async () => (await indicator()).duration).toContain('0.18s');
+  await expect.poll(async () => (await indicator()).duration).toContain('0.14s');
   expect((await indicator()).easing).toContain('cubic-bezier(0.2, 0.8, 0.2, 1)');
   await expect
     .poll(async () => {
@@ -777,7 +799,7 @@ test('screenshots cover QR content with the first visible image after recognitio
   await expect(image).toBeVisible();
   const qr = page.locator('aside [role=group]').filter({ hasText: 'https://clipleaf.app/' });
   await expect(qr).toBeVisible();
-  await expect(qr).toHaveCSS('animation-duration', '0.12s');
+  await expect(qr).toHaveCSS('animation-duration', '0.14s');
   expect(await img.getAttribute('src')).toBe(src);
   await page.screenshot({
     path: info.outputPath('quickbar-qr-preview.png'),
@@ -1429,7 +1451,7 @@ test('file rows show basenames with +N badge and Windows paths split correctly',
   await expect(multi).toContainText('budget.xlsx');
   await expect(multi.getByText('+1')).toBeVisible();
   await expect(multi).not.toContainText('/tmp/');
-  expect(await multi.locator('.clip-hit').getAttribute('title')).not.toMatch(/\s{2}/);
+  expect(await multi.locator('.clip-hit').getAttribute('aria-description')).not.toMatch(/\s{2}/);
 
   const windows = page.locator('#clip-item-clip-8');
   await expect(windows).toContainText('report.docx');
@@ -1803,7 +1825,7 @@ test('What’s new opens each feature from the dialog and from About', async ({ 
   const title = page.locator('.settings-sheet h2');
   const about = async () => {
     await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'about'));
-    await page.locator('.settings-sheet summary').click();
+    await page.locator('.settings-sheet').getByRole('button', { name: 'What’s new' }).click();
     await expect(page.locator('.settings-sheet h3').first()).toBeVisible();
   };
   await about();

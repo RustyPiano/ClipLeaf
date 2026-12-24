@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import ImageTextLayer from './ImageTextLayer.svelte';
   import { imageTextBody } from '$lib/utils/image-text';
   import { clipImageUrl } from '$lib/utils/clip-image';
@@ -138,7 +139,8 @@
       class="min-w-0 flex-1 cursor-text truncate text-[12px] select-text {imageQrIsUrl
         ? 'qb-link-text'
         : 'text-foreground'}"
-      title={imageQrText}
+      data-tip={imageQrText}
+      data-tip-clipped
     >
       {imageQrText}
     </span>
@@ -146,22 +148,24 @@
     <button
       type="button"
       class="preview-icon-btn flex-none"
-      title={t.copyQrContent}
+      data-tip={t.copyQrContent}
       aria-label={t.copyQrContent}
       onmousedown={(event) => event.preventDefault()}
       onclick={() => imageQrText && onCopy(imageQrText)}
     >
-      {#if copied}
-        <Check class="qb-success-text h-4 w-4" />
-      {:else}
-        <Copy class="h-4 w-4" />
-      {/if}
+      <SwapLabel value={!!copied}>
+        {#if copied}
+          <Check class="qb-success-text h-4 w-4" />
+        {:else}
+          <Copy class="h-4 w-4" />
+        {/if}
+      </SwapLabel>
     </button>
     {#if imageQrIsUrl}
       <button
         type="button"
         class="preview-icon-btn flex-none"
-        title={t.openLink}
+        data-tip={t.openLink}
         aria-label={t.openLink}
         onmousedown={(event) => event.preventDefault()}
         onclick={() => imageQrText && void clipActions.openUrl(imageQrText)}

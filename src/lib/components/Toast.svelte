@@ -2,7 +2,7 @@
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
-  import { prefersReducedMotion } from 'svelte/motion';
+  import { motionDuration } from '$lib/motion';
   import { fly } from 'svelte/transition';
   import { Check, AlertCircle, Info, Star } from 'lucide-svelte';
   function holdTimer(node: HTMLElement, hold: (value: boolean) => void) {
@@ -36,8 +36,8 @@
       <div
         {@attach (node) => holdTimer(node, toast.hold)}
         class="qb-toast-pill pointer-events-auto flex max-w-full items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg"
-        in:fly={{ y: 8, duration: prefersReducedMotion.current ? 0 : 150 }}
-        out:fly={{ y: -6, duration: prefersReducedMotion.current ? 0 : 130 }}
+        in:fly={{ y: 8, duration: motionDuration('base') }}
+        out:fly={{ y: -6, duration: motionDuration('fast') }}
       >
         {#if toast.type === 'success'}
           <Check class="h-3.5 w-3.5 flex-none text-emerald-400" />

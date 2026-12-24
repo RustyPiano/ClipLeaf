@@ -14,6 +14,7 @@
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Checkbox from '$lib/components/ui/Checkbox.svelte';
+  import Dialog from '$lib/components/ui/Dialog.svelte';
   import { Loader2 } from 'lucide-svelte';
   import { phoneText } from '$lib/i18n/phone';
   import { settingsText } from '$lib/i18n/settings';
@@ -89,7 +90,7 @@
 
   let newDataPath = $state('');
   let deleteOldData = $state(false);
-  let migrationDialog: HTMLDialogElement;
+  let confirmingMigration = $state(false);
 
   const MIGRATION_DIALOG_TITLE_ID = 'migration-dialog-title';
   const MIGRATION_DIALOG_DESCRIPTION_ID = 'migration-dialog-description';
@@ -353,9 +354,8 @@
     if (!match || !labels.includes(match)) return;
     void search;
     return (node: HTMLElement) => {
-      const group = node.closest('details');
-      if (group) group.open = true;
-      node.scrollIntoView({ block: 'nearest' });
+      node.dispatchEvent(new Event('reveal-setting', { bubbles: true }));
+      void tick().then(() => node.scrollIntoView({ block: 'nearest' }));
       const animation = node.animate(
         [{ background: 'var(--qb-pick)' }, { background: 'transparent' }],
         {
@@ -389,7 +389,7 @@
     for (const subscription of [
       listen('settings-changed', () => void refreshSettings()),
       listen('received-moved', () => {
-        if (migrationDialog.open) migrationDialog.close();
+        confirmingMigration = false;
         void loadDataPath();
         void storage?.refresh();
       }),
@@ -483,8 +483,7 @@
         migrationSource = currentDataPath;
         newDataPath = selected;
         deleteOldData = false;
-        migrationDialog.showModal();
-        document.getElementById(MIGRATION_CANCEL_ID)!.focus();
+        confirmingMigration = true;
       }
     } catch (err) {
       toastStore.add(userError(err, 'selectDirectoryFailed'), 'error');
@@ -494,7 +493,7 @@
   async function confirmMigration() {
     try {
       changingDataPath = true;
-      migrationDialog.close();
+      confirmingMigration = false;
 
       const warning = await invoke<string | null>('migrate_data_location', {
         sourcePath: migrationSource,
@@ -580,48 +579,52 @@
   </section>
 </div>
 
-<dialog
-  bind:this={migrationDialog}
-  aria-labelledby={MIGRATION_DIALOG_TITLE_ID}
-  aria-describedby={MIGRATION_DIALOG_DESCRIPTION_ID}
-  class="settings-dialog w-[calc(100%-2rem)] max-w-md space-y-4 p-5 sm:p-6"
->
-  <div class="space-y-1.5">
-    <h3 id={MIGRATION_DIALOG_TITLE_ID} class="text-base font-semibold leading-snug">
-      {t.confirmMigration}
-    </h3>
-    <p class="text-xs text-muted-foreground">{t.currentLocation}</p>
-    <p class="break-all font-mono text-xs select-text">{migrationSource}</p>
-    <p id={MIGRATION_DIALOG_DESCRIPTION_ID} class="text-xs leading-relaxed text-muted-foreground">
-      {t.migratingTo}
-    </p>
-    <p
-      class="cursor-text break-all rounded-lg border border-border bg-muted/50 px-3 py-2 font-mono text-xs text-foreground select-text"
-    >
-      {newDataPath}
-    </p>
-  </div>
+{#if confirmingMigration}
+  <Dialog
+    aria-labelledby={MIGRATION_DIALOG_TITLE_ID}
+    aria-describedby={MIGRATION_DIALOG_DESCRIPTION_ID}
+    close={() => (confirmingMigration = false)}
+    autofocus={'#' + MIGRATION_CANCEL_ID}
+    card="w-[calc(100%-2rem)] max-w-md"
+    class="space-y-4 p-5 sm:p-6"
+  >
+    <div class="space-y-1.5">
+      <h3 id={MIGRATION_DIALOG_TITLE_ID} class="text-base font-semibold leading-snug">
+        {t.confirmMigration}
+      </h3>
+      <p class="text-xs text-muted-foreground">{t.currentLocation}</p>
+      <p class="break-all font-mono text-xs select-text">{migrationSource}</p>
+      <p id={MIGRATION_DIALOG_DESCRIPTION_ID} class="text-xs leading-relaxed text-muted-foreground">
+        {t.migratingTo}
+      </p>
+      <p
+        class="cursor-text break-all rounded-lg border border-border bg-muted/50 px-3 py-2 font-mono text-xs text-foreground select-text"
+      >
+        {newDataPath}
+      </p>
+    </div>
 
-  <label for="delete-old" class="flex cursor-pointer items-center gap-2.5">
-    <Checkbox id="delete-old" bind:checked={deleteOldData} />
-    <span class="text-sm text-foreground">{t.deleteOldData}</span>
-  </label>
+    <label for="delete-old" class="flex cursor-pointer items-center gap-2.5">
+      <Checkbox id="delete-old" bind:checked={deleteOldData} />
+      <span class="text-sm text-foreground">{t.deleteOldData}</span>
+    </label>
 
-  <div class="flex flex-wrap justify-end gap-2 pt-1">
-    <Button
-      id={MIGRATION_CANCEL_ID}
-      variant="outline"
-      size="sm"
-      class="rounded-lg"
-      onclick={() => migrationDialog.close()}
-    >
-      {t.cancel}
-    </Button>
-    <Button size="sm" class="rounded-lg" onclick={confirmMigration} disabled={changingDataPath}>
-      {t.startMigration}
-    </Button>
-  </div>
-</dialog>
+    <div class="flex flex-wrap justify-end gap-2 pt-1">
+      <Button
+        id={MIGRATION_CANCEL_ID}
+        variant="outline"
+        size="sm"
+        class="rounded-lg"
+        onclick={() => (confirmingMigration = false)}
+      >
+        {t.cancel}
+      </Button>
+      <Button size="sm" class="rounded-lg" onclick={confirmMigration} disabled={changingDataPath}>
+        {t.startMigration}
+      </Button>
+    </div>
+  </Dialog>
+{/if}
 
 <style>
   .settings-shell {
@@ -678,6 +681,10 @@
     padding: 8px 0;
     min-height: 54px;
   }
+  .pane :global(.settings-rows > .divided) {
+    padding-top: 9px;
+    box-shadow: inset 0 1px var(--border);
+  }
   .pane :global(.settings-sections > *) {
     margin-block-end: 14px;
   }
@@ -687,38 +694,16 @@
     font-weight: 500;
     margin-bottom: 4px;
   }
-  .pane :global(.advanced > summary) {
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 44px;
-    font-size: 14px;
-  }
-  .pane :global(.advanced > summary::after) {
-    content: '›';
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    line-height: 1;
-    font-size: 20px;
-    color: var(--muted-foreground);
-    transition: rotate 150ms var(--qb-ease);
-  }
-  .pane :global(.advanced[open] > summary::after) {
-    rotate: 90deg;
-  }
   .pane :global([role='radiogroup']) {
     max-width: 100%;
     flex-wrap: wrap;
   }
-  .pane :global(button.border:not(.settings-no-press)) {
+  .pane :global(button[data-variant='outline']) {
     border-color: transparent;
     background: var(--qb-hover);
     box-shadow: none;
   }
-  .pane :global(button.border:not(.settings-no-press):hover) {
+  .pane :global(button[data-variant='outline']:hover) {
     background: var(--qb-selection);
   }
   @media (max-width: 759px) {

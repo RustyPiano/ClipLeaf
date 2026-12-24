@@ -50,7 +50,7 @@
     <span class="text-xs font-semibold text-foreground">{t.newPinnedTitle}</span>
     <button
       type="button"
-      class="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+      class="pressable rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
       aria-label={t.cancel}
       disabled={saving}
       onclick={cancel}

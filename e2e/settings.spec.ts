@@ -320,7 +320,7 @@ test('rapid changes submit only the edited field and keep both values', async ({
   const autostart = page.locator('#enable-autostart');
   await autostart.check();
   await page.waitForFunction(() => !!(window as any).finishSave);
-  await page.locator('.settings-shell summary').click();
+  await page.getByRole('button', { name: /^(Menu bar icon|Tray menu)$/ }).click();
   const labels = page.locator('#tray-labels-only');
   await labels.check();
   await expect(autostart).toBeChecked();
@@ -464,7 +464,7 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
 test('settings refresh keeps an unfinished number and updates other controls', async ({ page }) => {
   await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
-  await page.locator('summary').filter({ hasText: 'Size limits' }).click();
+  await page.getByRole('button', { name: 'Size limits' }).click();
   const size = page.locator('#max-image-dimension');
   await size.fill('1234');
   await page.evaluate(() => {
@@ -482,9 +482,79 @@ test('settings refresh keeps an unfinished number and updates other controls', a
     .toEqual([{ cmd: 'update_settings', args: { settings: { maxImageDimension: 1234 } } }]);
 });
 
+test('tray disclosure stays still on press and reverses from its current height', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await openSettings(page);
+  const toggle = page.getByRole('button', { name: /^(Menu bar icon|Tray menu)$/ });
+  const textX = () => toggle.locator('span').evaluate((node) => node.getBoundingClientRect().x);
+  await toggle.hover();
+  const x = await textX();
+  await page.mouse.down();
+  await toggle.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await textX()).toBe(x);
+  await page.mouse.up();
+
+  const sample = (reverseAt = 0) =>
+    toggle.evaluate(async (button: HTMLButtonElement, reverseAt) => {
+      const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+      const heights: number[] = [];
+      let turn = -1;
+      if (reverseAt) button.click();
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        const height = panel.getBoundingClientRect().height;
+        heights.push(height);
+        if (reverseAt && turn < 0 && height >= reverseAt) {
+          turn = heights.length - 1;
+          button.click();
+        }
+      } while (performance.now() - start < 300);
+      return { heights, turn };
+    }, reverseAt);
+
+  const { heights } = await sample();
+  const full = heights.at(-1)!;
+  expect(heights.some((height) => height > 0 && height < full)).toBe(true);
+  expect(heights).toEqual([...heights].sort((a, b) => a - b));
+  await toggle.click();
+  await expect(page.locator('#tray-text-length')).toBeHidden();
+  const { heights: reversed, turn } = await sample(full / 2);
+  expect(turn).toBeGreaterThanOrEqual(0);
+  expect(reversed[turn]).toBeLessThan(full);
+  const closing = reversed.slice(turn);
+  expect(closing).toEqual([...closing].sort((a, b) => b - a));
+  expect(closing.some((height) => height > 0 && height < closing[0])).toBe(true);
+  expect(closing.at(-1)).toBe(0);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const slider = page.locator('#tray-text-length');
+  await slider.evaluate((node) => node.focus());
+  await expect(slider).not.toBeFocused();
+  await toggle.focus();
+  await page.keyboard.press('Tab');
+  expect(
+    await toggle.evaluate((button) => {
+      const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+      return panel.inert && !panel.contains(document.activeElement);
+    })
+  ).toBe(true);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(
+    await toggle.evaluate(async (button: HTMLButtonElement) => {
+      const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+      button.click();
+      await Promise.resolve();
+      return panel.getBoundingClientRect().height;
+    })
+  ).toBe(full);
+});
+
 test('tray slider previews input and saves on change', async ({ page }) => {
   await openSettings(page);
-  await page.locator('.settings-shell summary').click();
+  await page.getByRole('button', { name: /^(Menu bar icon|Tray menu)$/ }).click();
   const slider = page.locator('#tray-text-length');
   await slider.evaluate((el: HTMLInputElement) => {
     el.value = '90';
@@ -504,10 +574,7 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
   });
   await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
-  await page
-    .locator('summary')
-    .filter({ hasText: /Size limits|容量限制/ })
-    .click();
+  await page.getByRole('button', { name: /Size limits|容量限制/ }).click();
   const textSize = page.locator('#max-text-bytes');
   const imageSize = page.locator('#max-image-dimension');
   await textSize.fill('51');
@@ -544,10 +611,7 @@ test('image size enforces the backend bounds and uses the app language', async (
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByText('简体中文', { exact: true }).click();
   await page.getByRole('button', { name: '记录', exact: true }).click();
-  await page
-    .locator('summary')
-    .filter({ hasText: /Size limits|容量限制/ })
-    .click();
+  await page.getByRole('button', { name: /Size limits|容量限制/ }).click();
   const imageSize = page.locator('#max-image-dimension');
   const saves = () => calls(page, 'update_settings');
   const before = (await saves()).length;
@@ -637,7 +701,7 @@ test('Open favorites rejects Command Shift P and restores the previous shortcut'
     );
   expect(await offsets()).toEqual([0, 0, 0]);
   const clear = favorites.getByRole('button', { name: 'Clear', exact: true });
-  await expect(clear).toHaveAttribute('title', 'Clear');
+  await expect(clear).toHaveAttribute('data-tip', 'Clear');
   await page.locator('#pinnedShortcut-record').click();
   await page.keyboard.press('Meta+Shift+p');
   await expect(
@@ -678,7 +742,7 @@ test('shortcut recording ignores a modifier alone and records the main key', asy
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await page.locator('#globalShortcut-record').click();
   await page.keyboard.down('Control');
-  await expect(page.locator('#globalShortcut-record')).toHaveText(/^(⌃|Ctrl)$/);
+  await expect(page.locator('#globalShortcut-record')).toHaveText(/^\s*(⌃|Ctrl)$/);
   await page.keyboard.up('Control');
   await expect(page.locator('#globalShortcut-record')).toHaveText('Press shortcut');
   await page.keyboard.down('Control');
@@ -767,8 +831,11 @@ test('segments slide on selection and snap on resize, theme reveal and reduced m
   await expect(indicator).toHaveCSS('background-color', 'rgb(70, 70, 77)');
   await expect(indicator).not.toHaveCSS('box-shadow', 'none');
   await group.getByRole('radio', { name: '7 days' }).click();
-  await expect(indicator).toHaveCSS('transition-duration', /^0\.16s/);
-  await expect(indicator).toHaveCSS('transition-timing-function', /^ease-out/);
+  await expect(indicator).toHaveCSS('transition-duration', /^0\.14s/);
+  await expect(indicator).toHaveCSS(
+    'transition-timing-function',
+    /^cubic-bezier\(0\.2, 0\.8, 0\.2, 1\)/
+  );
   await expect.poll(aligned).toBe(true);
   await page.setViewportSize({ width: 480, height: 560 });
   await expect(indicator).toHaveCSS('transition-duration', '0s');
@@ -782,7 +849,7 @@ test('segments slide on selection and snap on resize, theme reveal and reduced m
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('radio', { name: '简体中文' }).click();
   const language = page.locator('[aria-labelledby=lang-label] > span');
-  await expect(language).not.toHaveCSS('transition-duration', /^0\.16s/);
+  await expect(language).not.toHaveCSS('transition-duration', /^0\.14s/);
 });
 
 test('native radios support arrow navigation and saved locale updates document language', async ({
@@ -805,6 +872,38 @@ test('destructive confirmation focuses Cancel and Escape cancels', async ({ page
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   expect(await calls(page, 'update_settings')).toEqual([]);
+});
+
+test('a closing dialog releases focus and input while it fades out', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await openSettings(page);
+  const reset = page.getByRole('button', { name: 'Reset', exact: true });
+  await reset.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  const closing = await page.evaluate(async () => {
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
+    const frame = () => new Promise(requestAnimationFrame);
+    const cancel = [...dialog.querySelectorAll('button')].find(
+      (button) => button.textContent!.trim() === 'Cancel'
+    )!;
+    while (dialog.getAnimations({ subtree: true }).length) await frame();
+    cancel.click();
+    await new Promise((resolve) => setTimeout(resolve));
+    const box = dialog.getBoundingClientRect();
+    const state = {
+      open: dialog.open,
+      focus: document.activeElement!.textContent!.trim(),
+      blocks: dialog.contains(document.elementFromPoint(box.width / 2, box.height / 2)),
+    };
+    let fading = false;
+    while (dialog.isConnected) {
+      fading ||= dialog.offsetHeight > 0 && Number(getComputedStyle(dialog).opacity) < 1;
+      await frame();
+    }
+    return { ...state, fading };
+  });
+  expect(closing).toEqual({ open: false, focus: 'Reset', blocks: false, fading: true });
 });
 
 test('migration dialog focuses Cancel, Escape cancels and screenshots cover backup deletion', async ({
@@ -869,7 +968,7 @@ test('retention changes confirm expiration before updating settings', async ({ p
 test('history limit validates on commit and confirms deletions before saving', async ({ page }) => {
   await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
-  await page.locator('summary').filter({ hasText: 'Size limits' }).click();
+  await page.getByRole('button', { name: 'Size limits' }).click();
   const limit = page.locator('#max-items');
   for (const invalid of ['0', '10001', '1.5', '']) {
     await limit.fill(invalid);
@@ -977,16 +1076,18 @@ test('expanding What’s New keeps About content in place when the scrollbar app
     `,
   });
   const main = page.locator('.settings-sheet main');
+  const toggle = main.getByRole('button', { name: 'What’s new' });
   const measure = () =>
-    main.evaluate((node) => {
-      const { left, right } = node.querySelector('summary')!.getBoundingClientRect();
-      return { left, right, scrolls: node.scrollHeight > node.clientHeight };
+    toggle.evaluate((node) => {
+      const { left, right } = node.getBoundingClientRect();
+      const scroller = node.closest('main')!;
+      return { left, right, scrolls: scroller.scrollHeight > scroller.clientHeight };
     });
-  await expect(main.locator('summary')).toBeVisible();
+  await expect(toggle).toBeVisible();
   const before = await measure();
   expect(before.scrolls).toBe(false);
-  await main.locator('summary').click();
-  expect(await measure()).toEqual({ ...before, scrolls: true });
+  await toggle.click();
+  await expect.poll(measure).toEqual({ ...before, scrolls: true });
 });
 
 test('wheel scrolling stays inside the settings page', async ({ page }) => {
@@ -1342,7 +1443,7 @@ test.describe('Devices', () => {
       const menu = page.getByRole('menu');
       await expect(menu.getByRole('menuitem').first()).toBeFocused();
       const close = await menu.evaluate(async (el) => {
-        await Promise.all(el.getAnimations().map((animation) => animation.finished));
+        while (el.getAnimations().length) await new Promise(requestAnimationFrame);
         el.dispatchEvent(
           new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
         );
@@ -1352,7 +1453,7 @@ test.describe('Devices', () => {
         for (let frame = 0; el.isConnected && frame < 10; frame++) {
           for (const animation of el.getAnimations()) {
             const effect = animation.effect as KeyframeEffect;
-            if (effect.getTiming().duration === 80) {
+            if (effect.getTiming().duration === 100) {
               return { inert, blocked, opacity: Number(effect.getKeyframes().at(-1)?.opacity) };
             }
           }
@@ -1363,7 +1464,7 @@ test.describe('Devices', () => {
       expect(close).toEqual(
         reducedMotion === 'reduce' ? null : { inert: true, blocked: true, opacity: 0 }
       );
-      await expect(page.locator('.device-menu')).toHaveCount(0);
+      await expect(page.locator('[role=menu]')).toHaveCount(0);
       await expect(manage).toBeFocused();
     }
   });
@@ -1618,13 +1719,13 @@ test('paste previous shortcut records, rejects duplicates and clears', async ({ 
   await expect(page.getByRole('group', { name: 'Open favorites' }).getByText('F10')).toBeVisible();
   await page.locator('#previousShortcut-record').click();
   await page.keyboard.press('F9');
-  await expect(previous.getByText('F9')).toBeVisible();
+  await expect(previous.getByRole('button', { name: 'Paste previous item F9' })).toBeVisible();
   await page.locator('#previousShortcut-record').click();
   await page.keyboard.press('F10');
   await expect(page.getByText('Choose a different shortcut for each action.')).toBeVisible();
-  await expect(previous.getByText('F9')).toBeVisible();
+  await expect(previous.getByRole('button', { name: 'Paste previous item F9' })).toBeVisible();
   await previous.getByRole('button', { name: 'Clear', exact: true }).click();
-  await expect(previous.getByText('Not set')).toBeVisible();
+  await expect(previous.getByRole('button', { name: 'Paste previous item Not set' })).toBeVisible();
   await expect
     .poll(async () => (await calls(page, 'update_settings')).map((call) => call.args.settings))
     .toEqual([
@@ -1679,7 +1780,9 @@ test('storage image cleanup shows breakdown, disables empty ranges, cleans with 
   await expect(
     page.getByText(/Favorites, text, links, and files are kept\. Images on other computers/)
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Clean images', exact: true })).toBeDisabled();
+  const cleanImages = page.getByRole('button', { name: 'Clean images', exact: true });
+  await expect(cleanImages).toHaveCount(1);
+  await expect(cleanImages).toBeDisabled();
 
   await radios.nth(1).check();
   const confirmBtn = page.getByRole('button', { name: 'Clean 18 images (20.0 MB)', exact: true });
@@ -1719,8 +1822,11 @@ test('storage image cleanup handles empty state and backend errors without fakin
   for (let i = 0; i < 4; i++) {
     await expect(radios.nth(i)).toBeDisabled();
   }
-  await expect(page.getByRole('button', { name: 'Clean images', exact: true })).toBeDisabled();
+  const cleanImages = page.getByRole('button', { name: 'Clean images', exact: true });
+  await expect(cleanImages).toHaveCount(1);
+  await expect(cleanImages).toBeDisabled();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(radios).toHaveCount(0);
 
   await page.evaluate(() => {
     const w = window as any;

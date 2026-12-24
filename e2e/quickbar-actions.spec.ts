@@ -395,7 +395,7 @@ test('featured actions and fixed controls follow selection only with the preview
   await expect(buttons).toHaveCount(labels.length);
   for (const [index, label] of labels.entries()) {
     await expect(buttons.nth(index)).toHaveAccessibleName(label);
-    await expect(buttons.nth(index)).toHaveAttribute('title', label);
+    await expect(buttons.nth(index)).toHaveAttribute('data-tip', label);
   }
   await expect(row.locator('.featured span').first()).toBeVisible();
   await expect(controls).toHaveCount(1);
@@ -691,7 +691,7 @@ test('a narrow preview keeps the featured icon and a menu near the bottom stays 
   await page.setViewportSize({ width: 620, height: 400 });
   await page.locator('#clip-item-clip-1').hover();
   const open = page.locator('aside footer').getByRole('button', { name: 'Open link' });
-  await expect(open).toHaveAttribute('title', 'Open link');
+  await expect(open).toHaveAttribute('data-tip', 'Open link');
   await expect(open.locator('svg')).toBeVisible();
   await expect(
     page.locator('aside footer').getByRole('button', { name: 'Show QR code' }).locator('span')
@@ -967,6 +967,7 @@ test('narrow merge result returns to the missing template field before submittin
 test('narrow text merge skips remote downloads while file bundles show cancellable progress', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 520, height: 480 });
   await page.evaluate(() => (window as any).loadRemoteFiles());
   for (const id of ['remote-0', 'clip-3', 'clip-5'])

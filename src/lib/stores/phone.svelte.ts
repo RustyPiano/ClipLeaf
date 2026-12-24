@@ -32,7 +32,8 @@ export function sendSummary(item: ClipItem) {
 
 class PhoneLink {
   status = $state.raw<PhoneStatus>({ state: 'idle', phone: null, url: null, sessionId: null });
-  dialog = $state.raw<{ pending?: ClipItem; sessionId?: string } | null>(null);
+  dialog = $state.raw<{ id: number; pending?: ClipItem; sessionId?: string } | null>(null);
+  private dialogId = 0;
   readonly progress = new SvelteMap<string, number>();
   private preparing = new Map<string, ClipItem>();
   private retries = new Map<string, () => void>();
@@ -114,8 +115,8 @@ class PhoneLink {
     );
   }
 
-  openDialog() {
-    this.dialog = {};
+  openDialog(pending?: ClipItem) {
+    this.dialog = { id: ++this.dialogId, pending };
   }
 
   closeDialog() {
@@ -128,7 +129,7 @@ class PhoneLink {
       toastStore.add(this.title, 'info');
       return;
     }
-    this.dialog = { pending };
+    this.openDialog(pending);
   }
 
   async disconnect() {
@@ -172,7 +173,7 @@ class PhoneLink {
       phoneText[i18n.locale].reconnect,
       () => {
         this.retries.delete(id);
-        this.dialog = { pending };
+        this.openDialog(pending);
       },
       () => this.retries.delete(id)
     );

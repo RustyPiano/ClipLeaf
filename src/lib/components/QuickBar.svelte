@@ -3,6 +3,7 @@
   import { trackSelectionOutput } from '$lib/stores/selection-output.svelte';
   import Toast from './Toast.svelte';
   import { prefersReducedMotion } from 'svelte/motion';
+  import { expand, motionDuration, motionEasing, pauseMotion } from '$lib/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide, type FeatureId } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
@@ -31,7 +32,7 @@
   import { RequestSequencer } from '$lib/utils/request-sequencer';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
-  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
+  import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { isWindows, isLinux, isMac } from '$lib/utils/platform';
   import {
@@ -724,7 +725,7 @@
       const opacity = getComputedStyle(quickbar).opacity;
       openAnimation?.cancel();
       closing = quickbar.animate([{ opacity }, { opacity: 0 }], {
-        duration: 90,
+        duration: motionDuration('fast'),
         easing: 'ease-in',
         fill: 'forwards',
       });
@@ -916,7 +917,7 @@
       handleEscape();
       return;
     }
-    if (!input && target.closest('button, a, summary, input, textarea, select')) return;
+    if (!input && target.closest('button, a, input, textarea, select')) return;
     if (clipboardStore.interactionPending && key !== 'Enter' && action !== 'slot') return;
     if (
       plain &&
@@ -1083,6 +1084,7 @@
           closing?.cancel();
           closing = undefined;
           const opening = !quickbarOpen;
+          pauseMotion(false);
           if (opening) {
             practice.close();
             finishHiddenAnimations();
@@ -1096,8 +1098,8 @@
           if (opening && !isMac && !prefersReducedMotion.current) {
             openAnimation?.cancel();
             openAnimation = quickbar.animate([{ opacity: 0 }, { opacity: 1 }], {
-              duration: 130,
-              easing: 'cubic-bezier(.2,.8,.2,1)',
+              duration: motionDuration('base'),
+              easing: motionEasing(),
             });
           }
           const { panel = 'recent', unfocused } = event.payload;
@@ -1143,6 +1145,7 @@
       listen('quickbar-target-changed', () => targetRevision++, { target: 'main' }),
       listen<[string, number]>('quickbar-hold', ({ payload }) => handleHold(payload)),
       listen('quickbar-hidden', () => {
+        pauseMotion(true);
         dismissSequence?.();
         dismissSequence = undefined;
         cancelHold();
@@ -1168,6 +1171,8 @@
         list?.scrollToTop();
         flushSync();
         finishHiddenAnimations();
+        for (const dialog of document.querySelectorAll('dialog[data-leaving]'))
+          dialog.removeAttribute('data-leaving');
       }),
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
@@ -1213,7 +1218,7 @@
     {#if clipboardStore.onboardingCompleted}
       <PermissionCheck />
       {#each shortcutFailures as key (key)}
-        <div class="mx-3 mt-2 flex items-center justify-between text-xs" role="alert">
+        <div out:expand class="mx-3 mt-2 flex items-center justify-between text-xs" role="alert">
           {i18n.format(labels.shortcutProblem, {
             shortcut: shortcutLabel(clipboardStore[key] ?? ''),
           })}
@@ -1251,7 +1256,7 @@
           type="button"
           class="qb-control"
           aria-label={guideText.whatsNew}
-          title={guideText.whatsNew}
+          data-tip={guideText.whatsNew}
           onclick={() => (view = { kind: 'news', content })}
         >
           <Sparkles class="size-4" />
@@ -1261,7 +1266,7 @@
         <button
           type="button"
           class="qb-control relative"
-          title={phoneLink.title}
+          data-tip={phoneLink.title}
           aria-label={phoneLink.title}
           onclick={() => openSettings('phone')}
         >
@@ -1270,7 +1275,7 @@
             class={[
               'qb-phone-dot absolute top-[5px] right-[7px] h-[7px] w-[7px] rounded-full',
               phoneLink.reconnecting ? 'bg-muted-foreground' : 'bg-[var(--success-accent)]',
-              phoneLink.connected && phoneLink.progress.size > 0 && 'qb-pulse',
+              phoneLink.connected && phoneLink.progress.size > 0 && 'sending',
             ]}
             aria-hidden="true"
           ></span>
@@ -1282,7 +1287,7 @@
           type="button"
           class="qb-control"
           aria-pressed={clipboardStore.keepOpen}
-          title={clipboardStore.keepOpen ? labels.unpinWindow : labels.keepOpen}
+          data-tip={clipboardStore.keepOpen ? labels.unpinWindow : labels.keepOpen}
           aria-label={clipboardStore.keepOpen ? labels.unpinWindow : labels.keepOpen}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => clipboardStore.setKeepOpen(!clipboardStore.keepOpen)}
@@ -1293,7 +1298,8 @@
       <button
         type="button"
         class="qb-control"
-        title={t.settings}
+        data-tip={t.settings}
+        data-tip-keys={quickbarLabel('settings')}
         aria-label={t.settings}
         onmousedown={(event) => event.preventDefault()}
         onclick={() => openSettings()}
@@ -1303,7 +1309,7 @@
       <button
         type="button"
         class="qb-control"
-        title={t.previewToggle}
+        data-tip={t.previewToggle}
         aria-label={t.previewToggle}
         disabled={!selectedItem && !multiCount}
         aria-pressed={showPreview}
@@ -1345,6 +1351,7 @@
       {/if}
       {#if captureFailed}
         <div
+          out:expand
           class="mx-2 mb-1 flex items-center justify-between gap-1 rounded-lg bg-[var(--qb-pick)] px-3 py-1 text-xs"
           role="alert"
         >
@@ -1360,6 +1367,7 @@
       {/if}
       {#if clipboardStore.capturePaused}
         <div
+          transition:expand
           class="mx-2 mt-0.5 mb-1 flex h-9 shrink-0 items-center justify-between rounded-[9px] bg-[var(--qb-pick)] pl-3 pr-1.5 text-[13px]"
           role="status"
         >
@@ -1375,7 +1383,11 @@
         </div>
       {/if}
       {#if clipActions.useNotice && !clipboardStore.keepOpen}
-        <p class="border-b border-border px-4 py-1.5 text-xs text-muted-foreground" role="status">
+        <p
+          transition:expand
+          class="border-b border-border px-4 py-1.5 text-xs text-muted-foreground"
+          role="status"
+        >
           {clipActions.useNotice}
         </p>
       {/if}
@@ -1407,25 +1419,38 @@
         onMenu={(index) => openMenu(index, 'row')}
       />
     </main>
-    {#if !showPreview || history || activeTip || (clipboardStore.keepOpen && clipActions.useNotice)}
+    {#snippet hints()}
+      <QuickBarHints
+        holding={!!holdId}
+        {cyclingLabel}
+        {pasteTarget}
+        {activeTip}
+        onLearn={tips.learn}
+        editing={!!form || editing}
+        {labelEditorVisible}
+        {selectedItem}
+        counts={{ selected: multiCount, skippedImages, skippedFiles }}
+        primaryLabel={mergeLabel}
+        backToList={narrow && showPreview}
+      />
+    {/snippet}
+    {#if !showPreview || history}
       <div
         inert={listInert}
         class="col-start-1 row-start-2 min-w-0 px-3 py-1.5 text-[11px] text-muted-foreground"
       >
-        <QuickBarHints
-          holding={!!holdId}
-          {cyclingLabel}
-          {pasteTarget}
-          {activeTip}
-          onLearn={tips.learn}
-          editing={!!form || editing}
-          {labelEditorVisible}
-          {selectedItem}
-          counts={{ selected: multiCount, skippedImages, skippedFiles }}
-          primaryLabel={mergeLabel}
-          backToList={narrow && showPreview}
-        />
+        {@render hints()}
       </div>
+    {:else}
+      {#if activeTip || (clipboardStore.keepOpen && clipActions.useNotice)}
+        <div
+          transition:expand
+          inert={listInert}
+          class="col-start-1 row-start-2 min-w-0 px-3 py-1.5 text-[11px] text-muted-foreground"
+        >
+          {@render hints()}
+        </div>
+      {/if}
     {/if}
 
     {#if showPreview}
@@ -1504,7 +1529,9 @@
   {/key}
   {#if onboardingOpen || view.kind === 'settings'}<Toast />{/if}
   {#if view.kind === 'news'}<WhatsNew onOpen={openFeature} onClose={closeNews} />{/if}
-  {#if phoneLink.dialog}<PhoneLinkDialog />{/if}
+  {#each phoneLink.dialog ? [phoneLink.dialog] : [] as { id, pending } (id)}
+    <PhoneLinkDialog {pending} />
+  {/each}
 </div>
 {#key quickbarOpen || content.kind === 'annotate'}
   {#if content.kind === 'split'}

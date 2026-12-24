@@ -72,7 +72,7 @@
 >
   <button
     type="button"
-    class="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+    class="pressable absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
     aria-label={t.close}
     onclick={() => panel.close().catch(reportError)}
   >

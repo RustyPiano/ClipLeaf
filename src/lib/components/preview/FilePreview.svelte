@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import type { ClipItem, ClipDetail } from '$lib/types';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipDetails, isRemoteFileClip } from '$lib/stores/clip-details.svelte';
@@ -51,7 +52,7 @@
         data-part={index}
         disabled={!full?.filePaths[index] || unavailable || !!clipDetails.needsDownload(item)}
         aria-pressed={selected.has(index)}
-        title={path}
+        data-tip={path}
         onmousedown={(event) => event.preventDefault()}
       >
         <span class="visual">
@@ -67,7 +68,7 @@
           </span>
           <span class="block min-h-5 text-xs leading-5 tabular-nums text-muted-foreground">
             {#if unavailable}
-              <span class="text-destructive" title={path}>{labels.missing}</span>
+              <span class="text-destructive">{labels.missing}</span>
             {:else if size != null}
               {formatBytes(size)}
             {:else if info}
@@ -93,16 +94,18 @@
           class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote
             ? 'qb-fade-enter'
             : ''}"
-          title={t.copyPath}
+          data-tip={t.copyPath}
           aria-label={t.copyPath}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => onCopy(index)}
         >
-          {#if copied === index}
-            <Check class="qb-success-text h-4 w-4" />
-          {:else}
-            <Copy class="h-4 w-4" />
-          {/if}
+          <SwapLabel value={copied === index}>
+            {#if copied === index}
+              <Check class="qb-success-text h-4 w-4" />
+            {:else}
+              <Copy class="h-4 w-4" />
+            {/if}
+          </SwapLabel>
         </button>
         {#if full?.truncated || item.fileCount - missingCount > 1}
           <button
@@ -110,7 +113,7 @@
             class="preview-icon-btn flex-none opacity-60 group-hover:opacity-100 {remote
               ? 'qb-fade-enter'
               : ''}"
-            title={isMac ? t.revealInFinder : t.revealInFolder}
+            data-tip={isMac ? t.revealInFinder : t.revealInFolder}
             aria-label={isMac ? t.revealInFinder : t.revealInFolder}
             disabled={unavailable}
             onmousedown={(event) => event.preventDefault()}

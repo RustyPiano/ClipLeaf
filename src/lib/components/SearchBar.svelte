@@ -3,6 +3,7 @@
   import { onMount, type Snippet } from 'svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { i18n } from '$lib/i18n';
+  import { fade } from '$lib/motion';
   import { Loader2, Search, X } from 'lucide-svelte';
   import { listen } from '@tauri-apps/api/event';
   import { invoke } from '@tauri-apps/api/core';
@@ -184,10 +185,11 @@
 
       {#if clipboardStore.searchQuery}
         <button
+          transition:fade
           type="button"
-          class="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 hover:bg-accent hover:text-foreground"
+          class="pressable flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 hover:bg-accent hover:text-foreground"
           onclick={clearSearch}
-          title={t.clear}
+          data-tip={t.clear}
           aria-label={t.clear}
         >
           <X class="h-4 w-4" />
@@ -196,11 +198,12 @@
     </div>
     {#if source}
       <button
+        in:fade
         type="button"
         class="source"
         class:has-icon={!!icon || slow}
         aria-label={i18n.format(t.clearSourceFilter, { app: source })}
-        title={i18n.format(t.clearSourceFilter, { app: source })}
+        data-tip={i18n.format(t.clearSourceFilter, { app: source })}
         onmousedown={(event) => event.preventDefault()}
         onclick={() => clipboardStore.setFilter(clipboardStore.filter, null)}
       >

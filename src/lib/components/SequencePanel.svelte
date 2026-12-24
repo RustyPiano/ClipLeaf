@@ -219,14 +219,14 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .overlay {
-      transition: opacity 90ms ease-out;
+      transition: opacity var(--motion-fast) ease-out;
     }
     .panel {
-      animation: arrive 120ms ease-out;
+      animation: arrive var(--motion-fast) ease-out;
     }
 
     .item.advance {
-      animation: next-item 130ms var(--qb-ease);
+      animation: next-item var(--motion-base) var(--qb-ease);
     }
     @keyframes next-item {
       from {
@@ -235,21 +235,21 @@
       }
     }
     .fill {
-      transition: transform 150ms ease-out;
+      transition: transform var(--motion-base) ease-out;
     }
     .panel.finished {
       transition:
-        width 180ms ease-out,
-        height 180ms ease-out,
-        border-radius 180ms ease-out,
-        background-color 180ms ease-out;
-      animation: disappear 150ms 1080ms ease-in forwards;
+        width var(--motion-slow) ease-out,
+        height var(--motion-slow) ease-out,
+        border-radius var(--motion-slow) ease-out,
+        background-color var(--motion-slow) ease-out;
+      animation: disappear var(--motion-base) 1080ms ease-in forwards;
     }
     .finished .track {
-      transition: opacity 80ms 100ms ease-in;
+      transition: opacity var(--motion-fast) 100ms ease-in;
     }
     .confirmation {
-      animation: arrive 120ms 60ms ease-out backwards;
+      animation: arrive var(--motion-fast) 60ms ease-out backwards;
     }
 
     @keyframes arrive {

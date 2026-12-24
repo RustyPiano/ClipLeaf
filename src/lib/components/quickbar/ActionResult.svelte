@@ -185,7 +185,7 @@
   >
     {#if narrow}<button
         type="button"
-        class="mr-1 p-1"
+        class="pressable mr-1 p-1"
         aria-label={labels.backToList}
         onclick={close}
       >
@@ -216,9 +216,10 @@
       <span class="inline-flex shrink-0 items-center gap-0.5">
         <button
           type="button"
-          class="rounded px-1 text-muted-foreground hover:bg-[var(--qb-hover)] hover:text-foreground"
+          class="pressable rounded px-1 text-muted-foreground hover:bg-[var(--qb-hover)] hover:text-foreground"
           aria-label={labels.previousOption}
-          title={labels.previousOption + ' · ←'}
+          data-tip={labels.previousOption}
+          data-tip-keys="←"
           onmousedown={(e) => e.preventDefault()}
           onclick={() => changeOption(-1)}
         >
@@ -229,9 +230,10 @@
         </span>
         <button
           type="button"
-          class="rounded px-1 text-muted-foreground hover:bg-[var(--qb-hover)] hover:text-foreground"
+          class="pressable rounded px-1 text-muted-foreground hover:bg-[var(--qb-hover)] hover:text-foreground"
           aria-label={labels.nextOption}
-          title={labels.nextOption + ' · →'}
+          data-tip={labels.nextOption}
+          data-tip-keys="→"
           onmousedown={(e) => e.preventDefault()}
           onclick={() => changeOption(1)}
         >
@@ -293,7 +295,8 @@
       <button
         type="button"
         class="qb-action"
-        title={alternate + ' · ' + quickbarLabel('oppositeAction')}
+        data-tip={alternate}
+        data-tip-keys={quickbarLabel('oppositeAction')}
         disabled={pending || !!errorMessage || clipActions.isUsing}
         onmousedown={(e) => e.preventDefault()}
         onclick={() => take('opposite')}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Loader2 } from 'lucide-svelte';
   import type { Snippet } from 'svelte';
   import type { HTMLButtonAttributes } from 'svelte/elements';
 
@@ -6,6 +7,7 @@
     variant?: 'default' | 'secondary' | 'ghost' | 'destructive' | 'outline';
     size?: 'sm' | 'default' | 'icon';
     class?: string;
+    pending?: boolean;
     children?: Snippet;
   };
 
@@ -13,6 +15,7 @@
     variant = 'default',
     size = 'default',
     class: className = '',
+    pending,
     children,
     type = 'button',
     ...rest
@@ -34,11 +37,40 @@
 </script>
 
 <button
-  class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 {variants[
+  class="pressable relative inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 {variants[
     variant
   ]} {sizes[size]} {className}"
+  data-variant={variant}
   {type}
   {...rest}
 >
-  {@render children?.()}
+  {#if pending === undefined}
+    {@render children?.()}
+  {:else}
+    <span class={['label', { pending }]}>{@render children?.()}</span>
+    <span class={['spinner', { pending }]} aria-hidden="true">
+      <Loader2 class="h-3.5 w-3.5 animate-spin" />
+    </span>
+  {/if}
 </button>
+
+<style>
+  .label,
+  .spinner {
+    display: inline-flex;
+    align-items: center;
+    gap: inherit;
+    transition: opacity var(--motion-base) ease-out;
+  }
+  .label.pending,
+  .spinner.pending {
+    transition-delay: 150ms;
+  }
+  .spinner {
+    position: absolute;
+  }
+  .label.pending,
+  .spinner:not(.pending) {
+    opacity: 0;
+  }
+</style>

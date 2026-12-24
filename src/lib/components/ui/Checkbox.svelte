@@ -20,7 +20,7 @@
     type="checkbox"
     bind:checked
     {disabled}
-    class="peer settings-no-press h-4 w-4 cursor-pointer appearance-none rounded-[5px] border border-input bg-[var(--settings-control-bg)] transition-colors hover:border-foreground/30 checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
+    class="peer h-4 w-4 cursor-pointer appearance-none rounded-[5px] border border-input bg-[var(--settings-control-bg)] transition-colors hover:border-foreground/30 checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
   />
   <Check
     class="settings-check-icon pointer-events-none absolute h-3 w-3 text-primary-foreground opacity-0 transition-opacity peer-checked:opacity-100"

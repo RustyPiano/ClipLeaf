@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { expand } from '$lib/motion';
+  import Disclosure from '$lib/components/ui/Disclosure.svelte';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { settingsText } from '$lib/i18n/settings';
   import { appIconStore } from '$lib/stores/app-icons.svelte';
@@ -256,7 +258,7 @@
 
   <section class="space-y-2">
     <h3 {@attach highlight(labels.links)} class="text-muted-foreground">{labels.links}</h3>
-    <div class="settings-rows divide-y divide-border">
+    <div class="settings-rows">
       <label
         {@attach highlight(t.cleanTrackingLinks)}
         class="flex cursor-pointer items-center justify-between gap-4"
@@ -276,7 +278,11 @@
       </label>
 
       {#if settings.cleanTrackingLinks || match === t.trackingExcludedDomains}
-        <div {@attach highlight(t.trackingExcludedDomains)} class="space-y-3">
+        <div
+          transition:expand={{ animate: !match }}
+          {@attach highlight(t.trackingExcludedDomains)}
+          class="divided space-y-3"
+        >
           <div class="space-y-0.5">
             <label
               for="excluded-domain"
@@ -312,15 +318,21 @@
             </Button>
           </div>
           {#if settings.trackingExcludedDomains.length > 0}
-            <ul class="divide-y divide-border rounded-lg border border-border bg-muted/30">
+            <ul
+              transition:expand
+              class="divide-y divide-border rounded-lg border border-border bg-muted/30"
+            >
               {#each settings.trackingExcludedDomains as domain (domain)}
-                <li class="flex items-center justify-between gap-2.5 px-3 py-2 text-sm">
+                <li
+                  transition:expand
+                  class="flex items-center justify-between gap-2.5 px-3 py-2 text-sm"
+                >
                   <span class="min-w-0 flex-1 truncate text-foreground">{domain}</span>
                   <button
                     type="button"
                     aria-label={i18n.format(t.removeExcludedDomain, { domain })}
                     onclick={() => removeExcludedDomain(domain)}
-                    class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                    class="pressable flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                   >
                     <X class="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -333,8 +345,7 @@
     </div>
   </section>
 
-  <details class="advanced">
-    <summary {@attach highlight(labels.capacity)}>{labels.capacity}</summary>
+  <Disclosure label={labels.capacity} {highlight}>
     <div class="settings-rows divide-y divide-border">
       <div {@attach highlight(labels.historyLimit)} class="space-y-2.5">
         <div class="flex items-center justify-between gap-4">
@@ -364,7 +375,7 @@
           />
         </div>
         {#if limitInvalid}
-          <p id="history-limit-error" class="text-right text-xs text-destructive">
+          <p transition:expand id="history-limit-error" class="text-right text-xs text-destructive">
             {labels.historyRange}
           </p>
         {/if}
@@ -376,7 +387,7 @@
               disabled={checkingLimit}
               aria-pressed={active}
               class={[
-                'settings-no-press rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-45',
+                'rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-45',
                 active
                   ? 'border-border bg-accent text-foreground'
                   : 'border-transparent bg-muted/60 text-muted-foreground hover:bg-accent/70 hover:text-foreground',
@@ -400,7 +411,7 @@
           </label>
           <p class="text-xs leading-relaxed text-muted-foreground">{t.maxTextBytesDesc}</p>
           {#if textSizeInvalid}
-            <p id="text-size-error" class="pt-0.5 text-xs text-destructive">
+            <p transition:expand id="text-size-error" class="pt-0.5 text-xs text-destructive">
               {i18n.format(t.textSizeRange, TEXT_SIZE_MB)}
             </p>
           {/if}
@@ -437,7 +448,7 @@
           </label>
           <p class="text-xs leading-relaxed text-muted-foreground">{t.maxImageDimensionDesc}</p>
           {#if imageSizeInvalid}
-            <p id="image-size-error" class="pt-0.5 text-xs text-destructive">
+            <p transition:expand id="image-size-error" class="pt-0.5 text-xs text-destructive">
               {i18n.format(t.imageSizeRange, IMAGE_DIMENSION)}
             </p>
           {/if}
@@ -464,7 +475,7 @@
         />
       </div>
     </div>
-  </details>
+  </Disclosure>
 
   {#if isMac || isWindows}
     <section class="space-y-3" {@attach highlight(t.ignoredApps)}>
@@ -502,7 +513,7 @@
         <ul class="divide-y divide-border">
           {#each apps as app (app)}
             {@const icon = appIconStore.get(app)}
-            <li {@attach highlight(app)}>
+            <li transition:expand={{ animate: !match }} {@attach highlight(app)}>
               <label class="flex min-h-[54px] items-center gap-3">
                 <span class="size-[26px] shrink-0">
                   {#if icon}<img src={icon} alt="" />{/if}

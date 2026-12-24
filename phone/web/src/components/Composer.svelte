@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { fade } from 'svelte/transition';
   import { ArrowUp, Plus } from 'lucide-svelte';
   import { t } from '../lib/i18n';
 
@@ -85,6 +87,7 @@
         {onpaste}></textarea>
       {#if ready}
         <button
+          transition:fade={{ duration: prefersReducedMotion.current ? 0 : 100 }}
           type="button"
           class="m-[5px] grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground active:opacity-80"
           aria-label={t.send}

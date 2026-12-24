@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { fade } from 'svelte/transition';
-  import { prefersReducedMotion } from 'svelte/motion';
+  import { pop } from '$lib/motion';
   import { Ellipsis, Laptop, LogOut, Monitor, Pencil, Trash2 } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import { deviceText } from '$lib/i18n/devices';
@@ -67,7 +66,11 @@
     <Laptop class="h-5 w-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
   {/if}
   <div class="min-w-0 flex-1 space-y-0.5">
-    <p class="truncate text-sm font-medium leading-snug text-foreground" title={device.name}>
+    <p
+      class="truncate text-sm font-medium leading-snug text-foreground"
+      data-tip={device.name}
+      data-tip-clipped
+    >
       {device.name}
     </p>
     <p class="flex items-center gap-1.5 text-xs leading-snug text-muted-foreground">
@@ -95,7 +98,7 @@
       aria-haspopup="menu"
       aria-expanded={open}
       class={[
-        'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
+        'pressable flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
         open
           ? 'bg-accent text-foreground'
           : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -114,15 +117,13 @@
     {#if open}
       <div
         bind:this={menu}
-        out:fade={{ duration: prefersReducedMotion.current ? 0 : 80 }}
+        transition:pop={{ distance: openUpward ? 4 : -4 }}
         role="menu"
         aria-label={title}
         tabindex="-1"
         class={[
-          'device-menu inert:pointer-events-none absolute right-0 z-20 min-w-32 whitespace-nowrap rounded-xl border border-border bg-card p-1 text-sm text-card-foreground shadow-lg',
-          openUpward
-            ? 'device-menu-up bottom-full mb-1 origin-bottom-right'
-            : 'device-menu-down top-full mt-1 origin-top-right',
+          'inert:pointer-events-none absolute right-0 z-20 min-w-32 whitespace-nowrap rounded-xl border border-border bg-card p-1 text-sm text-card-foreground shadow-lg',
+          openUpward ? 'bottom-full mb-1 origin-bottom-right' : 'top-full mt-1 origin-top-right',
         ]}
         onkeydown={(event) => handleMenuKey(event, menu, dismiss)}
         onfocusout={(event) => {
@@ -168,41 +169,3 @@
     {/if}
   </div>
 </div>
-
-<style>
-  @media (prefers-reduced-motion: no-preference) {
-    @keyframes device-menu-down-in {
-      from {
-        opacity: 0;
-        translate: 0 -4px;
-        scale: 0.96;
-      }
-      to {
-        opacity: 1;
-        translate: 0 0;
-        scale: 1;
-      }
-    }
-
-    @keyframes device-menu-up-in {
-      from {
-        opacity: 0;
-        translate: 0 4px;
-        scale: 0.96;
-      }
-      to {
-        opacity: 1;
-        translate: 0 0;
-        scale: 1;
-      }
-    }
-
-    .device-menu-down {
-      animation: device-menu-down-in 110ms ease-out both;
-    }
-
-    .device-menu-up {
-      animation: device-menu-up-in 110ms ease-out both;
-    }
-  }
-</style>

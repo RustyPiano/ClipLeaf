@@ -5,6 +5,7 @@
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { i18n } from '$lib/i18n';
+  import Swap from '$lib/components/ui/Swap.svelte';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { Lightbulb } from 'lucide-svelte';
   import type { ClipItem } from '$lib/types';
@@ -61,143 +62,151 @@
   });
 </script>
 
-<div class="qb-hints min-w-0" class:truncate={!activeTip} aria-live="polite">
-  {#if clipActions.isUsing}
-    {t.loading}
-  {:else if clipboardStore.keepOpen && clipActions.useNotice}
-    {clipActions.useNotice}
-  {:else if clipboardStore.keepOpen && clipActions.feedback}
-    {clipActions.feedback}
-  {:else if holding}
-    {cyclingLabel ?? (i18n.locale === 'zh-CN' ? '↑↓ 切换记录' : '↑↓ Select an item')}
-  {:else if activeTip}
-    {@const tip = activeTip}
-    <div class="flex items-center gap-2 text-xs text-foreground">
-      <Lightbulb class="h-4 w-4 shrink-0 text-[var(--pin-accent)]" />
-      <span>
-        {tipText}
-        {#if tip === 'sequence' && skipped}
-          · {skipped}
-        {/if}
-      </span>
-      <button
-        type="button"
-        class="shrink-0 rounded px-1.5 py-1 font-medium text-primary hover:bg-accent"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={() => onLearn(tip)}
-      >
-        {guideText.gotIt}
-      </button>
-    </div>
-  {:else if editing}
-    <span class="inline-flex items-center gap-1">
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">{labelEditorVisible ? enterKey : quickbarLabel('save')}</kbd>
-        {t.save}
-      </span>
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">Esc</kbd>
-        {t.cancel}
-      </span>
-    </span>
-  {:else if clipboardStore.copyHistory}
-    <span class="inline-flex items-center gap-1">
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">Esc</kbd>
-        {backToList ? labels.backToList : clipboardStore.historyBackLabel}
-      </span>
-      {#if selectedItem}
-        <span class="qb-hint-text">
-          <kbd class="kbd-keycap">{enterKey}</kbd>
-          {clipboardStore.autoPaste ? paste : t.copy}
+<div class="qb-hints min-w-0" aria-live="polite">
+  <Swap value={activeTip}>
+    <div class={['min-w-0', !activeTip && 'truncate']}>
+      {#if clipActions.isUsing}
+        {t.loading}
+      {:else if clipboardStore.keepOpen && clipActions.useNotice}
+        {clipActions.useNotice}
+      {:else if clipboardStore.keepOpen && clipActions.feedback}
+        {clipActions.feedback}
+      {:else if holding}
+        {cyclingLabel ?? (i18n.locale === 'zh-CN' ? '↑↓ 切换记录' : '↑↓ Select an item')}
+      {:else if activeTip}
+        {@const tip = activeTip}
+        <div class="flex items-center gap-2 text-xs text-foreground">
+          <Lightbulb class="h-4 w-4 shrink-0 text-[var(--pin-accent)]" />
+          <span>
+            {tipText}
+            {#if tip === 'sequence' && skipped}
+              · {skipped}
+            {/if}
+          </span>
+          <button
+            type="button"
+            class="pressable shrink-0 rounded px-1.5 py-1 font-medium text-primary hover:bg-accent"
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => onLearn(tip)}
+          >
+            {guideText.gotIt}
+          </button>
+        </div>
+      {:else if editing}
+        <span class="inline-flex items-center gap-1">
+          <span class="qb-hint-text">
+            <kbd class="kbd-keycap">{labelEditorVisible ? enterKey : quickbarLabel('save')}</kbd>
+            {t.save}
+          </span>
+          <span class="qb-hint-text">
+            <kbd class="kbd-keycap">Esc</kbd>
+            {t.cancel}
+          </span>
         </span>
-        <span class="qb-hint-text">
-          <kbd class="kbd-keycap">{moreKey}</kbd>
-          {t.moreActions}
+      {:else if clipboardStore.copyHistory}
+        <span class="inline-flex items-center gap-1">
+          <span class="qb-hint-text">
+            <kbd class="kbd-keycap">Esc</kbd>
+            {backToList ? labels.backToList : clipboardStore.historyBackLabel}
+          </span>
+          {#if selectedItem}
+            <span class="qb-hint-text">
+              <kbd class="kbd-keycap">{enterKey}</kbd>
+              {clipboardStore.autoPaste ? paste : t.copy}
+            </span>
+            <span class="qb-hint-text">
+              <kbd class="kbd-keycap">{moreKey}</kbd>
+              {t.moreActions}
+            </span>
+          {/if}
         </span>
-      {/if}
-    </span>
-  {:else if counts.selected === 1}
-    <span class="inline-flex items-center gap-1">
-      <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: 1 })}</span>
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">{enterKey}</kbd>
-        {clipboardStore.autoPaste ? paste : t.copy}
-      </span>
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">{moreKey}</kbd>
-        {t.moreActions}
-      </span>
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">Esc</kbd>
-        {backToList ? labels.backToList : t.cancel}
-      </span>
-    </span>
-  {:else if counts.selected >= 2}
-    <span class="inline-flex items-center gap-1">
-      {#if !skipped}
-        <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: counts.selected })}</span>
-      {/if}
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">{enterKey}</kbd>
-        {primaryLabel}
-      </span>
-      {#if skipped}
-        <span class="qb-hint-text">
-          · {skipped}
-        </span>
-      {/if}
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">{moreKey}</kbd>
-        {t.moreActions}
-      </span>
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">Esc</kbd>
-        {backToList ? labels.backToList : t.cancel}
-      </span>
-    </span>
-  {:else}
-    <span class="inline-flex items-center gap-1" class:targeted={!!pasteTarget}>
-      {#if clipboardStore.searchQuery || clipboardStore.hasFilter}
-        <span class="qb-hint-text"><kbd class="kbd-keycap">↑↓</kbd> {labels.select}</span>
-      {/if}
-      {#if selectedItem}
-        <span class="qb-hint-text" class:targeted-primary={!!pasteTarget}>
-          <kbd class="kbd-keycap shrink-0">{enterKey}</kbd>
-          <span class:truncate={!!pasteTarget} title={pasteTarget ? paste : undefined}>
+      {:else if counts.selected === 1}
+        <span class="inline-flex items-center gap-1">
+          <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: 1 })}</span>
+          <span class="qb-hint-text">
+            <kbd class="kbd-keycap">{enterKey}</kbd>
             {clipboardStore.autoPaste ? paste : t.copy}
           </span>
+          <span class="qb-hint-text">
+            <kbd class="kbd-keycap">{moreKey}</kbd>
+            {t.moreActions}
+          </span>
+          <span class="qb-hint-text">
+            <kbd class="kbd-keycap">Esc</kbd>
+            {backToList ? labels.backToList : t.cancel}
+          </span>
         </span>
-        {#if selectedItem.hasHtml}
+      {:else if counts.selected >= 2}
+        <span class="inline-flex items-center gap-1">
+          {#if !skipped}
+            <span class="qb-hint-text">{i18n.format(t.selectedCount, { n: counts.selected })}</span>
+          {/if}
           <span class="qb-hint-text">
-            <kbd class="kbd-keycap">{altEnterKey}</kbd>
-            {clipActions.alternateFormatLabel}
+            <kbd class="kbd-keycap">{enterKey}</kbd>
+            {primaryLabel}
           </span>
-        {:else}
+          {#if skipped}
+            <span class="qb-hint-text">
+              · {skipped}
+            </span>
+          {/if}
           <span class="qb-hint-text">
-            <kbd class="kbd-keycap">{modEnterKey}</kbd>
-            {clipboardStore.autoPaste ? t.copy : t.paste}
+            <kbd class="kbd-keycap">{moreKey}</kbd>
+            {t.moreActions}
           </span>
-        {/if}
-        <span class="qb-hint-text">
-          <kbd class="kbd-keycap">{moreKey}</kbd>
-          {t.moreActions}
+          <span class="qb-hint-text">
+            <kbd class="kbd-keycap">Esc</kbd>
+            {backToList ? labels.backToList : t.cancel}
+          </span>
+        </span>
+      {:else}
+        <span class="inline-flex items-center gap-1" class:targeted={!!pasteTarget}>
+          {#if clipboardStore.searchQuery || clipboardStore.hasFilter}
+            <span class="qb-hint-text"><kbd class="kbd-keycap">↑↓</kbd> {labels.select}</span>
+          {/if}
+          {#if selectedItem}
+            <span class="qb-hint-text" class:targeted-primary={!!pasteTarget}>
+              <kbd class="kbd-keycap shrink-0">{enterKey}</kbd>
+              <span
+                class:truncate={!!pasteTarget}
+                data-tip={pasteTarget ? paste : undefined}
+                data-tip-clipped
+              >
+                {clipboardStore.autoPaste ? paste : t.copy}
+              </span>
+            </span>
+            {#if selectedItem.hasHtml}
+              <span class="qb-hint-text">
+                <kbd class="kbd-keycap">{altEnterKey}</kbd>
+                {clipActions.alternateFormatLabel}
+              </span>
+            {:else}
+              <span class="qb-hint-text">
+                <kbd class="kbd-keycap">{modEnterKey}</kbd>
+                {clipboardStore.autoPaste ? t.copy : t.paste}
+              </span>
+            {/if}
+            <span class="qb-hint-text">
+              <kbd class="kbd-keycap">{moreKey}</kbd>
+              {t.moreActions}
+            </span>
+          {/if}
+          <span class="qb-hint-text">
+            <kbd class="kbd-keycap">Esc</kbd>
+            {backToList
+              ? labels.backToList
+              : clipboardStore.searchQuery || clipboardStore.hasFilter
+                ? labels.clearSearch
+                : t.close}
+          </span>
         </span>
       {/if}
-      <span class="qb-hint-text">
-        <kbd class="kbd-keycap">Esc</kbd>
-        {backToList
-          ? labels.backToList
-          : clipboardStore.searchQuery || clipboardStore.hasFilter
-            ? labels.clearSearch
-            : t.close}
-      </span>
-    </span>
-  {/if}
+    </div>
+  </Swap>
 </div>
 
 <style>
-  .qb-hints > span {
+  .qb-hints .inline-flex {
     display: flex;
     flex-wrap: wrap;
     align-items: center;

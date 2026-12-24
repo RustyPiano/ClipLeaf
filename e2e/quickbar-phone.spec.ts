@@ -89,7 +89,7 @@ test.describe('phone', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('combobox')).toBeFocused();
     const phone = headerPhone(page);
-    await expect(phone).toHaveAttribute('title', 'Connected to iPhone');
+    await expect(phone).toHaveAttribute('data-tip', 'Connected to iPhone');
     expect(await calls(page, 'cancel_phone_link')).toEqual([]);
     await phone.click();
     await expect(sheet).toContainText('Connected to iPhone');
@@ -201,8 +201,8 @@ test.describe('phone', () => {
     const sending = page
       .locator('.qb-header')
       .getByRole('button', { name: 'Sending to iPhone', exact: true });
-    await expect(sending).toHaveAttribute('title', 'Sending to iPhone');
-    await expect(sending.locator('.qb-phone-dot')).toHaveClass(/qb-pulse/);
+    await expect(sending).toHaveAttribute('data-tip', 'Sending to iPhone');
+    await expect(sending.locator('.qb-phone-dot')).toBeVisible();
     await page.evaluate(() => (window as any).finishSend());
     await expect(toast(page, 'Sent to iPhone')).toBeVisible();
     await expect(headerPhone(page).locator('.qb-phone-dot')).not.toHaveClass(/qb-pulse/);
@@ -432,7 +432,7 @@ test.describe('phone', () => {
     ).toBeVisible();
     await page.screenshot({ path: info.outputPath('phone-header.png'), animations: 'disabled' });
     await phone.hover();
-    await expect(phone).toHaveAttribute('title', '已连接 iPhone');
+    await expect(phone).toHaveAttribute('data-tip', '已连接 iPhone');
     await page.locator('.qb-header').screenshot({
       path: info.outputPath('phone-header-hover.png'),
       animations: 'disabled',

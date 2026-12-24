@@ -83,9 +83,10 @@
   <div class="search">
     <button
       type="button"
-      class="back"
+      class="pressable back"
       aria-label={labels.back}
-      title={labels.back + ' Esc'}
+      data-tip={labels.back}
+      data-tip-keys="Esc"
       onclick={onBack}
     >
       <ArrowLeft size={16} />
@@ -113,7 +114,6 @@
       <button
         type="button"
         aria-current={activeTab === tab ? 'page' : undefined}
-        class="settings-no-press"
         class:gap={gap(tab, i)}
         onkeydown={handleKey}
         onclick={() => onSelect(tab)}

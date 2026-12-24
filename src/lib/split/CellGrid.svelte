@@ -201,7 +201,8 @@
           class:excluded={numbers && !numbers[index]}
           class:last-col={col === colCount - 1}
           data-number={numbers?.[index] || undefined}
-          title={raw || undefined}
+          data-tip={raw || undefined}
+          data-tip-clipped
         >
           {#if render}{@render render(index)}{:else}{raw}{/if}
         </span>

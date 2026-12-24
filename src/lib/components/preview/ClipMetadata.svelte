@@ -142,14 +142,16 @@
       <dd class="flex min-w-0 items-center gap-1.5">
         {#if device}
           <SourceDeviceIcon {item} />
-          <span class="min-w-[3em] truncate text-foreground/90" title={device}>{device}</span>
+          <span class="min-w-[3em] truncate text-foreground/90" data-tip={device} data-tip-clipped>
+            {device}
+          </span>
           {#if item.sourceApp}<span class="flex-none" aria-hidden="true">·</span>{/if}
         {/if}
         {#if item.sourceApp}
           <button
             type="button"
             class="flex min-w-0 shrink-[100000] items-center gap-1.5 enabled:hover:underline"
-            title={i18n.format(filtered ? t.clearSourceFilter : t.filterSource, {
+            data-tip={i18n.format(filtered ? t.clearSourceFilter : t.filterSource, {
               app: item.sourceApp,
             })}
             aria-pressed={filtered}
@@ -175,7 +177,8 @@
         <button
           type="button"
           class="min-w-0 truncate hover:text-foreground hover:underline"
-          title={webpage.url}
+          data-tip={webpage.url}
+          {...{ 'aria-description': webpage.url }}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => void clipActions.openUrl(webpage.url)}
         >
@@ -184,14 +187,15 @@
       </dd>
     {/if}
     <dt class="sr-only">{timeLabel}</dt>
-    <dd class="flex-none tabular-nums" title={timeLabel + ' ' + formattedDate}>
+    <dd class="flex-none tabular-nums" data-tip={timeLabel + ' ' + formattedDate}>
       {shortDate}
     </dd>
   </div>
   {#if details.length}
     <div
       class="flex min-w-0 shrink-[100000] items-center gap-1.5 overflow-hidden tabular-nums"
-      title={details.map((d) => d.value).join(' · ')}
+      data-tip={details.map((d) => d.value).join(' · ')}
+      data-tip-clipped
     >
       {#each details as detail, index (detail.label)}
         <dt class="sr-only">{detail.label}</dt>

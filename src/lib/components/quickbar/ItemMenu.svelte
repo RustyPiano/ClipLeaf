@@ -9,7 +9,7 @@
   import { matchesAction, type MenuEntry } from '$lib/actions';
   import ActionResult from './ActionResult.svelte';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
-  import { prefersReducedMotion } from 'svelte/motion';
+  import { motionDuration } from '$lib/motion';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
@@ -167,11 +167,11 @@
 
   onMount(() => input.focus({ preventScroll: true }));
 
-  function side(_node: HTMLElement) {
+  function side(node: HTMLElement) {
     return {
-      duration: prefersReducedMotion.current ? 0 : 180,
+      duration: motionDuration(node.inert ? 'base' : 'slow'),
       css: (t: number) =>
-        `opacity:${Math.min((t * 180) / 130, 1)};translate:${22 * (1 - t) ** 3}px 0`,
+        `opacity:${Math.min(Math.max(t * 2 - 0.7, 0), 1)};translate:${22 * (1 - t) ** 3}px 0`,
     };
   }
 
@@ -342,7 +342,8 @@
         type="button"
         class="qb-action"
         aria-label={labels.backToList}
-        title={labels.backToList + ' Esc'}
+        data-tip={labels.backToList}
+        data-tip-keys="Esc"
         onclick={back}
       >
         <ArrowLeft size={16} />
@@ -396,7 +397,8 @@
             id={'action-' + entry.id}
             tabindex="-1"
             disabled={entry.disabled}
-            title={entry.label}
+            data-tip={entry.label}
+            data-tip-clipped
             aria-label={entry.label}
             data-active={entry === active}
             aria-haspopup={'children' in entry ? 'menu' : undefined}

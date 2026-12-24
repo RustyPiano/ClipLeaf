@@ -47,11 +47,11 @@ test('device badges follow the sender in rows, preview and the image grid', asyn
   expect(badge.y + badge.height).toBeLessThan((await check.boundingBox())!.y);
 });
 
-test('preview metadata keeps labels for screen readers and puts the full time in the title', async ({
+test('preview metadata keeps labels for screen readers and puts the full time in the tooltip', async ({
   page,
 }) => {
   const metadata = page.locator('aside dl');
-  await expect(metadata.getByTitle(/^Last used /)).toHaveText('Just now');
+  await expect(metadata.locator('[data-tip^="Last used "]')).toHaveText('Just now');
   await expect(metadata.locator('dt:not(.sr-only)')).toHaveCount(0);
   const url = 'https://www.example.org/source';
   await page.evaluate(async (sourceUrl) => {
@@ -63,9 +63,9 @@ test('preview metadata keeps labels for screen readers and puts the full time in
       sourceUrl,
     });
   }, url);
-  await expect(metadata.getByTitle(/^Copied .*2000/)).toBeVisible();
+  await expect(metadata.locator('[data-tip^="Copied "][data-tip*="2000"]')).toBeVisible();
   const site = metadata.getByRole('button', { name: 'example.org', exact: true });
-  await expect(site).toHaveAttribute('title', url);
+  await expect(site).toHaveAttribute('data-tip', url);
   await site.click();
   await expect.poll(() => calls(page, 'open_url')).toEqual([{ cmd: 'open_url', args: { url } }]);
 });
@@ -153,7 +153,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
   const metadata = preview.locator('dl');
   const rows = metadata.locator(':scope > div');
   const featured = preview.locator('footer .featured > button');
-  const time = metadata.getByTitle(/^Copied /);
+  const time = metadata.locator('[data-tip^="Copied "]');
   const select = async (id: string) => {
     const active = page.locator('[data-active=true]');
     const from = Number(await active.getAttribute('aria-rowindex'));
@@ -185,7 +185,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
   await expect(featured).toHaveText(['Open link', 'QR code']);
   await expect(rows.nth(1).locator('dd')).toHaveText('Tracking removed');
   await expect(metadata.getByRole('button', { name: 'news.ycombinator.com' })).toHaveAttribute(
-    'title',
+    'data-tip',
     'https://news.ycombinator.com/item?id=42'
   );
   await expect(time).toHaveText(/^\d+m ago$/);
@@ -266,13 +266,13 @@ test('screenshots cover preview metadata for links, text, images and files', asy
   await expect(featured).toHaveText(['清理链接', '打开链接']);
   await select('meta-notes');
   await expect(rows.nth(1).locator('dd')).toHaveText(['274 字符', '· 6 行', '· 富文本']);
-  await expect(metadata.getByTitle(/^复制时间 /)).toHaveText('24分钟前');
+  await expect(metadata.locator('[data-tip^="复制时间 "]')).toHaveText('24分钟前');
   await shot('metadata-text-zh.png');
 });
 
 test('metadata starts with the source app icon and name', async ({ page }) => {
   const meta = page.locator('#clip-item-clip-0');
   await expect(meta.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
-  await expect(meta.locator('.clip-hit')).toHaveAttribute('title', /^Editor\u00a0·\u00a0/);
+  await expect(meta.locator('.clip-hit')).toHaveAccessibleDescription(/^Editor\u00a0·\u00a0/);
   await expect(page.locator('#clip-item-clip-1 .clip-glyph img')).toHaveCount(0);
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fade } from '$lib/motion';
   import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import Toast from '../Toast.svelte';
   import type { Snippet } from 'svelte';
@@ -80,6 +81,7 @@
     {@render children()}
   </div>
   {#if error}<div
+      transition:fade
       role="alert"
       class="absolute top-3 left-1/2 -translate-x-1/2 rounded-lg bg-card px-3 py-2 text-xs text-destructive shadow"
     >
@@ -96,8 +98,9 @@
     <div class="ml-auto flex shrink-0 items-center gap-1">
       <button
         type="button"
-        class="rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-        title={i18n.t.cancel + ' · Esc'}
+        class="pressable rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        data-tip={i18n.t.cancel}
+        data-tip-keys="Esc"
         onmousedown={(e) => e.preventDefault()}
         onclick={onExit}
       >
@@ -107,8 +110,9 @@
         <button
           type="button"
           disabled={!canSave}
-          class="rounded-md px-2 py-1.5 text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground disabled:opacity-45"
-          title={i18n.t.save + ' · ' + quickbarLabel('save')}
+          class="pressable rounded-md px-2 py-1.5 text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground disabled:opacity-45"
+          data-tip={i18n.t.save}
+          data-tip-keys={quickbarLabel('save')}
           onmousedown={(e) => e.preventDefault()}
           onclick={onSave}
         >
@@ -118,8 +122,9 @@
       {#if !primaryLabel}
         <button
           type="button"
-          class="rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-          title={alternate + ' · ' + quickbarLabel('oppositeAction')}
+          class="pressable rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          data-tip={alternate}
+          data-tip-keys={quickbarLabel('oppositeAction')}
           onmousedown={(e) => e.preventDefault()}
           onclick={() => onUse('opposite')}
         >
@@ -131,7 +136,8 @@
         {disabled}
         class="qb-go"
         {@attach growButton}
-        title={primary + ' · ' + shortcutLabel('Enter')}
+        data-tip={primary}
+        data-tip-keys={shortcutLabel('Enter')}
         onmousedown={(e) => e.preventDefault()}
         onclick={() => onUse('default')}
       >
@@ -151,7 +157,7 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .annotating {
-      animation: background-in 160ms linear;
+      animation: background-in var(--motion-base) linear;
     }
     @keyframes background-in {
       from {
@@ -159,7 +165,7 @@
       }
     }
     .annotating footer {
-      animation: tools-in 200ms var(--qb-ease);
+      animation: tools-in var(--motion-slow) var(--qb-ease);
     }
     @keyframes tools-in {
       from {

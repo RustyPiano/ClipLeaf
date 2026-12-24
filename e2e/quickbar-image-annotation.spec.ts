@@ -56,7 +56,7 @@ test.describe('image annotation', () => {
     await hideWithoutAnimation(page);
     await expect(editor(page)).toHaveAttribute('aria-busy', 'true');
     await page.evaluate(() => (window as any).finishAnnotation());
-    await expect(page.locator('#clip-item-clip-2 [title="Annotated"]')).toHaveCount(1);
+    await expect(page.locator('#clip-item-clip-2 [data-tip="Annotated"]')).toHaveCount(1);
     const writes = await calls(page, 'save_annotation');
     expect(writes).toHaveLength(1);
     expect(writes[0].args.document.shapes).toMatchObject([{ type: 'pen' }]);
@@ -134,7 +134,7 @@ test.describe('image annotation', () => {
     await page.locator('#action-restoreImage').click();
     await expect.poll(() => calls(page, 'remove_annotation')).toHaveLength(1);
     expect(await calls(page, 'get_annotation')).toHaveLength(1);
-    await expect(page.locator('#clip-item-clip-2 [title="Annotated"]')).toHaveCount(0);
+    await expect(page.locator('#clip-item-clip-2 [data-tip="Annotated"]')).toHaveCount(0);
     await expect(thumbnail).toHaveAttribute('src', /clip-2\?v=original$/);
     await expect(preview).toHaveAttribute('src', /\/image\/clip-2\?v=original$/);
     expect(await calls(page, 'paste_clip')).toEqual([]);
@@ -374,7 +374,8 @@ test.describe('image annotation', () => {
       w.emitTestEvent('settings-changed');
     });
     await expect(actions).toHaveText(['Cancel', 'Save', 'Paste', 'Copy']);
-    await expect(save).toHaveAttribute('title', /^Save · (Ctrl\+|⌘)S$/);
+    await expect(save).toHaveAttribute('data-tip', 'Save');
+    await expect(save).toHaveAttribute('data-tip-keys', /^(Ctrl\+|⌘)S$/);
     await expect(save).toBeDisabled();
     await page.keyboard.press('Control+s');
     await drag(page);

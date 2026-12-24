@@ -13,6 +13,8 @@
 </script>
 
 <script lang="ts">
+  import { expand, fade } from '$lib/motion';
+  import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import { onDestroy, tick } from 'svelte';
   import { userError } from '$lib/utils/user-error';
@@ -188,7 +190,7 @@
               aria-labelledby={field + '-label ' + field + '-value'}
               aria-pressed={active}
               class={[
-                'settings-no-press h-full min-w-0 flex-1 rounded-lg disabled:opacity-50',
+                'h-full min-w-0 flex-1 rounded-lg disabled:opacity-50',
                 clearable ? 'px-6' : 'px-1.5',
               ]}
               disabled={!!recording && !active}
@@ -202,29 +204,35 @@
                 class="flex items-center justify-center gap-0.5 whitespace-nowrap"
                 aria-live="polite"
               >
-                {#if active && recordedKeys.length}
-                  {#each recordedKeys as key, index (index)}
-                    <kbd class="kbd-keycap">{key}</kbd>
-                  {/each}
-                {:else if active}
-                  {t.recordingHint}
-                {:else if value}
-                  {#each formatShortcut(value) as key, index (index)}
-                    <kbd class="kbd-keycap" title={key}>
-                      <span class="truncate">{key}</span>
-                    </kbd>
-                  {/each}
-                {:else}
-                  <span class="text-muted-foreground">{t.shortcutUnset}</span>
-                {/if}
+                <SwapLabel
+                  value={active ? (recordedKeys.length ? 'recorded' : 'recording') : value}
+                  class="gap-0.5"
+                >
+                  {#if active && recordedKeys.length}
+                    {#each recordedKeys as key, index (index)}
+                      <kbd class="kbd-keycap">{key}</kbd>
+                    {/each}
+                  {:else if active}
+                    {t.recordingHint}
+                  {:else if value}
+                    {#each formatShortcut(value) as key, index (index)}
+                      <kbd class="kbd-keycap" data-tip={key} data-tip-clipped>
+                        <span class="truncate">{key}</span>
+                      </kbd>
+                    {/each}
+                  {:else}
+                    <span class="text-muted-foreground">{t.shortcutUnset}</span>
+                  {/if}
+                </SwapLabel>
               </span>
             </button>
             {#if clearable}
               <button
+                transition:fade
                 type="button"
-                title={t.clear}
+                data-tip={t.clear}
                 aria-label={t.clear}
-                class="absolute right-1 grid size-5 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+                class="pressable absolute right-1 grid size-5 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
                 disabled={!!recording}
                 onclick={() => save({ [field]: null })}
               >
@@ -234,7 +242,9 @@
           </div>
         </div>
         {#if active && needsModifier}
-          <p class="text-xs text-destructive" role="alert">{t.shortcutModifierRequired}</p>
+          <p transition:expand class="text-xs text-destructive" role="alert">
+            {t.shortcutModifierRequired}
+          </p>
         {/if}
       </div>
       {#if field === 'globalShortcut' && isWindows}

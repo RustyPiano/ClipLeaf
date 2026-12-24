@@ -68,7 +68,7 @@ test.describe('Keep open', () => {
     const long = 'Very long application name '.repeat(5).trim();
     await change(long);
     await page.setViewportSize({ width: 390, height: 480 });
-    const label = footer.getByTitle('Paste to ' + long);
+    const label = footer.locator('[data-tip="Paste to ' + long + '"]');
     await expect(label).toHaveCSS('text-overflow', 'ellipsis');
     expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
     expect(await footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

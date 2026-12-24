@@ -32,6 +32,8 @@
 </script>
 
 <script lang="ts">
+  import { expand } from '$lib/motion';
+  import Disclosure from '$lib/components/ui/Disclosure.svelte';
   import {
     accessibility,
     openAccessibilitySettings,
@@ -71,7 +73,7 @@
   ] as const);
 </script>
 
-<div class="setting" {@attach highlight(labels.onSelect)}>
+<div class="setting gap-y-0!" {@attach highlight(labels.onSelect)}>
   <span id="on-select" class="font-medium">{labels.onSelect}</span>
   <SegmentedControl
     labelledBy="on-select"
@@ -82,21 +84,27 @@
     value={settings.autoPaste ? 'paste' : 'copy'}
     onSelect={(mode) => save({ autoPaste: mode === 'paste' })}
   />
-  {#if settings.autoPaste && accessibility.level && accessibility.level !== 'full'}
-    <div role="status" class="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
-      <span class="text-muted-foreground">
-        {accessibility.level === 'partial'
-          ? t.accessibilityPartial
-          : permissionText(labels.accessibilityRequired)}
-      </span>
-      <button
-        type="button"
-        class="font-medium text-primary underline underline-offset-2"
-        onclick={openAccessibilitySettings}
+  {#if accessibility.level && accessibility.level !== 'full'}
+    {#if settings.autoPaste}
+      <div
+        transition:expand
+        role="status"
+        class="mt-2 flex w-full flex-wrap items-center justify-between gap-2 text-xs"
       >
-        {t.openSettings}
-      </button>
-    </div>
+        <span class="text-muted-foreground">
+          {accessibility.level === 'partial'
+            ? t.accessibilityPartial
+            : permissionText(labels.accessibilityRequired)}
+        </span>
+        <button
+          type="button"
+          class="font-medium text-primary underline underline-offset-2"
+          onclick={openAccessibilitySettings}
+        >
+          {t.openSettings}
+        </button>
+      </div>
+    {/if}
   {/if}
 </div>
 <div class="setting" {@attach highlight(labels.richContent)}>
@@ -109,7 +117,12 @@
   />
   <div class="grid w-full text-xs text-muted-foreground">
     {#each formats as format (format.value)}
-      <p class="col-start-1 row-start-1" class:invisible={settings.pasteFormat !== format.value}>
+      <p
+        class={[
+          'col-start-1 row-start-1 transition-[opacity,visibility]',
+          settings.pasteFormat !== format.value && 'invisible opacity-0',
+        ]}
+      >
         {format.description}
       </p>
     {/each}
@@ -163,9 +176,13 @@
   />
 </label>
 
-<details class="advanced border-b border-border">
-  <summary class="py-4 font-medium" {@attach highlight(t.settingsTray)}>{t.settingsTray}</summary>
-  <div class="settings-rows divide-y divide-border">
+<Disclosure
+  label={t.settingsTray}
+  {highlight}
+  class="border-b border-border"
+  buttonClass="py-4 font-medium"
+>
+  <div class="settings-rows [&>label]:border-b [&>label]:border-border">
     {#if !isLinux}
       <label
         {@attach highlight(t.trayClickOpensQuickbar)}
@@ -210,9 +227,14 @@
         bind:checked={() => settings.hideTrayRecent, (value) => save({ hideTrayRecent: value })}
       />
     </label>
-    {#each traySliders as slider (slider.id)}
+    {#each traySliders as slider, index (slider.id)}
       {#if !(slider.field === 'maxRecentInTray' && settings.hideTrayRecent)}
-        <div {@attach highlight(t[slider.field])} class="space-y-2">
+        <div
+          transition:expand
+          {@attach highlight(t[slider.field])}
+          class="space-y-2"
+          class:divided={index > 0}
+        >
           <div class="flex items-center justify-between gap-3">
             <label for={slider.id} class="text-sm font-medium leading-snug text-foreground">
               {t[slider.field]}
@@ -241,7 +263,7 @@
       {/if}
     {/each}
   </div>
-</details>
+</Disclosure>
 
 <div {@attach highlight(t.resetSettings)} class="setting">
   <div class="min-w-0 flex-1 space-y-0.5">

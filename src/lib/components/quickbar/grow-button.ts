@@ -1,4 +1,4 @@
-import { prefersReducedMotion } from 'svelte/motion';
+import { motionDuration, motionEasing, motionOff } from '$lib/motion';
 
 export function growButton(node: HTMLButtonElement) {
   let width = node.offsetWidth;
@@ -7,14 +7,14 @@ export function growButton(node: HTMLButtonElement) {
     const next = node.offsetWidth;
     if (next === width) return;
     animation?.cancel();
-    if (!prefersReducedMotion.current && width > 0 && next > width + 3) {
+    if (!motionOff() && width > 0 && next > width + 3) {
       const radius = getComputedStyle(node).borderRadius;
       animation = node.animate(
         [
           { clipPath: `inset(0 0 0 ${next - width}px round ${radius})` },
           { clipPath: `inset(0 round ${radius})` },
         ],
-        { duration: 150, easing: 'cubic-bezier(.2,.8,.2,1)' }
+        { duration: motionDuration('base'), easing: motionEasing() }
       );
     }
     width = next;

@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 
 @theme {
+  --default-transition-duration: var(--motion-fast);
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI',
     'Microsoft YaHei', Roboto, sans-serif;
@@ -244,6 +245,12 @@
   input,
   textarea {
     @apply select-text;
+    caret-color: var(--pin-accent);
+  }
+
+  :focus-visible {
+    outline: 1.5px solid var(--ring);
+    outline-offset: 1px;
   }
 }
 
@@ -254,6 +261,13 @@ html.quickbar-window body {
 
 :root {
   --qb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --qb-ease-resize: cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-fast: 100ms;
+  --motion-base: 140ms;
+  --motion-slow: 200ms;
+  --dialog-scrim: rgba(0, 0, 0, 0.26);
+  --tip-bg: var(--card);
+  --tip-border: color-mix(in srgb, var(--foreground) 16%, transparent);
   --qb-surface: var(--quickbar-bg);
   --qb-preview-surface: var(--quickbar-preview-bg);
   --qb-hover: rgb(0 0 0 / 5%);
@@ -276,6 +290,8 @@ html.quickbar-window body {
 }
 
 .dark {
+  --dialog-scrim: rgba(0, 0, 0, 0.54);
+  --tip-bg: #333338;
   --qb-hover: rgb(255 255 255 / 7%);
   --qb-selection: rgb(255 255 255 / 14%);
 }
@@ -291,7 +307,7 @@ html.quickbar-window body {
   stroke-width: 1.8;
 }
 
-.quickbar-panel :is(button, summary, input, textarea):focus-visible {
+.quickbar-panel :is(button, input, textarea):focus-visible {
   outline: 1.5px solid var(--ring);
   outline-offset: 1px;
   box-shadow: none;
@@ -320,6 +336,14 @@ html.quickbar-window body {
   to {
     visibility: visible;
   }
+}
+
+.qb-phone-dot {
+  transition: box-shadow var(--motion-base) var(--qb-ease);
+}
+
+.qb-phone-dot.sending {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success-accent) 30%, transparent);
 }
 
 .qb-wait {
@@ -397,8 +421,7 @@ html.quickbar-window body {
   background: var(--qb-preview-surface);
 }
 
-.qb-preview::selection,
-.qb-preview ::selection {
+::selection {
   background: var(--qb-pick);
 }
 
@@ -426,9 +449,8 @@ html.quickbar-window body {
   font-size: 13px;
   color: var(--muted-foreground);
   transition:
-    background-color 100ms,
-    color 100ms,
-    scale 100ms;
+    background-color var(--motion-fast),
+    color var(--motion-fast);
 }
 
 .qb-action:hover:enabled {
@@ -449,8 +471,34 @@ html.quickbar-window body {
   font-weight: 500;
 }
 
-.qb-go:active:enabled {
-  scale: 0.98;
+@media (prefers-reduced-motion: no-preference) {
+  :is(
+    .pressable,
+    .qb-action,
+    .qb-go,
+    .qb-control,
+    .row-action-btn,
+    .preview-icon-btn,
+    .clip-glyph
+  ) {
+    transition:
+      background-color var(--motion-fast),
+      color var(--motion-fast),
+      border-color var(--motion-fast),
+      scale var(--motion-fast);
+  }
+
+  :is(
+      .pressable,
+      .qb-action,
+      .qb-go,
+      .qb-control,
+      .row-action-btn,
+      .preview-icon-btn,
+      .clip-glyph
+    ):enabled:active {
+    scale: 0.97;
+  }
 }
 
 .qb-go[disabled],
@@ -604,15 +652,6 @@ html.quickbar-window body {
     -7px 0;
 }
 
-button:active:not(:disabled),
-summary:active {
-  scale: 0.97;
-}
-
-.quickbar-panel button.clip-hit:active {
-  scale: 1;
-}
-
 .settings-shell,
 .settings-dialog {
   --qb-progress-track: var(--settings-slider-track);
@@ -629,8 +668,8 @@ summary:active {
   stroke-width: 2.5;
 }
 
-.settings-shell :is(button, summary, input, textarea, [tabindex]):focus-visible,
-.settings-dialog :is(button, summary, input, textarea, [tabindex]):focus-visible {
+.settings-shell :is(button, input, textarea, [tabindex]):focus-visible,
+.settings-dialog :is(button, input, textarea, [tabindex]):focus-visible {
   outline: 1.5px solid var(--ring);
   outline-offset: 1.5px;
   box-shadow: none;
@@ -640,15 +679,6 @@ summary:active {
 .settings-dialog .settings-input-bare:focus-visible {
   outline: none;
   box-shadow: none;
-}
-
-.settings-shell .settings-no-press:active,
-.settings-dialog .settings-no-press:active {
-  scale: 1;
-}
-
-.settings-shell summary::-webkit-details-marker {
-  display: none;
 }
 
 .settings-number::-webkit-inner-spin-button,
@@ -701,8 +731,8 @@ summary:active {
     0 1px 3px rgb(0 0 0 / 16%),
     0 0.5px 1px rgb(0 0 0 / 8%);
   transition:
-    transform 120ms ease-out,
-    box-shadow 120ms ease-out;
+    transform var(--motion-fast) ease-out,
+    box-shadow var(--motion-fast) ease-out;
 }
 
 .dark .settings-slider::-webkit-slider-thumb {
@@ -720,7 +750,6 @@ summary:active {
 }
 
 .settings-dialog {
-  margin: auto;
   border-radius: 0.75rem;
   border: 1px solid var(--border);
   background: var(--card);
@@ -734,19 +763,6 @@ summary:active {
   box-shadow:
     0 24px 56px -12px rgb(0 0 0 / 62%),
     0 0 0 0.5px rgba(255, 255, 255, 0.08);
-}
-
-dialog::backdrop {
-  border-radius: 16px;
-  background: rgba(0, 0, 0, 0.26);
-}
-
-[data-os='win'] dialog::backdrop {
-  border-radius: 8px;
-}
-
-.dark dialog::backdrop {
-  background: rgba(0, 0, 0, 0.54);
 }
 
 .kbd-keycap {
@@ -766,48 +782,38 @@ dialog::backdrop {
 
 @media (prefers-reduced-motion: no-preference) {
   [data-glide] {
-    transition: transform 140ms var(--qb-ease);
+    transition: transform var(--motion-base) var(--qb-ease);
   }
 
   .qb-tabs[data-sliding]::before,
   .qb-filters[data-sliding]::before {
     transition:
-      transform 180ms var(--qb-ease, ease-out),
-      width 180ms var(--qb-ease, ease-out);
+      transform var(--motion-base) var(--qb-ease),
+      width var(--motion-base) var(--qb-ease);
   }
 
   .qb-body.resizing {
-    transition: grid-template-columns 160ms var(--qb-ease);
+    transition: grid-template-columns var(--motion-base) var(--qb-ease);
   }
 
   .qb-body.resizing.split .qb-preview {
     width: calc(100vw - var(--list-width) - 8px);
-    animation: preview-in 140ms ease-out;
-  }
-
-  @keyframes preview-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+    animation: qb-fade-enter var(--motion-base) ease-out;
   }
 
   @keyframes pin-pop {
-    0% {
+    from {
+      opacity: 0;
       scale: 0.7;
     }
-    55% {
-      scale: 1.2;
-    }
-    100% {
+    to {
+      opacity: 1;
       scale: 1;
     }
   }
 
   .animate-pin-pop {
-    animation: pin-pop 200ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+    animation: pin-pop var(--motion-base) var(--qb-ease);
   }
 
   @keyframes qb-progress-indeterminate {
@@ -820,7 +826,7 @@ dialog::backdrop {
   }
 
   .qb-progress::-webkit-progress-value {
-    transition: inline-size 160ms ease-out;
+    transition: inline-size var(--motion-base) ease-out;
   }
 
   .qb-progress:indeterminate {
@@ -837,42 +843,7 @@ dialog::backdrop {
   }
 
   .qb-fade-enter {
-    animation: qb-fade-enter 120ms ease-out both;
-  }
-
-  @keyframes qb-pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.35;
-    }
-  }
-
-  .qb-pulse {
-    animation: qb-pulse 2s ease-in-out infinite;
-  }
-
-  @keyframes settings-dialog-in {
-    from {
-      opacity: 0;
-      translate: 0 6px;
-      scale: 0.985;
-    }
-    to {
-      opacity: 1;
-      translate: 0 0;
-      scale: 1;
-    }
-  }
-
-  .settings-dialog[open] {
-    animation: settings-dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-
-  .settings-dialog[open]::backdrop {
-    animation: qb-fade-enter 120ms ease-out both;
+    animation: qb-fade-enter var(--motion-base) ease-out;
   }
 }
 
@@ -931,6 +902,12 @@ html.switching-theme::view-transition-new(root) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+    --motion-slow: 0ms;
+  }
+
   *,
   *::before,
   *::after {
@@ -950,10 +927,11 @@ html.switching-theme::view-transition-new(root) {
 @media (prefers-reduced-motion: no-preference) {
   .qb-body > main > :is(.qb-filter-bar, #clipboard-results) {
     transition:
-      opacity 130ms,
-      translate 180ms var(--qb-ease);
+      opacity var(--motion-fast) 60ms,
+      translate var(--motion-slow) var(--qb-ease);
   }
   .qb-body.side > main > :is(.qb-filter-bar, #clipboard-results) {
+    transition-delay: 0ms;
     opacity: 0;
     translate: -22px 0;
   }

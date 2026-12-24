@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { motionDuration, motionEasing } from '$lib/motion';
+  import Swap from '$lib/components/ui/Swap.svelte';
   import { quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
@@ -431,7 +433,7 @@
         { height: rowHeight + 'px', opacity: 1 },
         { height: '0px', opacity: 0 },
       ],
-      { duration: 130, easing: 'cubic-bezier(.2,.8,.2,1)' }
+      { duration: motionDuration('base'), easing: motionEasing() }
     );
     animation.oncancel = animation.onfinish = () => copy.remove();
   }
@@ -473,11 +475,23 @@
             }
           : { opacity: before ? 0.35 : 0 };
         row.animate([from, {}], {
-          duration: deleting ? 130 : moved ? 220 : 160,
-          easing: 'cubic-bezier(.2,.8,.2,1)',
+          duration: motionDuration(!deleting && moved ? 'slow' : 'base'),
+          easing: motionEasing(),
         });
       }
     });
+  });
+
+  const favoriteStep = $derived.by(() => {
+    if (clipboardStore.newFavoriteVisible) return 'form';
+    if (
+      history ||
+      selectionStore.panel !== 'pinned' ||
+      clipboardStore.hasFilter ||
+      clipboardStore.searchQuery
+    )
+      return 'none';
+    return displayItems.length ? 'button' : 'empty';
   });
 
   async function copyExample() {
@@ -500,24 +514,30 @@
   onblur={() => (modifier = false)}
 />
 
-{#if clipboardStore.newFavoriteVisible}
-  <NewFavoriteForm
-    onCreated={(id) => {
-      selectionStore.selectedId = id;
-      focusSearch();
-    }}
-    onCancel={focusSearch}
-  />
-{:else if !history && selectionStore.panel === 'pinned' && displayItems.length && !clipboardStore.hasFilter && !clipboardStore.searchQuery}
-  <button
-    type="button"
-    class="new-favorite"
-    onmousedown={(event) => event.preventDefault()}
-    onclick={openNewPinned}
-  >
-    <Plus size={16} />{t.newPinned}
-  </button>
-{/if}
+<Swap
+  value={favoriteStep}
+  animate={(from, to) => from !== 'none' && to !== 'none' && (from === 'form' || to === 'form')}
+  class="flex-none"
+>
+  {#if clipboardStore.newFavoriteVisible}
+    <NewFavoriteForm
+      onCreated={(id) => {
+        selectionStore.selectedId = id;
+        focusSearch();
+      }}
+      onCancel={focusSearch}
+    />
+  {:else if favoriteStep === 'button'}
+    <button
+      type="button"
+      class="new-favorite"
+      onmousedown={(event) => event.preventDefault()}
+      onclick={openNewPinned}
+    >
+      <Plus size={16} />{t.newPinned}
+    </button>
+  {/if}
+</Swap>
 
 {#if (clipboardStore.isLoading || clipboardStore.interactionPending) && !displayItems.length}
   <div class="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
@@ -749,7 +769,7 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .ordering :global(.clip-row:not(.reordering)) {
-      transition: translate 130ms ease-out;
+      transition: translate var(--motion-base) var(--qb-ease);
     }
   }
 </style>

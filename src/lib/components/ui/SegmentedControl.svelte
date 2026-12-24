@@ -112,7 +112,7 @@
       tabindex={selected || (selectedIndex < 0 && index === 0) ? 0 : -1}
       disabled={disabled || option.disabled}
       class={[
-        'settings-no-press relative flex-1 rounded-[6px] px-2.5 py-[5px] text-center text-[13px] leading-normal max-[760px]:px-[7px] max-[760px]:text-[12px] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45 sm:flex-initial',
+        'relative flex-1 rounded-[6px] px-2.5 py-[5px] text-center text-[13px] leading-normal max-[760px]:px-[7px] max-[760px]:text-[12px] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45 sm:flex-initial',
         selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
       ]}
       onclick={() => {
@@ -129,8 +129,8 @@
   @media (prefers-reduced-motion: no-preference) {
     span:global(.sliding) {
       transition:
-        transform 160ms ease-out,
-        width 160ms ease-out;
+        transform var(--motion-base) var(--qb-ease),
+        width var(--motion-base) var(--qb-ease);
     }
   }
 </style>

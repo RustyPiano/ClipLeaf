@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import {
     featuredActions,
     featuredLabel,
@@ -644,8 +645,7 @@
       return false;
     const target = event.target as HTMLElement;
     const search = target.id === SEARCH_INPUT_ID ? (target as HTMLInputElement) : null;
-    if (!search && target.closest('button,a,summary,input,textarea,select,[contenteditable]'))
-      return false;
+    if (!search && target.closest('button,a,input,textarea,select,[contenteditable]')) return false;
     const action = quickbarAction(event);
     const plainKey = !event.ctrlKey && !event.metaKey && !event.altKey;
     if (action === 'copy') {
@@ -718,7 +718,7 @@
         <button
           type="button"
           class="preview-icon-btn"
-          title={labels.back}
+          data-tip={labels.back}
           aria-label={labels.back}
           onmousedown={(event) => event.preventDefault()}
           onclick={onBack}
@@ -758,7 +758,8 @@
             type="button"
             class="preview-icon-btn"
             class:pinned={item.isPinned}
-            title={(item.isPinned ? t.unpin : t.pin) + ' ' + quickbarLabel('pin')}
+            data-tip={item.isPinned ? t.unpin : t.pin}
+            data-tip-keys={quickbarLabel('pin')}
             aria-label={item.isPinned ? t.unpin : t.pin}
             aria-pressed={item.isPinned}
             onmousedown={(event) => event.preventDefault()}
@@ -769,7 +770,8 @@
           <button
             type="button"
             class="preview-icon-btn is-danger"
-            title={t.delete + ' ' + quickbarLabel('delete')}
+            data-tip={t.delete}
+            data-tip-keys={quickbarLabel('delete')}
             aria-label={t.delete}
             onmousedown={(event) => event.preventDefault()}
             onclick={() => void clipboardStore.deleteItem(item.id)}
@@ -828,7 +830,8 @@
                   class:first={index % data.columns === 0}
                   class:heading={index < data.columns}
                   aria-pressed={selected.has(index)}
-                  title={data.text.slice(cell.start, cell.end)}
+                  data-tip={data.text.slice(cell.start, cell.end)}
+                  data-tip-clipped
                   onmousedown={(event) => event.preventDefault()}
                   onclick={(event) => {
                     if (event.detail === 0) togglePart(index);
@@ -975,7 +978,8 @@
               <button
                 type="button"
                 class="qb-action"
-                title={selectedLabel + ' Esc'}
+                data-tip={selectedLabel}
+                data-tip-keys="Esc"
                 onmousedown={(event) => event.preventDefault()}
                 onclick={clearSelection}
               >
@@ -988,7 +992,7 @@
                   type="button"
                   class="qb-action shrink-0"
                   aria-label={t.sequence}
-                  title={t.sequence}
+                  data-tip={t.sequence}
                   disabled={blocked || clipActions.isUsing || fragments.length > 10000}
                   onmousedown={(event) => event.preventDefault()}
                   onclick={() =>
@@ -1012,7 +1016,7 @@
                     type="button"
                     class="qb-action"
                     inert={!current}
-                    title={action.disabled ? t.cannotEditTruncated : action.label}
+                    data-tip={action.disabled ? t.cannotEditTruncated : action.label}
                     aria-label={action.label}
                     aria-pressed={action.id === 'format'
                       ? flipFormat
@@ -1046,7 +1050,8 @@
                 type="button"
                 class="qb-action shrink-0"
                 class:suggested={activeTip === 'menu'}
-                title={t.actions + ' ' + quickbarLabel('moreActions')}
+                data-tip={t.actions}
+                data-tip-keys={quickbarLabel('moreActions')}
                 aria-label={t.actions}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
@@ -1066,17 +1071,23 @@
               onmousedown={(event) => event.preventDefault()}
               onclick={() => take('opposite', false, clipboardStore.autoPaste)}
             >
-              {#if !clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
-                <Check size={14} />{t.copied}
-              {:else}
-                {clipboardStore.autoPaste ? t.copy : t.paste}
-              {/if}
+              <SwapLabel
+                value={!clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
+                class="gap-1"
+              >
+                {#if !clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
+                  <Check size={14} />{t.copied}
+                {:else}
+                  {clipboardStore.autoPaste ? t.copy : t.paste}
+                {/if}
+              </SwapLabel>
             </button>
             <button
               type="button"
               class="qb-go"
               {@attach growButton}
-              title={primary}
+              data-tip={primary}
+              data-tip-clipped
               disabled={clipActions.isUsing || blocked}
               onmousedown={(event) => event.preventDefault()}
               onclick={() => take('default')}
@@ -1202,7 +1213,7 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .pinned :global(svg) {
-      animation: preview-pop 220ms var(--qb-ease);
+      animation: preview-pop var(--motion-base) var(--qb-ease);
     }
     @keyframes preview-pop {
       from {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fade } from '$lib/motion';
   import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
   import { onMount, tick } from 'svelte';
@@ -293,9 +294,11 @@
       </div>
       {#if historySize > 0}
         <button
+          transition:fade
           type="button"
-          class="split-undo inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-          title={t.undo + ' · ' + quickbarLabel('undo')}
+          class="pressable split-undo inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          data-tip={t.undo}
+          data-tip-keys={quickbarLabel('undo')}
           onmousedown={(e) => e.preventDefault()}
           onclick={undo}
         >
@@ -373,8 +376,8 @@
   .prose [data-piece] {
     cursor: pointer;
     transition:
-      opacity 80ms ease-out,
-      background-color 80ms ease-out;
+      opacity var(--motion-fast) ease-out,
+      background-color var(--motion-fast) ease-out;
   }
   .marked {
     color: var(--mark-fg);

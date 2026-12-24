@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowDown } from 'lucide-svelte';
-  import { fly } from 'svelte/transition';
+  import { fade, fly } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import type { Entry } from '../lib/types';
   import { t } from '../lib/i18n';
@@ -87,6 +87,7 @@
   </div>
   {#if unseen}
     <button
+      transition:fade={{ duration: prefersReducedMotion.current ? 0 : 100 }}
       type="button"
       class="absolute bottom-3 left-1/2 grid size-10 -translate-x-1/2 place-items-center rounded-full border border-border bg-card text-foreground shadow-sm active:bg-secondary"
       aria-label={t.newItems}

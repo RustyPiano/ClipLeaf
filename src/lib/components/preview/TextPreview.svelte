@@ -119,10 +119,6 @@
     -webkit-user-select: text;
     cursor: text;
   }
-  pre ::selection,
-  pre::selection {
-    background: var(--qb-pick);
-  }
   .short {
     font-size: 30px;
     line-height: 1.4;
@@ -215,7 +211,7 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     [data-part] {
-      transition: background-color 100ms;
+      transition: background-color var(--motion-fast);
     }
   }
   [data-part]:hover {

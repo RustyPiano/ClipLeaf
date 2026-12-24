@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { expand } from '$lib/motion';
   import Button from '$lib/components/ui/Button.svelte';
+  import Swap from '$lib/components/ui/Swap.svelte';
+  import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import {
-    Loader2,
     RefreshCw,
     Download,
     RotateCw,
@@ -37,6 +39,16 @@
   const progress = $derived(status?.progress);
   const installing = $derived(!status?.readyToRestart && (installRequested || progress != null));
   let message = $state('');
+  let requested = $state(false);
+  const step = $derived(
+    installing
+      ? 'installing'
+      : status?.readyToRestart
+        ? 'ready'
+        : status?.available
+          ? 'available'
+          : 'idle'
+  );
 
   const progressPercent = $derived(
     progress?.total ? Math.min(100, Math.floor((progress.downloaded / progress.total) * 100)) : null
@@ -76,10 +88,10 @@
 
   async function checkForUpdates() {
     checking = true;
-    message = '';
+    requested = true;
     try {
       status = await invoke<UpdateInfo>('check_for_updates');
-      if (!status.available) message = t.noUpdateAvailable;
+      message = status.available ? '' : t.noUpdateAvailable;
     } catch (err) {
       message = userError(err, 'checkUpdateFailed');
     } finally {
@@ -136,7 +148,7 @@
 
 <div class="settings-sections">
   <div class="settings-rows divide-y divide-border">
-    <div {@attach highlight(t.checkUpdate)} class="flex items-center gap-2 sm:gap-4">
+    <div {@attach highlight(t.checkUpdate)} class="flex items-center gap-2 sm:gap-3">
       <img src={appIcon} alt="" class="size-8 sm:size-12 shrink-0 rounded-xl shadow-xs" />
       <div class="min-w-0 flex-1 space-y-0.5">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -161,83 +173,100 @@
         </p>
       </div>
       <div class="flex max-w-[48%] flex-col items-end gap-1.5 text-right text-xs">
-        {#if installing}
-          <div class="w-48 max-w-full space-y-2" role="status">
-            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-              <span class="font-medium text-foreground">
-                {progressPercent === 100
-                  ? t.installing
-                  : progressPercent === null
-                    ? t.downloadingUpdate
-                    : i18n.format(t.downloadProgress, { percent: progressPercent })}
-              </span>
-              <span class="font-mono text-muted-foreground">{status?.latestVersion}</span>
-            </div>
-            {#if progressPercent === null}
-              <progress class="qb-progress h-1.5 w-full" aria-label={t.installUpdate}></progress>
+        {#key !!status}
+          <Swap value={step} align="end" class="max-w-full">
+            {#if step === 'installing'}
+              <div class="ml-auto w-48 max-w-full space-y-2" role="status">
+                <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                  <span class="font-medium text-foreground">
+                    {progressPercent === 100
+                      ? t.installing
+                      : progressPercent === null
+                        ? t.downloadingUpdate
+                        : i18n.format(t.downloadProgress, { percent: progressPercent })}
+                  </span>
+                  <span class="font-mono text-muted-foreground">{status?.latestVersion}</span>
+                </div>
+                {#if progressPercent === null}
+                  <progress class="qb-progress h-1.5 w-full" aria-label={t.installUpdate}
+                  ></progress>
+                {:else}
+                  <progress
+                    class="qb-progress h-1.5 w-full"
+                    aria-label={t.installUpdate}
+                    max="100"
+                    value={progressPercent}
+                  ></progress>
+                {/if}
+              </div>
+            {:else if step === 'ready'}
+              <div class="flex flex-col items-end gap-1.5" role="status">
+                <span class="text-foreground">{t.updateInstalled}</span>
+                <Button size="sm" class="gap-1.5 rounded-lg" onclick={restart}>
+                  <RotateCw class="h-3.5 w-3.5" aria-hidden="true" />{t.restartNow}
+                </Button>
+              </div>
             {:else}
-              <progress
-                class="qb-progress h-1.5 w-full"
-                aria-label={t.installUpdate}
-                max="100"
-                value={progressPercent}
-              ></progress>
+              <div class="flex flex-col items-end gap-1.5">
+                {#if status?.available}
+                  <span class="font-medium" role="status">
+                    {t.updateAvailable}
+                    {status.latestVersion}
+                  </span>
+                {/if}
+                <div class="flex flex-wrap items-center justify-end gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    class="gap-1.5 rounded-lg max-sm:px-1.5"
+                    data-tip={t.checkUpdate}
+                    data-tip-clipped={status?.available ? undefined : ''}
+                    aria-label={checking ? t.checking : t.checkUpdate}
+                    onclick={checkForUpdates}
+                    disabled={checking}
+                  >
+                    <RefreshCw
+                      class={checking ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'}
+                      aria-hidden="true"
+                    />
+                    {#if step === 'idle'}
+                      <SwapLabel value={checking} reserve={[t.checking, t.checkUpdate]}>
+                        {checking ? t.checking : t.checkUpdate}
+                      </SwapLabel>
+                    {/if}
+                  </Button>
+                  {#if status?.available}
+                    <Button
+                      size="sm"
+                      class="gap-1.5 rounded-lg"
+                      onclick={installUpdate}
+                      disabled={checking}
+                    >
+                      <Download class="h-3.5 w-3.5" aria-hidden="true" />
+                      {t.installUpdate}
+                    </Button>
+                  {/if}
+                </div>
+              </div>
             {/if}
-          </div>
-        {:else if status?.readyToRestart}
-          <div class="flex flex-col items-end gap-1.5" role="status">
-            <span class="text-foreground">{t.updateInstalled}</span>
-            <Button size="sm" class="gap-1.5 rounded-lg" onclick={restart}>
-              <RotateCw class="h-3.5 w-3.5" aria-hidden="true" />{t.restartNow}
-            </Button>
-          </div>
-        {:else}
-          {#if status?.available}
-            <span class="font-medium" role="status">
-              {t.updateAvailable}
-              {status.latestVersion}
-            </span>
-          {/if}
-          <div class="flex flex-wrap items-center justify-end gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              class="gap-1.5 rounded-lg max-sm:px-1.5"
-              title={t.checkUpdate}
-              aria-label={checking ? t.checking : t.checkUpdate}
-              onclick={checkForUpdates}
-              disabled={checking}
-            >
-              {#if checking}
-                <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                {#if !status?.available}{t.checking}{/if}
-              {:else}
-                <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                {#if !status?.available}{t.checkUpdate}{/if}
-              {/if}
-            </Button>
-            {#if status?.available}
-              <Button
-                size="sm"
-                class="gap-1.5 rounded-lg"
-                onclick={installUpdate}
-                disabled={checking}
-              >
-                <Download class="h-3.5 w-3.5" aria-hidden="true" />
-                {t.installUpdate}
-              </Button>
-            {/if}
-          </div>
-        {/if}
+          </Swap>
+        {/key}
         {#if message}
-          <p class="cursor-text text-xs text-muted-foreground select-text" role="status">
+          <p
+            transition:expand
+            class="cursor-text text-xs text-muted-foreground select-text"
+            role="status"
+          >
             {message}
           </p>
         {/if}
       </div>
     </div>
     {#if status?.available && status.body && !status.readyToRestart}
-      <div class="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40">
+      <div
+        transition:expand={{ animate: requested }}
+        class="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40"
+      >
         <p class="mb-1 text-xs font-medium text-muted-foreground">{t.releaseNotes}</p>
         <p class="whitespace-pre-wrap text-xs leading-relaxed text-foreground">
           {status.body}
@@ -293,7 +322,7 @@
           class="gap-1.5 rounded-lg"
           {@attach highlight(settingsText[i18n.locale].feedback)}
           onclick={() => copyDiagnostics(true)}
-          title={settingsText[i18n.locale].feedbackHint}
+          data-tip={settingsText[i18n.locale].feedbackHint}
         >
           <ExternalLink class="size-3.5" aria-hidden="true" />{settingsText[i18n.locale].feedback}
         </Button>

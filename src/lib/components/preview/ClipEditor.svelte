@@ -140,7 +140,8 @@
       type="button"
       class="qb-action ml-auto"
       disabled={savingContent || !contentDraft.trim()}
-      title={t.save + ' ' + quickbarLabel('save')}
+      data-tip={t.save}
+      data-tip-keys={quickbarLabel('save')}
       onclick={() => void saveContent()}
     >
       {t.save}

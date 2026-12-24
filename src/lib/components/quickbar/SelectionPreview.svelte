@@ -1,7 +1,7 @@
 <script lang="ts">
+  import { motionDuration } from '$lib/motion';
   import { getAbortSignal } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { prefersReducedMotion } from 'svelte/motion';
   import TemplateFields from './TemplateFields.svelte';
   import TransferProgress from '../TransferProgress.svelte';
   import { selectionKind, selectionOutput } from '$lib/stores/selection-output.svelte';
@@ -49,6 +49,9 @@
   const count = $derived(items.reduce((total, item) => total + item.fileCount, 0));
   const busy = $derived(clipboardStore.interactionPending || clipActions.isUsing);
   const pinned = $derived(items.every((item) => item.isPinned));
+  const sequenceHint = $derived(
+    i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })
+  );
   const pinLabel = $derived(pinned ? t.batchUnpin : t.batchPin);
   const sequence = $derived(sequenceAction());
   const paste = $derived(clipboardStore.autoPaste);
@@ -240,7 +243,7 @@
       class="qb-action ml-auto"
       type="button"
       aria-label={pinLabel}
-      title={pinLabel}
+      data-tip={pinLabel}
       disabled={busy}
       onclick={() => clipboardStore.batchTogglePin(ids)}
     >
@@ -250,7 +253,7 @@
       class="qb-action"
       type="button"
       aria-label={t.deleteSelected}
-      title={t.deleteSelected}
+      data-tip={t.deleteSelected}
       disabled={busy}
       onclick={() => clipboardStore.batchDeleteItems(ids)}
     >
@@ -272,7 +275,7 @@
           class:lift={dragging === item.id}
           style:translate={dragging === item.id ? '0 ' + offset + 'px' : undefined}
           animate:flip={{
-            duration: prefersReducedMotion.current || dragging === item.id ? 0 : 150,
+            duration: dragging === item.id ? 0 : motionDuration('base'),
           }}
         >
           <button
@@ -299,7 +302,7 @@
             </small>{/if}
           <button
             type="button"
-            class="remove"
+            class="pressable remove"
             disabled={busy}
             aria-label={zh ? '移出' : 'Remove'}
             onclick={() => selectionStore.toggleSelected(item.id)}
@@ -387,7 +390,8 @@
           aria-label={sequence.label}
           disabled={busy}
           onclick={sequence.run}
-          title={i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })}
+          data-tip={sequenceHint}
+          {...{ 'aria-description': sequenceHint }}
         >
           <ListOrdered size={16} /><span>{sequence.label}</span>
         </button>
@@ -398,7 +402,8 @@
         disabled={busy}
         aria-haspopup="menu"
         aria-label={t.moreActions}
-        title={t.moreActions + ' · ' + quickbarLabel('moreActions')}
+        data-tip={t.moreActions}
+        data-tip-keys={quickbarLabel('moreActions')}
         onclick={onMenu}
       >
         <Ellipsis size={16} />

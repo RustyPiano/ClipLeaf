@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { fade } from 'svelte/transition';
   import {
     MonitorUp,
     QrCode,
@@ -32,6 +34,7 @@
 </script>
 
 <main
+  in:fade={{ duration: prefersReducedMotion.current ? 0 : 140 }}
   class="flex flex-1 flex-col items-center justify-center bg-chrome px-8 pt-[env(safe-area-inset-top)] pb-[calc(env(safe-area-inset-bottom)+8vh)] text-center"
 >
   <div class="mb-5 grid size-14 place-items-center rounded-2xl bg-secondary text-muted-foreground">

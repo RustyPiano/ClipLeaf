@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fade, motionDuration } from '$lib/motion';
   import { Maximize, Minus, Plus } from 'lucide-svelte';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { onMount, tick, untrack } from 'svelte';
@@ -183,7 +184,7 @@
     const x = start.left - rect.left - origin.x * ratio;
     const y = start.top - rect.top - origin.y * ratio;
     return {
-      duration: 220,
+      duration: motionDuration('slow'),
       easing: cubicOut,
       css: (_t: number, u: number) =>
         `transform-origin:0 0;transform:translate(${x * u}px,${y * u}px) scale(${1 + (ratio - 1) * u})`,
@@ -752,7 +753,7 @@
           <button
             type="button"
             aria-label={zh ? '放大' : 'Zoom in'}
-            class="zoom"
+            class="pressable zoom"
             disabled={view.scale >= minimum.scale * 8}
             onclick={() => zoomCenter(1.5)}
           >
@@ -761,7 +762,7 @@
           <button
             type="button"
             aria-label={i18n.t.resetZoom}
-            class="zoom"
+            class="pressable zoom"
             onclick={() => (custom = undefined)}
           >
             {#if view.scale === minimum.scale}<Maximize size={15} />{:else}{Math.round(
@@ -771,7 +772,7 @@
           <button
             type="button"
             aria-label={zh ? '缩小' : 'Zoom out'}
-            class="zoom"
+            class="pressable zoom"
             disabled={view.scale === minimum.scale}
             onclick={() => zoomCenter(1 / 1.5)}
           >
@@ -781,6 +782,7 @@
       {/if}
       {#if tool === 'mask' && synced}
         <p
+          transition:fade
           role="status"
           class="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-full border bg-card px-3 py-1 text-xs whitespace-nowrap text-muted-foreground"
         >

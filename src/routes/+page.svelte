@@ -7,6 +7,7 @@
   import SequencePanel from '$lib/components/SequencePanel.svelte';
   import AccessibilityGuide from '$lib/components/AccessibilityGuide.svelte';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
+  import Tooltip from '$lib/components/ui/Tooltip.svelte';
 
   const windowLabel = getCurrentWindow().label;
 
@@ -46,5 +47,6 @@
   <div class="contents" data-os={isWindows ? 'win' : isLinux ? 'linux' : 'mac'}>
     <ConfirmDialog />
     <QuickBar />
+    <Tooltip />
   </div>
 {/if}

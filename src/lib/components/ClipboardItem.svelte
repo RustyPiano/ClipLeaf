@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fade } from '$lib/motion';
+  import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import { phoneLink } from '$lib/stores/phone.svelte';
   import { phoneText } from '$lib/i18n/phone';
   import { clipImageUrl } from '$lib/utils/clip-image';
@@ -289,7 +291,9 @@
     <ClipGlyph {clip} size={22} />
   {/if}
   {#if item.hasAnnotation}
-    <span class="annotated" title={t.annotated}><Pencil size={10} /></span>
+    <span class="annotated" role="img" aria-label={t.annotated} data-tip={t.annotated}>
+      <Pencil size={10} />
+    </span>
   {/if}
 {/snippet}
 
@@ -298,7 +302,9 @@
     <span
       class="badge device"
       class:overlay={item.contentType !== 'text' || !!clip.color}
-      title={item.sourceDevice}
+      role="img"
+      aria-label={item.sourceDevice}
+      data-tip={item.sourceDevice}
     >
       {#if transferCompleted()}<Check size={14} class="qb-success-text qb-fade-enter" />
       {:else if remoteOffline}<MonitorOff size={14} />
@@ -357,7 +363,7 @@
       <button
         type="button"
         class="clip-glyph"
-        title={t.toggleSelection}
+        data-tip={t.toggleSelection}
         aria-label={selectionPosition
           ? `${t.toggleSelection} · ${i18n.format(t.selectionPosition, { n: selectionPosition })}`
           : t.toggleSelection}
@@ -380,7 +386,7 @@
   </div>
 
   {#if editing}
-    <div role="gridcell" class="min-w-0 flex-1 self-stretch" class:photo-editor={gallery}>
+    <div in:fade role="gridcell" class="min-w-0 flex-1 self-stretch" class:photo-editor={gallery}>
       <form data-row-editor class="flex h-full items-center gap-1" onsubmit={saveLabel}>
         <input
           aria-label={t.editLabel}
@@ -405,7 +411,7 @@
           size="icon"
           variant="ghost"
           class="h-7 w-7"
-          title={t.save}
+          data-tip={t.save}
           aria-label={t.save}
           disabled={busy}
         >
@@ -415,7 +421,7 @@
           size="icon"
           variant="ghost"
           class="h-7 w-7"
-          title={t.cancel}
+          data-tip={t.cancel}
           aria-label={t.cancel}
           disabled={saving}
           onclick={() => closeLabelEditor(item.id)}
@@ -430,7 +436,8 @@
         type="button"
         tabindex="-1"
         class="clip-hit flex h-full w-full min-w-0 flex-col justify-center text-left"
-        title={meta}
+        data-tip={showPreview ? undefined : meta}
+        {...{ 'aria-description': meta }}
         class:pointer-events-none={missing && !multiSelecting}
         disabled={busy || (missing && !multiSelecting)}
         onmousedown={(event) => event.preventDefault()}
@@ -464,7 +471,7 @@
                   {#if item.fileCount > visiblePaths.length}
                     <span
                       class="shrink-0 text-xs text-muted-foreground"
-                      title={i18n.fileCount(item.fileCount, clip.kind === 'folder')}
+                      data-tip={i18n.fileCount(item.fileCount, clip.kind === 'folder')}
                     >
                       +{item.fileCount - visiblePaths.length}
                     </span>
@@ -536,7 +543,7 @@
                     <span
                       class="qb-pin-text animate-pin-pop ml-auto block w-fit"
                       data-pin-badge
-                      title={t.pinnedBadge}
+                      data-tip={t.pinnedBadge}
                       aria-label={t.pinnedBadge}
                     >
                       <Star size={11} class="fill-current" />
@@ -544,7 +551,9 @@
                   {/if}
                 </span>
                 {#if slotLabel}
-                  <span class="slot-hint" aria-hidden="true" title={slotLabel}>{position + 1}</span>
+                  <span class="slot-hint" aria-hidden="true" data-tip={slotLabel}>
+                    {position + 1}
+                  </span>
                 {/if}
               </span>
             {/if}
@@ -572,7 +581,7 @@
           type="button"
           class="row-action-btn"
           aria-label={phoneText[i18n.locale].stop}
-          title={phoneText[i18n.locale].stop}
+          data-tip={phoneText[i18n.locale].stop}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => phoneLink.stop(item.id)}
         >
@@ -586,7 +595,7 @@
           type="button"
           class="row-action-btn"
           aria-label={t.cancel}
-          title={t.cancel}
+          data-tip={t.cancel}
           onpointermove={(event) => event.stopPropagation()}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => clipDetails.cancel(item.id)}
@@ -603,7 +612,8 @@
           <button
             type="button"
             class="row-action-btn featured"
-            title={action.label}
+            data-tip={action.label}
+            data-tip-clipped={labeled ? '' : undefined}
             aria-label={action.label}
             disabled={busy}
             onmousedown={(event) => event.preventDefault()}
@@ -616,25 +626,27 @@
         <button
           type="button"
           class="row-action-btn"
-          title={alternate}
+          data-tip={alternate}
           aria-label={alternate}
           disabled={busy || missing}
           onmousedown={(event) => event.preventDefault()}
           onclick={takeAlternate}
         >
-          {#if !clipboardStore.autoPaste}
-            <ClipboardPaste class="h-4 w-4" />
-          {:else if copied}
-            <Check class="qb-success-text h-4 w-4" />
-          {:else}
-            <Copy class="h-4 w-4" />
-          {/if}
+          <SwapLabel value={copied}>
+            {#if !clipboardStore.autoPaste}
+              <ClipboardPaste class="h-4 w-4" />
+            {:else if copied}
+              <Check class="qb-success-text h-4 w-4" />
+            {:else}
+              <Copy class="h-4 w-4" />
+            {/if}
+          </SwapLabel>
         </button>
         {#if selectionStore.panel !== 'pinned' || history}
           <button
             type="button"
             class="row-action-btn {item.isPinned ? 'is-pinned' : ''}"
-            title={item.isPinned ? t.unpin : t.pin}
+            data-tip={item.isPinned ? t.unpin : t.pin}
             aria-label={item.isPinned ? t.unpin : t.pin}
             aria-pressed={item.isPinned}
             disabled={busy}
@@ -650,7 +662,7 @@
         <button
           type="button"
           class="row-action-btn danger"
-          title={t.delete}
+          data-tip={t.delete}
           aria-label={t.delete}
           disabled={busy}
           onmousedown={(event) => event.preventDefault()}
@@ -662,7 +674,7 @@
           type="button"
           class="row-action-btn"
           class:suggested={suggestMenu}
-          title={t.actions}
+          data-tip={t.actions}
           aria-label={t.actions}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
@@ -714,7 +726,7 @@
   }
 
   .tile {
-    transition: opacity 100ms;
+    transition: opacity var(--motion-fast);
   }
   .app {
     width: 20px;
@@ -783,8 +795,8 @@
     opacity: 0;
     visibility: hidden;
     transition:
-      opacity 100ms,
-      visibility 100ms;
+      opacity var(--motion-fast),
+      visibility var(--motion-fast);
   }
   .clip-glyph:is(:hover, :focus-visible) .clip-check,
   .clip-row:is(.selecting, .photo):hover .clip-check,
@@ -812,7 +824,7 @@
     color: white;
     background: var(--pin-accent);
     border: none;
-    animation: number-in 160ms var(--qb-ease);
+    animation: number-in var(--motion-base) var(--qb-ease);
   }
   :global(.dark) .clip-check.numbered {
     color: #1b1b1d;
@@ -876,7 +888,7 @@
   .at,
   .photo-slot {
     display: block;
-    transition: opacity 100ms;
+    transition: opacity var(--motion-fast);
   }
   .slot-hint {
     position: absolute;
@@ -908,7 +920,7 @@
     width: 100%;
     height: 110px;
     border-radius: inherit;
-    transition: box-shadow 100ms;
+    transition: box-shadow var(--motion-fast);
   }
   .photo[data-active='true'] .clip-hit {
     box-shadow:

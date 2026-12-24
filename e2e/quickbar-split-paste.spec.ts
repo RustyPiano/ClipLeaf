@@ -414,7 +414,7 @@ test.describe('split paste', () => {
     );
     await expect(page.locator('html')).toHaveClass(/dark/);
     const headerCells = region.getByRole('gridcell');
-    await expect(headerCells.nth(7)).toHaveAttribute('title', '已提交登记表\n周五前到前台领取');
+    await expect(headerCells.nth(7)).toHaveAttribute('data-tip', '已提交登记表\n周五前到前台领取');
     for (let i = 0; i < 4; i++) await headerCells.nth(i).click();
     await expect(headerCells.nth(4)).toHaveAttribute('data-number', '1');
     const undoBtn = region.getByRole('button', { name: '撤销' });

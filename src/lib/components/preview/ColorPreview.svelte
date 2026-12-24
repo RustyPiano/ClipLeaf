@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import { Check, Copy } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import type { ParsedColor } from '$lib/utils/clip-items';
@@ -39,11 +40,13 @@
         type="button"
         class="preview-icon-btn opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         aria-label={i18n.t.copy + ' ' + label}
-        title={i18n.t.copy + ' ' + label}
+        data-tip={i18n.t.copy + ' ' + label}
         onmousedown={(event) => event.preventDefault()}
         onclick={() => onCopy(value, label)}
       >
-        {#if copied === label}<Check size={15} />{:else}<Copy size={15} />{/if}
+        <SwapLabel value={copied === label}>
+          {#if copied === label}<Check size={15} />{:else}<Copy size={15} />{/if}
+        </SwapLabel>
       </button>
     </div>
   {/each}

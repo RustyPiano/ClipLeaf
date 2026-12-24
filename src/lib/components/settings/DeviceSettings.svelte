@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { expand } from '$lib/motion';
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -12,6 +13,8 @@
   import type { HighlightSetting, SyncDevice, SyncStatus } from '$lib/types';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
+  import Dialog from '$lib/components/ui/Dialog.svelte';
+  import Radio from '$lib/components/ui/Radio.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import DeviceRow from './DeviceRow.svelte';
   import PairingDialog from './PairingDialog.svelte';
@@ -27,7 +30,7 @@
   let saving = $state(false);
   let failure = $state('');
   let pairing = $state<'show' | 'enter' | null>(null);
-  let nameDialog: HTMLDialogElement;
+  let renaming = $state(false);
   let name = $state('');
   let nameError = $state('');
   let editId: string | null;
@@ -123,15 +126,11 @@
     }
   }
 
-  async function rename(id: string | null, current: string) {
+  function rename(id: string | null, current: string) {
     editId = id;
     name = current;
     nameError = '';
-    await tick();
-    nameDialog.showModal();
-    const input = nameDialog.querySelector('input')!;
-    input.focus();
-    input.select();
+    renaming = true;
   }
 
   async function saveName() {
@@ -139,7 +138,7 @@
     saving = true;
     try {
       await invoke('rename_sync_device', { id: editId, name: name.trim() });
-      nameDialog.close();
+      renaming = false;
       await refresh();
     } catch (error) {
       nameError = userError(error);
@@ -169,18 +168,21 @@
   }
 </script>
 
-{#snippet kept(boxed: boolean)}
+{#snippet kept(boxed: boolean, enabled: boolean)}
   {#if status && status.keptFavorites > 0}
-    <p
-      role="status"
-      class={[
-        'flex items-start gap-2 text-xs leading-relaxed text-muted-foreground',
-        boxed ? 'rounded-md bg-muted/70 px-3 py-2' : '',
-      ]}
-    >
-      <Lock class="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-      <span>{labels.kept(status.keptFavorites)}</span>
-    </p>
+    {#if enabled}
+      <p
+        transition:expand
+        role="status"
+        class={[
+          'flex items-start gap-2 text-xs leading-relaxed text-muted-foreground',
+          boxed ? 'mt-1.5 rounded-md bg-muted/70 px-3 py-2' : 'mt-2.5',
+        ]}
+      >
+        <Lock class="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <span>{labels.kept(status.keptFavorites)}</span>
+      </p>
+    {/if}
   {/if}
 {/snippet}
 
@@ -200,13 +202,7 @@
                 : 'border-border bg-background/40 hover:bg-accent/50',
             ]}
           >
-            <input
-              type="radio"
-              class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
-              name="receive"
-              bind:group={receive}
-              value={false}
-            />
+            <Radio name="receive" bind:group={receive} value={false} />
             <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
               {labels.history}
             </span>
@@ -219,13 +215,7 @@
                 : 'border-border bg-background/40 hover:bg-accent/50',
             ]}
           >
-            <input
-              type="radio"
-              class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
-              name="receive"
-              bind:group={receive}
-              value={true}
-            />
+            <Radio name="receive" bind:group={receive} value={true} />
             <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
               {labels.clipboard}
             </span>
@@ -250,13 +240,7 @@
                 : 'border-border bg-background/40 hover:bg-accent/50',
             ]}
           >
-            <input
-              type="radio"
-              class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
-              name="favorites"
-              bind:group={sync}
-              value={true}
-            />
+            <Radio name="favorites" bind:group={sync} value={true} />
             <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
               {labels.sync}
             </span>
@@ -269,23 +253,18 @@
                 : 'border-border bg-background/40 hover:bg-accent/50',
             ]}
           >
-            <input
-              type="radio"
-              class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none"
-              name="favorites"
-              bind:group={sync}
-              value={false}
-            />
+            <Radio name="favorites" bind:group={sync} value={false} />
             <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
               {labels.local}
             </span>
           </label>
-          {#if sync}{@render kept(true)}{/if}
         </div>
+        {@render kept(true, !!sync)}
       </fieldset>
     {/if}
     {#if failure}
       <p
+        transition:expand
         role="alert"
         class="flex items-start gap-2.5 rounded-lg border border-destructive/25 bg-destructive/8 px-3.5 py-2.5 text-sm text-destructive"
       >
@@ -308,13 +287,13 @@
       {/if}
       <Button
         size="sm"
+        pending={saving}
         disabled={saving || first === null || second === null}
         class="gap-1.5 rounded-lg"
         onclick={() => {
           if (first !== null && second !== null) void save(first, second);
         }}
       >
-        {#if saving}<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{/if}
         {labels.done}
       </Button>
     </div>
@@ -379,7 +358,7 @@
               onchange={(event) => save(event.currentTarget.checked, syncSwitch)}
             />
           </label>
-          <div {@attach highlight(labels.syncFavorites)} class="space-y-2.5">
+          <div {@attach highlight(labels.syncFavorites)}>
             <label
               class={[
                 'flex items-center justify-between gap-4',
@@ -405,10 +384,14 @@
                 onchange={(event) => save(receiveSwitch, event.currentTarget.checked)}
               />
             </label>
-            {#if syncSwitch}{@render kept(false)}{/if}
+            {@render kept(false, syncSwitch)}
           </div>
           {#if failure && !pairing}
-            <p role="alert" class="flex items-start gap-2.5 text-sm text-destructive">
+            <p
+              transition:expand
+              role="alert"
+              class="flex items-start gap-2.5 text-sm text-destructive"
+            >
               <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span class="leading-relaxed">{failure}</span>
             </p>
@@ -517,53 +500,67 @@
 </div>
 
 {#if pairing && status}
-  <PairingDialog mode={pairing} {close} {paired}>
-    {@render questions(status, true)}
-  </PairingDialog>
+  {@const current = status}
+  {#key pairing}
+    <PairingDialog mode={pairing} {close} {paired}>
+      {@render questions(current, true)}
+    </PairingDialog>
+  {/key}
 {/if}
 
-<dialog
-  bind:this={nameDialog}
-  aria-labelledby="rename-title"
-  class="settings-dialog max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto p-5 sm:p-6"
->
-  <form
-    class="space-y-4"
-    onsubmit={(event) => {
-      event.preventDefault();
-      void saveName();
-    }}
+{#if renaming}
+  <Dialog
+    aria-labelledby="rename-title"
+    close={() => (renaming = false)}
+    autofocus="input"
+    card="w-[calc(100%-2rem)] max-w-md"
+    class="max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:p-6"
   >
-    <h3 id="rename-title" class="text-base font-semibold">{labels.renameTitle}</h3>
-    <div class="space-y-1.5">
-      <Input
-        bind:value={name}
-        aria-label={labels.name}
-        disabled={saving}
-        aria-invalid={!!nameError}
-        aria-describedby={nameError ? 'device-name-error' : undefined}
-        class={nameError ? 'border-destructive focus-visible:ring-destructive/40' : ''}
-        oninput={() => (nameError = '')}
-        required
-      />
-      {#if nameError}
-        <p id="device-name-error" role="alert" class="text-xs text-destructive">{nameError}</p>
-      {/if}
-    </div>
-    <div class="flex flex-wrap justify-end gap-2 pt-1">
-      <Button
-        variant="outline"
-        size="sm"
-        class="rounded-lg"
-        disabled={saving}
-        onclick={() => nameDialog.close()}
-      >
-        {t.cancel}
-      </Button>
-      <Button type="submit" size="sm" disabled={saving || !name.trim()} class="gap-1.5 rounded-lg">
-        {#if saving}<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{/if}
-        {t.save}
-      </Button>
-    </div>
-  </form>
-</dialog>
+    <form
+      class="space-y-4"
+      onsubmit={(event) => {
+        event.preventDefault();
+        void saveName();
+      }}
+    >
+      <h3 id="rename-title" class="text-base font-semibold">{labels.renameTitle}</h3>
+      <div class="space-y-1.5">
+        <Input
+          bind:value={name}
+          aria-label={labels.name}
+          disabled={saving}
+          aria-invalid={!!nameError}
+          aria-describedby={nameError ? 'device-name-error' : undefined}
+          class={nameError ? 'border-destructive focus-visible:ring-destructive/40' : ''}
+          oninput={() => (nameError = '')}
+          required
+        />
+        {#if nameError}
+          <p transition:expand id="device-name-error" role="alert" class="text-xs text-destructive">
+            {nameError}
+          </p>
+        {/if}
+      </div>
+      <div class="flex flex-wrap justify-end gap-2 pt-1">
+        <Button
+          variant="outline"
+          size="sm"
+          class="rounded-lg"
+          disabled={saving}
+          onclick={() => (renaming = false)}
+        >
+          {t.cancel}
+        </Button>
+        <Button
+          type="submit"
+          size="sm"
+          pending={saving}
+          disabled={saving || !name.trim()}
+          class="gap-1.5 rounded-lg"
+        >
+          {t.save}
+        </Button>
+      </div>
+    </form>
+  </Dialog>
+{/if}

@@ -284,8 +284,8 @@
   @media (prefers-reduced-motion: no-preference) {
     .samples button {
       transition:
-        translate 160ms var(--qb-ease),
-        box-shadow 160ms;
+        translate var(--motion-base) var(--qb-ease),
+        box-shadow var(--motion-base);
     }
     .samples button:hover {
       translate: 0 -2px;
@@ -295,7 +295,7 @@
     }
     .samples b,
     .paper.filled {
-      animation: enter 180ms var(--qb-ease);
+      animation: enter var(--motion-slow) var(--qb-ease);
     }
     @keyframes enter {
       from {

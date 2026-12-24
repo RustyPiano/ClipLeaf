@@ -8,7 +8,11 @@
 </script>
 
 <script lang="ts">
+  import { expand } from '$lib/motion';
   import Button from '$lib/components/ui/Button.svelte';
+  import Radio from '$lib/components/ui/Radio.svelte';
+  import Swap from '$lib/components/ui/Swap.svelte';
+  import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import {
     AlertCircle,
     Check,
@@ -72,6 +76,7 @@
   let selectedDays = $state<number | null>(null);
   let previews = $state.raw<CleanupSelection[]>([]);
   let loadingPreviews = $state(false);
+  let thumbsHeight = $state(0);
   const keep = new SvelteSet<string>();
   const selectedImages = $derived(previews.filter((image) => !keep.has(image.id)));
   const selectedBytes = $derived(selectedImages.reduce((total, image) => total + image.bytes, 0));
@@ -97,6 +102,15 @@
           },
         ]
       : []
+  );
+  const previewStep = $derived(
+    loadingPreviews
+      ? 'loading'
+      : previews.length
+        ? 'images'
+        : selectedDays !== null && !cleanupError
+          ? 'none'
+          : 'empty'
   );
   const totalBytes = $derived(categories.reduce((sum, item) => sum + item.bytes, 0));
   const hasCleanableImages = $derived(!!cleanupOptions?.some((opt) => opt.images > 0));
@@ -341,27 +355,39 @@
             </span>
             <p class="text-xs leading-relaxed text-muted-foreground">{labels.cleanImagesDesc}</p>
           </div>
-          {#if !cleanupOpen}
+          <div
+            class={[
+              'shrink-0 transition-[opacity,visibility]',
+              cleanupOpen && !loadingOptions && 'invisible opacity-0',
+            ]}
+          >
             <Button
               variant="outline"
               size="sm"
-              class="shrink-0 gap-1.5 rounded-lg"
-              disabled={busy || cleaningImages}
+              class="gap-1.5 rounded-lg"
+              disabled={busy || cleaningImages || cleanupOpen}
               onclick={openImageCleanup}
             >
-              <ImageOff class="h-3.5 w-3.5" aria-hidden="true" />
+              <SwapLabel value={loadingOptions}>
+                {#if loadingOptions}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" aria-label={t.loading} />
+                {:else}
+                  <ImageOff class="h-3.5 w-3.5" aria-hidden="true" />
+                {/if}
+              </SwapLabel>
               {labels.cleanImagesAction}
             </Button>
-          {/if}
+          </div>
         </div>
 
-        {#if cleanupError && !cleanupOpen}<p class="text-xs text-destructive" role="alert">
-            {cleanupError}
-          </p>{/if}
+        {#if cleanupError && !cleanupOpen}
+          <p transition:expand class="text-xs text-destructive" role="alert">{cleanupError}</p>
+        {/if}
         {#if cleanupResult && !cleanupOpen}
           <div
+            transition:expand
             role="status"
-            class="qb-fade-enter mt-3 flex items-center gap-2 rounded-lg border border-[var(--success-accent)]/25 bg-[var(--success-accent)]/8 px-3 py-2 text-xs text-foreground"
+            class="mt-3 flex items-center gap-2 rounded-lg border border-[var(--success-accent)]/25 bg-[var(--success-accent)]/8 px-3 py-2 text-xs text-foreground"
           >
             <Check class="h-3.5 w-3.5 shrink-0 text-[var(--success-accent)]" aria-hidden="true" />
             <span class="tabular-nums">
@@ -370,19 +396,9 @@
           </div>
         {/if}
 
-        {#if cleanupOpen}
-          <div
-            class="qb-fade-enter mt-3.5 space-y-3 rounded-xl border border-border bg-muted/30 p-3.5"
-          >
-            {#if loadingOptions}
-              <div
-                role="status"
-                class="flex items-center justify-center gap-2 py-4 text-xs text-muted-foreground"
-              >
-                <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                <span>{t.loading}</span>
-              </div>
-            {:else if cleanupOptions}
+        {#if cleanupOpen && cleanupOptions}
+          <div transition:expand class="pt-3.5">
+            <div class="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
               <div class="space-y-2">
                 <p id="image-cleanup-range-label" class="text-xs font-medium text-muted-foreground">
                   {labels.cleanImagesRange}
@@ -405,14 +421,12 @@
                       ]}
                     >
                       <span class="flex min-w-0 items-center gap-2.5">
-                        <input
-                          type="radio"
+                        <Radio
                           name="image-cleanup-range"
-                          class="settings-input-bare h-4 w-4 shrink-0 appearance-none rounded-full border border-muted-foreground/45 bg-[var(--settings-control-bg)] transition-all checked:border-[5px] checked:border-primary focus-visible:outline-none disabled:cursor-not-allowed"
+                          group={selectedDays}
                           value={option.olderThanDays}
+                          onchange={() => void selectRange(option.olderThanDays)}
                           disabled={empty || cleaningImages}
-                          checked={selected}
-                          onchange={() => selectRange(option.olderThanDays)}
                         />
                         <span class="truncate text-sm font-medium text-foreground">
                           {optionLabel(option.olderThanDays)}
@@ -437,31 +451,41 @@
                 {/if}
               </div>
 
-              {#if loadingPreviews}
-                <Loader2 class="mx-auto size-5 animate-spin" aria-label={t.loading} />
-              {:else if previews.length}
-                <div class="thumbs">
-                  {#each previews as image, index (image.id)}
-                    <button
-                      type="button"
-                      disabled={cleaningImages}
-                      aria-pressed={!keep.has(image.id)}
-                      aria-label={t.image + ' ' + (index + 1) + ' · ' + formatBytes(image.bytes)}
-                      onclick={() =>
-                        keep.has(image.id) ? keep.delete(image.id) : keep.add(image.id)}
-                    >
-                      <img
-                        loading="lazy"
-                        src={clipImageUrl('thumb', image.id, image.imageVersion)}
-                        alt=""
-                      />
-                      <span><Check size={12} strokeWidth={3} /></span>
-                    </button>
-                  {/each}
-                </div>
-              {:else if selectedDays !== null && !cleanupError}
-                <p class="text-xs text-muted-foreground">{labels.noCleanableImages}</p>
-              {/if}
+              <Swap value={previewStep} class="-mt-3">
+                {#if previewStep === 'loading'}
+                  <div class="grid place-items-center pt-3" style:min-height="{thumbsHeight}px">
+                    <Loader2 class="size-5 animate-spin" aria-label={t.loading} />
+                  </div>
+                {:else if previewStep === 'images'}
+                  <div class="pt-3" bind:clientHeight={thumbsHeight}>
+                    <div class="thumbs">
+                      {#each previews as image, index (image.id)}
+                        <button
+                          type="button"
+                          disabled={cleaningImages}
+                          aria-pressed={!keep.has(image.id)}
+                          aria-label={t.image +
+                            ' ' +
+                            (index + 1) +
+                            ' · ' +
+                            formatBytes(image.bytes)}
+                          onclick={() =>
+                            keep.has(image.id) ? keep.delete(image.id) : keep.add(image.id)}
+                        >
+                          <img
+                            loading="lazy"
+                            src={clipImageUrl('thumb', image.id, image.imageVersion)}
+                            alt=""
+                          />
+                          <span><Check size={12} strokeWidth={3} /></span>
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
+                {:else if previewStep === 'none'}
+                  <p class="pt-3 text-xs text-muted-foreground">{labels.noCleanableImages}</p>
+                {/if}
+              </Swap>
 
               <p class="text-xs leading-relaxed text-muted-foreground">
                 {labels.cleanImagesConfirmNote}
@@ -469,6 +493,7 @@
 
               {#if cleanupError}
                 <p
+                  transition:expand
                   role="alert"
                   class="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-2 text-xs text-destructive"
                 >
@@ -494,37 +519,37 @@
                   disabled={cleaningImages || !selectedImages.length}
                   onclick={confirmCleanImages}
                 >
-                  {#if cleaningImages}
-                    <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    {labels.cleaningImages}
-                  {:else if selectedImages.length}
-                    {labels.confirmCleanImages(selectedImages.length, formatBytes(selectedBytes))}
-                  {:else}
-                    {labels.cleanImagesAction}
-                  {/if}
+                  <SwapLabel value={cleaningImages} class="gap-1.5">
+                    {#if cleaningImages}
+                      <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      {labels.cleaningImages}
+                    {:else if selectedImages.length}
+                      {labels.confirmCleanImages(selectedImages.length, formatBytes(selectedBytes))}
+                    {:else}
+                      {labels.cleanImagesAction}
+                    {/if}
+                  </SwapLabel>
                 </Button>
               </div>
-            {:else if cleanupError}
-              <div class="space-y-3">
-                <p role="alert" class="flex items-start gap-2 text-xs text-destructive">
-                  <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{cleanupError}</span>
-                </p>
-                <div class="flex justify-end gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    class="rounded-lg"
-                    onclick={closeImageCleanup}
-                  >
-                    {t.cancel}
-                  </Button>
-                  <Button variant="outline" size="sm" class="rounded-lg" onclick={openImageCleanup}>
-                    {t.recheck}
-                  </Button>
-                </div>
-              </div>
-            {/if}
+            </div>
+          </div>
+        {:else if cleanupOpen && cleanupError}
+          <div
+            transition:expand
+            class="mt-3.5 space-y-3 rounded-xl border border-border bg-muted/30 p-3.5"
+          >
+            <p role="alert" class="flex items-start gap-2 text-xs text-destructive">
+              <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{cleanupError}</span>
+            </p>
+            <div class="flex justify-end gap-2">
+              <Button variant="outline" size="sm" class="rounded-lg" onclick={closeImageCleanup}>
+                {t.cancel}
+              </Button>
+              <Button variant="outline" size="sm" class="rounded-lg" onclick={openImageCleanup}>
+                {t.recheck}
+              </Button>
+            </div>
           </div>
         {/if}
       </div>
@@ -594,11 +619,13 @@
             onclick={changeDataLocation}
             disabled={changingDataPath || loadingDataPath || !currentDataPath}
           >
-            {#if changingDataPath}
-              <Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" /> {t.loading}
-            {:else}
-              {t.changeLocation}
-            {/if}
+            <SwapLabel value={changingDataPath} class="gap-1.5">
+              {#if changingDataPath}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> {t.loading}
+              {:else}
+                {t.changeLocation}
+              {/if}
+            </SwapLabel>
           </Button>
         {/if}
       </div>

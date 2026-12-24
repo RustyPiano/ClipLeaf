@@ -54,7 +54,8 @@
     <button
       type="button"
       class="qb-action mr-auto"
-      title={t.cancel + ' · Esc'}
+      data-tip={t.cancel}
+      data-tip-keys="Esc"
       onclick={close}
       disabled={clipActions.isUsing}
     >
@@ -63,7 +64,8 @@
     <button
       type="button"
       class="qb-action"
-      title={(paste ? t.copy : t.paste) + ' · ' + quickbarLabel('oppositeAction')}
+      data-tip={paste ? t.copy : t.paste}
+      data-tip-keys={quickbarLabel('oppositeAction')}
       onclick={() => submit(true)}
       disabled={clipActions.isUsing}
     >

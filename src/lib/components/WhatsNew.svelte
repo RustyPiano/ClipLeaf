@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '$lib/components/ui/Disclosure.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
   import { guide, type FeatureId } from '$lib/i18n/guide';
@@ -6,9 +7,12 @@
   import { toastStore } from '$lib/stores/toast.svelte';
   import { isLinux } from '$lib/utils/platform';
   import { userError } from '$lib/utils/user-error';
-  import { Check, ChevronRight } from 'lucide-svelte';
+  import { Check } from 'lucide-svelte';
   import type { HighlightSetting, SettingsUpdateResult } from '$lib/types';
+  import { expand } from '$lib/motion';
   import Button from './ui/Button.svelte';
+  import Dialog from './ui/Dialog.svelte';
+  import SwapLabel from './ui/SwapLabel.svelte';
 
   let {
     onOpen,
@@ -32,18 +36,11 @@
   let raised = $state(false);
   let limitError = $state('');
   let errorMessage = $state('');
-  let dialog: HTMLDialogElement;
 
   function picture(feature: FeatureId, theme: 'light' | 'dark') {
     const name = feature === 'image' && isLinux ? 'annotate' : feature;
     const language = i18n.locale === 'zh-CN' ? 'zh' : 'en';
     return pictures[`../../assets/whats-new/${name}-${language}-${theme}.webp`];
-  }
-
-  function showDialog(element: HTMLDialogElement) {
-    dialog = element;
-    element.showModal();
-    element.querySelector<HTMLButtonElement>('[data-dismiss]')?.focus();
   }
 
   async function raiseLimit() {
@@ -67,7 +64,7 @@
     errorMessage = '';
     try {
       await invoke('open_url', { url: 'https://github.com/RustyPiano/ClipLeaf/releases' });
-      dialog?.close();
+      onClose?.();
     } catch (error) {
       errorMessage = userError(error);
     }
@@ -106,24 +103,26 @@
     <div class="mt-4 rounded-lg bg-muted/60 px-3 py-2">
       <div class="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <p class="text-[13px]">{i18n.format(labels.historyLimit, { n: limit ?? '' })}</p>
-        {#if raised}
-          <p
-            role="status"
-            tabindex="-1"
-            class="flex items-center gap-1 text-xs font-medium outline-none"
-            {@attach (node) => node.focus({ preventScroll: true })}
-          >
-            <Check class="size-3.5 text-[var(--success-accent)]" aria-hidden="true" />
-            {i18n.format(labels.limitRaised, { n: suggestedLimit })}
-          </p>
-        {:else}
-          <Button size="sm" variant="outline" disabled={raising} onclick={raiseLimit}>
-            {i18n.format(labels.raiseLimit, { n: suggestedLimit })}
-          </Button>
-        {/if}
+        <SwapLabel value={raised} class="justify-items-end">
+          {#if raised}
+            <span
+              role="status"
+              tabindex="-1"
+              class="flex items-center gap-1 text-xs font-medium outline-none"
+              {@attach (node) => node.focus({ preventScroll: true })}
+            >
+              <Check class="size-3.5 text-[var(--success-accent)]" aria-hidden="true" />
+              {i18n.format(labels.limitRaised, { n: suggestedLimit })}
+            </span>
+          {:else}
+            <Button size="sm" variant="outline" disabled={raising} onclick={raiseLimit}>
+              {i18n.format(labels.raiseLimit, { n: suggestedLimit })}
+            </Button>
+          {/if}
+        </SwapLabel>
       </div>
       {#if limitError}
-        <p class="mt-1 text-xs text-destructive" role="alert">{limitError}</p>
+        <p transition:expand class="mt-1 text-xs text-destructive" role="alert">{limitError}</p>
       {/if}
     </div>
   {/if}
@@ -131,7 +130,7 @@
 
 {#snippet footer()}
   {#if errorMessage}
-    <p class="mb-3 text-xs text-destructive" role="alert">{errorMessage}</p>
+    <p transition:expand class="mb-3 text-xs text-destructive" role="alert">{errorMessage}</p>
   {/if}
   <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
     <button
@@ -142,7 +141,7 @@
       {labels.allReleases}
     </button>
     {#if onClose}
-      <Button size="sm" class="ml-auto" data-dismiss onclick={() => dialog.close()}>
+      <Button size="sm" class="ml-auto" data-dismiss onclick={onClose}>
         {labels.gotIt}
       </Button>
     {/if}
@@ -150,11 +149,12 @@
 {/snippet}
 
 {#if onClose}
-  <dialog
+  <Dialog
     aria-labelledby="whats-new-title"
-    class="m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-2xl flex-col rounded-xl border border-border bg-card p-5 text-card-foreground shadow-lg open:flex"
-    onclose={onClose}
-    {@attach showDialog}
+    close={onClose}
+    autofocus="[data-dismiss]"
+    card="w-[calc(100%-2rem)] max-w-2xl"
+    class="flex max-h-[calc(100dvh-2rem)] flex-col p-5"
   >
     <h2 id="whats-new-title" class="text-base font-semibold">
       {labels.whatsNewTitle}
@@ -163,26 +163,19 @@
       {@render features()}
     </div>
     {@render footer()}
-  </dialog>
+  </Dialog>
 {:else}
-  <details
-    class="group rounded-xl border border-border bg-card text-card-foreground"
-    {@attach highlight?.(labels.whatsNew)}
+  <Disclosure
+    label={labels.whatsNew}
+    {highlight}
+    class="rounded-xl border border-border bg-card text-card-foreground"
+    buttonClass="px-4 py-3.5 text-sm font-medium sm:px-5"
   >
-    <summary
-      class="settings-no-press flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3.5 text-sm font-medium sm:px-5"
-    >
-      <span>{labels.whatsNew}</span>
-      <ChevronRight
-        class="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-90"
-        aria-hidden="true"
-      />
-    </summary>
     <div class="border-t border-border px-4 pb-4 sm:px-5">
       <div class="my-4">{@render features()}</div>
       {@render footer()}
     </div>
-  </details>
+  </Disclosure>
 {/if}
 
 <style>
