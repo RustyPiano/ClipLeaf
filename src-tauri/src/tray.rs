@@ -388,6 +388,9 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                 match result {
                     Ok(true) => notify_copied(&app_clone),
                     Ok(false) => {}
+                    Err(error) if error == crate::photos::OUTPUT_ERROR => {
+                        crate::photos::notify_output_error(&app_clone);
+                    }
                     Err(error) if remote => {
                         if let Err(e) =
                             crate::commands::show_quickbar(app_clone.clone(), app_clone.state())

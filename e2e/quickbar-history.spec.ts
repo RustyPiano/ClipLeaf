@@ -172,6 +172,17 @@ test('undo replaces edited text in an already prepared template merge', async ({
     .toMatch(/^Hi Title\nKeep common/);
 });
 
+test('single delete undo expires after eight seconds without hovering', async ({ page }) => {
+  await page.clock.install();
+  await page.keyboard.press('Control+Backspace');
+  const undo = page.locator('.qb-toast-pill button');
+  await expect(undo).toBeVisible();
+  await page.clock.fastForward(8100);
+  await expect(undo).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  expect(await calls(page, 'undo_delete_clip')).toHaveLength(0);
+});
+
 test('search deletion remains undoable after hovering past its deadline', async ({ page }) => {
   const input = page.getByRole('combobox');
   await input.fill('many');
@@ -180,11 +191,6 @@ test('search deletion remains undoable after hovering past its deadline', async 
   await page.locator('aside').getByRole('button', { name: 'Delete', exact: true }).click();
   const undo = page.locator('.qb-toast-pill button');
   await undo.hover();
-  await expect
-    .poll(async () =>
-      (await calls(page, 'plugin:event|emit')).some((c) => c.args.payload === 'pause')
-    )
-    .toBe(true);
   await page.clock.fastForward(9000);
   await expect(undo).toBeVisible();
   await input.press('Control+z');
@@ -192,7 +198,7 @@ test('search deletion remains undoable after hovering past its deadline', async 
   await expect(input).toHaveValue('many');
 });
 
-test('clearing old history preserves newer drafts and independent removal timers', async ({
+test('confirmed batch deletion removes rows immediately and preserves unrelated drafts', async ({
   page,
 }) => {
   await page.keyboard.press('Shift+ArrowDown');
@@ -204,24 +210,15 @@ test('clearing old history preserves newer drafts and independent removal timers
     .getByRole('alertdialog')
     .getByRole('button', { name: /Delete/ })
     .click();
-  const undo = page.locator('.qb-toast-pill button');
-  await expect(undo).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(page.locator('.qb-toast-pill')).toHaveText('Deleted 2 items');
+  await expect(page.locator('.qb-toast-pill button')).toHaveCount(0);
+  await expect(page.locator('#clip-item-clip-0, #clip-item-clip-1')).toHaveCount(0);
+  expect((await calls(page, 'batch_delete_clips'))[0].args).toEqual({ ids: ['clip-0', 'clip-1'] });
   await page.keyboard.press('Control+e');
   const editor = page.locator('aside textarea');
   await editor.fill('Pending');
   await page.evaluate(() => (window as any).emitTestEvent('history-cleared', ['clip-6']));
-  await expect(undo).toBeVisible();
   await expect(editor).toHaveValue('Pending');
-  await undo.click();
-  const token = (await calls(page, 'batch_delete_clips'))[0].args.token;
-  await expect
-    .poll(async () =>
-      (await calls(page, 'plugin:event|emit')).some(
-        (c) => c.args.event === 'removal-' + token && c.args.payload === 'undo'
-      )
-    )
-    .toBe(true);
 });
 
 test('opening settings invalidates an unfinished remote paste', async ({ page }) => {

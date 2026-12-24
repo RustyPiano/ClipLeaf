@@ -466,20 +466,19 @@ export function useQuickbarMock() {
         });
       }
       if (cmd === 'batch_delete_clips' || cmd === 'clear_non_pinned_history') {
-        return new Promise((resolve) => {
-          w.__TAURI_INTERNALS__.invoke('plugin:event|listen', {
-            event: 'removal-' + args.token,
-            handler: w.__TAURI_INTERNALS__.transformCallback(({ payload }: any) => {
-              if (payload === 'undo') resolve(cmd === 'batch_delete_clips' ? [] : null);
-            }),
-          });
-        });
+        const removed = clips.filter((item) =>
+          cmd === 'batch_delete_clips' ? args.ids.includes(item.id) : !item.isPinned
+        );
+        const ids = new Set(removed.map((item) => item.id));
+        clips.splice(0, clips.length, ...clips.filter((item) => !ids.has(item.id)));
+        if (cmd === 'clear_non_pinned_history') w.emitTestEvent('history-cleared', [...ids]);
+        return null;
       }
       if (cmd === 'delete_clip') {
         const index = clips.findIndex((row) => row.id === args.id);
         if (index < 0) throw new Error('Missing clip');
         deleted = { index, item: clips.splice(index, 1)[0] };
-        return crypto.randomUUID();
+        return null;
       }
       if (cmd === 'undo_delete_clip') {
         if (!deleted || deleted.item.id !== args.id) throw new Error('Missing deleted clip');

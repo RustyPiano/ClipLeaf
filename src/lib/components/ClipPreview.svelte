@@ -717,7 +717,7 @@
     const id = item.id;
     let used: boolean;
     if (itemType === 'files') {
-      used = await clipActions.useFiles(item, ordered, mode, copyOnly, withoutLocation);
+      used = await clipActions.useFiles(item, ordered, mode, copyOnly);
     } else if (table && selected.size > 1) {
       const rows = selectedRows(table, ordered);
       used = await clipActions.useCells(rows, mode, alternate !== plain, copyOnly);
@@ -1085,7 +1085,7 @@
                   onmousedown={(event) => event.preventDefault()}
                   onclick={() =>
                     itemType === 'files'
-                      ? clipActions.startFiles(item, ordered, withoutLocation)
+                      ? clipActions.startFiles(item, ordered)
                       : clipActions.startFragments(fragments)}
                 >
                   {#if actionWidth < 207}

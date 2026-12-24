@@ -10,8 +10,6 @@ import { clipDetails, isRemoteFileClip } from './clip-details.svelte';
 import { toastStore } from './toast.svelte';
 import type { ClipItem, PhoneStatus } from '$lib/types';
 
-type Send = { item: ClipItem; withoutLocation: boolean };
-
 export function sendSummary(item: ClipItem) {
   if (item.label) return item.label;
   if (item.contentType === 'files') {
@@ -33,9 +31,9 @@ export function sendSummary(item: ClipItem) {
 
 class PhoneLink {
   status = $state.raw<PhoneStatus>({ state: 'idle', phone: null, url: null, sessionId: null });
-  dialog = $state.raw<{ pending: Send; sessionId?: string } | null>(null);
+  dialog = $state.raw<{ pending: ClipItem; sessionId?: string } | null>(null);
   readonly progress = new SvelteMap<string, number>();
-  private preparing = new Map<string, Send>();
+  private preparing = new Map<string, ClipItem>();
   private retries = new Map<string, () => void>();
   private reads = new RequestSequencer();
   private subscription: Promise<unknown> | null = null;
@@ -119,8 +117,7 @@ class PhoneLink {
     this.dialog = null;
   }
 
-  send(item: ClipItem) {
-    const pending = { item, withoutLocation: clipDetails.withoutLocation.has(item.id) };
+  send(pending: ClipItem) {
     if (this.connected) return this.transmit(pending);
     if (this.reconnecting) {
       toastStore.add(this.title, 'info');
@@ -157,14 +154,14 @@ class PhoneLink {
   invalidate(id: string) {
     this.retries.get(id)?.();
     this.retries.delete(id);
-    if (this.dialog?.pending.item.id === id) this.closeDialog();
+    if (this.dialog?.pending.id === id) this.closeDialog();
     this.preparing.delete(id);
   }
 
-  private offerRetry(pending: Send) {
-    const id = pending.item.id;
+  private offerRetry(pending: ClipItem) {
+    const id = pending.id;
     this.retries.get(id)?.();
-    const message = sendSummary(pending.item) + ' · ' + i18n.t.phoneDisconnected;
+    const message = sendSummary(pending) + ' · ' + i18n.t.phoneDisconnected;
     const dismiss = toastStore.action(
       message,
       phoneText[i18n.locale].reconnect,
@@ -177,17 +174,16 @@ class PhoneLink {
     this.retries.set(id, dismiss);
   }
 
-  private async transmit(pending: Send) {
-    const { item } = pending;
+  private async transmit(item: ClipItem) {
     const { id } = item;
     const { sessionId, phone } = this.status;
     if (!sessionId || !phone || this.progress.has(id)) return;
     this.progress.set(id, 0);
     try {
       if (isRemoteFileClip(item)) {
-        this.preparing.set(id, pending);
+        this.preparing.set(id, item);
         const ready = await clipDetails.ensureFiles(item);
-        if (this.status.sessionId !== sessionId || this.preparing.get(id) !== pending) return;
+        if (this.status.sessionId !== sessionId || this.preparing.get(id) !== item) return;
         this.preparing.delete(id);
         if (ready === null) return;
         if (!ready) {
@@ -196,8 +192,7 @@ class PhoneLink {
           return;
         }
       }
-      const withoutLocation = pending.withoutLocation || clipDetails.withoutLocation.has(id);
-      const sent = await invoke<number>('send_to_phone', { id, sessionId, withoutLocation });
+      const sent = await invoke<number>('send_to_phone', { id, sessionId });
       if (this.status.sessionId !== sessionId) return;
       const labels = phoneText[i18n.locale];
       if (item.contentType === 'files' && sent < item.fileCount)
@@ -209,7 +204,7 @@ class PhoneLink {
       else if (error === 'Phone disconnected') {
         if (this.disconnecting || (this.status.sessionId && this.status.sessionId !== sessionId))
           return;
-        this.offerRetry(pending);
+        this.offerRetry(item);
       } else toastStore.add(userError(error, 'sendToPhoneFailed'), 'error');
     } finally {
       if (this.status.sessionId === sessionId) {

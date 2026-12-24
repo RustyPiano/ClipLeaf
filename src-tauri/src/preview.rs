@@ -3,7 +3,7 @@ use crate::{
     tray::update_tray_menu,
     AppState,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 #[tauri::command]
 pub async fn save_plain_copy(
@@ -58,29 +58,19 @@ pub async fn start_file_sequence(
     state: State<'_, AppState>,
     id: String,
     indices: Vec<usize>,
-    without_location: bool,
 ) -> Result<(), String> {
-    let cache = if without_location {
-        Some(app.path().app_cache_dir().map_err(|e| e.to_string())?)
-    } else {
-        None
-    };
-    let paths = with_storage(state.query_reader.clone(), move |storage| {
-        let item = storage
+    let output = state.file_output.lock().unwrap().clone();
+    let reader = state.query_reader.clone();
+    let paths = tauri::async_runtime::spawn_blocking(move || {
+        let item = reader
+            .lock()
+            .unwrap()
             .get_for_merge(&id, crate::paste::MAX_MERGE_BYTES)
             .map_err(|e| e.to_string())?
             .ok_or("Clip not found")?;
-        crate::paste::selected_files(&[item], Some(indices))
+        crate::paste::selected_files(&output, &[item], Some(&indices))
     })
-    .await?;
-    let paths = if let Some(dir) = cache {
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::photos::copies_without_location(&paths, &dir)
-        })
-        .await
-        .map_err(|e| e.to_string())??
-    } else {
-        paths
-    };
+    .await
+    .map_err(|e| e.to_string())??;
     crate::sequence::start_files(app, state, paths).await
 }

@@ -195,8 +195,15 @@ class ClipDetails {
     return this.checked?.id === id ? this.checked.files : undefined;
   }
 
-  toggleLocation(id: string) {
-    if (!this.withoutLocation.delete(id)) this.withoutLocation.add(id);
+  async toggleLocation(id: string) {
+    const enabled = !this.withoutLocation.has(id);
+    try {
+      await invoke('set_without_location', { id, enabled });
+      if (enabled) this.withoutLocation.add(id);
+      else this.withoutLocation.delete(id);
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    }
   }
 
   clearFileStatus() {
@@ -395,7 +402,6 @@ class ClipDetails {
   }
 
   remove(id: string) {
-    this.withoutLocation.delete(id);
     if (this.checked?.id === id) this.checked = undefined;
     this.transfers.get(id)?.controller.abort();
     this.remote.delete(id);

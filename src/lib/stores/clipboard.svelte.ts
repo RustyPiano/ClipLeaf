@@ -1,6 +1,6 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { invoke } from '@tauri-apps/api/core';
-import { emit, listen } from '@tauri-apps/api/event';
+import { listen } from '@tauri-apps/api/event';
 import { selectionStore, type QuickBarPanel } from './selection.svelte';
 import { phoneLink } from './phone.svelte';
 import { selectionOutput } from './selection-output.svelte';
@@ -609,33 +609,11 @@ class ClipboardStore {
     });
   }
 
-  private removalTimer(token: string) {
-    const signal = (action: 'pause' | 'resume' | 'undo') =>
-      void emit('removal-' + token, action).catch((error) =>
-        toastStore.add(userError(error), 'error')
-      );
-    return {
-      hold: (paused: boolean) => signal(paused ? 'pause' : 'resume'),
-      undo: () => signal('undo'),
-    };
-  }
-
-  private async awaitRemoval<T>(message: string, command: string, ids?: string[]) {
-    const token = crypto.randomUUID();
-    const request = invoke<T>(command, { token, ids });
-    const timer = this.removalTimer(token);
-    const dismiss = toastStore.add(message, 'info', timer.undo, timer);
-    return request.finally(dismiss);
-  }
-
   async clearNonPinned() {
     const t = i18n.t;
     try {
       if (!(await this.confirmClear(t.clearNonPinned, t.confirmClearHistory, t.clear))) return;
-      const warning = await this.awaitRemoval<string | null>(
-        i18n.locale === 'zh-CN' ? '8 秒后清空未收藏记录' : 'Clearing history in 8 seconds',
-        'clear_non_pinned_history'
-      );
+      const warning = await invoke<string | null>('clear_non_pinned_history');
       if (warning) toastStore.add(t.historyCleanupIncomplete, 'info');
     } catch (error) {
       toastStore.add(userError(error, 'clearFailed'), 'error');
@@ -738,27 +716,24 @@ class ClipboardStore {
   async deleteItem(id: string) {
     if (this.interactionPending) return;
     try {
-      const token = await invoke<string>('delete_clip', { id });
+      await invoke('delete_clip', { id });
       this.copyHistory?.rememberDeleted(id);
       this.lastDeleted = { id };
-      const withoutLocation = clipDetails.withoutLocation.has(id);
       this.removeClipsLocally([id]);
       this.dismissDelete?.();
       this.dismissDelete = toastStore.add(
         i18n.t.deletedToast,
         'info',
-        () => void this.undoDelete(id, withoutLocation),
-        this.removalTimer(token)
+        () => void this.undoDelete(id)
       );
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
   }
 
-  private async undoDelete(id: string, withoutLocation: boolean) {
+  private async undoDelete(id: string) {
     try {
       await invoke('undo_delete_clip', { id });
-      if (withoutLocation) clipDetails.withoutLocation.add(id);
       this.copyHistory?.restore(id);
       await this.reloadFromBackend();
     } catch (error) {
@@ -778,16 +753,9 @@ class ClipboardStore {
     if (!confirmed) return;
 
     try {
-      const removed = await this.awaitRemoval<string[]>(
-        i18n.locale === 'zh-CN'
-          ? '8 秒后删除 ' + ids.length + ' 条记录'
-          : 'Deleting ' + ids.length + ' items in 8 seconds',
-        'batch_delete_clips',
-        ids
-      );
-      if (!removed.length) return;
-      this.removeClipsLocally(removed);
-      toastStore.add(i18n.format(t.batchDeletedToast, { n: removed.length }), 'info');
+      await invoke('batch_delete_clips', { ids });
+      this.removeClipsLocally(ids);
+      toastStore.add(i18n.format(t.batchDeletedToast, { n: ids.length }), 'info');
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
@@ -845,7 +813,7 @@ class ClipboardStore {
               toastStore.add(userError(error), 'error');
             }
           },
-          { expire: () => this.labelUndos.delete(id) }
+          () => this.labelUndos.delete(id)
         );
         this.labelUndos.set(id, dismiss);
       }

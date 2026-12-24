@@ -691,7 +691,7 @@ for (const width of [520, 820]) {
             args: {
               ids: ['clip-4', 'clip-7'],
               mode: 'default',
-              bundleFiles: { withoutLocation: [] },
+              bundleFiles: true,
             },
           },
         ]);

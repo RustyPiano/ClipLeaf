@@ -368,11 +368,7 @@ impl Server {
         }
     }
 
-    async fn send(
-        &self,
-        id: String,
-        strip_location_in: Option<std::path::PathBuf>,
-    ) -> Result<usize> {
+    async fn send(&self, id: String, output: Arc<crate::photos::FileOutput>) -> Result<usize> {
         ensure!(
             matches!(self.access.lock().unwrap().gate, Gate::Connected { .. }),
             "Phone disconnected"
@@ -382,7 +378,7 @@ impl Server {
         let clip_id = id.clone();
         let load = tokio::task::spawn_blocking(move || {
             let clip = crate::output::source(&db, &clip_id).map_err(anyhow::Error::msg)?;
-            content::outgoing(clip, strip_location_in.as_deref())
+            content::outgoing(clip, &output)
         });
         let transfer = async {
             let items = tokio::select! {
@@ -521,16 +517,11 @@ pub fn cancel_phone_send(
 #[tauri::command]
 pub async fn send_to_phone(
     service: State<'_, Service>,
-    app: AppHandle,
+    state: State<'_, AppState>,
     session_id: String,
     id: String,
-    without_location: bool,
 ) -> Result<usize, String> {
     let server = service.session(&session_id)?;
-    let cache = if without_location {
-        Some(app.path().app_cache_dir().map_err(|e| e.to_string())?)
-    } else {
-        None
-    };
-    server.send(id, cache).await.map_err(|e| e.to_string())
+    let output = state.file_output.lock().unwrap().clone();
+    server.send(id, output).await.map_err(|e| e.to_string())
 }

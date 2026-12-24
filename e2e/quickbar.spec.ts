@@ -810,7 +810,11 @@ test('tray clear opens the same cancellable confirmation as QuickBar', async ({ 
   expect(await calls(page, 'clear_non_pinned_history')).toEqual([]);
   await requestClear();
   await dialog.getByRole('button', { name: 'Clear', exact: true }).click();
-  await expect.poll(async () => (await calls(page, 'clear_non_pinned_history')).length).toBe(1);
+  await expect(page.locator('#clip-item-clip-0')).toHaveCount(0);
+  expect(await calls(page, 'clear_non_pinned_history')).toEqual([
+    { cmd: 'clear_non_pinned_history', args: {} },
+  ]);
+  await expect(page.locator('.qb-toast-pill')).toHaveCount(0);
 });
 
 test('Windows shortcut hints use the same key names in the footer and menu', async ({ page }) => {
@@ -1998,9 +2002,11 @@ test('the current row takes only highlighted text', async ({ page }) => {
 });
 
 test('keyboard undo restores the deleted item once', async ({ page }) => {
+  await page.clock.install();
   await page.keyboard.press('Control+Backspace');
   await expect(page.locator('#clip-item-clip-0')).toHaveCount(0);
-  await page.keyboard.press('Control+z');
+  await page.clock.fastForward(7000);
+  await page.keyboard.press('Meta+z');
   await expect(page.locator('#clip-item-clip-0')).toBeVisible();
   await page.keyboard.press('Control+z');
   expect(await calls(page, 'undo_delete_clip')).toHaveLength(1);
@@ -2029,7 +2035,7 @@ test('hidden preview pastes file bundles as files with a single Enter', async ({
     .toEqual([
       {
         cmd: 'paste_clips',
-        args: { ids: ['clip-4', 'clip-7'], mode: 'default', bundleFiles: { withoutLocation: [] } },
+        args: { ids: ['clip-4', 'clip-7'], mode: 'default', bundleFiles: true },
       },
     ]);
 });

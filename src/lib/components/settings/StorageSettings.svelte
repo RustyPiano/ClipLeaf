@@ -5,31 +5,6 @@
   import type { CleanupSelection, ImageCleanup } from '$lib/types';
 
   let cleaningImages = $state(false);
-  let cleanupError = $state('');
-  let cleanupResult = $state.raw<ImageCleanup | null>(null);
-
-  function scheduleCleanup(olderThanDays: number, selected: CleanupSelection[], message: string) {
-    cleaningImages = true;
-    toastStore.add(
-      message,
-      'info',
-      () => {
-        cleaningImages = false;
-      },
-      {
-        expire: async () => {
-          try {
-            cleanupResult = await invoke<ImageCleanup>('clean_images', { olderThanDays, selected });
-          } catch (error) {
-            cleanupError = userError(error, 'clearFailed');
-            toastStore.add(cleanupError, 'error');
-          } finally {
-            cleaningImages = false;
-          }
-        },
-      }
-    );
-  }
 </script>
 
 <script lang="ts">
@@ -79,6 +54,9 @@
   let usage = $state<StorageUsage | null>(null);
   let backups = $state.raw<BackupFile[]>([]);
   let busy = $state(false);
+
+  let cleanupError = $state('');
+  let cleanupResult = $state.raw<ImageCleanup | null>(null);
 
   let cleanupOpen = $state(false);
   let loadingOptions = $state(false);
@@ -204,12 +182,28 @@
   function confirmCleanImages() {
     if (!selectedImages.length || selectedDays === null || busy || cleaningImages) return;
     cleanupError = '';
-    scheduleCleanup(selectedDays, selectedImages, labels.undoCleanup(selectedImages.length));
+    const olderThanDays = selectedDays;
+    const selected = selectedImages;
+    cleaningImages = true;
+    toastStore.add(
+      labels.undoCleanup(selected.length),
+      'info',
+      () => {
+        cleaningImages = false;
+      },
+      async () => {
+        try {
+          cleanupResult = await invoke<ImageCleanup>('clean_images', { olderThanDays, selected });
+          cleanupOpen = false;
+        } catch (error) {
+          cleanupError = userError(error, 'clearFailed');
+          toastStore.add(cleanupError, 'error');
+        } finally {
+          cleaningImages = false;
+        }
+      }
+    );
   }
-
-  $effect(() => {
-    if (cleanupResult) cleanupOpen = false;
-  });
 
   function optionLabel(olderThanDays: number) {
     return olderThanDays === 0 ? labels.cleanImagesAll : labels.cleanImagesOlderThan(olderThanDays);

@@ -551,10 +551,7 @@ export function contentActions(
           ? name('保留位置', 'Keep location')
           : name('去掉位置信息', 'Remove location data'),
         pinyin: 'qu diao wei zhi xin xi',
-        run: () => {
-          phoneLink.invalidate(item.id);
-          clipDetails.toggleLocation(item.id);
-        },
+        run: () => clipDetails.toggleLocation(item.id),
       });
   }
   return actions;

@@ -16,7 +16,6 @@ mod phone;
 mod photos;
 mod preview;
 mod qr;
-mod removal;
 mod search;
 mod secrets;
 mod sequence;
@@ -57,7 +56,8 @@ struct RecoveringStorage;
 
 pub struct AppState {
     pub(crate) sync: sync::Service,
-    pub(crate) captures: removal::Captures,
+    pub(crate) capture_generation: std::sync::atomic::AtomicU64,
+    pub(crate) file_output: Mutex<Arc<photos::FileOutput>>,
     pub(crate) capture_failed: std::sync::atomic::AtomicBool,
     pub storage: Arc<Mutex<ClipStorage>>,
     pub(crate) query_reader: Arc<Mutex<ClipStorage>>,
@@ -391,7 +391,8 @@ fn main() {
 
             app.manage(AppState {
                 sync:sync::Service::default(),
-                captures: Default::default(),
+                capture_generation: Default::default(),
+                file_output: Mutex::new(Arc::new(photos::FileOutput::new(app.path().app_cache_dir()?))),
                 capture_failed: Default::default(),
                 storage: Arc::new(Mutex::new(storage)),
                 query_reader: Arc::new(Mutex::new(query_reader)),
@@ -567,6 +568,7 @@ fn main() {
             preview::start_file_sequence,
             preview::undo_text_edit,
             commands::choose_settings_path,
+            photos::set_without_location,
             commands::use_file_selection,
             count_expired_clips,
             list_old_backups,

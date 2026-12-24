@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::links::LinkRules;
-use crate::removal::UndoWindow;
 use crate::settings::Settings;
 use crate::storage::annotations::{Annotation, AnnotationSource, AnnotationUpdate};
 use crate::storage::image_queue::QrPriority;
@@ -353,16 +352,14 @@ pub async fn delete_clip(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-) -> Result<String, String> {
+) -> Result<(), String> {
     let deleted_at = with_storage(state.storage.clone(), move |storage| {
         storage.delete(&id).map_err(|e| e.to_string())
     })
     .await?;
-    let token = uuid::Uuid::new_v4();
-    let window = UndoWindow::new(&app, token);
     let storage = state.storage.clone();
     tauri::async_runtime::spawn(async move {
-        window.expired().await;
+        tokio::time::sleep(crate::storage::UNDO_DURATION).await;
         tauri::async_runtime::spawn_blocking(move || {
             let mut storage = storage.lock().unwrap();
             if storage.deleted.as_ref().is_some_and(|d| d.at == deleted_at) {
@@ -373,7 +370,7 @@ pub async fn delete_clip(
         });
     });
     update_tray_menu(&app);
-    Ok(token.to_string())
+    Ok(())
 }
 
 #[tauri::command]
@@ -482,25 +479,8 @@ pub async fn open_accessibility_settings(
 pub async fn clear_non_pinned_history(
     app: AppHandle,
     state: State<'_, AppState>,
-    token: String,
 ) -> Result<Option<String>, String> {
-    let window = UndoWindow::new(
-        &app,
-        uuid::Uuid::parse_str(&token).map_err(|e| e.to_string())?,
-    );
-    let handle = app.clone();
-    let generation = with_storage(state.storage.clone(), move |storage| {
-        handle
-            .state::<AppState>()
-            .captures
-            .begin(storage)
-            .map_err(|e| e.to_string())
-    })
-    .await?;
-    if !window.expired().await {
-        state.captures.cancel(generation);
-        return Ok(None);
-    }
+    log::info!("Clearing non-pinned clipboard history (user requested)");
     let handle = app.clone();
     let (removed, wal_truncated) = tauri::async_runtime::spawn_blocking(move || {
         let state = handle.state::<AppState>();
@@ -510,9 +490,9 @@ pub async fn clear_non_pinned_history(
         let storage = state.storage.lock().unwrap();
         let _images = images.connection.lock().unwrap();
         state
-            .captures
-            .clear(&storage, generation)
-            .map_err(|e| e.to_string())
+            .capture_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        storage.clear_non_pinned().map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -609,7 +589,6 @@ pub async fn use_file_selection(
     id: String,
     mode: String,
     indices: Vec<usize>,
-    without_location: Option<bool>,
 ) -> Result<crate::paste::UseOutcome, String> {
     crate::paste::use_clips(
         &app,
@@ -619,10 +598,7 @@ pub async fn use_file_selection(
             hide: mode != "copy",
             mode,
             plain: false,
-            action: crate::paste::ClipAction::Files {
-                indices: Some(indices),
-                strip: without_location == Some(true),
-            },
+            action: crate::paste::ClipAction::Files(Some(indices)),
         },
     )
     .await
@@ -671,7 +647,7 @@ pub async fn paste_clips(
     mode: String,
     layout: Option<crate::paste::TableLayout>,
     separator: Option<String>,
-    bundle_files: Option<crate::paste::FileBundle>,
+    bundle_files: Option<bool>,
 ) -> Result<crate::paste::UseOutcome, String> {
     crate::paste::use_clips(
         &app,
@@ -680,8 +656,8 @@ pub async fn paste_clips(
             ids,
             mode,
             plain: true,
-            action: if let Some(bundle) = bundle_files {
-                crate::paste::ClipAction::Bundle(bundle)
+            action: if bundle_files == Some(true) {
+                crate::paste::ClipAction::Files(None)
             } else {
                 crate::paste::ClipAction::Merge(layout, separator)
             },
@@ -802,44 +778,19 @@ pub async fn batch_delete_clips(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
-    token: String,
-) -> Result<Vec<String>, String> {
+) -> Result<(), String> {
     if ids.len() > MAX_BATCH_IDS {
         return Err(format!(
             "Cannot process more than {MAX_BATCH_IDS} clips at once"
         ));
     }
-    let window = UndoWindow::new(
-        &app,
-        uuid::Uuid::parse_str(&token).map_err(|e| e.to_string())?,
-    );
-    let (ids, targets) = with_storage(state.storage.clone(), move |storage| {
-        let targets = storage
-            .removal_targets(Some(&ids))
-            .map_err(|e| e.to_string())?;
-        Ok((ids, targets))
+    with_storage(state.storage.clone(), move |storage| {
+        storage.batch_delete(&ids).map_err(|e| e.to_string())
     })
     .await?;
-    if !window.expired().await {
-        return Ok(Vec::new());
-    }
-    let removed = with_storage(state.storage.clone(), move |storage| {
-        let current = storage
-            .removal_targets(Some(&ids))
-            .map_err(|e| e.to_string())?;
-        let unchanged = current
-            .into_iter()
-            .filter(|entry| targets.binary_search(entry).is_ok())
-            .map(|(id, _)| id)
-            .collect::<Vec<_>>();
-        storage
-            .batch_delete(&unchanged)
-            .map_err(|e| e.to_string())?;
-        Ok(unchanged)
-    })
-    .await?;
+
     update_tray_menu(&app);
-    Ok(removed)
+    Ok(())
 }
 
 #[tauri::command]

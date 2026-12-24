@@ -2,6 +2,7 @@ use arboard::{Clipboard, ImageData};
 use clipboard_master::{CallbackResult, ClipboardHandler, Master};
 use image::{DynamicImage, ImageBuffer, RgbaImage};
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -332,7 +333,7 @@ impl ClipboardHandler for Handler {
         let windows_windows = windows_clipboard_windows();
         let app_handle = &self.app_handle;
         let state = app_handle.state::<AppState>();
-        let generation = state.captures.generation();
+        let generation = state.capture_generation.load(Ordering::SeqCst);
         if self.generation != generation {
             self.last_marker = None;
             self.generation = generation;
@@ -401,7 +402,7 @@ impl ClipboardHandler for Handler {
                     || {
                         let poll = crate::sync::clipboard::Time::now();
                         if sequence != crate::paste::clipboard_sequence()
-                            || state.captures.cleared(generation)
+                            || generation != state.capture_generation.load(Ordering::SeqCst)
                         {
                             return false;
                         }
@@ -764,7 +765,7 @@ fn save_to_storage(
     let state = app_handle.state::<AppState>();
     let result = {
         let storage = state.storage.lock().unwrap();
-        if state.captures.cleared(generation) {
+        if generation != state.capture_generation.load(Ordering::SeqCst) {
             return false;
         }
         let max_history_items = state.settings.get().max_history_items;
@@ -776,9 +777,7 @@ fn save_to_storage(
                     return Ok((Some(id), Vec::new()));
                 }
             }
-            state
-                .captures
-                .insert(&storage, generation, &item, max_history_items)
+            storage.insert(&item, max_history_items)
         };
         insert()
             .and_then(|(existing_id, removed)| {
@@ -812,10 +811,7 @@ fn save_to_storage(
 
     match result {
         Ok(true) => {
-            if state
-                .capture_failed
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-            {
+            if state.capture_failed.swap(false, Ordering::SeqCst) {
                 let _ = app_handle.emit("capture-failed", false);
             }
             update_tray_menu(app_handle);
@@ -827,10 +823,7 @@ fn save_to_storage(
         }
         Err(e) => {
             log::error!("Failed to save clipboard item: {}", e);
-            if !state
-                .capture_failed
-                .swap(true, std::sync::atomic::Ordering::SeqCst)
-            {
+            if !state.capture_failed.swap(true, Ordering::SeqCst) {
                 let _ = app_handle.emit("capture-failed", true);
             }
             false
@@ -924,7 +917,7 @@ pub async fn copy_example(
         .try_lock()
         .map_err(|_| "Clipboard busy")?;
     let marker = state.last_copied_by_us.clone();
-    let generation = state.captures.generation();
+    let generation = state.capture_generation.load(Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let settings = app.state::<AppState>().settings.get();
         if settings.capture_paused

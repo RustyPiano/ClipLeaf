@@ -207,11 +207,9 @@ pub async fn start_paste_sequence(
     state: State<'_, AppState>,
     ids: Vec<String>,
     templates: Option<std::collections::HashMap<String, String>>,
-    without_location: Option<std::collections::HashSet<String>>,
 ) -> Result<(), String> {
     validate_sequence(ids.len())?;
     let mut templates = templates.unwrap_or_default();
-    let without_location = without_location.unwrap_or_default();
     if templates.values().map(String::len).sum::<usize>() > crate::paste::MAX_MERGE_BYTES {
         return Err("Merge exceeds the 50 MB content limit".into());
     }
@@ -230,10 +228,7 @@ pub async fn start_paste_sequence(
         .into_iter()
         .map(|id| match templates.remove(&id) {
             Some(text) => Step::Fragment(text),
-            None => Step::Clip {
-                strip: without_location.contains(&id),
-                id,
-            },
+            None => Step::Clip(id),
         })
         .collect();
     start(app, state, &mut steps).await
@@ -267,7 +262,7 @@ pub async fn start_fragment_sequence(
 }
 
 enum Step {
-    Clip { id: String, strip: bool },
+    Clip(String),
     Fragment(String),
     File(String),
 }
@@ -277,7 +272,7 @@ impl PasteProgress {
         self.next = None;
         self.fragment = None;
         match step {
-            Step::Clip { id, .. } => self.next = Some(preview(state, id).await?),
+            Step::Clip(id) => self.next = Some(preview(state, id).await?),
             Step::Fragment(text) => self.fragment = Some(text.chars().take(160).collect()),
             Step::File(path) => {
                 self.fragment = std::path::Path::new(path)
@@ -404,12 +399,12 @@ async fn start(
                     })
                     .await
                 }
-                Step::Clip { id, strip } => {
+                Step::Clip(id) => {
                     let request = UseRequest {
                         ids: vec![id.clone()],
                         mode: "default".into(),
                         plain: state.settings.get().takes_plain_text(),
-                        action: ClipAction::Next(target, *strip),
+                        action: ClipAction::Next(target),
                         hide: false,
                     };
                     crate::paste::use_clips(&app, &state, request).await
@@ -417,7 +412,7 @@ async fn start(
             };
             match result {
                 Ok(outcome) => {
-                    used |= matches!(step, Step::Clip { .. });
+                    used |= matches!(step, Step::Clip(_));
                     if outcome != UseOutcome::PasteRequested {
                         break;
                     }

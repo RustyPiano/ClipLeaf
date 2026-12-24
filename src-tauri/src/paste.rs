@@ -87,24 +87,13 @@ pub enum TableLayout {
     Column,
 }
 
-#[derive(PartialEq, Eq, serde::Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct FileBundle {
-    without_location: std::collections::HashSet<String>,
-}
-
 #[derive(PartialEq, Eq)]
 pub enum ClipAction {
     Template(String),
     Single,
-    Next(Option<isize>, bool),
+    Next(Option<isize>),
     Merge(Option<TableLayout>, Option<String>),
-    Bundle(FileBundle),
-    Files {
-        indices: Option<Vec<usize>>,
-        strip: bool,
-    },
+    Files(Option<Vec<usize>>),
     JoinLines,
     CleanLinks,
 }
@@ -117,10 +106,6 @@ impl TryFrom<&str> for ClipAction {
             "copy" => Ok(Self::Single),
             "joinLines" => Ok(Self::JoinLines),
             "cleanLinks" => Ok(Self::CleanLinks),
-            "withoutLocation" => Ok(Self::Files {
-                indices: None,
-                strip: true,
-            }),
             _ => Err(format!("Invalid copy action '{action}'")),
         }
     }
@@ -190,35 +175,37 @@ fn merge_items(items: &mut Vec<ClipItem>, separator: Option<String>) -> Result<S
 }
 
 pub(crate) fn selected_files(
+    output: &crate::photos::FileOutput,
     items: &[ClipItem],
-    indices: Option<Vec<usize>>,
+    indices: Option<&[usize]>,
 ) -> Result<Vec<String>, String> {
+    if let Some(indices) = indices {
+        if items.len() != 1
+            || indices.is_empty()
+            || !indices.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            return Err("Invalid file selection".into());
+        }
+    }
     let mut paths = Vec::new();
     for item in items {
         if item.content_type != ContentType::Files {
             return Err("Only file clips can be pasted as files".into());
         }
         let content = std::str::from_utf8(&item.content).map_err(|error| error.to_string())?;
-        paths.extend(split_file_paths(content));
+        let mut group = split_file_paths(content);
+        if group.is_empty() {
+            return Err("No files available".into());
+        }
+        if let Some(indices) = indices {
+            group = indices
+                .iter()
+                .map(|&i| group.get(i).cloned().ok_or("Invalid file index"))
+                .collect::<Result<_, _>>()?;
+        }
+        paths.extend(output.paths(&item.id, group)?);
     }
-    if paths.is_empty() {
-        return Err("No files available".into());
-    }
-    let Some(indices) = indices else {
-        return Ok(paths);
-    };
-    if items.len() != 1 || indices.is_empty() || !indices.windows(2).all(|pair| pair[0] < pair[1]) {
-        return Err("Invalid file selection".into());
-    }
-    indices
-        .into_iter()
-        .map(|i| {
-            paths
-                .get(i)
-                .cloned()
-                .ok_or_else(|| "Invalid file index".into())
-        })
-        .collect()
+    Ok(paths)
 }
 
 fn table_cells(items: &mut Vec<ClipItem>) -> Result<Vec<String>, String> {
@@ -290,6 +277,9 @@ pub fn paste_previous(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(error) = use_previous(&app).await {
+            if error == crate::photos::OUTPUT_ERROR {
+                crate::photos::notify_output_error(&app);
+            }
             log::warn!("Could not paste previous item: {error}");
         }
     });
@@ -333,6 +323,7 @@ async fn use_previous(app: &AppHandle) -> Result<(), String> {
     let storage = state.storage.clone();
     let marker = state.last_copied_by_us.clone();
     let plain = state.settings.get().takes_plain_text();
+    let output = state.file_output.lock().unwrap().clone();
     let written = tauri::async_runtime::spawn_blocking(move || {
         let current = || {
             storage
@@ -342,6 +333,7 @@ async fn use_previous(app: &AppHandle) -> Result<(), String> {
                 .map_err(|e| e.to_string())
         };
         if let Some(paths) = paths {
+            let paths = output.paths(&id, paths)?;
             if !current()?
                 || !with_write_clipboard(|cb| {
                     write_resolved_file_paths(cb, &paths, &marker, sequence)
@@ -407,7 +399,7 @@ async fn use_if_current(
     } = request;
     let mode = PasteMode::try_from(mode.as_str())?;
     let (source, simulate, foreground) = match action {
-        ClipAction::Next(target, _) => (PasteSource::Sequence, true, target),
+        ClipAction::Next(target) => (PasteSource::Sequence, true, target),
         _ => (
             PasteSource::Regular,
             should_simulate_paste(mode, state.settings.get().auto_paste),
@@ -417,89 +409,59 @@ async fn use_if_current(
     if simulate && !hide {
         check_target(app, source, foreground)?;
     }
-    let merge = matches!(
-        action,
-        ClipAction::Merge(..) | ClipAction::Files { .. } | ClipAction::Bundle(_)
-    );
+    let merge = matches!(action, ClipAction::Merge(..) | ClipAction::Files(_));
     let mut items = load_items(state.storage.clone(), ids, merge).await?;
 
     let marker = state.last_copied_by_us.clone();
     let rules = state.link_rules.lock().unwrap().clone();
-    let output = app.clone();
+    let output = state.file_output.lock().unwrap().clone();
     let Some(ids) = tauri::async_runtime::spawn_blocking(move || {
-        let cache = || output.path().app_cache_dir().map_err(|e| e.to_string());
-        if let ClipAction::Bundle(bundle) = action {
-            let mut paths = Vec::new();
-            for item in &items {
-                let group = selected_files(std::slice::from_ref(item), None)?;
-                if bundle.without_location.contains(&item.id) {
-                    paths.extend(crate::photos::copies_without_location(&group, &cache()?)?);
+        if !merge && items.len() != 1 {
+            return Err("A single copy requires exactly one clip".into());
+        }
+        let item = &items[0];
+        match action {
+            ClipAction::Merge(layout, separator) => {
+                if let Some(layout) = layout {
+                    let (text, html) = table_formats(&table_cells(&mut items)?, layout)?;
+                    write_table(&text, &html, false, &marker)?;
                 } else {
-                    paths.extend(group);
+                    let merged = merge_items(&mut items, separator)?;
+                    write_plain_text_to_system_clipboard(&merged, &marker)?;
                 }
             }
-            with_write_clipboard(|cb| write_file_paths(cb, paths, &marker, None))?;
-        } else if let ClipAction::Merge(layout, separator) = action {
-            if let Some(layout) = layout {
-                let (text, html) = table_formats(&table_cells(&mut items)?, layout)?;
-                write_table(&text, &html, false, &marker)?;
-            } else {
-                let merged = merge_items(&mut items, separator)?;
-                write_plain_text_to_system_clipboard(&merged, &marker)?;
+            ClipAction::Template(text) => {
+                if !item.is_pinned
+                    || item.content_type != ContentType::Text
+                    || item.content.len() > crate::storage::MAX_TEXT_DETAIL_BYTES
+                {
+                    return Err("Expected a complete text favorite".into());
+                }
+                write_plain_text_to_system_clipboard(&text, &marker)?;
             }
-        } else {
-            if items.len() != 1 {
-                return Err("A single copy requires exactly one clip".into());
+            ClipAction::JoinLines => {
+                let text = clip_text(item)?;
+                write_plain_text_to_system_clipboard(&join_wrapped_lines(text), &marker)?;
             }
-            let item = &items[0];
-            match action {
-                ClipAction::Template(text) => {
-                    if !item.is_pinned
-                        || item.content_type != ContentType::Text
-                        || item.content.len() > crate::storage::MAX_TEXT_DETAIL_BYTES
-                    {
-                        return Err("Expected a complete text favorite".into());
-                    }
-                    write_plain_text_to_system_clipboard(&text, &marker)?;
+            ClipAction::CleanLinks => {
+                let text = clip_text(item)?;
+                let cleaned = rules.clean_shared_text(text);
+                if cleaned == text {
+                    return Err("This clip has no tracking parameters to remove".into());
                 }
-                ClipAction::JoinLines => {
-                    let text = clip_text(item)?;
-                    write_plain_text_to_system_clipboard(&join_wrapped_lines(text), &marker)?;
-                }
-                ClipAction::CleanLinks => {
-                    let text = clip_text(item)?;
-                    let cleaned = rules.clean_shared_text(text);
-                    if cleaned == text {
-                        return Err("This clip has no tracking parameters to remove".into());
-                    }
-                    write_plain_text_to_system_clipboard(&cleaned, &marker)?;
-                }
-                ClipAction::Files { indices, strip } => {
-                    let mut paths = selected_files(&items, indices)?;
-                    if strip {
-                        paths = crate::photos::copies_without_location(&paths, &cache()?)?;
-                    }
-                    with_write_clipboard(|clipboard| {
-                        write_file_paths(clipboard, paths, &marker, None)
-                    })?;
-                }
-                ClipAction::Single
-                | ClipAction::Merge(..)
-                | ClipAction::Bundle(_)
-                | ClipAction::Next(..) => {
-                    if item.content_type == ContentType::Files {
-                        let mut paths = selected_files(&items, None)?;
-                        if matches!(action, ClipAction::Next(_, true)) {
-                            paths = crate::photos::copies_without_location(&paths, &cache()?)?;
-                        }
-                        if !with_write_clipboard(|cb| {
-                            write_file_paths(cb, paths, &marker, expected)
-                        })? {
-                            return Ok(None);
-                        }
-                    } else {
-                        PreparedClip::new(item)?.write(&marker, plain, || Ok(()))?;
-                    }
+                write_plain_text_to_system_clipboard(&cleaned, &marker)?;
+            }
+            ClipAction::Single | ClipAction::Next(_) if item.content_type != ContentType::Files => {
+                PreparedClip::new(item)?.write(&marker, plain, || Ok(()))?;
+            }
+            ClipAction::Files(_) | ClipAction::Single | ClipAction::Next(_) => {
+                let indices = match &action {
+                    ClipAction::Files(indices) => indices.as_deref(),
+                    _ => None,
+                };
+                let paths = selected_files(&output, &items, indices)?;
+                if !with_write_clipboard(|cb| write_file_paths(cb, paths, &marker, expected))? {
+                    return Ok(None);
                 }
             }
         }
@@ -1631,6 +1593,7 @@ mod tests {
     #[test]
     fn file_selections_resolve_paths_from_records() {
         use crate::storage::test_support::test_item;
+        let output = crate::photos::FileOutput::new(std::env::temp_dir());
         let mut items = Vec::new();
         for (id, paths) in [("a", ["one\nfile", "two"]), ("b", ["three", "four"])] {
             let paths = encode_file_paths(&paths.map(String::from));
@@ -1639,13 +1602,16 @@ mod tests {
             items.push(item);
         }
         assert_eq!(
-            selected_files(&items, None).unwrap(),
+            selected_files(&output, &items, None).unwrap(),
             ["one\nfile", "two", "three", "four"]
         );
-        assert_eq!(selected_files(&items[..1], Some(vec![1])).unwrap(), ["two"]);
-        assert!(selected_files(&items[..1], Some(vec![2])).is_err());
-        assert!(selected_files(&items[..1], Some(vec![])).is_err());
-        assert!(selected_files(&items, Some(vec![0])).is_err());
+        assert_eq!(
+            selected_files(&output, &items[..1], Some(&[1])).unwrap(),
+            ["two"]
+        );
+        assert!(selected_files(&output, &items[..1], Some(&[2])).is_err());
+        assert!(selected_files(&output, &items[..1], Some(&[])).is_err());
+        assert!(selected_files(&output, &items, Some(&[0])).is_err());
     }
 
     #[test]

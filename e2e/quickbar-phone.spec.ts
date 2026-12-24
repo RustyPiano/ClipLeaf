@@ -171,9 +171,7 @@ test.describe('phone', () => {
     await expect(dialog).toHaveCount(0);
     await expect
       .poll(() => calls(page, 'send_to_phone'))
-      .toEqual([
-        { cmd: 'send_to_phone', args: { id: 'clip-0', sessionId: '1', withoutLocation: false } },
-      ]);
+      .toEqual([{ cmd: 'send_to_phone', args: { id: 'clip-0', sessionId: '1' } }]);
     await expect(toast(page, 'Sent to iPhone')).toBeVisible();
     expect(await calls(page, 'paste_clip', 'cancel_phone_link')).toEqual([]);
   });
@@ -336,7 +334,7 @@ test.describe('phone', () => {
     await page.locator('#action-sendToPhone').click();
     await expect(toast(page, 'Sent 1 file to iPhone. Skipped 1 folder.')).toBeVisible();
     expect(await calls(page, 'send_to_phone')).toEqual([
-      { cmd: 'send_to_phone', args: { id: 'remote-0', sessionId: '2', withoutLocation: false } },
+      { cmd: 'send_to_phone', args: { id: 'remote-0', sessionId: '2' } },
     ]);
   });
 
@@ -356,9 +354,7 @@ test.describe('phone', () => {
     await page.evaluate(() => (window as any).connectPhone());
     await expect
       .poll(() => calls(page, 'send_to_phone'))
-      .toEqual([
-        { cmd: 'send_to_phone', args: { id: 'clip-8', sessionId: '1', withoutLocation: true } },
-      ]);
+      .toEqual([{ cmd: 'send_to_phone', args: { id: 'clip-8', sessionId: '1' } }]);
   });
 
   test('an empty settings search returns on Backspace and folded settings are searchable', async ({

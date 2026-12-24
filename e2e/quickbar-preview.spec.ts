@@ -185,7 +185,7 @@ test('selected files can be used one at a time in file order', async ({ page }) 
     .toEqual([
       {
         cmd: 'start_file_sequence',
-        args: { id: 'clip-4', indices: [0, 1], withoutLocation: false },
+        args: { id: 'clip-4', indices: [0, 1] },
       },
     ]);
   expect(await calls(page, 'start_fragment_sequence')).toEqual([]);
@@ -201,6 +201,9 @@ async function selectPhoto(page: Page) {
   await expect(page.locator('aside li')).toContainText('2.0 KB');
   const remove = page.locator('aside footer').getByRole('button', { name: 'Remove location data' });
   await remove.click();
+  await expect
+    .poll(() => calls(page, 'set_without_location'))
+    .toEqual([{ cmd: 'set_without_location', args: { id: 'clip-8', enabled: true } }]);
 }
 
 test('photo metadata removal persists across menus and closing the preview', async ({ page }) => {
@@ -216,8 +219,8 @@ test('photo metadata removal persists across menus and closing the preview', asy
   expect(await calls(page, 'paste_clip')).toEqual([]);
   await page.keyboard.press('Enter');
   await expect
-    .poll(async () => (await calls(page, 'paste_clip'))[0]?.args.action)
-    .toBe('withoutLocation');
+    .poll(async () => (await calls(page, 'paste_clip'))[0]?.args)
+    .toEqual({ id: 'clip-8', mode: 'default', plain: false });
 });
 
 test('expanded image keeps selected text and limits zoom to 8x', async ({ page }) => {
@@ -319,7 +322,7 @@ for (const sequence of [false, true]) {
         await page.locator('aside footer').getByRole('button', { name: 'Paste in order' }).click();
         await expect
           .poll(async () => (await calls(page, 'start_paste_sequence'))[0]?.args)
-          .toEqual({ ids: ['clip-8', 'clip-4'], withoutLocation: ['clip-8'] });
+          .toEqual({ ids: ['clip-8', 'clip-4'] });
       } else {
         await page.keyboard.press('Enter');
         await expect
@@ -327,7 +330,7 @@ for (const sequence of [false, true]) {
           .toEqual({
             ids: ['clip-8', 'clip-4'],
             mode: 'default',
-            bundleFiles: { withoutLocation: ['clip-8'] },
+            bundleFiles: true,
           });
       }
     }
@@ -388,6 +391,6 @@ test('undoing a deletion restores the photo privacy choice', async ({ page }) =>
   ).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Enter');
   await expect
-    .poll(async () => (await calls(page, 'paste_clip'))[0]?.args.action)
-    .toBe('withoutLocation');
+    .poll(async () => (await calls(page, 'paste_clip'))[0]?.args)
+    .toEqual({ id: 'clip-8', mode: 'default', plain: false });
 });

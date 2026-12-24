@@ -114,7 +114,8 @@ fn history_downloads_and_output() -> Result<()> {
     let mut text = store.db.lock().unwrap().get_by_id(&id)?.unwrap();
     text.html = Some("<p>formatted</p>".into());
     store.db.lock().unwrap().insert(&text, 100)?;
-    let sent = outgoing(text, None)?;
+    let mut output = crate::photos::FileOutput::new(dir.path().to_owned());
+    let sent = outgoing(text, &output)?;
     assert!(matches!(&sent[0].source,Source::Bytes(b) if b==b"https://example.com/"));
     assert_eq!(
         receive(&store, Kind::Text, "", b"https://example.com/")?,
@@ -144,7 +145,7 @@ fn history_downloads_and_output() -> Result<()> {
     let clip = store.db.lock().unwrap().get_by_id(&image)?.unwrap();
     assert_eq!(clip.content, png);
     assert!(
-        matches!(&outgoing(clip, None)?[0].source,Source::Bytes(data) if *data==annotation.png)
+        matches!(&outgoing(clip, &output)?[0].source,Source::Bytes(data) if *data==annotation.png)
     );
     receive(&store, Kind::Image, "photo.heic", b"unknown")?;
     let file = receive(&store, Kind::File, "photo.heic", b"next")?;
@@ -155,6 +156,7 @@ fn history_downloads_and_output() -> Result<()> {
     let preview = db.get_preview_by_id(&file)?.unwrap();
     assert!(preview.local_files);
     assert_eq!(preview.source_device.as_deref(), Some("Android"));
+    drop(db);
     let folder = dir.path().to_str().unwrap().to_owned();
     let files = |paths: &[String]| {
         item(
@@ -164,13 +166,24 @@ fn history_downloads_and_output() -> Result<()> {
     };
     let photo = dir.path().join("location.png");
     fs::write(&photo, png)?;
-    let private = outgoing(files(&[photo.to_str().unwrap().into()]), Some(dir.path()))?;
+    let selected = files(&[photo.to_str().unwrap().into()]);
+    output.without_location.insert(selected.id.clone());
+    let mut current = Arc::new(output);
+    let sending = current.clone();
+    Arc::make_mut(&mut current)
+        .without_location
+        .remove(&selected.id);
+    let private = outgoing(selected, &sending)?;
     assert!(
         matches!(&private[0].source, Source::File(path, _) if path != &photo && path.file_name() == photo.file_name())
     );
-    assert!(outgoing(files(&[saved.to_str().unwrap().into()]), Some(dir.path())).is_err());
-    assert!(outgoing(files(std::slice::from_ref(&folder)), None).is_err());
-    let list = outgoing(files(&[folder, saved.to_str().unwrap().into()]), None)?;
+    let invalid = files(&[saved.to_str().unwrap().into()]);
+    Arc::make_mut(&mut current)
+        .without_location
+        .insert(invalid.id.clone());
+    assert!(outgoing(invalid, &current).is_err());
+    assert!(outgoing(files(std::slice::from_ref(&folder)), &current).is_err());
+    let list = outgoing(files(&[folder, saved.to_str().unwrap().into()]), &current)?;
     assert_eq!(list.len(), 1);
     assert!(matches!(&list[0].source,Source::File(path,_) if path==&saved));
     assert!(header(Kind::File, "../file", 1).validate().is_err());
@@ -184,6 +197,7 @@ fn history_downloads_and_output() -> Result<()> {
 async fn phone_test_host() -> Result<()> {
     let root = std::env::var("PHONE_DOWNLOADS")?;
     let store = history(Path::new(&root));
+    let output = Arc::new(crate::photos::FileOutput::new(root.into()));
     let relay = crate::sync::phone_relay()
         .await
         .map_err(anyhow::Error::msg)?;
@@ -217,7 +231,7 @@ async fn phone_test_host() -> Result<()> {
             }
             println!("host {}", json!({"history":rows}));
         } else if let Some(id) = command.strip_prefix("send ") {
-            server.send(id.to_owned(), None).await?;
+            server.send(id.to_owned(), output.clone()).await?;
             println!("host {}", json!({"sent":id}));
         } else {
             bail!("Unexpected test command");

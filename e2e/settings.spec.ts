@@ -1574,6 +1574,9 @@ test('storage image cleanup handles empty state and backend errors without fakin
   await page.getByRole('button', { name: /Clean 5 images/ }).click();
   await page.clock.fastForward(8010);
   await expect(page.getByRole('alert')).toContainText('Failed to clear');
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('screenshots cover storage totals and skipped file favorites', async ({ page }, info) => {
@@ -1953,7 +1956,7 @@ test('cleanup keeps unchecked photos, supports undo and survives switching pages
   const [request] = await calls(page, 'clean_images');
   expect(request.args.selected.map((image: any) => image.id)).toEqual(['photo-0', 'photo-2']);
   await storage.click();
-  await expect(page.getByText(/Cleaned 2 images/)).toBeVisible();
+  await expect(page.getByText(/Cleaned 2 images/)).toHaveCount(0);
 });
 
 test('migration invalidates a stale source and opens the current directory', async ({ page }) => {

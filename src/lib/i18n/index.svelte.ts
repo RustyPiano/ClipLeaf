@@ -154,7 +154,7 @@ const zh = {
   installUpdateFailed: '安装更新失败',
   releaseNotes: '更新内容',
 
-  confirmClearHistory: '未收藏的历史记录将在 8 秒后删除。',
+  confirmClearHistory: '所有未收藏的历史记录都将被删除，删除后无法恢复。',
   confirmResetSettings: '确定要重置所有设置吗？这将恢复默认配置。',
 
   loadSettingsFailed: '加载设置失败',
@@ -518,7 +518,7 @@ const en: Translations = {
   installUpdateFailed: 'Failed to install update',
   releaseNotes: 'Release Notes',
 
-  confirmClearHistory: 'Unfavorited history will be deleted after 8 seconds.',
+  confirmClearHistory: 'All history except your favorites will be deleted. This cannot be undone.',
   confirmResetSettings: 'Are you sure you want to reset all settings to defaults?',
 
   loadSettingsFailed: 'Failed to load settings',

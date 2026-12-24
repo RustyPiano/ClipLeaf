@@ -506,7 +506,7 @@ mod tests {
         );
         tx.commit().unwrap();
 
-        assert!(db.clear_non_pinned().unwrap());
+        assert!(db.clear_non_pinned().unwrap().1);
         assert_eq!(
             fs::metadata(sqlite_sidecar_path(&path, "-wal"))
                 .unwrap()
@@ -573,7 +573,7 @@ mod tests {
         let size_before = database_byte_size(&storage);
         let usage_before = storage.usage().unwrap().database_bytes;
 
-        assert!(storage.clear_non_pinned().unwrap());
+        assert!(storage.clear_non_pinned().unwrap().1);
         assert_eq!(free_pages(&storage), 0);
         assert!(storage.usage().unwrap().database_bytes < usage_before);
 

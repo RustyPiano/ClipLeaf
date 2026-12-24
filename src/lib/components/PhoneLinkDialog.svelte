@@ -39,7 +39,7 @@
       </p>
     </div>
     {#if pending}
-      <p class="truncate text-sm font-medium">{sendSummary(pending.item)}</p>
+      <p class="truncate text-sm font-medium">{sendSummary(pending)}</p>
     {/if}
     <PhonePairPanel bind:this={panel} />
     <div class="flex justify-end">

@@ -267,7 +267,7 @@ test.describe('remote files', () => {
       if (command === 'paste_clips') {
         await expect
           .poll(async () => (await calls(page, command))[0]?.args.bundleFiles)
-          .toEqual({ withoutLocation: [] });
+          .toEqual(true);
       }
       await expect
         .poll(async () => (await calls(page, command))[0]?.args.ids)

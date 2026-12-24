@@ -1,10 +1,5 @@
 import type { Toast, ToastType } from '$lib/types';
 
-interface Timer {
-  hold?: (paused: boolean) => void;
-  expire?: () => void;
-}
-
 class ToastStore {
   toasts = $state<Toast[]>([]);
   private counter = 0;
@@ -32,34 +27,32 @@ class ToastStore {
           },
         },
       },
-      { expire }
+      expire
     );
     return dismiss;
   }
 
-  add(message: string, type: ToastType = 'info', undo?: () => void, timer?: Timer) {
-    return this.show({ message, type, undo }, timer);
+  add(message: string, type: ToastType = 'info', undo?: () => void, expire?: () => void) {
+    return this.show({ message, type, undo }, expire);
   }
 
-  private show(entry: Pick<Toast, 'message' | 'type' | 'undo' | 'action'>, options?: Timer) {
+  private show(entry: Pick<Toast, 'message' | 'type' | 'undo' | 'action'>, expire?: () => void) {
     const id = ++this.counter;
     const duration = entry.undo || entry.action ? 8000 : 2000;
     let paused = false;
     let timer: ReturnType<typeof setTimeout>;
     const dismiss = () => {
       clearTimeout(timer);
-      if (paused) options?.hold?.(false);
       this.toasts = this.toasts.filter((toast) => toast.id !== id);
     };
     const schedule = () =>
       setTimeout(() => {
         dismiss();
-        options?.expire?.();
+        expire?.();
       }, duration);
     const hold = (active: boolean) => {
       if (active === paused || !this.toasts.some((toast) => toast.id === id)) return;
       paused = active;
-      options?.hold?.(active);
       if (active) clearTimeout(timer);
       else timer = schedule();
     };

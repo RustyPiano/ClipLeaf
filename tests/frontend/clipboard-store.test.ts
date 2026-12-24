@@ -712,18 +712,37 @@ describe('clipboard store races', () => {
     expect(logged).toEqual(['mergeTooLarge']);
   });
 
-  test('photo errors never send paths, URLs or clipboard text to the log', async () => {
+  test('the photo location switch changes only after the command succeeds', async () => {
+    const id = 'photo';
+    let finish!: () => void;
+    installTauriInvoke((cmd, args) => {
+      if (cmd !== 'set_without_location') return null;
+      if (!args?.enabled) throw new Error('Cannot change setting');
+      return new Promise<void>((resolve) => (finish = resolve));
+    });
+    const enabling = clipDetails.toggleLocation(id);
+    expect(clipDetails.withoutLocation.has(id)).toBe(false);
+    finish();
+    await enabling;
+    expect(clipDetails.withoutLocation.has(id)).toBe(true);
+    await clipDetails.toggleLocation(id);
+    expect(clipDetails.withoutLocation.has(id)).toBe(true);
+    expect(toastStore.toasts.at(-1)?.message).toBe(i18n.t.operationFailed);
+    installTauriInvoke(() => null);
+    await clipDetails.toggleLocation(id);
+    expect(clipDetails.withoutLocation.has(id)).toBe(false);
+  });
+
+  test('photo processing errors show the specific message and only log its key', async () => {
     const logged: unknown[] = [];
     installTauriInvoke((cmd, args) => {
       if (cmd === 'copy_to_system_clipboard') {
-        throw new Error(
-          'Failed to read /Users/private/photo.jpg: https://private.example/ private note'
-        );
+        throw new Error('Failed to remove photo location');
       }
       if (cmd === 'plugin:log|log') logged.push(args?.message);
       return null;
     });
-    await clipActions.copyToClipboard(clip({ id: 'photo' }), 'withoutLocation');
+    await clipActions.copyToClipboard(clip({ id: 'photo' }));
     expect(toastStore.toasts.at(-1)?.message).toBe(i18n.t.photoCopyFailed);
     expect(logged).toEqual(['photoCopyFailed']);
   });

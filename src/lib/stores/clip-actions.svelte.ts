@@ -107,7 +107,7 @@ class ClipActions {
 
   private async takeSingle(item: ClipItem, mode: PasteMode, options: TakeOptions) {
     if (this.isUsing || clipboardStore.interactionPending) return false;
-    const action = clipDetails.withoutLocation.has(item.id) ? 'withoutLocation' : options.action;
+    const { action } = options;
     if ((!action || action === 'copy') && canBeTemplate(item)) {
       const revision = selectionStore.beginUse();
       const current = () =>
@@ -249,10 +249,7 @@ class ClipActions {
     } catch (error) {
       const isPaste = sequence || (mode === 'default') === clipboardStore.autoPaste;
       const failure = isPaste ? 'pasteFailed' : 'copyFailed';
-      toastStore.add(
-        userError(error, args.action === 'withoutLocation' ? 'photoCopyFailed' : failure),
-        'error'
-      );
+      toastStore.add(userError(error, failure), 'error');
       return false;
     } finally {
       this.isUsing = false;
@@ -267,29 +264,17 @@ class ClipActions {
     return this.performUse('use_draft', { cells, mode: copyOnly ? 'copy' : mode, plain }, mode);
   }
 
-  startFiles(item: ClipItem, indices: number[], withoutLocation: boolean) {
-    return this.performUse(
-      'start_file_sequence',
-      { id: item.id, indices, withoutLocation },
-      'default',
-      [item]
-    );
+  startFiles(item: ClipItem, indices: number[]) {
+    return this.performUse('start_file_sequence', { id: item.id, indices }, 'default', [item]);
   }
 
-  useFiles(
-    item: ClipItem,
-    indices: number[],
-    mode: PasteMode,
-    copyOnly: boolean,
-    withoutLocation: boolean
-  ) {
+  useFiles(item: ClipItem, indices: number[], mode: PasteMode, copyOnly: boolean) {
     return this.performUse(
       'use_file_selection',
       {
         id: item.id,
         indices,
         mode: copyOnly ? 'copy' : mode,
-        ...(withoutLocation && { withoutLocation }),
       },
       mode,
       [item]
@@ -318,13 +303,9 @@ class ClipActions {
     this.isUsing = true;
     this.dragging = true;
     try {
-      const withoutLocation = selected
-        .filter((item) => clipDetails.withoutLocation.has(item.id))
-        .map((item) => item.id);
       await invoke('drag_clips', {
         sourceId: source.id,
         items,
-        ...(withoutLocation.length && { withoutLocation }),
       });
     } catch (error) {
       toastStore.add(userError(error), 'error');
@@ -465,26 +446,19 @@ class ClipActions {
     if (options?.sort !== undefined)
       return this.useDraft(transformLines(selectionOutput.text, options.sort), mode);
     let used;
-    const withoutLocation = ids.filter((id) => clipDetails.withoutLocation.has(id));
     if (sequence) {
       used = await this.performUse(
         command,
         {
           ids,
           ...(templates && { templates }),
-          ...(withoutLocation.length && { withoutLocation }),
         },
         mode,
         items
       );
       if (used) finishTip('sequence');
     } else if (kind === 'bundle' && !options) {
-      used = await this.performUse(
-        command,
-        { ids, mode, bundleFiles: { withoutLocation } },
-        mode,
-        items
-      );
+      used = await this.performUse(command, { ids, mode, bundleFiles: true }, mode, items);
     } else if (templates) {
       let lines = selectionOutput.lines;
       if (options?.includePaths) {

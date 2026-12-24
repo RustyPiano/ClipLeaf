@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use image::metadata::Orientation;
@@ -35,7 +37,62 @@ pub fn is_photo(path: &str) -> bool {
     format_of(path).is_some()
 }
 
-pub fn copies_without_location(paths: &[String], cache_dir: &Path) -> Result<Vec<String>, String> {
+pub(crate) const OUTPUT_ERROR: &str = "Failed to remove photo location";
+
+#[derive(Clone)]
+pub(crate) struct FileOutput {
+    cache: PathBuf,
+    pub(crate) without_location: HashSet<String>,
+}
+
+impl FileOutput {
+    pub(crate) fn new(cache: PathBuf) -> Self {
+        Self {
+            cache,
+            without_location: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn paths(&self, id: &str, paths: Vec<String>) -> Result<Vec<String>, String> {
+        if self.without_location.contains(id) {
+            copies_without_location(&paths, &self.cache).map_err(|_| OUTPUT_ERROR.to_owned())
+        } else {
+            Ok(paths)
+        }
+    }
+}
+
+pub(crate) fn notify_output_error(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let chinese = app.state::<crate::AppState>().settings.get().locale == "zh-CN";
+    crate::notify_issue(
+        app,
+        "ClipLeaf",
+        if chinese {
+            "无法去掉位置信息。请检查原照片是否可读取。"
+        } else {
+            "Could not remove location data. Check that the original photos are readable."
+        },
+    );
+}
+
+#[tauri::command]
+pub fn set_without_location(
+    state: tauri::State<'_, crate::AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut output = state.file_output.lock().unwrap();
+    let ids = &mut Arc::make_mut(&mut output).without_location;
+    if enabled {
+        ids.insert(id);
+    } else {
+        ids.remove(&id);
+    }
+    Ok(())
+}
+
+fn copies_without_location(paths: &[String], cache_dir: &Path) -> Result<Vec<String>, String> {
     if paths.is_empty() {
         return Err("This clip contains no photos".into());
     }

@@ -520,7 +520,7 @@ impl ClipStorage {
         let deleted = self
             .deleted
             .as_ref()
-            .filter(|deleted| deleted.item.id == id)
+            .filter(|deleted| deleted.item.id == id && deleted.at.elapsed() < super::UNDO_DURATION)
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         let item = &deleted.item;
         let hash = hash_bytes(&item.content);
@@ -574,38 +574,7 @@ impl ClipStorage {
         Ok(())
     }
 
-    pub(crate) fn removal_targets(&self, ids: Option<&[String]>) -> Result<Vec<(String, String)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, json_array(printf('%!.17g',timestamp),content_hash,label,is_pinned,
-                    (SELECT revision FROM annotations WHERE clip_id=clips.id))
-             FROM clips WHERE CASE WHEN ?1 IS NULL THEN is_pinned=0
-                    ELSE id IN (SELECT value FROM json_each(?1)) END ORDER BY id",
-        )?;
-        let encoded = ids.map(|keys| serde_json::to_string(keys).unwrap());
-        let rows = stmt.query_map([encoded], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        rows.collect()
-    }
-
-    pub(crate) fn clear_unchanged(
-        &self,
-        targets: &[(String, String)],
-    ) -> Result<(Vec<String>, bool)> {
-        let current = self.removal_targets(None)?;
-        if current == targets {
-            let truncated = self.clear_non_pinned()?;
-            return Ok((current.into_iter().map(|(id, _)| id).collect(), truncated));
-        }
-        let ids = current
-            .into_iter()
-            .filter(|entry| targets.binary_search(entry).is_ok())
-            .map(|(id, _)| id)
-            .collect::<Vec<_>>();
-        let tx = self.conn.unchecked_transaction()?;
-        self.clear_local_rows(&tx, &ids)?;
-        Ok((ids, self.finish_clear(tx)?))
-    }
-
-    pub fn clear_non_pinned(&self) -> Result<bool> {
+    pub fn clear_non_pinned(&self) -> Result<(Vec<String>, bool)> {
         log::info!("Clearing non-pinned clipboard history");
         let tx = self.conn.unchecked_transaction()?;
         if self.paired {
@@ -616,16 +585,15 @@ impl ClipStorage {
              WHERE rowid IN (SELECT rowid FROM clips WHERE is_pinned = 0)",
             [],
         )?;
-        tx.execute("DELETE FROM clips WHERE is_pinned = 0", [])?;
-        self.finish_clear(tx)
-    }
-
-    fn finish_clear(&self, tx: rusqlite::Transaction<'_>) -> Result<bool> {
+        let removed = tx
+            .prepare("DELETE FROM clips WHERE is_pinned = 0 RETURNING id")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<String>>>()?;
         tx.execute("INSERT INTO clips_fts(clips_fts) VALUES('optimize')", [])?;
         tx.commit()?;
         self.discard_files();
         self.reclaim_space(true);
-        Self::truncate_wal(&self.conn)
+        Ok((removed, Self::truncate_wal(&self.conn)?))
     }
 
     pub(super) fn truncate_wal(conn: &Connection) -> Result<bool> {
@@ -1234,23 +1202,6 @@ mod tests {
     }
 
     #[test]
-    fn pending_clear_keeps_new_and_edited_rows() {
-        let db = memory();
-        db.insert(&test_item("a", b"old", 1, false, None), 10)
-            .unwrap();
-        db.insert(&test_item("b", b"remove", 2, false, None), 10)
-            .unwrap();
-        let targets = db.removal_targets(None).unwrap();
-        db.update_text_content("a", "edited").unwrap();
-        db.insert(&test_item("c", b"new", 3, false, None), 10)
-            .unwrap();
-        db.clear_unchanged(&targets).unwrap();
-        assert_eq!(db.get_by_id("a").unwrap().unwrap().content, b"edited");
-        assert!(db.get_by_id("b").unwrap().is_none());
-        assert!(db.get_by_id("c").unwrap().is_some());
-    }
-
-    #[test]
     fn clear_non_pinned_removes_matching_fts_rows() {
         let db_path = temp_db_path("clear_non_pinned_atomicity");
         let storage = ClipStorage::new(&db_path).unwrap();
@@ -1261,7 +1212,9 @@ mod tests {
         storage
             .insert(&test_item("pinned", b"pinned text", 2, true, Some(1)), 100)
             .unwrap();
-        assert!(storage.clear_non_pinned().unwrap());
+        let (removed, truncated) = storage.clear_non_pinned().unwrap();
+        assert_eq!(removed, ["recent"]);
+        assert!(truncated);
 
         let blocks_with_cleared_text: i64 = storage
             .conn
@@ -1300,10 +1253,10 @@ mod tests {
         let _: i64 = reader
             .query_row("SELECT COUNT(*) FROM clips", [], |row| row.get(0))
             .unwrap();
-        assert!(!storage.clear_non_pinned().unwrap());
+        assert!(!storage.clear_non_pinned().unwrap().1);
 
         reader.execute_batch("COMMIT").unwrap();
-        assert!(storage.clear_non_pinned().unwrap());
+        assert!(storage.clear_non_pinned().unwrap().1);
         drop(reader);
         drop(storage);
         cleanup_db(&db_path);
