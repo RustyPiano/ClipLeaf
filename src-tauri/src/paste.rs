@@ -1306,7 +1306,8 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
     })
     .map_err(|e| format!("Could not reactivate previous app before paste: {e}"))?;
 
-    if let Some(expected_pid) = foreground.map(|pid| pid as i32) {
+    let target_pid = foreground.map(|pid| pid as i32);
+    if let Some(expected_pid) = target_pid {
         let deadline = Instant::now() + Duration::from_millis(500);
         loop {
             if crate::window::frontmost_app_pid() == Some(expected_pid) {
@@ -1331,6 +1332,9 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
         .is_some_and(|window| window.is_visible().unwrap_or(true))
     {
         return Err("QuickBar reopened before the paste was sent".into());
+    }
+    if target_pid.is_some() && crate::window::frontmost_app_pid() != target_pid {
+        return Err("Paste target changed".into());
     }
     send_paste_shortcut(Key::Meta)
         .map_err(|e| format!("accessibility_permission_required_or_input_simulation_failed: {e}"))

@@ -63,11 +63,35 @@ export function isSingleUrl(text: string): boolean {
 }
 
 export function looksLikeCode(text: string): boolean {
-  if (isSingleUrl(text)) return false;
+  const value = text.trim();
+  if (isSingleUrl(value)) return false;
+  if (/&&|\|\||=>|::/.test(value)) return true;
+
+  if (value.startsWith('{')) return /^\{\s*["}]/.test(value);
+  if (value.startsWith('[')) {
+    return (
+      /^\[\s*["[{]/.test(value) ||
+      /^\[\s*\]$/.test(value) ||
+      /^\[\s*(?:-?\d[\d.eE+-]*|true|false|null)\s*(?:,|\]$)/.test(value)
+    );
+  }
+  if (value.startsWith('<')) {
+    return /^<(?:\/?[a-z_][\w:.-]*(?:\s[^<>]*)?\/?>|!DOCTYPE\s|\?xml\s|!--)/i.test(value);
+  }
+
   return (
-    /^\s*(?!\{\{[\p{L}\p{M}\p{N} _-]+\}\})([{[<$]|\/\/|#!|import\s|export\s|const\s|let\s|fn\s|def\s|class\s|SELECT\s)/iu.test(
-      text
-    ) || /(&&|\|\||=>|::|;\s*$|^(\t| {2,})\S)/m.test(text)
+    /^(?:\/\/|#!|\$\s+[a-zA-Z_./])/.test(value) ||
+    /^(?:export\s+)?(?:const|let|var)\s+[$\w]+\s*[:=]/.test(value) ||
+    /^(?:import\s+(?:["']|\S.*?\bfrom\s+["']|[a-z_][\w.]*;?$)|from\s+[\w.]+\s+import\s)/m.test(
+      value
+    ) ||
+    /^\s*(?:(?:export|default|pub|async)\s+)*(?:fn|def|function)\s+\w+\s*[<(]/m.test(value) ||
+    /^(?:export\s+)?class\s+\w+\s*[{:(]/.test(value) ||
+    /[)\w"'\]]\s*\{$|^\s*[}\])]+[;,]?$/m.test(value) ||
+    /^\s*(?:return\b.*;|[$\w.]+\s*[-+*/]?=\s*\S.*)$/m.test(value) ||
+    /^\s*(?:if|for|while|elif|with)\b.*:\n\s+\S/m.test(value) ||
+    /^select\s+[\w.*()]+(?:\s*,\s*[\w.*()]+)*\s+from\s+\S/i.test(value) ||
+    /^[$a-zA-Z_][\w$.]*\([^()\n]*\);?$/m.test(value)
   );
 }
 
