@@ -14,6 +14,7 @@ on:
       - 'tsconfig*.json'
       - 'rust-toolchain.toml'
       - '.cargo/**'
+      - 'scripts/native-qa/**'
       - '.github/workflows/preview-package.yml'
 permissions:
   contents: read
@@ -100,3 +101,19 @@ jobs:
           retention-days: 14
           compression-level: 0
           if-no-files-found: error
+      - name: Paste across apps with the packaged app
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" src-tauri/target/release/bundle/dmg/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/ClipLeaf Preview.app" /Applications/
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags) VALUES ('kTCCServiceAccessibility', 'app.clipleaf.preview', 0, 2, 4, 1, 0, 'UNUSED', 0);"
+          python3 -B scripts/native-qa/run.py "/Applications/ClipLeaf Preview.app"
+      - uses: actions/upload-artifact@v4
+        if: failure() && runner.os == 'macOS'
+        with:
+          name: native-qa
+          path: |
+            src-tauri/target/native-qa
+            ~/Library/Logs/app.clipleaf.preview
+          retention-days: 3
+          if-no-files-found: ignore

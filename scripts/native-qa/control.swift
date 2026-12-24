@@ -41,14 +41,58 @@ func key(_ code: UInt16, _ flags: CGEventFlags) {
     Thread.sleep(forTimeInterval: 0.015)
   }
 }
+func mouse(_ point: CGPoint, _ button: CGMouseButton) {
+  let original = CGEvent(source: nil)!.location
+  let types: [CGEventType] =
+    button == .left ? [.leftMouseDown, .leftMouseUp] : [.rightMouseDown, .rightMouseUp]
+  for type in types {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)!
+      .post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.05)
+  }
+  CGWarpMouseCursorPosition(original)
+}
+func trayMenu(_ id: String) -> [AXUIElement] {
+  let target = AXUIElementCreateApplication(app(id).processIdentifier)
+  guard let extras = attr(target, "AXExtrasMenuBar"),
+    let icon = (attr(extras as! AXUIElement, "AXChildren") as? [AXUIElement])?.first,
+    let position = attr(icon, "AXPosition"), let size = attr(icon, "AXSize")
+  else { return [] }
+  var origin = CGPoint.zero
+  var extent = CGSize.zero
+  AXValueGetValue(position as! AXValue, .cgPoint, &origin)
+  AXValueGetValue(size as! AXValue, .cgSize, &extent)
+  mouse(CGPoint(x: origin.x + extent.width / 2, y: origin.y + extent.height / 2), .right)
+  for _ in 0..<40 {
+    Thread.sleep(forTimeInterval: 0.05)
+    for menu in attr(icon, "AXChildren") as? [AXUIElement] ?? [] {
+      let items = attr(menu, "AXChildren") as? [AXUIElement] ?? []
+      if !items.isEmpty { return items }
+    }
+  }
+  key(53, [])
+  return []
+}
 switch args[1] {
+case "tray":
+  let titles = trayMenu(args[2]).compactMap { attr($0, "AXTitle") as? String }
+  if !titles.isEmpty { key(53, []) }
+  print(titles.joined(separator: "\n"))
+case "press-tray":
+  let items = trayMenu(args[2])
+  if let item = items.first(where: { attr($0, "AXTitle") as? String == args[3] }) {
+    print(AXUIElementPerformAction(item, kAXPressAction as CFString) == .success)
+  } else {
+    if !items.isEmpty { key(53, []) }
+    print(false)
+  }
 case "quit": print(app(args[2]).terminate())
 case "state":
   print(
     "AX=\(AXIsProcessTrusted()) capture=\(CGPreflightScreenCaptureAccess()) front=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")"
   )
   for a in NSWorkspace.shared.runningApplications
-  where ["app.clipleaf.nativeqa", "app.clipleaf.desktop", "com.clipman.manager", "com.apple.TextEdit"].contains(
+  where ["app.clipleaf.nativeqa", "app.clipleaf.preview", "app.clipleaf.desktop", "com.clipman.manager", "com.apple.TextEdit"].contains(
     a.bundleIdentifier ?? "") || a.executableURL?.lastPathComponent == "clipleaf"
   {
     print("app \(a.bundleIdentifier ?? "unbundled-clipleaf") pid=\(a.processIdentifier)")

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Native smoke test of an already-built app.clipleaf.nativeqa app (macOS only).
+In CI it also accepts the preview package.
 Usage: python3 scripts/native-qa/run.py '/absolute/path/ClipLeaf QA.app'
 Requires Accessibility permission for the terminal and QA app.
 """
@@ -13,7 +14,7 @@ import sys
 import tempfile
 import time
 
-QA = 'app.clipleaf.nativeqa'
+CI = os.environ.get('CI') == 'true'
 TARGET = 'com.apple.TextEdit'
 
 def main():
@@ -22,7 +23,8 @@ def main():
     storage_only = '--storage-only' in sys.argv
     bundle = Path(sys.argv[1]).resolve()
     info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
-    if info.get('CFBundleIdentifier') != QA: raise RuntimeError('Refusing to use the daily ClipLeaf database')
+    QA = info.get('CFBundleIdentifier')
+    if QA != 'app.clipleaf.nativeqa' and not (CI and QA == 'app.clipleaf.preview'): raise RuntimeError('Refusing to use the daily ClipLeaf database')
     output = Path(__file__).resolve().parents[2] / 'src-tauri/target/native-qa'
     output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix='run-', dir=output))
@@ -91,7 +93,7 @@ def main():
         pause_labels = ['Pause Recording', '暂停记录']
         resume_labels = ['Resume Recording', '恢复记录']
         def menu_action(labels):
-            items = ctl('tree', QA).splitlines()
+            items = ctl('tray', QA).splitlines()
             return next((label for label in labels if label in items), None)
         wait(lambda: menu_action(pause_labels + resume_labels), 'Native tray menu did not initialize')
         settings = json.loads(settings_file.read_text())['settings'] if settings_file.exists() else {}
@@ -101,7 +103,7 @@ def main():
         if not storage_only and not settings.get('autoPaste', True): raise RuntimeError('QA settings must enable auto-paste')
         if not storage_only and settings.get('globalShortcut', 'CommandOrControl+Shift+V') != 'CommandOrControl+Shift+V': raise RuntimeError('QA shortcut must use the default')
         if settings.get('capturePaused'):
-            if ctl('press', QA, menu_action(resume_labels)).strip() != 'true': raise RuntimeError('Resume menu item not found')
+            if ctl('press-tray', QA, menu_action(resume_labels)).strip() != 'true': raise RuntimeError('Resume menu item not found')
             wait(lambda: not json.loads(settings_file.read_text())['settings']['capturePaused'], 'Capture did not resume')
         if not storage_only:
             ctl('focus', TARGET)
@@ -205,17 +207,17 @@ def main():
                 return conn.execute("SELECT content = thumbnail FROM clips WHERE content_type='image' ORDER BY timestamp DESC LIMIT 1").fetchone() == (1,)
         wait(small_image, 'Small image thumbnail differs from original PNG')
         results.append({'smallImageReusesOriginal': True})
-        before = {line for line in ctl('tree', QA).splitlines() if 'CLIPLEAF_QA_' in line}
+        before = {line for line in ctl('tray', QA).splitlines() if 'CLIPLEAF_QA_' in line}
         if not before:
             raise RuntimeError('QA entries were not visible in the native menu tree')
         with sqlite3.connect(database) as conn:
             conn.execute('ALTER TABLE clips RENAME TO qa_hidden_clips')
         try:
-            if ctl('press', QA, pause_label).strip() != 'true':
+            if ctl('press-tray', QA, pause_label).strip() != 'true':
                 raise RuntimeError('Pause menu item was not available')
             wait(lambda: json.loads(settings_file.read_text())['settings']['capturePaused'], 'Pause did not complete')
             time.sleep(.2)
-            after = set(ctl('tree', QA).splitlines())
+            after = set(ctl('tray', QA).splitlines())
             if not before <= after:
                 raise RuntimeError('Failed DB read replaced the previous tray entries')
         finally:
@@ -224,7 +226,8 @@ def main():
         results.append({'trayReadFailurePreservesMenu': True})
         print('PASS:', results, flush=True)
     except Exception as error:
-        (work / 'failure.txt').write_text(str(error) + '\n' + ctl('state'))
+        (work / 'failure.txt').write_text(str(error) + '\n' + ctl('state') + ctl('tree', QA))
+        if CI: subprocess.run(['screencapture', '-x', str(work / 'failure.png')])
         raise
     finally:
         (work / 'results.json').write_text(json.dumps(results, ensure_ascii=False, indent=2))
