@@ -215,9 +215,15 @@ def main():
                 return conn.execute("SELECT content = thumbnail FROM clips WHERE content_type='image' ORDER BY timestamp DESC LIMIT 1").fetchone() == (1,)
         wait(small_image, 'Small image thumbnail differs from original PNG')
         results.append({'smallImageReusesOriginal': True})
-        before = {line for line in ctl('tray', QA).splitlines() if 'CLIPLEAF_QA_' in line}
-        if not before:
-            raise RuntimeError('QA entries were not visible in the native menu tree')
+        titles = []
+        def tray_entries():
+            titles[:] = ctl('tray', QA).splitlines()
+            return any('CLIPLEAF_QA_' in line for line in titles)
+        try:
+            wait(tray_entries, 'QA entries were not visible in the native menu tree')
+        except AssertionError as error:
+            raise AssertionError(f'{error}: {titles}') from error
+        before = {line for line in titles if 'CLIPLEAF_QA_' in line}
         with sqlite3.connect(database) as conn:
             conn.execute('ALTER TABLE clips RENAME TO qa_hidden_clips')
         try:
