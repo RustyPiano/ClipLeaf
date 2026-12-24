@@ -874,7 +874,7 @@
       <ClipEditor {item} original={full?.text} onSaved={showSavedContent} {onLearn} />
     {:else}
       {#key item.id}
-        {@const animate = untrack(() => !repeating)}
+        {@const animate = untrack(() => !repeating && item.contentType !== 'image')}
         <div
           bind:this={body}
           class:animate
@@ -1274,14 +1274,14 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .preview-body.animate {
-      animation: preview-show 110ms ease-out;
+      animation: preview-show 110ms var(--qb-ease);
     }
     .pinned :global(svg) {
       animation: preview-pop 220ms var(--qb-ease);
     }
     @keyframes preview-show {
       from {
-        opacity: 0.2;
+        opacity: 0.65;
       }
     }
     @keyframes preview-pop {

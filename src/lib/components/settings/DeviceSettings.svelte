@@ -499,7 +499,10 @@
       </div>
     {/if}
   {:else}
-    <div role="status" class="flex items-center gap-2.5 p-5 text-sm text-muted-foreground sm:p-6">
+    <div
+      role="status"
+      class="qb-wait flex items-center gap-2.5 p-5 text-sm text-muted-foreground sm:p-6"
+    >
       <Loader2 class="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
       <span>{t.loading}</span>
     </div>

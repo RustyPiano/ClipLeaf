@@ -396,7 +396,7 @@
     <div
       bind:this={menu}
       id="menu-entries"
-      class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-1 pb-2 [scrollbar-width:none]"
+      class="relative min-h-0 flex-1 scroll-py-1 overflow-y-auto overscroll-contain px-2 pt-1 pb-2 [scrollbar-width:none]"
       role="menu"
       tabindex="-1"
       aria-label={selected.length ? t.moreActions : t.actions}
@@ -442,6 +442,7 @@
       {/each}
       {#if message || !visible.length}<p
           role="status"
+          class:qb-wait={message === t.loading}
           class="p-3 text-center text-sm text-muted-foreground"
         >
           {message || t.noSearchResults}
@@ -508,6 +509,7 @@
   }
   .indicator {
     position: absolute;
+    overflow-anchor: none;
     inset: 4px 8px auto;
     height: 40px;
     border-radius: 10px;

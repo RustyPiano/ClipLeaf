@@ -42,7 +42,7 @@ test('copy history centers the copy, keeps both page boundaries stable and resto
       grid.evaluate((el) => {
         const first = el.querySelector('#clip-item-clip-451');
         return first
-          ? Math.abs(first.getBoundingClientRect().top - el.getBoundingClientRect().top)
+          ? Math.abs(first.getBoundingClientRect().top - el.getBoundingClientRect().top - 4)
           : Infinity;
       })
     )
@@ -54,7 +54,7 @@ test('copy history centers the copy, keeps both page boundaries stable and resto
       grid.evaluate((el) => {
         const last = el.querySelector('#clip-item-clip-550');
         return last
-          ? Math.abs(last.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom)
+          ? Math.abs(el.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom - 4)
           : Infinity;
       })
     )

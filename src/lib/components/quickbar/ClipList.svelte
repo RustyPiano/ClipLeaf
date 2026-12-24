@@ -85,6 +85,7 @@
         displayItems.every((item) => item.contentType === 'image'))
   );
   const itemHeight = $derived(gallery ? 120 : rowHeight);
+  const listInset = $derived(gallery ? 6 : 4);
   const today = $derived(new Date(getNow()).setHours(0, 0, 0, 0));
   const dayByRow = $derived.by(() => {
     if (gallery || history || selectionStore.panel === 'pinned') return [];
@@ -204,7 +205,8 @@
 
   function beginReorder(item: ClipItem, from: number, press: PointerEvent, event: PointerEvent) {
     if (!resultsScroller) return;
-    const { top, bottom } = resultsScroller.getBoundingClientRect();
+    const bounds = resultsScroller.getBoundingClientRect();
+    const top = bounds.top + listInset;
     resultsScroller.setPointerCapture(event.pointerId);
     selectionStore.setSelectedIndex(from, displayItems);
     drag = {
@@ -212,7 +214,7 @@
       from,
       pointer: event.pointerId,
       top,
-      bottom,
+      bottom: bounds.bottom - listInset,
       initialScroll: resultsScroller.scrollTop,
       offset: press.clientY - top + resultsScroller.scrollTop - from * rowHeight,
     };
@@ -304,7 +306,7 @@
         savedScroll ??= scrollTop;
         if (!loading && resultsScroller) {
           const center = (selectedIndex + 0.5) * rowHeight;
-          resultsScroller.scrollTop = center - resultsScroller.clientHeight / 2;
+          resultsScroller.scrollTop = center + listInset - resultsScroller.clientHeight / 2;
           scrollTop = resultsScroller.scrollTop;
         }
       } else if (savedScroll !== null) {
@@ -395,7 +397,7 @@
   function observeScroller(element: HTMLDivElement) {
     const observer = new ResizeObserver(() => {
       if (!element.clientHeight) return;
-      viewportHeight = element.clientHeight;
+      viewportHeight = element.clientHeight - 2 * listInset;
       viewportWidth = element.clientWidth;
       rowHeight = parseFloat(getComputedStyle(document.documentElement).fontSize) * ROW_HEIGHT_REM;
     });
@@ -473,18 +475,20 @@
     oldPositions = null;
     void tick().then(() => {
       if (!clipboardStore.quickbarOpen || !resultsScroller) return;
-      for (const row of resultsScroller.querySelectorAll('.clip-row')) {
+      const rows = resultsScroller.querySelectorAll('.clip-row');
+      for (const row of rows) row.getAnimations().forEach((animation) => animation.cancel());
+      const rects = Array.from(rows, (row) => row.getBoundingClientRect());
+      for (const [index, row] of rows.entries()) {
         const before = positions.get(row.id);
-        const after = row.getBoundingClientRect();
+        const after = rects[index];
         if (before && Math.abs(before.top - after.top) > viewportHeight + rowHeight) continue;
-        if (reordered && before && before.top === after.top) continue;
         const moved = before && after.height === before.height;
+        if (moved && before.top === after.top && before.left === after.left) continue;
         const from = moved
           ? {
               transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`,
             }
           : { opacity: before ? 0.35 : 0 };
-        row.getAnimations().forEach((a) => a.cancel());
         row.animate([from, {}], {
           duration: deleting ? 130 : moved ? 220 : 160,
           easing: 'cubic-bezier(.2,.8,.2,1)',
@@ -618,6 +622,7 @@
     class:ordering={!!drag}
     class:modifier
     class:gallery
+    style:--list-inset={listInset + 'px'}
     style:--row-height={rowHeight + 'px'}
     onpointermove={moveReorder}
     onpointerup={dropReorder}
@@ -659,7 +664,7 @@
         {showPreview}
         {featured}
         {onAction}
-        dragTop={dragged ? dragTop : undefined}
+        dragTop={dragged ? dragTop + listInset : undefined}
         shift={shiftFor(position)}
         labeled={viewportWidth >= 700}
         searchQuery={clipboardStore.displayQuery}
@@ -688,7 +693,8 @@
 
 <style>
   #clipboard-results {
-    margin-block: 4px 8px;
+    margin-bottom: 4px;
+    padding-block: var(--list-inset);
     scrollbar-width: none;
   }
   #clipboard-results.gallery {
@@ -696,7 +702,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-content: start;
     column-gap: 10px;
-    padding: 4px 11px;
+    margin-top: 2px;
+    padding-inline: 11px;
   }
   .gallery > div {
     grid-column: 1 / -1;
@@ -705,13 +712,15 @@
     position: sticky;
     top: 0;
     height: 30px;
+    border-block: 2px solid transparent;
     padding: 0 12px;
     z-index: 3;
     color: var(--muted-foreground);
     background: var(--qb-surface);
+    background-clip: padding-box;
     font-size: 12px;
     font-weight: 600;
-    line-height: 32px;
+    line-height: 26px;
   }
   .new-favorite {
     display: flex;
@@ -732,7 +741,7 @@
   .row-indicator {
     position: absolute;
     overflow-anchor: none;
-    inset: 0 8px auto;
+    inset: var(--list-inset) 8px auto;
     height: var(--row-height);
     border-radius: 11px;
     background: var(--qb-preview-surface);

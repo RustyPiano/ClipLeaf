@@ -313,6 +313,9 @@ fn show_quickbar_internal(
         #[cfg(not(windows))]
         {
             let _ = force_focus;
+            #[cfg(target_os = "macos")]
+            show_quickbar_macos(&quickbar)?;
+            #[cfg(not(target_os = "macos"))]
             quickbar.show().map_err(to_string)?;
             focus_quickbar(&quickbar)?;
             false
@@ -655,8 +658,29 @@ pub fn show_sequence_window(window: &WebviewWindow) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
+fn show_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
+    use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSWorkspace};
+
+    let panel = ns_window(window)?;
+    if panel.isVisible() || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    {
+        panel.setAlphaValue(1.0);
+        return window.show().map_err(to_string);
+    }
+    panel.setAlphaValue(0.0);
+    window.show().map_err(to_string)?;
+    NSAnimationContext::beginGrouping();
+    NSAnimationContext::currentContext().setDuration(0.13);
+    panel.animator().setAlphaValue(1.0);
+    NSAnimationContext::endGrouping();
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
 fn setup_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
-    use objc2_app_kit::{NSFloatingWindowLevel, NSWindowCollectionBehavior};
+    use objc2_app_kit::{
+        NSFloatingWindowLevel, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    };
 
     let ns_window = ns_window(window)?;
 
@@ -666,6 +690,7 @@ fn setup_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
         .set_visible_on_all_workspaces(true)
         .map_err(to_string)?;
     ns_window.setLevel(NSFloatingWindowLevel);
+    ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
     ns_window.setHidesOnDeactivate(false);
     ns_window.setCollectionBehavior(
         NSWindowCollectionBehavior::Auxiliary

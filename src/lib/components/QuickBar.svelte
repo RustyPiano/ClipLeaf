@@ -26,7 +26,7 @@
   import { i18n } from '$lib/i18n';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { shortcutLabel } from '$lib/utils/shortcut';
-  import { isWindows, isLinux } from '$lib/utils/platform';
+  import { isWindows, isLinux, isMac } from '$lib/utils/platform';
   import {
     primarySelectionAction,
     contentActions,
@@ -763,14 +763,13 @@
     if (closing) return;
     if (practice.open) return practice.close();
     if (!prefersReducedMotion.current) {
+      const opacity = getComputedStyle(quickbar).opacity;
       openAnimation?.cancel();
-      closing = quickbar.animate(
-        [
-          { opacity: 1, scale: '1' },
-          { opacity: 0, scale: '0.99' },
-        ],
-        { duration: 90, easing: 'ease-in', fill: 'forwards' }
-      );
+      closing = quickbar.animate([{ opacity }, { opacity: 0 }], {
+        duration: 90,
+        easing: 'ease-in',
+        fill: 'forwards',
+      });
       const finished = await closing.finished.then(
         () => true,
         () => false
@@ -1178,7 +1177,8 @@
           closing?.cancel();
           closing = undefined;
           repeating = false;
-          if (!quickbarOpen) {
+          const opening = !quickbarOpen;
+          if (opening) {
             practice.close();
             finishHiddenAnimations();
           }
@@ -1190,18 +1190,12 @@
           menu = undefined;
           void checkShortcuts();
           hover.disarm();
-          if (!prefersReducedMotion.current) {
+          if (opening && !isMac && !prefersReducedMotion.current) {
             openAnimation?.cancel();
-            openAnimation = quickbar.animate(
-              [
-                { opacity: 0, scale: '0.985' },
-                { opacity: 1, scale: '1' },
-              ],
-              {
-                duration: 130,
-                easing: 'cubic-bezier(.2,.8,.2,1)',
-              }
-            );
+            openAnimation = quickbar.animate([{ opacity: 0 }, { opacity: 1 }], {
+              duration: 130,
+              easing: 'cubic-bezier(.2,.8,.2,1)',
+            });
           }
           const panel = event.payload?.panel === 'pinned' ? 'pinned' : 'recent';
           const unfocused = event.payload?.unfocused === true;
@@ -1306,6 +1300,7 @@
 
 <div
   bind:this={quickbar}
+  style:opacity={quickbarOpen || isMac ? undefined : 0}
   data-os={isWindows ? 'win' : isLinux ? 'linux' : 'mac'}
   inert={editorOpen || !!closing}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
@@ -1427,7 +1422,7 @@
   {/snippet}
   <div
     class="qb-body relative grid min-h-0 flex-1"
-    class:side={settingsTab !== undefined || !!menu}
+    class:side={!!menu}
     class:resizing
     class:split={showPreview && !narrow}
     aria-hidden={onboardingOpen || settingsTab !== undefined || !!menu}

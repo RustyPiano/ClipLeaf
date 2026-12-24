@@ -296,6 +296,15 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
       await expect(app).toHaveCount(0);
       await expect(page.getByText('Exclude apps from history', { exact: true })).toHaveCount(0);
     } else {
+      expect(
+        await app.evaluate((el) => {
+          const links = document.querySelector('#clean-tracking-links')!;
+          const capacity = document.querySelector('#max-items')!;
+          return [links, capacity].every((control) =>
+            Boolean(control.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+          );
+        })
+      ).toBe(true);
       await app.fill('wei');
       await app.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
       await expect(app).toHaveValue('wei');
@@ -430,6 +439,16 @@ test('Open favorites rejects Command Shift P and restores the previous shortcut'
   await page.goto('/');
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const favorites = page.getByRole('group', { name: 'Open favorites' });
+  const offsets = () =>
+    page.locator('[id$="Shortcut-value"]').evaluateAll((values) =>
+      values.map((value) => {
+        const box = value.closest('button')!.parentElement!.getBoundingClientRect();
+        const first = value.firstElementChild!.getBoundingClientRect();
+        const last = value.lastElementChild!.getBoundingClientRect();
+        return Math.round(Math.abs(first.left + last.right - box.left - box.right) / 2);
+      })
+    );
+  expect(await offsets()).toEqual([0, 0, 0]);
   const clear = favorites.getByRole('button', { name: 'Clear', exact: true });
   await expect(clear).toHaveAttribute('title', 'Clear');
   await page.locator('#pinnedShortcut-record').click();
@@ -442,6 +461,7 @@ test('Open favorites rejects Command Shift P and restores the previous shortcut'
   expect(await calls(page, 'update_settings')).toEqual([]);
   await clear.click();
   await expect(favorites.getByText('Not set')).toBeVisible();
+  expect(await offsets()).toEqual([0, 0, 0]);
   await expect(clear).toHaveCount(0);
 });
 

@@ -246,59 +246,6 @@
         </div>
         <Switch id="skip-secrets" bind:checked={settings.skipSecrets} />
       </label>
-
-      {#if isMac || isWindows}
-        <div class="space-y-3">
-          <div class="space-y-0.5">
-            <label for="ignored-app" class="block text-sm font-medium leading-snug text-foreground">
-              {t.ignoredApps}
-            </label>
-            <p class="text-xs leading-relaxed text-muted-foreground">{t.ignoredAppsDesc}</p>
-          </div>
-
-          <div class="flex flex-wrap gap-2">
-            <Input
-              id="ignored-app"
-              bind:value={newIgnoredApp}
-              placeholder={t.ignoredAppsPlaceholder}
-              onkeydown={handleIgnoredAppKeydown}
-              class="min-w-36 flex-1"
-            />
-            <Button
-              variant="secondary"
-              size="sm"
-              onclick={() => addIgnoredApp()}
-              class="shrink-0 gap-1 rounded-lg"
-            >
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              {t.addIgnoredApp}
-            </Button>
-            <Button variant="outline" size="sm" class="shrink-0 rounded-lg" onclick={chooseApp}>
-              {labels.chooseApp}
-            </Button>
-          </div>
-
-          {#if apps.length}
-            <h3 class="pt-2 text-xs font-medium text-muted-foreground">{labels.exclusionRules}</h3>
-            <ul class="divide-y divide-border">
-              {#each apps as app (app)}
-                {@const icon = appIconStore.get(app)}
-                <li>
-                  <label class="flex min-h-[54px] items-center gap-3">
-                    {#if icon}<img class="size-[26px] shrink-0" src={icon} alt="" />{/if}
-                    <span class="min-w-0 flex-1 truncate text-sm">{app}</span>
-                    <Switch
-                      checked={settings.ignoredApps.includes(app)}
-                      onchange={(event) =>
-                        event.currentTarget.checked ? addIgnoredApp(app) : removeIgnoredApp(app)}
-                    />
-                  </label>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </div>
-      {/if}
     </div>
   </section>
 
@@ -503,4 +450,59 @@
       </div>
     </div>
   </details>
+
+  {#if isMac || isWindows}
+    <section class="space-y-3">
+      <div class="space-y-0.5">
+        <label for="ignored-app" class="block text-sm font-medium leading-snug text-foreground">
+          {t.ignoredApps}
+        </label>
+        <p class="text-xs leading-relaxed text-muted-foreground">{t.ignoredAppsDesc}</p>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <Input
+          id="ignored-app"
+          bind:value={newIgnoredApp}
+          placeholder={t.ignoredAppsPlaceholder}
+          onkeydown={handleIgnoredAppKeydown}
+          class="min-w-36 flex-1"
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          onclick={() => addIgnoredApp()}
+          class="shrink-0 gap-1 rounded-lg"
+        >
+          <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+          {t.addIgnoredApp}
+        </Button>
+        <Button variant="outline" size="sm" class="shrink-0 rounded-lg" onclick={chooseApp}>
+          {labels.chooseApp}
+        </Button>
+      </div>
+
+      {#if apps.length}
+        <h3 class="pt-2 text-xs font-medium text-muted-foreground">{labels.exclusionRules}</h3>
+        <ul class="divide-y divide-border">
+          {#each apps as app (app)}
+            {@const icon = appIconStore.get(app)}
+            <li>
+              <label class="flex min-h-[54px] items-center gap-3">
+                <span class="size-[26px] shrink-0">
+                  {#if icon}<img src={icon} alt="" />{/if}
+                </span>
+                <span class="min-w-0 flex-1 truncate text-sm">{app}</span>
+                <Switch
+                  checked={settings.ignoredApps.includes(app)}
+                  onchange={(event) =>
+                    event.currentTarget.checked ? addIgnoredApp(app) : removeIgnoredApp(app)}
+                />
+              </label>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
 </div>

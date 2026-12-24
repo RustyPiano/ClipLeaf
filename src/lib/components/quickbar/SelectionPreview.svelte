@@ -89,7 +89,9 @@
   const pending = $derived(loadingImage || selectionOutput.pending);
   let retry = $state(0);
   let dragging = $state('');
-  let start = 0;
+  let grabOffset = 0;
+  let pointerY: number | undefined;
+  const cardStep = 44;
   let offset = $state(0);
   let cards: HTMLDivElement;
 
@@ -175,29 +177,51 @@
     selectionStore.reorder(order);
   }
 
-  function begin(event: PointerEvent, id: string) {
+  function begin(event: PointerEvent, id: string, index: number) {
     if (event.button !== 0 || busy) return;
     event.preventDefault();
     cards.setPointerCapture(event.pointerId);
     dragging = id;
-    start = event.clientY;
+    pointerY = undefined;
+    grabOffset =
+      event.clientY - cards.getBoundingClientRect().top + cards.scrollTop - index * cardStep;
     offset = 0;
+  }
+
+  function positionCard(y: number, bounds: DOMRect) {
+    const top = Math.max(0, Math.min(bounds.height - 40, y - bounds.top - grabOffset));
+    const position = top + cards.scrollTop;
+    const to = Math.min(items.length - 1, Math.round(position / cardStep));
+    move(dragging, to);
+    offset = position - to * cardStep;
   }
 
   function drag(event: PointerEvent) {
     if (!dragging) return;
-    const bounds = cards.getBoundingClientRect();
-    if (event.clientY < bounds.top + 15) cards.scrollTop -= 10;
-    if (event.clientY > bounds.bottom - 15) cards.scrollTop += 10;
-    const from = ids.indexOf(dragging);
-    const to = Math.max(
-      0,
-      Math.min(items.length - 1, Math.floor((event.clientY - bounds.top + cards.scrollTop) / 44))
-    );
-    move(dragging, to);
-    start += (to - from) * 44;
-    offset = event.clientY - start;
+    pointerY = event.clientY;
+    positionCard(pointerY, cards.getBoundingClientRect());
   }
+
+  $effect(() => {
+    if (!dragging) return;
+    let last = performance.now();
+    const scroll = (now: number) => {
+      if (pointerY !== undefined) {
+        const bounds = cards.getBoundingClientRect();
+        const delta =
+          Math.min(0, pointerY - bounds.top - 20) + Math.max(0, pointerY - bounds.bottom + 20);
+        const before = cards.scrollTop;
+        if (delta)
+          cards.scrollTop +=
+            Math.max(-1, Math.min(1, delta / 20)) * Math.min(now - last, 32) * 0.65;
+        if (cards.scrollTop !== before) positionCard(pointerY, bounds);
+      }
+      last = now;
+      frame = requestAnimationFrame(scroll);
+    };
+    let frame = requestAnimationFrame(scroll);
+    return () => cancelAnimationFrame(frame);
+  });
 </script>
 
 <div class="qb-fade-enter flex h-full min-h-0 flex-col" data-selection>
@@ -263,7 +287,7 @@
             class="grip"
             aria-label={zh ? '拖动调整顺序' : 'Drag to reorder'}
             disabled={busy}
-            onpointerdown={(event) => begin(event, item.id)}
+            onpointerdown={(event) => begin(event, item.id, index)}
             onkeydown={(event) => {
               if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
               event.preventDefault();
@@ -411,6 +435,8 @@
   }
   .cards {
     flex: none;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
     max-height: min(220px, 48%);
     overflow: auto;
     display: grid;

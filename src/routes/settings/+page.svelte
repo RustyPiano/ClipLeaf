@@ -28,23 +28,14 @@
   let storage = $state<ReturnType<typeof StorageSettings>>();
   let shell: HTMLDivElement;
   let leaving = $state(false);
+  let entrance: Animation | undefined;
 
   async function leave() {
     if (!onBack || leaving || changingDataPath) return;
-    if (!prefersReducedMotion.current) {
+    if (entrance && !prefersReducedMotion.current) {
       leaving = true;
-      for (const element of shell.querySelectorAll('nav,.subject,h2')) {
-        element.animate([{ translate: '0 0' }, { translate: '22px 0' }], {
-          duration: 180,
-          easing: 'cubic-bezier(.2,.8,.2,1)',
-          fill: 'forwards',
-        });
-      }
-      const animation = shell.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: 130,
-        fill: 'forwards',
-      });
-      const finished = await animation.finished.then(
+      entrance.reverse();
+      const finished = await entrance.finished.then(
         () => true,
         () => false
       );
@@ -186,6 +177,13 @@
   }
 
   onMount(() => {
+    if (onBack && !prefersReducedMotion.current) {
+      entrance = shell.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 160,
+        easing: 'ease-in-out',
+        fill: 'both',
+      });
+    }
     void loadSettings();
     void loadDataPath();
     if (initialTab) openTab(initialTab);
@@ -213,6 +211,7 @@
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
     return () => {
       disposed = true;
+      entrance?.cancel();
       void flushSave();
       unlisteners.forEach((stop) => stop());
     };
@@ -420,7 +419,7 @@
           {labels.noMatches}
         </p>
       {:else if loading}
-        <div class="flex h-full items-center justify-center">
+        <div class="qb-wait flex h-full items-center justify-center">
           <Loader2 class="h-5 w-5 animate-spin text-muted-foreground" />
         </div>
       {:else if settings}
@@ -603,11 +602,12 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .pane {
-      animation: reveal 110ms ease-out;
+      animation: reveal 140ms var(--qb-ease);
     }
     @keyframes reveal {
       from {
-        opacity: 0.2;
+        opacity: 0.65;
+        translate: 0 3px;
       }
     }
   }

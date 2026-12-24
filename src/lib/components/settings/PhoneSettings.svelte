@@ -28,7 +28,9 @@
 
 <div class="flex min-h-[min(390px,70vh)] flex-col items-center justify-center gap-3 text-center">
   {#if !ready}
-    <Loader2 class="size-5 animate-spin" aria-label={labels.generating} />
+    <span class="qb-wait">
+      <Loader2 class="size-5 animate-spin" aria-label={labels.generating} />
+    </span>
   {:else if phoneLink.connected || phoneLink.reconnecting}
     <Smartphone class="size-10 text-muted-foreground" aria-hidden="true" />
     <b role="status">{phoneLink.title}</b>

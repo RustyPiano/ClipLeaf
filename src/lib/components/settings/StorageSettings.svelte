@@ -310,7 +310,10 @@
             {/each}
           </div>
         {:else}
-          <div class="flex items-center gap-2 py-1 text-xs text-muted-foreground" role="status">
+          <div
+            class="qb-wait flex min-h-24 items-center gap-2 py-1 text-xs text-muted-foreground"
+            role="status"
+          >
             <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             <span>{t.loading}</span>
           </div>

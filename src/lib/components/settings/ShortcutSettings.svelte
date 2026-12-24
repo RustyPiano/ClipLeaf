@@ -173,6 +173,7 @@
     {#each shortcutFields as field (field)}
       {@const value = settings[field]}
       {@const active = recording === field}
+      {@const clearable = !active && field !== 'globalShortcut' && !!value}
       <div class="space-y-2.5" role="group" aria-labelledby={field + '-label'}>
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1 space-y-0.5">
@@ -191,7 +192,7 @@
           </div>
           <div
             class={[
-              'flex h-9 w-36 shrink-0 items-center rounded-lg border bg-[var(--settings-control-bg)] text-xs',
+              'relative flex h-9 w-36 shrink-0 items-center rounded-lg border bg-[var(--settings-control-bg)] text-xs',
               active
                 ? 'border-ring ring-2 ring-ring/20'
                 : 'border-input hover:border-foreground/30',
@@ -202,7 +203,10 @@
               id={field + '-record'}
               aria-labelledby={field + '-label ' + field + '-value'}
               aria-pressed={active}
-              class="settings-no-press h-full min-w-0 flex-1 rounded-lg px-1.5 disabled:opacity-50"
+              class={[
+                'settings-no-press h-full min-w-0 flex-1 rounded-lg disabled:opacity-50',
+                clearable ? 'px-6' : 'px-1.5',
+              ]}
               disabled={!!recording && !active}
               onclick={() => (active ? stopRecording() : startRecording(field))}
             >
@@ -228,19 +232,17 @@
                 {/if}
               </span>
             </button>
-            {#if !active && field !== 'globalShortcut' && value}
+            {#if clearable}
               <button
                 type="button"
                 title={t.clear}
                 aria-label={t.clear}
-                class="mr-1 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+                class="absolute right-1 grid size-5 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
                 disabled={!!recording}
                 onclick={() => (settings[field] = null)}
               >
                 <X class="size-3.5" aria-hidden="true" />
               </button>
-            {:else}
-              <span class="mr-1 size-5 shrink-0" aria-hidden="true"></span>
             {/if}
           </div>
         </div>
@@ -277,7 +279,7 @@
 
 <style>
   .kbd-keycap {
-    min-width: min(1.25rem, 20%);
+    min-width: min(1.25rem, 18%);
     padding: 0.25rem 0.2rem;
     font-size: 11px;
   }

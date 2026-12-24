@@ -226,6 +226,26 @@ test('pointer and keyboard share exactly one highlight without focus outlines', 
   ).toBe(true);
 });
 
+test('the action button keeps its layout when switching to a longer label', async ({ page }) => {
+  await page.locator('#clip-item-clip-2 .clip-hit').click({ button: 'right' });
+  const button = page.locator('[data-actions-menu] footer .qb-go');
+  await page.locator('#action-pin').hover();
+  await expect(page.locator('#action-pin')).toHaveAttribute('data-active', 'true');
+  const initial = await button.evaluate((el) => el.clientWidth);
+  await page.locator('#action-sendToPhone').hover();
+  await expect(page.locator('#action-sendToPhone')).toHaveAttribute('data-active', 'true');
+  const widths = await button.evaluate(async (el) => {
+    const samples = [el.clientWidth];
+    for (let i = 0; i < 12; i++) {
+      await new Promise(requestAnimationFrame);
+      samples.push(el.clientWidth);
+    }
+    return samples;
+  });
+  expect(widths[0]).toBeGreaterThan(initial);
+  expect(new Set(widths).size).toBe(1);
+});
+
 test('the text action list supports keyboard and pointer navigation', async ({ page }, info) => {
   await page.keyboard.press('Shift+F10');
   const transform = page.locator('#action-transform');
@@ -267,10 +287,35 @@ test('settings replaces the list and restores the current query on return', asyn
   await expect(settings.locator('h2')).toHaveText('General');
   await expect(settings.locator('nav button')).toHaveCount(7);
   await expect(page.locator('.qb-body').first()).toHaveJSProperty('inert', true);
+  await expect(page.locator('#clipboard-results')).toHaveCSS('opacity', '1');
   await page.keyboard.press('Escape');
   await expect(search).toHaveValue('many');
   await expect(search).toBeFocused();
   expect(await calls(page, 'open_settings_window', 'paste_clip')).toHaveLength(0);
+});
+
+test('returning midway through opening settings reverses from the current frame', async ({
+  page,
+}) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settings = page.locator('.settings-shell');
+  const opacity = await settings.evaluate((node) => {
+    const [animation] = node.getAnimations();
+    animation.pause();
+    animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+    const before = getComputedStyle(node).opacity;
+    node.querySelector<HTMLButtonElement>('.back')!.click();
+    return [before, getComputedStyle(node).opacity];
+  });
+  expect(Number(opacity[0])).toBeCloseTo(0.5);
+  expect(opacity[1]).toBe(opacity[0]);
+  await expect(settings).toHaveCount(0);
+  await expect(page.getByRole('combobox')).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  expect(await settings.evaluate((node) => node.getAnimations().length)).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
 });
 
 for (const [platform, visible] of [

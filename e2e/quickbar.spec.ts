@@ -473,6 +473,33 @@ test('color formats omit icons and align with the other menu labels', async ({ p
   ).toBe(1);
 });
 
+test('macOS leaves the opening fade to the native window even on rapid reopen', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Macintosh' });
+  });
+  await page.reload();
+  await expect(page.getByRole('row').first()).toBeVisible();
+  const panel = page.locator('.quickbar-panel[data-os=mac]');
+  const frames = await panel.evaluate(async (el) => {
+    const emit = (window as any).emitTestEvent;
+    const results = [];
+    for (const panel of ['recent', 'pinned', 'recent']) {
+      emit('quickbar-hidden');
+      emit('quickbar-opened', { panel });
+      await new Promise(requestAnimationFrame);
+      results.push([getComputedStyle(el).opacity, el.getAnimations().length]);
+    }
+    return results;
+  });
+  expect(frames).toEqual([
+    ['1', 0],
+    ['1', 0],
+    ['1', 0],
+  ]);
+});
+
 test('hiding QuickBar removes the menu without animation frames', async ({ page }) => {
   await page.keyboard.press('Control+k');
   await expect(page.getByPlaceholder('Search actions')).toBeFocused();
@@ -1488,6 +1515,17 @@ test('labeled rows keep a one-line preview next to the label', async ({ page }) 
 
 test('moving the highlight across a scrolled list keeps rows in place', async ({ page }) => {
   const grid = page.locator('#clipboard-results');
+  const indicator = grid.locator('.row-indicator');
+  expect(
+    await indicator.evaluate((el) => {
+      const row = el.parentElement!.querySelector('[data-active=true]')!;
+      const box = el.getBoundingClientRect();
+      return [
+        Math.round(box.top - el.parentElement!.getBoundingClientRect().top),
+        box.top - row.getBoundingClientRect().top,
+      ];
+    })
+  ).toEqual([4, 0]);
   await page.locator('#clip-item-clip-6').hover();
   await expect(page.locator('[data-active=true]')).toHaveId('clip-item-clip-6');
   const scroll = await grid.evaluate((el) => {
@@ -1500,7 +1538,7 @@ test('moving the highlight across a scrolled list keeps rows in place', async ({
     const box = (await row.boundingBox())!;
     await page.mouse.move(150, box.y + box.height / 2);
     await expect(row).toHaveAttribute('data-active', 'true');
-    await grid.locator('.row-indicator').evaluate(async (el) => {
+    await indicator.evaluate(async (el) => {
       await Promise.all(el.getAnimations().map((animation) => animation.finished));
     });
     expect(await grid.evaluate((el) => el.scrollTop)).toBe(scroll);
@@ -1886,6 +1924,19 @@ test('manual input cancels taking an item on modifier release', async ({ page })
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-hold', ['release', 42]));
   await expect(page.getByRole('combobox')).toHaveValue('a');
   expect(await calls(page, 'paste_clip')).toHaveLength(0);
+});
+
+test('holding a dragged card at the edge scrolls through the whole selection', async ({ page }) => {
+  for (let i = 0; i < 9; i++) await page.keyboard.press('Shift+ArrowDown');
+  const cards = page.locator('[data-selection] .cards');
+  const box = (await cards.boundingBox())!;
+  await page.mouse.move(box.x + 32, box.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 32, box.y + box.height - 2, { steps: 5 });
+  await expect(cards.locator('.card').last()).toContainText('Keep common actions');
+  await page.mouse.up();
+  await expect(cards.locator('.lift')).toHaveCount(0);
+  await expect(cards.locator('.card').last()).toBeInViewport();
 });
 
 test('selection cards set the order and separator for the preview and the paste', async ({

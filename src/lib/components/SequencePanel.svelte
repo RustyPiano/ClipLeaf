@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { prefersReducedMotion } from 'svelte/motion';
   import { clipImageUrl } from '$lib/utils/clip-image';
   import { getAbortSignal, onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -63,35 +62,7 @@
     };
   });
 
-  let panel = $state<HTMLDivElement>();
-  let departure: Animation | undefined;
   function update(value: PasteProgress | null) {
-    departure?.cancel();
-    departure = undefined;
-    if (
-      value &&
-      progress &&
-      value.completed > progress.completed &&
-      panel &&
-      !prefersReducedMotion.current
-    ) {
-      const animation = panel.animate(
-        [{}, { transform: 'translate(-60px,-30px) scale(.9)', opacity: 0 }],
-        {
-          duration: 130,
-          easing: 'cubic-bezier(.2,.8,.2,1)',
-        }
-      );
-      departure = animation;
-      animation.onfinish = () => {
-        if (departure !== animation) return;
-        departure = undefined;
-        display(value);
-      };
-    } else display(value);
-  }
-
-  function display(value: PasteProgress | null) {
     if (value) i18n.setLocale(value.locale);
     showContent = localStorage.getItem('preview-enabled') !== 'false';
     failedThumbnail = undefined;
@@ -110,7 +81,6 @@
       if (!received) update(current);
     });
     return () => {
-      departure?.cancel();
       void subscription.then((stop) => stop());
     };
   });
@@ -126,7 +96,6 @@
     class:deep={active && progress.total - progress.completed > 2}
   >
     <div
-      bind:this={panel}
       class={[
         'panel relative flex flex-col justify-center overflow-hidden',
         active ? 'quickbar-panel rounded-xl px-3.5 py-2.5' : 'finished qb-toast-pill',
@@ -143,7 +112,10 @@
           </span>
         </div>
         {#key progress.completed}
-          <div class="item flex min-w-0 flex-1 items-center gap-2.5">
+          <div
+            class:advance={progress.completed > 0}
+            class="item flex min-w-0 flex-1 items-center gap-2.5"
+          >
             {#if thumbnail && thumbnail !== failedThumbnail}
               <img
                 src={thumbnail}
@@ -253,6 +225,15 @@
       animation: arrive 120ms ease-out;
     }
 
+    .item.advance {
+      animation: next-item 130ms var(--qb-ease);
+    }
+    @keyframes next-item {
+      from {
+        opacity: 0.6;
+        translate: 0 5px;
+      }
+    }
     .fill {
       transition: transform 150ms ease-out;
     }

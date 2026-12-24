@@ -384,6 +384,7 @@
   }
   .indicator {
     position: absolute;
+    overflow-anchor: none;
     left: 0;
     right: 0;
     top: 4px;
@@ -428,22 +429,6 @@
   @media (prefers-reduced-motion: no-preference) {
     .indicator {
       transition: transform 120ms var(--qb-ease);
-    }
-    nav,
-    .subject {
-      animation:
-        slide-in 180ms var(--qb-ease),
-        fade-in 130ms ease;
-    }
-    @keyframes fade-in {
-      from {
-        opacity: 0;
-      }
-    }
-    @keyframes slide-in {
-      from {
-        translate: 22px 0;
-      }
     }
   }
 </style>

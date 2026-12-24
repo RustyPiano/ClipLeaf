@@ -385,12 +385,13 @@ html.quickbar-window body {
 }
 
 .qb-body {
+  --list-width: min(352px, 46vw);
   grid-template-columns: 100% minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
 }
 
 .qb-body.split {
-  grid-template-columns: min(352px, 46%) minmax(0, 1fr);
+  grid-template-columns: var(--list-width) minmax(0, 1fr);
 }
 
 .qb-preview {
@@ -490,18 +491,6 @@ html.quickbar-window body {
 @media (width < 620px) {
   .qb-preview {
     margin-left: 8px;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .qb-side-enter {
-    animation: side-enter 180ms var(--qb-ease);
-  }
-  @keyframes side-enter {
-    from {
-      opacity: 0;
-      translate: 22px 0;
-    }
   }
 }
 
@@ -822,10 +811,11 @@ summary:active {
   }
 
   .qb-body.resizing {
-    transition: grid-template-columns 160ms ease-out;
+    transition: grid-template-columns 160ms var(--qb-ease);
   }
 
-  .qb-body.resizing .qb-preview {
+  .qb-body.resizing.split .qb-preview {
+    width: calc(100vw - var(--list-width) - 8px);
     animation: preview-in 140ms ease-out;
   }
 
