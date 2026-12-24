@@ -214,6 +214,11 @@ fn select_existing_storage(app: &tauri::AppHandle, manager: Arc<SettingsManager>
             ))
             .blocking_show()
         {
+            #[cfg(target_os = "macos")]
+            if let Err(error) = window::activate_for_dialog(&app) {
+                message = error;
+                continue;
+            }
             let Some(folder) = app
                 .dialog()
                 .file()
@@ -275,9 +280,21 @@ fn main() {
     }
 
     let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        for config in &mut context.config_mut().app.windows {
+            if config.label == window::QUICKBAR_WINDOW_LABEL {
+                config.focus = false;
+            }
+        }
+        context
+    };
     let identity_migration = identity::migrate_legacy_identity(&context.config().identifier);
 
     let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(false);
     #[cfg(windows)]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
     builder

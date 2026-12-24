@@ -393,7 +393,7 @@ pub(crate) fn settings_dialog<T>(
     window: &tauri::WebviewWindow,
     action: impl FnOnce(&tauri::WebviewWindow) -> Result<T, String>,
 ) -> Result<T, String> {
-    crate::window::with_quickbar_open(window.app_handle(), action, |_| false)
+    crate::window::with_quickbar_dialog(window.app_handle(), action)
 }
 
 #[tauri::command]

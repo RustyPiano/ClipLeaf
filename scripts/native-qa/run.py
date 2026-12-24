@@ -44,9 +44,20 @@ def main():
     def front(app):
         return 'front=' + app + '\n' in ctl('state')
 
-    def open_quickbar_over(target):
-        ctl('key', target, 9, 'cmd', 'shift')
+    def open_quickbar(click=False):
+        ctl('key', TARGET, 9, 'cmd', 'shift')
         wait(lambda: ctl('panel', QA).strip() == 'true', 'Global shortcut did not open QuickBar')
+        if not front(TARGET):
+            raise AssertionError('Opening QuickBar activated another app')
+        if click:
+            ctl('click-panel', QA)
+            if not front(TARGET):
+                raise AssertionError('Clicking QuickBar activated another app')
+
+    def check_dismissed():
+        wait(lambda: ctl('panel', QA).strip() == 'false', 'QuickBar did not close')
+        if not front(TARGET):
+            raise AssertionError('TextEdit lost foreground when QuickBar closed')
 
     state = ctl('state')
     if 'AX=true' not in state: raise RuntimeError('Grant the terminal Accessibility permission first')
@@ -116,28 +127,48 @@ def main():
             ctl('focus', TARGET)
             wait(lambda: front(TARGET), 'Wrong target foreground')
             ctl('key', TARGET, 0, 'cmd')
-            open_quickbar_over(TARGET)
+            open_quickbar(click=index % 4 >= 2)
             if index % 2:
-                ctl('search-enter', QA, f'{work.name}_MATCH_{index}')
+                ctl('search-enter', TARGET, f'{work.name}_MATCH_{index}')
             else:
-                ctl('key', QA, 36)
+                ctl('key', TARGET, 36)
             wait(lambda: ctl('read-receiver', receiver.name) == value,
                  'TextEdit content mismatch; verify QA Accessibility permission and visible dialogs')
-            wait(lambda: front(TARGET), 'Paste did not restore TextEdit focus')
-            results.append({'iteration': index, 'search': bool(index % 2), 'passed': True})
+            check_dismissed()
+            results.append({'iteration': index, 'search': bool(index % 2), 'click': index % 4 >= 2, 'passed': True})
             print(results[-1], flush=True)
 
         if not storage_only:
+            pinned_values = [f'{marker}_pinned_{n}' for n in [1, 2]]
+            for value in reversed(pinned_values):
+                ctl('copy', value)
+                wait(lambda: captured(value), 'Pinned item missing')
+            ctl('key', TARGET, 0, 'cmd')
+            open_quickbar()
+            keep_open = '保持窗口打开' if settings.get('locale') == 'zh-CN' else 'Keep open'
+            wait(lambda: ctl('press', QA, keep_open).strip() == 'true', 'Keep open button missing')
+            ctl('click-panel', QA)
+            ctl('key', TARGET, 36)
+            wait(lambda: pinned_values[0] in ctl('read-receiver', receiver.name), 'Pinned paste did not reach TextEdit')
+            if ctl('panel', QA).strip() != 'true' or not front(TARGET):
+                raise AssertionError('Pinned QuickBar did not stay open over TextEdit')
+            ctl('key', TARGET, 125)
+            ctl('key', TARGET, 36)
+            wait(lambda: pinned_values[1] in ctl('read-receiver', receiver.name), 'Second pinned paste did not reach TextEdit')
+            ctl('key', TARGET, 53)
+            check_dismissed()
+            results.append({'pinnedPaste': True})
+
             series = [f'{marker}_sequence_{n}' for n in [1, 2]]
             for value in reversed(series):
                 ctl('copy', value)
                 wait(lambda: captured(value), 'Sequence item missing')
             ctl('key', TARGET, 0, 'cmd')
-            open_quickbar_over(TARGET)
-            ctl('key', QA, 125, 'shift')
+            open_quickbar()
+            ctl('key', TARGET, 125, 'shift')
             label = '连续粘贴' if settings.get('locale') == 'zh-CN' else 'Paste in order'
             wait(lambda: ctl('press', QA, label).strip() == 'true', 'Sequence action missing')
-            wait(lambda: front(TARGET), 'Sequence did not restore TextEdit')
+            check_dismissed()
             for value in series:
                 ctl('key', TARGET, 9, 'cmd')
                 wait(lambda: ctl('read-receiver', receiver.name) == value, 'Sequence order mismatch')
@@ -161,11 +192,11 @@ def main():
             distractor = f'{marker}_file_test_{index}'
             ctl('copy', distractor)
             wait(lambda: captured(distractor), 'File test distractor missing')
-            open_quickbar_over(TARGET)
-            ctl('key', QA, 125)
-            ctl('key', QA, 36, 'cmd')
+            open_quickbar()
+            ctl('key', TARGET, 125)
+            ctl('key', TARGET, 36, 'cmd')
             wait(lambda: sorted(json.loads(ctl('readfiles'))) == sorted(expected), 'Restored file paths differ')
-            wait(lambda: front(TARGET), 'File copy did not restore target focus')
+            check_dismissed()
             results.append({'fileCopy': index, 'passed': True})
 
         ctl('copyimage')

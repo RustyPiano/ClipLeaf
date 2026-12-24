@@ -13,6 +13,8 @@ const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 
 #[cfg(windows)]
 mod input;
+#[cfg(target_os = "macos")]
+mod panel;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod target;
 #[cfg(windows)]
@@ -97,26 +99,68 @@ pub(crate) fn with_quickbar_open<T>(
     result
 }
 
+pub(crate) fn with_quickbar_dialog<T>(
+    app: &AppHandle,
+    action: impl FnOnce(&WebviewWindow) -> Result<T, String>,
+) -> Result<T, String> {
+    #[cfg(target_os = "macos")]
+    let action = |window: &WebviewWindow| {
+        let own_pid = std::process::id() as i32;
+        let previous = frontmost_app_pid().filter(|&pid| pid != own_pid);
+        activate_for_dialog(app)?;
+        let result = action(window);
+        if let Some(pid) = previous {
+            let restored = run_action_on_main_thread(app, "restore_after_dialog", move || {
+                if frontmost_app_pid() == Some(own_pid) {
+                    restore_recorded_foreground_window(Some(pid as isize))?;
+                }
+                Ok(())
+            });
+            if let Err(error) = restored {
+                log::error!("Could not restore the foreground app after a dialog: {error}");
+                return result;
+            }
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while frontmost_app_pid() == Some(own_pid) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        result
+    };
+    with_quickbar_open(app, action, |_| false)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn activate_for_dialog(app: &AppHandle) -> Result<(), String> {
+    run_action_on_main_thread(app, "activate_for_dialog", || {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+
+        let current = NSRunningApplication::currentApplication();
+        if !current.isActive()
+            && !current.activateWithOptions(NSApplicationActivationOptions::empty())
+        {
+            return Err("Could not activate ClipLeaf for file dialog".into());
+        }
+        Ok(())
+    })
+}
+
 pub fn save_destination(
     app: &AppHandle,
     name: &str,
     extension: &str,
 ) -> Result<Option<std::path::PathBuf>, String> {
     use tauri_plugin_dialog::DialogExt;
-    with_quickbar_open(
-        app,
-        |window| {
-            app.dialog()
-                .file()
-                .set_parent(window)
-                .set_file_name(name)
-                .add_filter(extension.to_uppercase(), &[extension])
-                .blocking_save_file()
-                .map(|file| file.into_path().map_err(|e| e.to_string()))
-                .transpose()
-        },
-        |_| false,
-    )
+    with_quickbar_dialog(app, |window| {
+        app.dialog()
+            .file()
+            .set_parent(window)
+            .set_file_name(name)
+            .add_filter(extension.to_uppercase(), &[extension])
+            .blocking_save_file()
+            .map(|file| file.into_path().map_err(|e| e.to_string()))
+            .transpose()
+    })
 }
 
 static QUICKBAR_BLURRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
@@ -317,8 +361,10 @@ fn show_quickbar_internal(
             #[cfg(target_os = "macos")]
             show_quickbar_macos(&quickbar)?;
             #[cfg(not(target_os = "macos"))]
-            quickbar.show().map_err(to_string)?;
-            focus_quickbar(&quickbar)?;
+            {
+                quickbar.show().map_err(to_string)?;
+                focus_quickbar(&quickbar)?;
+            }
             false
         }
     };
@@ -381,6 +427,9 @@ pub fn restore_recorded_foreground_window(target: Option<isize>) -> Result<(), S
     let target = target
         .ok_or_else(|| "No foreground app was recorded before QuickBar opened".to_string())?;
     let pid = target as i32;
+    if frontmost_app_pid() == Some(pid) {
+        return Ok(());
+    }
 
     let Some(running) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
         return Err(format!("Recorded app (pid {pid}) is no longer running"));
@@ -435,6 +484,8 @@ fn invalidate_panel_shadow(_window: &WebviewWindow) {}
 enum HideReason {
     Dismiss,
     Blur,
+    #[cfg(any(target_os = "macos", test))]
+    AppSwitch,
     Use,
 }
 
@@ -442,13 +493,25 @@ impl HideReason {
     fn should_hide(self, keep_open: bool) -> bool {
         !keep_open || self == Self::Dismiss
     }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn current_focus_loss(self, visible: bool, key: bool) -> bool {
+        visible && (self == Self::AppSwitch || !key)
+    }
 }
 
 fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bool, String> {
     if !reason.should_hide(keep_window_open()) {
         return Ok(false);
     }
-    if reason == HideReason::Blur {
+    if !matches!(reason, HideReason::Use | HideReason::Dismiss) {
+        #[cfg(target_os = "macos")]
+        if !reason.current_focus_loss(
+            window.is_visible().map_err(to_string)?,
+            window.is_focused().map_err(to_string)?,
+        ) {
+            return Ok(false);
+        }
         *QUICKBAR_BLURRED_AT.lock().unwrap() = Some(Instant::now());
     }
     #[cfg(windows)]
@@ -665,10 +728,10 @@ fn show_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
     if panel.isVisible() || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
     {
         panel.setAlphaValue(1.0);
-        return window.show().map_err(to_string);
+        return focus_quickbar(window);
     }
     panel.setAlphaValue(0.0);
-    window.show().map_err(to_string)?;
+    focus_quickbar(window)?;
     NSAnimationContext::beginGrouping();
     NSAnimationContext::currentContext().setDuration(0.13);
     panel.animator().setAlphaValue(1.0);
@@ -684,6 +747,8 @@ fn setup_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
 
     let ns_window = ns_window(window)?;
 
+    panel::install(ns_window)?;
+    tauri::Webview::set_focus(window.as_ref()).map_err(to_string)?;
     window.set_shadow(true).map_err(to_string)?;
 
     window
@@ -700,7 +765,7 @@ fn setup_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
 
-    log::info!("Configured QuickBar macOS floating window");
+    log::info!("Configured nonactivating QuickBar panel");
     Ok(())
 }
 
@@ -839,15 +904,12 @@ fn remember_foreground_window(store: &ForegroundWindowStore) {
 
 #[cfg(target_os = "macos")]
 fn remember_foreground_window(store: &ForegroundWindowStore) {
-    use objc2_app_kit::NSWorkspace;
-
-    let workspace = NSWorkspace::sharedWorkspace();
-    let Some(front) = workspace.frontmostApplication() else {
+    let Some(pid) = frontmost_app_pid() else {
+        *store.lock().unwrap() = None;
         log::warn!("No frontmost macOS application to record");
         return;
     };
 
-    let pid = front.processIdentifier();
     if pid == std::process::id() as i32 {
         log::debug!("ClipLeaf is already frontmost; keeping previous paste target");
         return;
@@ -927,8 +989,8 @@ pub fn frontmost_app_pid() -> Option<i32> {
 fn focus_quickbar(window: &WebviewWindow) -> Result<(), String> {
     let ns_window = ns_window(window)?;
     ns_window.orderFrontRegardless();
-    ns_window.makeKeyAndOrderFront(None);
-    window.set_focus().map_err(to_string)
+    ns_window.makeKeyWindow();
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1052,11 +1114,21 @@ mod tests {
 
     #[test]
     fn held_or_pinned_window_survives_blur_and_use_until_dismissed() {
-        for reason in [HideReason::Blur, HideReason::Use] {
+        for reason in [HideReason::Blur, HideReason::AppSwitch, HideReason::Use] {
             assert!(!reason.should_hide(true));
             assert!(reason.should_hide(false));
         }
         assert!(HideReason::Dismiss.should_hide(true));
         assert!(HideReason::Dismiss.should_hide(false));
+    }
+
+    #[test]
+    fn app_switch_can_precede_resign_key_but_late_blur_cannot_close_a_refocused_panel() {
+        assert!(HideReason::AppSwitch.current_focus_loss(true, true));
+        assert!(HideReason::AppSwitch.current_focus_loss(true, false));
+        assert!(HideReason::Blur.current_focus_loss(true, false));
+        assert!(!HideReason::Blur.current_focus_loss(true, true));
+        assert!(!HideReason::Blur.current_focus_loss(false, false));
+        assert!(!HideReason::AppSwitch.current_focus_loss(false, false));
     }
 }

@@ -619,7 +619,7 @@ async fn finish_copy(
                 return paste_to_foreground(app, foreground, source);
             }
             let result = simulate_paste(app, foreground).await;
-            if result.is_err() && crate::accessibility::is_trusted() {
+            if !cfg!(target_os = "macos") && result.is_err() && crate::accessibility::is_trusted() {
                 if let Err(restore_error) = crate::window::finish_quickbar_use(app, true) {
                     log::debug!(
                         "Could not restore previous app after paste failure: {restore_error}"
@@ -1192,9 +1192,9 @@ fn modifiers_held() -> Result<bool, String> {
 
 #[cfg(target_os = "macos")]
 fn paste_to_foreground(
-    _app: &AppHandle,
+    app: &AppHandle,
     foreground: Option<isize>,
-    _source: PasteSource,
+    paste_source: PasteSource,
 ) -> Result<(), String> {
     use core_graphics::event::{CGEvent, CGEventFlags, KeyCode};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
@@ -1209,6 +1209,7 @@ fn paste_to_foreground(
         .map_err(|_| "Could not create paste key press")?;
     let up = CGEvent::new_keyboard_event(source, KeyCode::ANSI_V, false)
         .map_err(|_| "Could not create paste key release")?;
+    check_target(app, paste_source, foreground)?;
     for event in [down, up] {
         event.set_flags(CGEventFlags::CGEventFlagCommand);
         event.post_to_pid(pid);
@@ -1290,6 +1291,11 @@ async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<()
         .map_err(|e| format!("Paste simulation task failed: {e}"))?
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_target_ready(pid: i32, frontmost: Option<i32>, panel_key: bool, pinned: bool) -> bool {
+    frontmost == Some(pid) && (pinned || !panel_key)
+}
+
 #[cfg(target_os = "macos")]
 fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
     if !crate::accessibility::is_trusted() {
@@ -1300,43 +1306,56 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
         return Err("Accessibility permission missing; cannot auto-paste".into());
     }
 
+    let pid = foreground.ok_or("Missing paste target")? as i32;
+    let window = crate::window::get_window(app, crate::window::QUICKBAR_WINDOW_LABEL)?;
+    let pinned = crate::window::window_pinned();
     crate::window::check_recorded_target(app, foreground)?;
-    crate::window::run_action_on_main_thread(app, "foreground restore", move || {
-        crate::window::restore_recorded_foreground_window(foreground)
-    })
-    .map_err(|e| format!("Could not reactivate previous app before paste: {e}"))?;
-
-    let target_pid = foreground.map(|pid| pid as i32);
-    if let Some(expected_pid) = target_pid {
-        let deadline = Instant::now() + Duration::from_millis(500);
-        loop {
-            if crate::window::frontmost_app_pid() == Some(expected_pid) {
-                break;
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "Timed out waiting for previous app (pid {expected_pid}) to become frontmost"
-                ));
-            }
-            thread::sleep(Duration::from_millis(10));
+    if crate::window::frontmost_app_pid() != Some(pid) {
+        let handle = app.clone();
+        crate::window::run_action_on_main_thread(app, "foreground restore", move || {
+            crate::window::check_recorded_target(&handle, foreground)?;
+            crate::window::restore_recorded_foreground_window(foreground)
+        })?;
+    }
+    let ready = || -> Result<bool, String> {
+        if pinned != crate::window::window_pinned()
+            || window.is_visible().map_err(|e| e.to_string())? != pinned
+        {
+            return Err("QuickBar changed before paste".into());
         }
+        Ok(macos_target_ready(
+            pid,
+            crate::window::frontmost_app_pid(),
+            window.is_focused().map_err(|e| e.to_string())?,
+            pinned,
+        ))
+    };
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        let target_ready = ready()?;
+        if Instant::now() >= deadline {
+            return Err(format!("Timed out waiting for keyboard focus in app {pid}"));
+        }
+        if target_ready {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
     }
     thread::sleep(Duration::from_millis(20));
 
-    if crate::window::window_pinned() {
-        check_target(app, PasteSource::Regular, foreground)?;
+    if pinned {
+        if !crate::window::window_pinned() {
+            return Err("QuickBar unpinned before paste".into());
+        }
         return paste_to_foreground(app, foreground, PasteSource::Regular);
     }
-    if app
-        .get_webview_window(crate::window::QUICKBAR_WINDOW_LABEL)
-        .is_some_and(|window| window.is_visible().unwrap_or(true))
-    {
-        return Err("QuickBar reopened before the paste was sent".into());
-    }
-    if target_pid.is_some() && crate::window::frontmost_app_pid() != target_pid {
+    let mut enigo = Enigo::new(&EnigoSettings::default())
+        .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
+    if !ready()? {
         return Err("Paste target changed".into());
     }
-    send_paste_shortcut(Key::Meta)
+    check_target(app, PasteSource::Regular, foreground)?;
+    press_paste(&mut enigo, Key::Meta)
         .map_err(|e| format!("accessibility_permission_required_or_input_simulation_failed: {e}"))
 }
 
@@ -1395,6 +1414,7 @@ async fn simulate_paste(_app: &AppHandle, _foreground: Option<isize>) -> Result<
     send_paste_shortcut(Key::Control)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn send_paste_shortcut(modifier: Key) -> Result<(), String> {
     let mut enigo = Enigo::new(&EnigoSettings::default())
         .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
@@ -1471,6 +1491,17 @@ pub async fn copy_clip_to_clipboard_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_paste_requires_the_target_in_front_and_waits_for_an_unpinned_panel() {
+        assert!(macos_target_ready(42, Some(42), false, false));
+        assert!(!macos_target_ready(42, Some(42), true, false));
+        assert!(macos_target_ready(42, Some(42), true, true));
+        for pinned in [true, false] {
+            assert!(!macos_target_ready(42, Some(7), false, pinned));
+            assert!(!macos_target_ready(42, None, false, pinned));
+        }
+    }
 
     #[test]
     fn downloaded_files_require_the_original_sequence() {

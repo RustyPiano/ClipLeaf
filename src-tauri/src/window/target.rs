@@ -15,12 +15,25 @@ fn record(app: &AppHandle, id: isize) {
 }
 
 #[cfg(target_os = "macos")]
+fn dismiss_on_app_switch(app: &AppHandle, pid: i32) -> Result<(), String> {
+    let state = app.state::<crate::AppState>();
+    let recorded = *state.quickbar_foreground_window.lock().unwrap();
+    if super::TEMPORARY_HOLD.load(std::sync::atomic::Ordering::SeqCst)
+        || recorded == Some(pid as isize)
+    {
+        return Ok(());
+    }
+    let window = super::get_window(app, super::QUICKBAR_WINDOW_LABEL)?;
+    super::hide_quickbar_window(&window, super::HideReason::AppSwitch).map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn watch(app: &AppHandle) {
     use objc2_app_kit::{
         NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
         NSWorkspaceDidActivateApplicationNotification,
     };
-    use objc2_foundation::NSNotification;
+    use objc2_foundation::{NSNotification, NSOperationQueue};
     use std::ptr::NonNull;
 
     let handle = app.clone();
@@ -35,8 +48,13 @@ pub(super) fn watch(app: &AppHandle) {
             return;
         };
         let pid = running.processIdentifier();
-        if pid > 0 && pid != std::process::id() as i32 {
+        if pid <= 0 || pid == std::process::id() as i32 || super::frontmost_app_pid() != Some(pid) {
+            return;
+        }
+        if super::window_pinned() {
             record(&handle, pid as isize);
+        } else if let Err(error) = dismiss_on_app_switch(&handle, pid) {
+            log::error!("Failed to dismiss QuickBar on app switch: {error}");
         }
     });
     unsafe {
@@ -45,7 +63,7 @@ pub(super) fn watch(app: &AppHandle) {
             .addObserverForName_object_queue_usingBlock(
                 Some(NSWorkspaceDidActivateApplicationNotification),
                 None,
-                None,
+                Some(&NSOperationQueue::mainQueue()),
                 &callback,
             );
     }

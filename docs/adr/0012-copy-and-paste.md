@@ -8,9 +8,9 @@
 - 操作列表取用异步预览时复用取用请求序号。切换选择、修改查询、关闭窗口、执行其他复制或收到新的复制事件时，先前的识别结果不能再写入剪贴板。远端文件未取回时，单条和合并取用均报错，不把文件名传给系统。本机文件实际取用前，macOS 检查路径，Windows 和 Linux 用路径规范化的返回结果判断是否缺失。
 - “合并换行并复制”按记录 ID 读取完整文本，写入系统剪贴板时才合并段内换行。空行、段落分隔符和下一行以列表标记（`-`、`*`、`•`、`1.`、`2)`、`一、`、`（3）` 等）开头的换行保留，历史原文与富文本格式继续用于普通复制。单个文件的“复制路径”从详情数组取完整路径，使用 `copy_plain_text`。
 - macOS 自动粘贴前先检查 `AXIsProcessTrusted()`。缺少辅助功能权限时，`enigo` 发送 Cmd+V 用的 `CGEventPost` 会静默失败并照常返回 Ok。权限缺失时发出 `accessibility-permission-required` 事件并引导用户重新授权；内容已写入剪贴板，用户可手动粘贴。系统按代码签名保存授权，应用更新后若签名变化会失效。
-- macOS 在 blocking 线程池模拟粘贴。主线程先将打开 QuickBar 前记录的应用调回前台。若已记录目标，后台线程每 10 ms 查询一次 `NSWorkspace.frontmostApplication`，最多等 500 ms。目标回到前台后再等 20 ms。QuickBar 未钉住时，发送 ⌘V 前先确认 QuickBar 未重新打开，再核对已记录的目标进程 PID。等待超时、QuickBar 重新打开或无法确认目标仍在前台时，保留剪贴板内容并返回 `copiedOnly`。
+- macOS 在后台线程模拟粘贴。目标进程已在前台时跳过激活，否则由主线程恢复目标。普通粘贴等待 [QuickBar](0014-quickbar-macos-window.md) 隐藏并交出键盘，并要求 `NSWorkspace.frontmostApplication` 指向目标 PID。不查询系统辅助功能的 `AXFocusedApplication`，它在 macOS 27.3 的部分授权下返回错误。每 10 ms 检查一次，最多等 500 ms。就绪后再等 20 ms，发送 ⌘V 前复查面板状态和目标。超时、面板重开或目标不符时只保留剪贴板内容，返回 `copiedOnly`。钉住时按 [ADR 0036](0036-keep-open.md) 定向发送。
 - Windows 恢复原窗口且 QuickBar 未钉住时，最多等 500 ms 让目标进程的窗口到达前台，超时或 QuickBar 重新显示就不发送 Ctrl+V。原窗口一直保持焦点或 QuickBar 已钉住时，前台窗口句柄必须与目标一致。
-- 复制模式隐藏（关闭自动粘贴按回车、或开启时按 `⌘↵`）以及已授权但粘贴失败时，同样经主线程调用 `hide_quickbar_and_restore` 恢复原前台应用，避免 ClipLeaf 停留在前台导致用户手动按 `⌘V` 无效。
+- macOS 复制后收起、按 Esc 或再次按面板快捷键时，仅在目标已离开前台时恢复它。自动粘贴失败后不再收起新打开的面板或切走用户刚选中的应用。
 - macOS 上用 V 键的虚拟键码 `kVK_ANSI_V = 9`，不用 `Key::Unicode('v')`：`enigo` 解析字符时会调用要求主队列执行的 `TSMGetInputSourceProperty`，在后台线程调用会触发 `EXC_BREAKPOINT`。
 - Linux X11 等待修饰键松开时，每轮等待共用一条连接，每 10 ms 查询一次。连接出错就结束本轮等待，下次粘贴重新连接。
 - Linux 上写入剪贴板复用进程内一个长期存在的 arboard `Clipboard`。X11 下最后一个实例释放时，arboard 会把内容交给剪贴板管理器并停止提供数据；没有剪贴板管理器时，目标应用随后粘贴会读不到内容。

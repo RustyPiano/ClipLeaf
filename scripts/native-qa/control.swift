@@ -86,7 +86,7 @@ case "click-panel":
             mouseButton: .left)!.post(tap: .cghidEventTap)
   }
   Thread.sleep(forTimeInterval: 0.2)
-case "key":
+case "key", "search-enter":
   let expected = args[2]
   let actual = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
   guard actual == expected else { fatalError("Wrong foreground: \(actual), expected \(expected)") }
@@ -97,6 +97,18 @@ case "key":
     let window = attr(target, "AXFocusedWindow")
     guard let window, (attr(window as! AXUIElement, "AXTitle") as? String)?.hasPrefix(name) == true
     else { fatalError("Refusing to type into a non-QA document") }
+  }
+  if args[1] == "search-enter" {
+    let chars = Array(args[3].utf16)
+    for down in [true, false] {
+      let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
+      e.flags = []
+      e.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars)
+      e.post(tap: .cghidEventTap)
+      Thread.sleep(forTimeInterval: 0.005)
+    }
+    key(36, [])
+    break
   }
   var flags: CGEventFlags = []
   for f in args.dropFirst(4) {
@@ -109,19 +121,6 @@ case "key":
     }
   }
   key(UInt16(args[3])!, flags)
-case "search-enter":
-  guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == args[2] else {
-    fatalError("Wrong foreground")
-  }
-  let chars = Array(args[3].utf16)
-  for down in [true, false] {
-    let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
-    e.flags = []
-    e.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars)
-    e.post(tap: .cghidEventTap)
-    Thread.sleep(forTimeInterval: 0.005)
-  }
-  key(36, [])
 case "backup":
   let payload = (NSPasteboard.general.pasteboardItems ?? []).map { item in
     Dictionary(

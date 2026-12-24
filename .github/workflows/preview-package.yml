@@ -72,6 +72,7 @@ jobs:
           ls -l "$data/app.clipleaf.preview/clipleaf.db"
           grep -qr "Clipboard monitoring started" "$logs"
           if [ "$RUNNER_OS" = macOS ]; then
+            grep -qr "Configured nonactivating QuickBar panel" "$logs"
             osascript -l JavaScript -e '
               ObjC.import("AppKit");
               const board = $.NSPasteboard.generalPasteboard;
