@@ -137,6 +137,14 @@ impl Gate {
     }
 }
 
+fn ended_by_phone(reason: ConnectionError) -> bool {
+    matches!(reason, ConnectionError::ApplicationClosed(close) if close.error_code.into_inner() == u64::from(ENDED))
+}
+
+fn ended_during_resume(first: bool, reply: &Reply, reason: Option<ConnectionError>) -> bool {
+    !first && matches!(reply, Reply::Welcome { .. }) && reason.is_some_and(ended_by_phone)
+}
+
 struct Access {
     gate: Gate,
     connection: Option<Connection>,
@@ -311,10 +319,12 @@ impl Server {
         };
         send.write_all(&serde_json::to_vec(&reply)?).await?;
         send.finish()?;
-        ensure!(
-            send.stopped().await?.is_none(),
-            "Handshake reply not received"
-        );
+        let acknowledged = send.stopped().await;
+        if ended_during_resume(first, &reply, connection.close_reason()) {
+            self.stop(ENDED, false);
+            return Ok(None);
+        }
+        ensure!(acknowledged?.is_none(), "Handshake reply not received");
         if matches!(reply, Reply::Refused(_)) {
             return Ok(None);
         }
@@ -367,8 +377,7 @@ impl Server {
         let mut access = self.access.lock().unwrap();
         if access.generation == generation && matches!(access.gate, Gate::Connected { .. }) {
             access.connection = None;
-            if matches!(reason,ConnectionError::ApplicationClosed(close) if close.error_code.into_inner()==u64::from(ENDED))
-            {
+            if ended_by_phone(reason) {
                 self.finish(&mut access, ENDED);
             } else {
                 self.emit(&access);

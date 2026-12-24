@@ -11,17 +11,19 @@
 
   let {
     device,
+    number,
     rename,
     remove,
   }: {
     device: SyncDevice | SyncStatus['device'];
+    number: string;
     rename: () => void;
     remove: () => void;
   } = $props();
 
   const labels = $derived(deviceText[i18n.locale]);
-  const remote = $derived('id' in device ? device : null);
-  const title = $derived(i18n.format(labels.menu, { name: device.name }));
+  const remote = $derived('connected' in device ? device : null);
+  const title = $derived(i18n.format(labels.menu, { name: device.name + number }));
   const stale = $derived(
     remote !== null &&
       !remote.connected &&
@@ -84,6 +86,9 @@
         <span class="truncate">{labels.connected}</span>
       {:else}
         <span class="truncate">{lastSeen(remote.lastSeen)}</span>
+      {/if}
+      {#if number}
+        <span class="shrink-0">{number}</span>
       {/if}
     </p>
     {#if stale}

@@ -16,13 +16,17 @@
 
   let {
     mode,
+    peer,
+    syncFavorites,
     close,
     paired,
     children,
   }: {
     mode: 'show' | 'enter';
+    peer?: SyncDevice;
+    syncFavorites: boolean;
     close: () => void;
-    paired: (device: SyncDevice) => void;
+    paired: (device: SyncDevice) => Promise<void>;
     children: Snippet;
   } = $props();
 
@@ -38,7 +42,6 @@
   let cleanValue = $state('');
   let error = $state('');
   let errorCode = $state('');
-  let peer = $state<SyncDevice | null>(null);
   let active = false;
   let disposed = false;
   const remaining = $derived(code ? Math.max(0, Math.ceil(code.expiresAt - now / 1000)) : 0);
@@ -149,10 +152,9 @@
     if (!active || disposed) return;
     active = false;
     connecting = false;
-    peer = device;
     error = '';
     errorCode = '';
-    paired(device);
+    await paired(device);
     await tick();
     if (!disposed) content.querySelector('input')?.focus();
   }
@@ -252,6 +254,9 @@
           <div class="space-y-1">
             <h3 id="pairing-title" class="text-base font-semibold">{labels.enter}</h3>
             <p class="text-sm text-muted-foreground">{labels.enterGuide}</p>
+            {#if syncFavorites}
+              <p class="text-sm text-muted-foreground">{labels.favoritesNotice}</p>
+            {/if}
           </div>
           <div>
             <input
@@ -326,6 +331,9 @@
             <h3 id="pairing-title" class="text-base font-semibold">{labels.add}</h3>
             {#if code || !error}
               <p transition:expand class="text-sm text-muted-foreground">{labels.guide}</p>
+              {#if syncFavorites}
+                <p class="text-sm text-muted-foreground">{labels.favoritesNotice}</p>
+              {/if}
             {/if}
           </div>
           {#if code || !error}

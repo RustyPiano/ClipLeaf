@@ -1282,6 +1282,109 @@ test.describe('Devices', () => {
     await expect(page.getByRole('button', { name: 'Add computer' })).toBeVisible();
   });
 
+  test('adding a computer shows the saved choices and warns before pairing', async ({ page }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      Object.assign(w.syncStatus, {
+        devices: [{ ...w.peer, id: 'home', name: 'Home' }],
+        receiveToClipboard: false,
+        syncFavorites: true,
+      });
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    });
+    const dialog = page.getByRole('dialog');
+    await page.getByText('Enter pairing code', { exact: true }).click();
+    await expect(dialog).toContainText('Favorites will also sync');
+    await page.keyboard.press('Escape');
+    await page.getByText('Add computer').click();
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await expect(dialog).toContainText('Favorites will also sync');
+    await page.evaluate(() => (window as any).finishPairing());
+    await expect(dialog.getByLabel('Save to history only')).toBeChecked();
+    await expect(dialog.getByLabel('Sync', { exact: true })).toBeChecked();
+    await expect(dialog.getByText('Set up later')).toHaveCount(0);
+    await dialog.getByText('Done').click();
+    await expect(dialog).toBeHidden();
+    expect(await calls(page, 'set_sync_choices')).toEqual([]);
+  });
+
+  test('pairing follows the roster until the paired computer leaves', async ({ page }) => {
+    await page.getByText('Add computer').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await page.evaluate(() => (window as any).finishPairing());
+    await expect(dialog).toContainText('Paired with Office PC');
+    await dialog.getByLabel('Save to history only').check();
+    await dialog.getByLabel('Sync', { exact: true }).check();
+    await page.evaluate(() => {
+      const w = window as any;
+      w.syncStatus.devices[0].name = 'Study';
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    });
+    await expect(dialog).toContainText('Paired with Study');
+    await expect(dialog.getByText('Done')).toBeEnabled();
+    await page.evaluate(() => {
+      const w = window as any;
+      w.syncStatus.devices = [{ ...w.peer, id: 'other' }];
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    });
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Study left the group.')).toBeVisible();
+    expect(await calls(page, 'set_sync_choices')).toEqual([]);
+  });
+
+  test('duplicate computer names show matching numbers through removal', async ({ page }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.syncStatus.device = { ...w.syncStatus.device, id: 'aa123456', name: w.peer.name };
+      w.syncStatus.devices = ['bb123456', 'cc789012'].map((id) => ({ ...w.peer, id }));
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+    });
+    for (const suffix of ['a123456', 'b123456', '789012']) {
+      await expect(page.getByText('#' + suffix, { exact: true })).toBeVisible();
+    }
+    await page.getByRole('button', { name: 'Manage Office PC #b123456' }).click();
+    await page.getByRole('menuitem', { name: 'Remove' }).click();
+    await expect(page.getByText('Remove Office PC #b123456?')).toBeVisible();
+    await page.getByRole('button', { name: 'Remove', exact: true }).click();
+    expect(await calls(page, 'remove_sync_device')).toEqual([
+      { cmd: 'remove_sync_device', args: { id: 'bb123456' } },
+    ]);
+  });
+
+  test('a late rename leaves the next editor alone', async ({ page }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.syncStatus.devices = [w.peer];
+      w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: unknown) => {
+        if (cmd === 'rename_sync_device')
+          await new Promise((resolve) => (w.finishRename = resolve));
+        return invoke(cmd, args);
+      };
+    });
+    const rename = async (name: string) => {
+      await page.getByRole('button', { name: 'Manage ' + name }).click();
+      await page
+        .getByRole('menu', { name: 'Manage ' + name })
+        .getByRole('menuitem', { name: 'Rename' })
+        .click();
+    };
+    const input = page.getByLabel('Computer name');
+    await rename('Office PC');
+    await input.fill('Office2');
+    await input.press('Enter');
+    await page.waitForFunction(() => !!(window as any).finishRename);
+    await page.keyboard.press('Escape');
+    await rename('MacBook Pro');
+    await expect(input).toBeEditable();
+    await input.fill('Draft');
+    await page.evaluate(() => (window as any).finishRename());
+    await expect(page.getByText('Office2', { exact: true })).toBeVisible();
+    await expect(input).toHaveValue('Draft');
+  });
+
   test('pairing survives window blur and refocus', async ({ page }) => {
     await page.getByRole('button', { name: 'Add computer' }).click();
     const dialog = page.getByRole('dialog');

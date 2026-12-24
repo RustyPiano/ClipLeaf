@@ -32,12 +32,35 @@ function phoneName() {
 
 type Header = Pick<Entry, 'id' | 'kind' | 'mime' | 'size' | 'name'>;
 
+type Dial = Awaited<ReturnType<typeof loadRelay>>;
+
+async function notifyEnd(dial: Dial, hash: string, credential: string) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancelled = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 3000);
+    });
+    try {
+      const current = await dial(hash, phoneName(), credential, cancelled);
+      current.close(true);
+      void current.closed();
+      return;
+    } catch (error) {
+      if (reasons.includes(String(error) as ClosedReason)) return;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 export function open(hash: string): Session {
   const key = 'clipleaf.phone.' + hash;
   const subscribers = new Set<(value: Snapshot) => void>();
   const jobs = new Map<string, Job>();
   let state: LinkState = { kind: 'connecting' };
   let connection: Connection | undefined;
+  let dial: Dial | undefined;
   let signal: Link | undefined;
   let offered = new Set<string>();
   let sending = Promise.resolve();
@@ -74,6 +97,7 @@ export function open(hash: string): Session {
     clearInterval(heartbeat);
     cancel?.();
     direct.close();
+    if (notify && !connection && credential && dial) void notifyEnd(dial, hash, credential);
     connection?.close(notify);
     connection = undefined;
     signal = undefined;
@@ -200,7 +224,7 @@ export function open(hash: string): Session {
         return;
       }
     }
-    const dial = await loadRelay();
+    dial = await loadRelay();
     while (!stopped) {
       if (credential && Date.now() - activity >= idle) {
         close('expired');
@@ -265,6 +289,7 @@ export function open(hash: string): Session {
     let link: Link | undefined;
     try {
       const route = pipe ?? (link = await current.open(false));
+      if (stopped || location.hash.slice(1) !== hash) return;
       await transfer(route, job, () => {
         if (!stopped) {
           touch();
@@ -286,7 +311,8 @@ export function open(hash: string): Session {
       if (job.entry.status === 'done') {
         sendSignal({ type: 'receipt', id: entry.id, ok: true });
       } else if (error instanceof Rejected || error instanceof RangeError) {
-        entry.status = entry.from === 'computer' ? 'unavailable' : 'failed';
+        entry.status =
+          entry.from === 'computer' || error instanceof RangeError ? 'unavailable' : 'failed';
         if (entry.from === 'computer') sendSignal({ type: 'receipt', id: entry.id, ok: false });
       } else if (++job.attempts >= 5) {
         entry.status = 'failed';
@@ -305,7 +331,7 @@ export function open(hash: string): Session {
   }
 
   function pump() {
-    if (!connection || !signal || stopped) return;
+    if (!connection || !signal || stopped || location.hash.slice(1) !== hash) return;
     for (const job of jobs.values()) {
       const entry = job.entry;
       if (entry.status !== 'pending' && entry.status !== 'paused') continue;
@@ -322,6 +348,7 @@ export function open(hash: string): Session {
   }
 
   function add(header: Header, blob?: Blob, text?: string) {
+    if (stopped) return;
     const over = header.size > (header.kind === 'text' ? maxText : maxFile);
     const entry: Entry = {
       ...header,
@@ -329,11 +356,11 @@ export function open(hash: string): Session {
       at: Date.now(),
       from: blob ? 'phone' : 'computer',
       transferred: 0,
-      status: over || stopped ? (blob ? 'failed' : 'unavailable') : 'pending',
+      status: over ? 'unavailable' : 'pending',
     };
-    if (blob && !over && !stopped && header.kind === 'image') entry.url = URL.createObjectURL(blob);
+    if (blob && !over && header.kind === 'image') entry.url = URL.createObjectURL(blob);
     jobs.set(header.id, { entry, blob, parts: [], attempts: 0 });
-    if (!over && !stopped) touch();
+    if (!over) touch();
     publish();
     pump();
   }
@@ -377,13 +404,7 @@ export function open(hash: string): Session {
     },
     retry(id) {
       const job = jobs.get(id);
-      if (
-        !job ||
-        stopped ||
-        job.entry.status !== 'failed' ||
-        job.entry.size > (job.entry.kind === 'text' ? maxText : maxFile)
-      )
-        return;
+      if (!job || stopped || job.entry.status !== 'failed') return;
       job.entry.status = 'pending';
       job.attempts = 0;
       publish();

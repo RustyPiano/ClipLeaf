@@ -1473,7 +1473,7 @@ test('limited text preview explains that copy still uses complete content', asyn
   await expect(expand).toBeVisible();
   await expand.click();
   await expect(
-    page.getByText('Preview limited to 1 MiB. Copy and paste use the full content.')
+    page.getByText('Preview limited to 1 MB. Copy and paste use the full content.')
   ).toBeVisible();
   await expect(expand).toHaveCount(0);
   await expect(page.locator('pre')).toHaveText('Detail for large');

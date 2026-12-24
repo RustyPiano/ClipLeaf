@@ -7,7 +7,8 @@
   import Composer from './components/Composer.svelte';
   import ClosedScreen from './components/ClosedScreen.svelte';
 
-  const session = open(location.hash.slice(1));
+  const hash = location.hash;
+  const session = open(hash.slice(1));
   const viewport = window.visualViewport!;
 
   let snapshot = $state.raw<Snapshot>({ state: { kind: 'connecting' }, entries: [] });
@@ -25,7 +26,7 @@
       if (entry.status === 'done') {
         message = entry.from === 'computer' ? t.received[entry.kind] : t.stored;
       } else if (entry.status === 'unavailable') {
-        message = t.resendFromComputer;
+        message = entry.from === 'computer' ? t.resendFromComputer : t.sendFailed;
       } else if (entry.status === 'failed') {
         message = entry.from === 'computer' ? t.receiveFailed : t.sendFailed;
       }
@@ -51,6 +52,14 @@
     };
   });
 </script>
+
+<svelte:window
+  onhashchange={() => {
+    if (location.hash === hash) return;
+    session.disconnect();
+    location.reload();
+  }}
+/>
 
 <div
   class="fixed inset-x-0 top-0 flex flex-col overflow-hidden bg-background"

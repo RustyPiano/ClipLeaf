@@ -18,6 +18,7 @@ export default defineConfig(({ mode }) => ({
   },
   clearScreen: false,
   server: {
+    preTransformRequests: mode !== 'mock',
     port: 4177,
     strictPort: true,
   },

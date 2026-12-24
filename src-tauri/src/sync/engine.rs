@@ -298,11 +298,13 @@ impl Engine {
                 ));
             }
             Computer {
+                id: own.device.clone(),
                 name: own.name.clone(),
                 platform: own.platform.clone(),
             }
         } else {
             Computer {
+                id: String::new(),
                 name: super::machine::name()?,
                 platform: std::env::consts::OS.into(),
             }
@@ -370,7 +372,7 @@ impl Engine {
         self.writers.abort_all();
         self.history.abort_all();
         self.installs.abort_all();
-        self.transfers.abort_all();
+        self.transfers = JoinSet::new();
         self.pending.clear();
         self.forward.clear();
         self.notified = 0;

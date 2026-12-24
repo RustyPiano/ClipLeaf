@@ -49,6 +49,30 @@ fn compact_invite_and_version_errors() {
 }
 
 #[test]
+fn only_an_authenticated_resume_can_end_before_the_handshake_ack() {
+    let welcome = Reply::Welcome {
+        computer: "Office".into(),
+        credential: "token".into(),
+    };
+    let closed = |code: u32| {
+        Some(ConnectionError::ApplicationClosed(
+            iroh::endpoint::ApplicationClose {
+                error_code: code.into(),
+                reason: Default::default(),
+            },
+        ))
+    };
+    assert!(ended_during_resume(false, &welcome, closed(ENDED)));
+    assert!(!ended_during_resume(true, &welcome, closed(ENDED)));
+    assert!(!ended_during_resume(false, &welcome, closed(0)));
+    assert!(!ended_during_resume(
+        false,
+        &Reply::Refused("ended".into()),
+        closed(ENDED)
+    ));
+}
+
+#[test]
 fn only_first_phone_gets_a_credential() {
     let mut gate = Gate::Waiting {
         token: "once".into(),
@@ -104,6 +128,43 @@ fn receive(store: &History, kind: Kind, name: &str, data: &[u8]) -> Result<Strin
         Incoming::Binary(file) => file.write_all(data)?,
     }
     store.receive(&header(kind, name, data.len() as u64), tmp, "Android")
+}
+
+#[test]
+fn failed_history_write_removes_only_the_new_download() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = history(dir.path());
+    let original = dir.path().join("notes.txt");
+    fs::write(&original, b"original")?;
+    let sql = |statement: &str| -> Result<()> {
+        let db = store.db.lock().unwrap();
+        let tx = db.read_transaction()?;
+        tx.execute_batch(statement)?;
+        tx.commit()?;
+        Ok(())
+    };
+    sql("CREATE TEMP TRIGGER reject_file BEFORE INSERT ON clips BEGIN SELECT RAISE(ABORT, 'full'); END;")?;
+    assert!(receive(&store, Kind::File, "notes.txt", b"new").is_err());
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    assert_eq!(fs::read(&original)?, b"original");
+    sql("DROP TRIGGER reject_file; DROP VIEW clip_outputs;")?;
+    let id = receive(&store, Kind::File, "notes.txt", b"new")?;
+    assert!(store.db.lock().unwrap().get_preview_by_id(&id).is_err());
+    assert_eq!(fs::read(dir.path().join("notes (2).txt"))?, b"new");
+    assert_eq!(fs::read_dir(dir.path())?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn cleanup_preserves_a_replacement_at_the_download_path() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("notes.txt");
+    let created = fs::File::create_new(&path)?;
+    fs::rename(&path, dir.path().join("moved.txt"))?;
+    fs::write(&path, b"replacement")?;
+    content::remove_download(path.to_str().unwrap(), created)?;
+    assert_eq!(fs::read(path)?, b"replacement");
+    Ok(())
 }
 
 #[test]

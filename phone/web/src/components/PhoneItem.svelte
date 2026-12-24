@@ -26,6 +26,7 @@
       case 'paused':
         return t.paused;
       case 'failed':
+      case 'unavailable':
         return t.sendFailed;
     }
   });
@@ -38,7 +39,9 @@
   <div class="flex min-h-5 items-center gap-2 text-[13px] leading-[18px]">
     <span
       class={[
-        entry.status === 'failed' ? 'text-bubble-danger' : 'text-bubble-muted',
+        entry.status === 'failed' || entry.status === 'unavailable'
+          ? 'text-bubble-danger'
+          : 'text-bubble-muted',
         'tabular-nums',
       ]}
     >

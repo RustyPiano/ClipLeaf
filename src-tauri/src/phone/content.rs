@@ -139,21 +139,39 @@ pub fn outgoing(item: ClipItem, output: &crate::photos::FileOutput) -> Result<Ve
     Ok(result)
 }
 
-fn download(mut file: NamedTempFile, name: &str) -> Result<PathBuf> {
+fn download(mut file: NamedTempFile, name: &str) -> Result<(String, fs::File)> {
     let directory = file
         .path()
         .parent()
         .context("Missing downloads")?
         .to_owned();
     for candidate in crate::sync::files::filenames(name, false) {
-        let path = directory.join(candidate);
+        let path = directory
+            .join(candidate)
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Invalid downloads path"))?;
         match file.persist_noclobber(&path) {
-            Ok(_) => return Ok(path),
+            Ok(created) => return Ok((path, created)),
             Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => file = e.file,
             Err(e) => return Err(e.error.into()),
         }
     }
     unreachable!()
+}
+
+pub(super) fn remove_download(path: &str, created: fs::File) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if metadata.is_file()
+        && same_file::Handle::from_file(created)? == same_file::Handle::from_path(path)?
+    {
+        fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 fn photo(path: &Path) -> Result<Option<ClipItem>> {
@@ -232,12 +250,12 @@ impl History {
     pub fn receive(&self, header: &Header, body: Incoming, phone: &str) -> Result<String> {
         header.validate()?;
         ensure!(body.byte_count()? == header.size, "Incomplete transfer");
-        let received = match body {
+        match body {
             Incoming::Text(data) => {
                 let private = crate::secrets::detect_secret(std::str::from_utf8(&data)?).is_some();
                 let mut clip = item(ContentType::Text, data);
                 clip.local_only = Some(private);
-                clip
+                self.save(clip, phone)
             }
             Incoming::Binary(file) => {
                 if header.kind == Kind::Image {
@@ -245,15 +263,17 @@ impl History {
                         return self.save(image, phone);
                     }
                 }
-                let path = download(file, &header.name)?;
-                let paths = storage::encode_file_paths(&[path
-                    .to_str()
-                    .context("Invalid downloads path")?
-                    .into()]);
-                item(ContentType::Files, paths.into_bytes())
+                let (path, created) = download(file, &header.name)?;
+                let paths = storage::encode_file_paths(std::slice::from_ref(&path));
+                let result = self.save(item(ContentType::Files, paths.into_bytes()), phone);
+                if let Err(error) = &result {
+                    remove_download(&path, created).with_context(|| {
+                        format!("History write failed ({error}), download cleanup failed")
+                    })?;
+                }
+                result
             }
-        };
-        self.save(received, phone)
+        }
     }
 
     fn save(&self, received: ClipItem, phone: &str) -> Result<String> {
@@ -263,15 +283,21 @@ impl History {
         let (id, removed, preview) = {
             let db = self.db.lock().unwrap();
             let (id, removed) = db.insert_from_phone(&received, phone, limit)?;
-            let preview = db
-                .get_preview_by_id(&id)?
-                .context("Missing received clip")?;
+            let preview = db.get_preview_by_id(&id);
             (id, removed, preview)
         };
         if let Some(app) = &self.app {
             crate::clipboard::emit_history_trimmed(app, removed);
-            if let Err(e) = app.emit("clipboard-changed", FrontendClipItem::from_preview(preview)) {
-                log::error!("Phone history: {e}");
+            match preview {
+                Ok(Some(item)) => {
+                    if let Err(e) =
+                        app.emit("clipboard-changed", FrontendClipItem::from_preview(item))
+                    {
+                        log::error!("Phone history: {e}");
+                    }
+                }
+                Ok(None) => log::debug!("Received clip outside history limit"),
+                Err(e) => log::error!("Phone history preview: {e}"),
             }
             crate::tray::update_tray_menu(app);
         }

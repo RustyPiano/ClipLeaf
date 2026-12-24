@@ -1,9 +1,10 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
-  import { fade } from 'svelte/transition';
+  import { fade, slide } from 'svelte/transition';
   import { ArrowUp, Plus } from 'lucide-svelte';
   import { t } from '../lib/i18n';
+  import { maxFile, maxText } from '../lib/link/transfer';
 
   let {
     keyboard,
@@ -16,6 +17,7 @@
   } = $props();
 
   let value = $state('');
+  let error = $state('');
   let field: HTMLTextAreaElement;
   let picker: HTMLInputElement;
 
@@ -28,6 +30,11 @@
 
   async function send() {
     if (!ready) return;
+    if (new Blob([value]).size > maxText) {
+      error = t.textLimit;
+      return;
+    }
+    error = '';
     onsendtext(value);
     value = '';
     await tick();
@@ -42,15 +49,21 @@
     }
   }
 
+  function sendFiles(files: File[]) {
+    const accepted = files.filter((file) => file.size <= maxFile);
+    error = accepted.length < files.length ? t.fileLimit : '';
+    if (accepted.length) onsendfiles(accepted);
+  }
+
   function onpaste(event: ClipboardEvent) {
     const files = [...(event.clipboardData?.files ?? [])];
     if (files.length === 0) return;
     event.preventDefault();
-    onsendfiles(files);
+    sendFiles(files);
   }
 
   function onchange() {
-    onsendfiles([...picker.files!]);
+    sendFiles([...picker.files!]);
     picker.value = '';
   }
 </script>
@@ -61,6 +74,15 @@
     keyboard ? 'pb-2' : 'pb-[max(env(safe-area-inset-bottom),0.5rem)]',
   ]}
 >
+  {#if error}
+    <p
+      role="alert"
+      transition:slide={{ duration: prefersReducedMotion.current ? 0 : 160 }}
+      class="mx-auto max-w-2xl pb-2 text-sm text-danger"
+    >
+      {error}
+    </p>
+  {/if}
   <div class="mx-auto flex max-w-2xl items-end gap-2">
     <button
       type="button"
@@ -78,11 +100,15 @@
         bind:this={field}
         bind:value
         rows="1"
+        autocomplete="off"
         enterkeyhint="enter"
         placeholder={t.placeholder}
         aria-label={t.placeholder}
         class="block max-h-[8.75rem] min-w-0 flex-1 resize-none bg-transparent py-[9px] pr-2 pl-4 text-base leading-6 outline-none placeholder:text-muted-foreground/80"
-        oninput={fit}
+        oninput={() => {
+          error = '';
+          fit();
+        }}
         {onkeydown}
         {onpaste}></textarea>
       {#if ready}

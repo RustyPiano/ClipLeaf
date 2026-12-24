@@ -274,6 +274,12 @@ async fn pair_both_directions_favorite_choices_and_leave() {
         b.start();
         a.ready(1).await;
         b.ready(1).await;
+        let local = a.inspect(|e| e.status().unwrap().device.id).await;
+        let remote = b
+            .inspect(|e| e.status().unwrap().devices[0].id.clone())
+            .await;
+        assert_eq!(local, a.identity.device);
+        assert_eq!(local, remote);
         for (x, y) in [(false, false), (true, false), (false, true), (true, true)] {
             a.choices(x).await;
             b.choices(y).await;
@@ -418,6 +424,16 @@ async fn chain_forwards_without_replaying_baseline_then_goes_quiet() {
     .unwrap();
 }
 
+fn shared_photo() -> ClipItem {
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbaImage::new(12, 12)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut photo = test_item("image", &png.into_inner(), 1, false, None);
+    photo.content_type = ContentType::Image;
+    photo
+}
+
 #[tokio::test]
 async fn interrupted_image_does_not_block_text_or_confirm_the_batch() {
     timeout(Duration::from_secs(7), async {
@@ -428,13 +444,7 @@ async fn interrupted_image_does_not_block_text_or_confirm_the_batch() {
         b.group(&group, false);
         a.connect(&[&b]);
         b.connect(&[&a]);
-        let mut png = std::io::Cursor::new(vec![]);
-        image::RgbaImage::new(12, 12)
-            .write_to(&mut png, image::ImageFormat::Png)
-            .unwrap();
-        let mut photo = test_item("image", &png.into_inner(), 1, false, None);
-        photo.content_type = ContentType::Image;
-        a.db.lock().unwrap().insert(&photo, 100).unwrap();
+        a.db.lock().unwrap().insert(&shared_photo(), 100).unwrap();
         let (tx, mut requests) = mpsc::unbounded_channel();
         a.engine.as_mut().unwrap().requests = tx;
         a.start();
@@ -452,6 +462,59 @@ async fn interrupted_image_does_not_block_text_or_confirm_the_batch() {
         until(|| b.count() == 2).await;
         assert!(b.db.lock().unwrap().sync_have().unwrap()[&a.identity.device].contains(1));
         assert_eq!(a.count(), 2);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn shared_image_retries_on_the_same_surviving_connection_before_confirming() {
+    timeout(Duration::from_secs(7), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let mut c = Node::new("C").await;
+        let group = roster(&[&a, &b, &c]);
+        a.connect(&[&c]);
+        b.connect(&[&c]);
+        c.connect(&[&a, &b]);
+        let photo = shared_photo();
+        for node in [&a, &b, &c] {
+            node.group(&group, false);
+        }
+        let (tx, mut first) = mpsc::unbounded_channel();
+        a.engine.as_mut().unwrap().requests = tx;
+        let (tx, mut second) = mpsc::unbounded_channel();
+        b.engine.as_mut().unwrap().requests = tx;
+        a.db.lock().unwrap().insert(&photo, 100).unwrap();
+        a.start();
+        b.start();
+        c.start();
+        let held = first.recv().await.unwrap();
+        b.ready(1).await;
+        let survivor = b
+            .inspect(|e| e.peers.values().next().unwrap().peer.clone())
+            .await;
+        b.db.lock().unwrap().insert(&photo, 100).unwrap();
+        let other = &b.identity.device;
+        while !c
+            .inspect(|e| {
+                e.pending
+                    .values()
+                    .any(|waiters| waiters.iter().any(|p| p.peer != waiters[0].peer))
+            })
+            .await
+        {
+            tokio::task::yield_now().await;
+        }
+        assert!(second.is_empty());
+        drop(held);
+        let next = second.recv().await.unwrap();
+        assert_eq!(next.peer, survivor);
+        let have = c.db.lock().unwrap().sync_have().unwrap();
+        assert!(have.get(other).is_none_or(|ranges| !ranges.contains(1)));
+        b.inspect(move |e| e.serve(next)).await;
+        until(|| c.count() == 1).await;
+        assert!(c.db.lock().unwrap().sync_have().unwrap()[other].contains(1));
     })
     .await
     .unwrap();

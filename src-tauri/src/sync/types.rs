@@ -28,6 +28,7 @@ impl SyncDevice {
 
 #[derive(Clone, Serialize, TS)]
 pub struct Computer {
+    pub id: String,
     pub name: String,
     #[ts(type = "\"macos\" | \"windows\" | \"linux\"")]
     pub platform: String,

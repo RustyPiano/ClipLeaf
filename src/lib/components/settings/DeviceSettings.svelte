@@ -29,11 +29,10 @@
   let loadError = $state('');
   let saving = $state(false);
   let failure = $state('');
-  let pairing = $state<'show' | 'enter' | null>(null);
-  let renaming = $state(false);
-  let name = $state('');
-  let nameError = $state('');
-  let editId: string | null;
+  let pairing = $state<{ mode: 'show' | 'enter'; peer?: SyncDevice } | null>(null);
+  let renaming = $state<{ id: string | null; name: string; saving: boolean; error: string } | null>(
+    null
+  );
   let receive = $state<boolean | null>(null);
   let sync = $state<boolean | null>(null);
   let receiveSwitch = $derived(status?.receiveToClipboard === true);
@@ -41,12 +40,17 @@
 
   function update(next: SyncStatus) {
     reads.next();
+    const peer = pairing?.peer;
+    status = next;
+    loadError = '';
+    if (pairing && peer) {
+      pairing.peer = next.devices.find((device) => device.id === peer.id);
+      if (!pairing.peer) departed(peer);
+    }
     if (!next.devices.length) {
       receive = null;
       sync = null;
     }
-    status = next;
-    loadError = '';
   }
 
   async function refresh() {
@@ -78,20 +82,29 @@
 
   function start(mode: 'show' | 'enter') {
     failure = '';
-    pairing = mode;
+    pairing = { mode };
   }
 
-  function paired(device: SyncDevice) {
+  function departed(device: SyncDevice) {
     receive = null;
     sync = null;
-    if (status && !status.devices.some((other) => other.id === device.id)) {
-      update({ ...status, devices: [...status.devices, device] });
-    }
-    void refresh();
+    void close();
+    toastStore.add(i18n.format(labels.left, { name: device.name }));
+  }
+
+  async function paired(device: SyncDevice) {
+    const dialog = pairing;
+    if (!status?.devices.some((other) => other.id === device.id)) await refresh();
+    if (!dialog || pairing !== dialog || !status) return;
+    if (loadError) return close();
+    dialog.peer = status.devices.find((other) => other.id === device.id);
+    if (!dialog.peer) return departed(device);
+    receive = status.receiveToClipboard;
+    sync = status.syncFavorites;
   }
 
   async function close() {
-    const targetId = pairing === 'enter' ? 'enter-pairing-code' : 'add-computer';
+    const targetId = pairing?.mode === 'enter' ? 'enter-pairing-code' : 'add-computer';
     const hasPending =
       !!status?.devices.length &&
       (status.receiveToClipboard === null || status.syncFavorites === null);
@@ -102,6 +115,13 @@
   }
 
   async function save(receiveToClipboard: boolean, syncFavorites: boolean) {
+    const dialog = pairing;
+    if (
+      dialog &&
+      status?.receiveToClipboard === receiveToClipboard &&
+      status.syncFavorites === syncFavorites
+    )
+      return close();
     saving = true;
     failure = '';
     const request = reads.next();
@@ -116,41 +136,56 @@
         status.syncFavorites !== syncFavorites
       )
         await refresh();
-      if (pairing) void close();
+      if (dialog && pairing === dialog) void close();
     } catch (error) {
       receiveSwitch = status?.receiveToClipboard === true;
       syncSwitch = status?.syncFavorites === true;
-      failure = userError(error);
+      if (pairing === dialog) failure = userError(error);
     } finally {
       saving = false;
     }
   }
 
-  function rename(id: string | null, current: string) {
-    editId = id;
-    name = current;
-    nameError = '';
-    renaming = true;
+  function rename(id: string | null, name: string) {
+    renaming = { id, name, error: '', saving: false };
   }
 
   async function saveName() {
-    if (!name.trim() || saving) return;
-    saving = true;
+    const editor = renaming;
+    if (!editor || !editor.name.trim() || editor.saving) return;
+    editor.saving = true;
     try {
-      await invoke('rename_sync_device', { id: editId, name: name.trim() });
-      renaming = false;
+      await invoke('rename_sync_device', { id: editor.id, name: editor.name.trim() });
+      if (renaming === editor) renaming = null;
       await refresh();
     } catch (error) {
-      nameError = userError(error);
+      editor.error = userError(error);
     } finally {
-      saving = false;
+      editor.saving = false;
     }
+  }
+
+  function deviceNumber(device: SyncStatus['device']) {
+    if (!status) return '';
+    const others = [status.device, ...status.devices].filter(
+      (other) => other.name === device.name && other.id !== device.id
+    );
+    if (!others.length) return '';
+    let length = 6;
+    while (
+      length < device.id.length &&
+      others.some((other) => other.id.endsWith(device.id.slice(-length)))
+    )
+      length++;
+    return ' #' + device.id.slice(-length);
   }
 
   async function remove(device?: SyncDevice) {
     if (
       !(await confirmStore.ask({
-        title: device ? i18n.format(labels.removeTitle, { name: device.name }) : labels.leaveTitle,
+        title: device
+          ? i18n.format(labels.removeTitle, { name: device.name + deviceNumber(device) })
+          : labels.leaveTitle,
         message: device ? labels.removeMessage : labels.leaveMessage,
         confirmLabel: device ? labels.remove : labels.leave,
         destructive: true,
@@ -280,7 +315,7 @@
           : 'pt-1',
       ]}
     >
-      {#if inDialog}
+      {#if inDialog && (current.receiveToClipboard === null || current.syncFavorites === null)}
         <Button variant="outline" size="sm" class="rounded-lg" disabled={saving} onclick={close}>
           {labels.decideLater}
         </Button>
@@ -291,6 +326,7 @@
         disabled={saving || first === null || second === null}
         class="gap-1.5 rounded-lg"
         onclick={() => {
+          if (inDialog && !pairing?.peer) return;
           if (first !== null && second !== null) void save(first, second);
         }}
       >
@@ -405,12 +441,14 @@
         <div class="settings-rows divide-y divide-border">
           <DeviceRow
             device={current.device}
+            number={deviceNumber(current.device)}
             rename={() => rename(null, current.device.name)}
             remove={() => remove()}
           />
           {#each current.devices as device (device.id)}
             <DeviceRow
               {device}
+              number={deviceNumber(device)}
               rename={() => rename(device.id, device.name)}
               remove={() => remove(device)}
             />
@@ -502,16 +540,23 @@
 {#if pairing && status}
   {@const current = status}
   {#key pairing}
-    <PairingDialog mode={pairing} {close} {paired}>
+    <PairingDialog
+      mode={pairing.mode}
+      peer={pairing.peer}
+      syncFavorites={current.syncFavorites === true}
+      {close}
+      {paired}
+    >
       {@render questions(current, true)}
     </PairingDialog>
   {/key}
 {/if}
 
 {#if renaming}
+  {@const editor = renaming}
   <Dialog
     aria-labelledby="rename-title"
-    close={() => (renaming = false)}
+    close={() => (renaming = null)}
     autofocus="input"
     card="w-[calc(100%-2rem)] max-w-md"
     class="max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:p-6"
@@ -526,18 +571,18 @@
       <h3 id="rename-title" class="text-base font-semibold">{labels.renameTitle}</h3>
       <div class="space-y-1.5">
         <Input
-          bind:value={name}
+          bind:value={editor.name}
           aria-label={labels.name}
-          disabled={saving}
-          aria-invalid={!!nameError}
-          aria-describedby={nameError ? 'device-name-error' : undefined}
-          class={nameError ? 'border-destructive focus-visible:ring-destructive/40' : ''}
-          oninput={() => (nameError = '')}
+          disabled={editor.saving}
+          aria-invalid={!!editor.error}
+          aria-describedby={editor.error ? 'device-name-error' : undefined}
+          class={editor.error ? 'border-destructive focus-visible:ring-destructive/40' : ''}
+          oninput={() => (editor.error = '')}
           required
         />
-        {#if nameError}
+        {#if editor.error}
           <p transition:expand id="device-name-error" role="alert" class="text-xs text-destructive">
-            {nameError}
+            {editor.error}
           </p>
         {/if}
       </div>
@@ -546,16 +591,16 @@
           variant="outline"
           size="sm"
           class="rounded-lg"
-          disabled={saving}
-          onclick={() => (renaming = false)}
+          disabled={editor.saving}
+          onclick={() => (renaming = null)}
         >
           {t.cancel}
         </Button>
         <Button
           type="submit"
           size="sm"
-          pending={saving}
-          disabled={saving || !name.trim()}
+          pending={editor.saving}
+          disabled={editor.saving || !editor.name.trim()}
           class="gap-1.5 rounded-lg"
         >
           {t.save}

@@ -362,25 +362,10 @@ impl Engine {
                 r.copy.as_ref().and_then(|c| c.value.html_hash.clone()),
             );
             let waiters = self.pending.entry(body.clone()).or_default();
-            if waiters.is_empty() {
-                let link = s.link.clone();
-                let record = r.clone();
-                let slots = self.slots.clone();
-                self.transfers.spawn(async move {
-                    let _slot = slots.acquire_owned().await.unwrap();
-                    let result = match transfer::fetch(link, record).await {
-                        Ok(payload) => tokio::task::spawn_blocking(move || {
-                            Downloaded::prepare(payload).map_err(error)
-                        })
-                        .await
-                        .map_err(error)
-                        .and_then(std::convert::identity),
-                        Err(e) => Err(e),
-                    };
-                    (body, result)
-                });
-            }
             waiters.push(pending);
+            if waiters.len() == 1 {
+                self.fetch_body(body);
+            }
             return Ok(());
         }
         if applied.change != Applied::Ignored || !applied.trimmed.is_empty() {
@@ -423,25 +408,57 @@ impl Engine {
         Ok(())
     }
 
+    fn fetch_body(&mut self, body: Body) {
+        let source = &self.pending[&body][0];
+        let link = self.peers[&source.peer.device].link.clone();
+        let record = source.record.clone();
+        let slots = self.slots.clone();
+        self.transfers.spawn(async move {
+            let _slot = slots.acquire_owned().await.unwrap();
+            let result = match transfer::fetch(link, record).await {
+                Ok(payload) => {
+                    tokio::task::spawn_blocking(move || Downloaded::prepare(payload).map_err(error))
+                        .await
+                        .map_err(error)
+                        .and_then(std::convert::identity)
+                }
+                Err(e) => Err(e),
+            };
+            (body, result)
+        });
+    }
+
     pub(super) fn downloaded(
         &mut self,
         body: Body,
         result: Result<Downloaded, String>,
     ) -> Result<(), String> {
-        let Some(waiting) = self.pending.remove(&body) else {
+        let Some(mut waiting) = self.pending.remove(&body) else {
             return Ok(());
         };
-        let mut result = Some(result);
+        let source = waiting[0].peer.clone();
+        waiting.retain(|p| {
+            p.peer.is_current()
+                && self
+                    .peers
+                    .get(&p.peer.device)
+                    .is_some_and(|s| s.peer == p.peer)
+        });
+        let mut result = match result {
+            Ok(payload) => Some(payload),
+            Err(e) => {
+                log::warn!("Sync transfer failed: {e}");
+                self.fail(&source);
+                waiting.retain(|p| p.peer != source);
+                if !waiting.is_empty() {
+                    self.pending.insert(body.clone(), waiting);
+                    self.fetch_body(body);
+                }
+                return Ok(());
+            }
+        };
         let mut waiting = waiting.into_iter().peekable();
         while let Some(pending) = waiting.next() {
-            if !pending.peer.is_current()
-                || self
-                    .peers
-                    .get(&pending.peer.device)
-                    .is_none_or(|s| s.peer != pending.peer)
-            {
-                continue;
-            }
             let peer = pending.peer.clone();
             let batch = pending.batch;
             let data = if waiting.peek().is_some() {
@@ -449,21 +466,19 @@ impl Engine {
             } else {
                 result.take().unwrap()
             };
-            let applied = data
-                .and_then(|payload| self.apply(pending, Some(payload)))
-                .and_then(|_| {
-                    if let Some(batch) = batch {
-                        self.peers
-                            .get_mut(&peer.device)
-                            .unwrap()
-                            .batches
-                            .get_mut(&batch)
-                            .unwrap()
-                            .pending -= 1;
-                        self.complete(&peer.device, batch)?;
-                    }
-                    Ok(())
-                });
+            let applied = self.apply(pending, Some(data)).and_then(|_| {
+                if let Some(batch) = batch {
+                    self.peers
+                        .get_mut(&peer.device)
+                        .unwrap()
+                        .batches
+                        .get_mut(&batch)
+                        .unwrap()
+                        .pending -= 1;
+                    self.complete(&peer.device, batch)?;
+                }
+                Ok(())
+            });
             if let Err(e) = applied {
                 log::warn!("Sync transfer failed: {e}");
                 self.fail(&peer);

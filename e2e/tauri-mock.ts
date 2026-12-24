@@ -14,7 +14,7 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
     unregisterListener: (_event: string, id: number) => callbacks.delete(id),
   };
   const status: SyncStatus = {
-    device: { name: 'MacBook Pro', platform: 'macos' },
+    device: { id: 'local', name: 'MacBook Pro', platform: 'macos' },
     devices: [],
     receiveToClipboard: null,
     syncFavorites: null,
