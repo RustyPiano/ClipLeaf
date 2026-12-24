@@ -19,9 +19,9 @@
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import appIcon from '../../../../src-tauri/icons/128x128.png';
-  import type { Settings, UpdateInfo, UpdateProgress } from '$lib/types';
+  import type { SettingsControls, UpdateInfo, UpdateProgress } from '$lib/types';
 
-  let { settings = $bindable() }: { settings: Settings } = $props();
+  let { settings, save }: SettingsControls = $props();
 
   const t = $derived(i18n.t);
 
@@ -246,7 +246,10 @@
         </span>
         <p class="text-xs leading-relaxed text-muted-foreground">{t.autoCheckUpdatesDesc}</p>
       </div>
-      <Switch id="auto-check-updates" bind:checked={settings.autoCheckUpdates} />
+      <Switch
+        id="auto-check-updates"
+        bind:checked={() => settings.autoCheckUpdates, (value) => save({ autoCheckUpdates: value })}
+      />
     </label>
   </div>
 

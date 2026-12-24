@@ -291,7 +291,7 @@ test('settings replaces the list and restores the current query on return', asyn
   await page.keyboard.press('Escape');
   await expect(search).toHaveValue('many');
   await expect(search).toBeFocused();
-  expect(await calls(page, 'open_settings_window', 'paste_clip')).toHaveLength(0);
+  expect(await calls(page, 'paste_clip')).toHaveLength(0);
 });
 
 test('returning midway through opening settings reverses from the current frame', async ({

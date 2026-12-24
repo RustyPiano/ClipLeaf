@@ -28,20 +28,6 @@
         "visible": false,
         "skipTaskbar": true,
         "alwaysOnTop": true
-      },
-      {
-        "label": "settings",
-        "title": "ClipLeaf Settings",
-        "width": 860,
-        "height": 640,
-        "center": true,
-        "resizable": true,
-        "fullscreen": false,
-        "decorations": true,
-        "transparent": false,
-        "visible": false,
-        "skipTaskbar": false,
-        "alwaysOnTop": false
       }
     ],
     "security": {

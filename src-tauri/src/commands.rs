@@ -394,11 +394,7 @@ pub(crate) fn settings_dialog<T>(
     window: &tauri::WebviewWindow,
     action: impl FnOnce(&tauri::WebviewWindow) -> Result<T, String>,
 ) -> Result<T, String> {
-    if window.label() == crate::window::QUICKBAR_WINDOW_LABEL {
-        crate::window::with_quickbar_open(window.app_handle(), action, |_| false)
-    } else {
-        action(window)
-    }
+    crate::window::with_quickbar_open(window.app_handle(), action, |_| false)
 }
 
 #[tauri::command]
@@ -878,14 +874,6 @@ pub async fn reorder_pinned(
 }
 
 #[tauri::command]
-pub async fn open_settings_window(app: AppHandle, tab: Option<String>) -> Result<(), String> {
-    let app_for_action = app.clone();
-    crate::window::run_action_on_main_thread(&app, "open_settings_window", move || {
-        crate::window::open_settings_window(&app_for_action, tab.as_deref())
-    })
-}
-
-#[tauri::command]
 pub async fn hide_quickbar(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let foreground_store = state.quickbar_foreground_window.clone();
     let app_for_action = app.clone();
@@ -948,15 +936,13 @@ pub async fn complete_onboarding(app: AppHandle, auto_paste: bool) -> Result<(),
 #[tauri::command]
 pub async fn update_settings(
     app: AppHandle,
-    settings: Option<Settings>,
-    previous: Option<Settings>,
+    settings: Option<serde_json::Map<String, serde_json::Value>>,
 ) -> Result<crate::settings_update::SettingsUpdateResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::settings_update::update_settings_blocking(
             &app,
             app.state::<AppState>().inner(),
             settings,
-            previous,
         )
     })
     .await

@@ -83,9 +83,11 @@ test('welcome offers to change an unavailable shortcut instead of showing its ke
   await expect(welcome.getByText('Shortcut unavailable')).toBeVisible();
   await expect(welcome.locator('kbd')).toHaveCount(0);
   await welcome.getByRole('button', { name: 'Change shortcut' }).click();
-  expect(await calls(page, 'open_settings_window', 'complete_onboarding')).toEqual([
-    { cmd: 'open_settings_window', args: { tab: 'globalShortcut' } },
-  ]);
+  await expect(page.locator('#globalShortcut-record')).toBeFocused();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.locator('.settings-shell')).toHaveCount(0);
+  await expect(welcome.getByRole('button', { name: 'Get started' })).toBeFocused();
+  expect(await calls(page, 'complete_onboarding')).toEqual([]);
 });
 
 test.describe('macOS Accessibility', () => {
@@ -172,7 +174,6 @@ test('an available update opens About in QuickBar and Escape returns to search',
   await expect(page.getByRole('textbox', { name: 'Search settings' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.locator('#quickbar-search')).toBeFocused();
-  expect(await calls(page, 'open_settings_window')).toEqual([]);
 });
 
 test('a first sample teaches taking an item without showing upgrade news', async ({ page }) => {

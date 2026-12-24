@@ -59,5 +59,12 @@ export interface Toast {
   action?: { label: string; run: () => void };
 }
 
+export type SettingsControls = {
+  settings: Settings;
+  save: (
+    changes: Partial<Omit<Settings, 'customDataPath' | 'capturePaused' | 'onboardingCompleted'>>
+  ) => Promise<void>;
+};
+
 export type SettingsTab =
   'general' | 'clipboard' | 'devices' | 'storage' | 'about' | 'shortcuts' | 'phone';

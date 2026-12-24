@@ -384,7 +384,9 @@ export function useQuickbarMock() {
         };
       if (cmd === 'get_current_data_path') return '/qa/data';
       if (cmd === 'update_settings') {
-        settings = structuredClone(args.settings ?? defaults);
+        settings = args.settings
+          ? { ...settings, ...structuredClone(args.settings) }
+          : structuredClone(defaults);
         w.autoPaste = settings.autoPaste;
         w.paused = settings.capturePaused;
         w.locale = settings.locale;

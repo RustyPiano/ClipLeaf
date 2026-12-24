@@ -2,6 +2,7 @@
   let {
     id,
     value = $bindable(0),
+    onchange,
     min,
     max,
     step = 1,
@@ -10,6 +11,7 @@
   }: {
     id?: string;
     value: number;
+    onchange: (value: number) => void;
     min: number;
     max: number;
     step?: number;
@@ -30,6 +32,7 @@
   {step}
   {disabled}
   bind:value
+  onchange={(event) => onchange(event.currentTarget.valueAsNumber)}
   style="--slider-pct: {pct}%"
   class="settings-slider {className}"
 />

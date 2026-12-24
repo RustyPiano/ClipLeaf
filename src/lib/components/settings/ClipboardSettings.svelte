@@ -15,15 +15,13 @@
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
-  import type { Settings, StorageUsage } from '$lib/types';
+  import type { SettingsControls, StorageUsage } from '$lib/types';
 
   let {
-    settings = $bindable(),
+    settings,
+    save,
     recentApps = $bindable(),
-  }: {
-    settings: Settings;
-    recentApps: string[];
-  } = $props();
+  }: SettingsControls & { recentApps: string[] } = $props();
 
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
@@ -91,7 +89,7 @@
     checkingLimit = true;
     try {
       if (limit >= settings.maxHistoryItems || (await confirmHistoryShrink(limit))) {
-        settings.maxHistoryItems = limit;
+        void save({ maxHistoryItems: limit });
       }
     } catch (error) {
       toastStore.add(userError(error), 'error');
@@ -117,7 +115,7 @@
         )
           return;
       }
-      settings.historyRetentionDays = days;
+      void save({ historyRetentionDays: days });
     } catch (error) {
       toastStore.add(userError(error), 'error');
     } finally {
@@ -146,13 +144,13 @@
       (app: string) => app.toLowerCase() === trimmed.toLowerCase()
     );
     if (!alreadyListed) {
-      settings.ignoredApps = [...settings.ignoredApps, trimmed];
+      void save({ ignoredApps: [...settings.ignoredApps, trimmed] });
     }
     newIgnoredApp = '';
   }
 
   function removeIgnoredApp(app: string) {
-    settings.ignoredApps = settings.ignoredApps.filter((existing: string) => existing !== app);
+    void save({ ignoredApps: settings.ignoredApps.filter((existing: string) => existing !== app) });
   }
 
   function handleIgnoredAppKeydown(event: KeyboardEvent) {
@@ -168,15 +166,17 @@
       return;
     }
     if (!settings.trackingExcludedDomains.includes(trimmed)) {
-      settings.trackingExcludedDomains = [...settings.trackingExcludedDomains, trimmed];
+      void save({ trackingExcludedDomains: [...settings.trackingExcludedDomains, trimmed] });
     }
     newExcludedDomain = '';
   }
 
   function removeExcludedDomain(domain: string) {
-    settings.trackingExcludedDomains = settings.trackingExcludedDomains.filter(
-      (existing: string) => existing !== domain
-    );
+    void save({
+      trackingExcludedDomains: settings.trackingExcludedDomains.filter(
+        (existing: string) => existing !== domain
+      ),
+    });
   }
 
   const BYTES_PER_MB = 1_000_000;
@@ -234,7 +234,10 @@
           </span>
           <p class="text-xs leading-relaxed text-muted-foreground">{t.ignoreConcealedDesc}</p>
         </div>
-        <Switch id="ignore-concealed" bind:checked={settings.ignoreConcealed} />
+        <Switch
+          id="ignore-concealed"
+          bind:checked={() => settings.ignoreConcealed, (value) => save({ ignoreConcealed: value })}
+        />
       </label>
 
       <label class="flex cursor-pointer items-center justify-between gap-4">
@@ -244,7 +247,10 @@
           </span>
           <p class="text-xs leading-relaxed text-muted-foreground">{t.skipSecretsDesc}</p>
         </div>
-        <Switch id="skip-secrets" bind:checked={settings.skipSecrets} />
+        <Switch
+          id="skip-secrets"
+          bind:checked={() => settings.skipSecrets, (value) => save({ skipSecrets: value })}
+        />
       </label>
     </div>
   </section>
@@ -259,7 +265,12 @@
           </span>
           <p class="text-xs leading-relaxed text-muted-foreground">{t.cleanTrackingLinksDesc}</p>
         </div>
-        <Switch id="clean-tracking-links" bind:checked={settings.cleanTrackingLinks} />
+        <Switch
+          id="clean-tracking-links"
+          bind:checked={
+            () => settings.cleanTrackingLinks, (value) => save({ cleanTrackingLinks: value })
+          }
+        />
       </label>
 
       {#if settings.cleanTrackingLinks}
@@ -407,7 +418,9 @@
           onchange={(event) => {
             textSizeInvalid = !event.currentTarget.validity.valid;
             if (textSizeInvalid) return;
-            settings.maxTextBytes = Math.round(event.currentTarget.valueAsNumber * BYTES_PER_MB);
+            void save({
+              maxTextBytes: Math.round(event.currentTarget.valueAsNumber * BYTES_PER_MB),
+            });
           }}
         />
       </div>
@@ -444,7 +457,7 @@
             imageSizeInvalid =
               !Number.isInteger(value) ||
               (value !== 0 && (value < IMAGE_DIMENSION.min || value > IMAGE_DIMENSION.max));
-            if (!imageSizeInvalid) settings.maxImageDimension = value;
+            if (!imageSizeInvalid) void save({ maxImageDimension: value });
           }}
         />
       </div>

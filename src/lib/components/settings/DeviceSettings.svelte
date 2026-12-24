@@ -68,11 +68,6 @@
     };
   });
 
-  export function hideDialogs() {
-    pairing = null;
-    nameDialog.close();
-  }
-
   function start(mode: 'show' | 'enter') {
     failure = '';
     pairing = mode;

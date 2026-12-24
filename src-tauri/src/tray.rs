@@ -290,9 +290,17 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
     log::debug!("Menu event: {}", event_id);
 
     match event_id {
-        "open_quickbar" | "clear_non_pinned" => {
+        "open_quickbar" | "clear_non_pinned" | "settings" | "install_update" => {
             let state = app.state::<AppState>();
-            let shown = if event_id == "clear_non_pinned" {
+            let tab = match event_id {
+                "settings" => Some("general"),
+                "install_update" => Some("about"),
+                _ => None,
+            };
+            if tab.is_some() {
+                state.sequence.cancel();
+            }
+            let shown = if event_id != "open_quickbar" {
                 crate::window::show_quickbar_focused(
                     app,
                     &state.quickbar_foreground_window,
@@ -308,6 +316,14 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
             };
             if let Err(e) = shown {
                 log::error!("Failed to show QuickBar from tray: {}", e);
+            } else if let Some(tab) = tab {
+                if let Err(e) = app.emit_to(
+                    crate::window::QUICKBAR_WINDOW_LABEL,
+                    "settings-open-tab",
+                    tab,
+                ) {
+                    log::error!("Failed to open settings: {e}");
+                }
             } else if event_id == "clear_non_pinned" {
                 if let Err(e) = app.emit_to(
                     crate::window::QUICKBAR_WINDOW_LABEL,
@@ -324,12 +340,6 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
         }
 
         "restart_to_update" => app.restart(),
-        "settings" | "install_update" => {
-            let tab = (event_id == "install_update").then_some("about");
-            if let Err(e) = crate::window::open_settings_window(app, tab) {
-                log::error!("Failed to open settings window: {}", e);
-            }
-        }
         "pause_capture" => {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {

@@ -34,6 +34,7 @@
     onchange?: FormEventHandler<HTMLInputElement>;
     onkeydown?: KeyboardEventHandler<HTMLInputElement>;
   } = $props();
+  let draft = $state<string>();
 </script>
 
 <div
@@ -54,12 +55,18 @@
     {max}
     {step}
     {required}
-    {value}
+    value={draft ?? (invalid ? inputElement?.value : value)}
     {disabled}
     aria-invalid={invalid}
     aria-describedby={describedBy}
-    {oninput}
-    {onchange}
+    oninput={(event) => {
+      draft = event.currentTarget.value;
+      oninput?.(event);
+    }}
+    onchange={(event) => {
+      draft = undefined;
+      onchange?.(event);
+    }}
     {onkeydown}
     class={[
       'settings-number settings-input-bare h-full min-w-0 flex-1 bg-transparent pl-2.5 text-right text-sm tabular-nums text-foreground focus:outline-none disabled:cursor-not-allowed',

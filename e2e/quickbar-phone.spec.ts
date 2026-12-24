@@ -41,7 +41,6 @@ test.describe('phone', () => {
     await expect(sheet).toHaveCount(0);
     await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(2);
     expect(await calls(page, 'start_phone_link')).toHaveLength(2);
-    expect(await calls(page, 'open_settings_window')).toHaveLength(0);
   });
 
   test('hiding QuickBar closes the QR code and cancels it, also while it is created', async ({

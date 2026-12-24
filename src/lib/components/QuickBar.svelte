@@ -50,7 +50,7 @@
   import PermissionCheck from '$lib/components/PermissionCheck.svelte';
   import Onboarding from '$lib/components/Onboarding.svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import SettingsPage from '../../routes/settings/+page.svelte';
+  import SettingsPage from './settings/SettingsPage.svelte';
   import SelectionPreview from './quickbar/SelectionPreview.svelte';
   import { ArrowDownCircle, PanelRight, Pin, Settings, Smartphone, Sparkles } from 'lucide-svelte';
 
@@ -178,6 +178,7 @@
   }
 
   let settingsTab = $state<string>();
+  let settingsPage = $state<ReturnType<typeof SettingsPage>>();
   let settingsReturnFocus: HTMLElement | null = null;
   let selectionView = $state<SelectionPreview>();
 
@@ -186,7 +187,7 @@
 
   function setSettingsTab(tab?: string) {
     settingsTab = tab;
-    void invoke('set_embedded_settings', { open: tab !== undefined }).catch((error) =>
+    void invoke('set_settings_open', { open: tab !== undefined }).catch((error) =>
       toastStore.add(userError(error), 'error')
     );
   }
@@ -205,20 +206,15 @@
   }
 
   function openSettings(tab = 'general') {
-    if (!onboardingOpen) {
-      const current = document.activeElement;
-      settingsReturnFocus =
-        current instanceof HTMLElement && current.closest('[data-row-editor]') ? current : null;
-      requestQuickbarFocus();
-      hover.disarm();
-      menu = undefined;
-      selectionStore.cancelUse();
-      setSettingsTab(tab);
-      return;
-    }
-    invoke('open_settings_window', { tab }).catch((error) =>
-      toastStore.add(userError(error), 'error')
-    );
+    if (settingsTab !== undefined && settingsPage) return settingsPage.openTab(tab);
+    const current = document.activeElement;
+    settingsReturnFocus =
+      current instanceof HTMLElement && current.closest('[data-row-editor]') ? current : null;
+    requestQuickbarFocus();
+    hover.disarm();
+    menu = undefined;
+    selectionStore.cancelUse();
+    setSettingsTab(tab);
   }
 
   function resetPanel(panel: QuickBarPanel, unfocused = false, preserveFilter = false) {
@@ -754,9 +750,9 @@
     hover.pointerDown(event);
     const target = event.target as Element;
     if (
-      clipboardStore.keepOpen &&
       event.button === 0 &&
-      target.closest('.qb-header, .qb-preview header') &&
+      ((!isLinux && target.closest('.settings-sheet h2, .settings-shell .search')) ||
+        (clipboardStore.keepOpen && target.closest('.qb-header, .qb-preview header'))) &&
       !target.closest('button, input, [role=menu], kbd, span')
     ) {
       event.preventDefault();
@@ -1237,6 +1233,9 @@
           resetPanel(panel, unfocused);
         }
       ),
+      listen<string>('settings-open-tab', ({ payload }) => openSettings(payload), {
+        target: 'main',
+      }),
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-focus-search', focusSearch),
@@ -1319,7 +1318,7 @@
   inert={editorOpen || !!closing}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
-  <div class="contents" inert={!!form}>
+  <div class="contents" inert={!!form || settingsTab !== undefined}>
     {#if clipboardStore.onboardingCompleted}
       <PermissionCheck />
       {#each shortcutFailures as key (key)}
@@ -1623,11 +1622,10 @@
       />
     {/if}
     {#if settingsTab !== undefined}
-      <SettingsPage initialTab={settingsTab} onBack={closeSettings} />
-      <Toast />
+      <SettingsPage bind:this={settingsPage} initialTab={settingsTab} onBack={closeSettings} />
     {/if}
   {/key}
-  {#if onboardingOpen}<Toast />{/if}
+  {#if onboardingOpen || settingsTab !== undefined}<Toast />{/if}
   {#if newsOpen}<WhatsNew onClose={acknowledgeNews} />{/if}
   {#if phoneLink.dialog}<PhoneLinkDialog restoreFocus={focusSearch} />{/if}
 </div>

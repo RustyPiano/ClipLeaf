@@ -37,10 +37,10 @@ use commands::{
     get_diagnostics, get_image_qr, get_image_text, get_pinned_clips, get_recent_clips,
     get_settings, get_storage_usage, get_update_status, hide_quickbar, import_favorites,
     install_update, list_old_backups, migrate_data_location, move_pinned,
-    open_accessibility_settings, open_folder, open_log_folder, open_settings_window, open_url,
-    paste_clip, paste_clips, reorder_pinned, restart_app, reveal_in_folder, search_clips,
-    set_clip_label, set_quickbar_panel, show_quickbar, toggle_pin, undo_delete_clip,
-    update_clip_content, update_settings,
+    open_accessibility_settings, open_folder, open_log_folder, open_url, paste_clip, paste_clips,
+    reorder_pinned, restart_app, reveal_in_folder, search_clips, set_clip_label,
+    set_quickbar_panel, show_quickbar, toggle_pin, undo_delete_clip, update_clip_content,
+    update_settings,
 };
 use paste::CopyWrite;
 use settings::SettingsManager;
@@ -537,7 +537,7 @@ fn main() {
             sequence::resume_paste_sequence,
             sequence::get_paste_progress,
             window::sequence_pointer_inside,
-            window::set_embedded_settings,
+            window::set_settings_open,
             window::set_quickbar_keep_open,
             window::quickbar_target_name,
             window::request_quickbar_focus,
@@ -549,7 +549,6 @@ fn main() {
             create_pinned_clip,
             move_pinned,
             reorder_pinned,
-            open_settings_window,
             hide_quickbar,
             show_quickbar,
             set_quickbar_panel,

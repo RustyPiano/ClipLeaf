@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { calls, expectFixedWindow, expectInternalScroll, useTauriMock } from './tauri-mock';
 
-useTauriMock('settings', () => {
+useTauriMock('main', () => {
   const w = window as any;
   w.failLoad = false;
   w.failSave = false;
@@ -63,6 +63,8 @@ useTauriMock('settings', () => {
       return new Promise<void>((resolve) => {
         w.finishDisable = resolve;
       });
+    if (cmd === 'get_recent_clips' || cmd === 'get_pinned_clips' || cmd === 'shortcut_failures')
+      return [];
     if (cmd === 'get_settings') {
       if (w.failLoad) throw new Error('load unavailable');
       return structuredClone(w.settings);
@@ -159,46 +161,57 @@ useTauriMock('settings', () => {
         });
       }
       if (w.failSave) throw new Error('save unavailable');
-      const next = args.settings;
+      const next = args.settings
+        ? { ...w.settings, ...args.settings }
+        : {
+            ...w.settings,
+            historyRetentionDays: 0,
+            pinnedShortcut: null,
+            previousShortcut: null,
+          };
       if (
         next?.previousShortcut &&
         [next.globalShortcut, next.pinnedShortcut].includes(next.previousShortcut)
       )
         throw new Error('Shortcut cannot match another shortcut');
-      return {
-        settings: args.settings ?? {
-          ...w.settings,
-          historyRetentionDays: 0,
-          pinnedShortcut: null,
-          previousShortcut: null,
-        },
-        warning: null,
-      };
+      w.settings = next;
+      w.emitTestEvent('settings-changed');
+      return { settings: structuredClone(next), warning: null };
     }
     return null;
   };
 });
 
+async function openSettings(page: Page) {
+  await page.goto('/');
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  await page.getByRole('button', { name: /^(Settings|设置)$/ }).click();
+  await expect(page.locator('.settings-shell')).toBeVisible();
+}
+
 test('failed settings load cannot expose or save invented defaults; retry reads backend', async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    (window as any).failLoad = true;
-  });
   await page.goto('/');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.failLoad = true;
+    w.emitTestEvent('quickbar-opened');
+    w.emitTestEvent('settings-open-tab', 'general');
+  });
+  await expect(page.getByRole('button', { name: 'Re-check', exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Open favorites' })).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).failLoad = false;
   });
-  await page.getByRole('button', { name: '重新检查', exact: true }).click();
+  await page.getByRole('button', { name: 'Re-check', exact: true }).click();
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await expect(page.getByRole('group', { name: 'Open favorites' })).toBeVisible();
-  await page.waitForTimeout(500);
   expect(await calls(page, 'update_settings')).toEqual([]);
 });
 
 test('changes save automatically and a rejected save reverts the control', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   const autostart = page.locator('#enable-autostart');
   await autostart.check();
   await expect
@@ -206,20 +219,40 @@ test('changes save automatically and a rejected save reverts the control', async
       (await calls(page, 'update_settings')).map((c) => c.args.settings.enableAutostart)
     )
     .toEqual([true]);
-  await expect(page.locator('aside [role=status]')).toBeEmpty();
+  await expect(page.locator('.settings-shell aside [role=status]')).toBeEmpty();
 
   await page.evaluate(() => {
     (window as any).failSave = true;
   });
-  await autostart.uncheck();
+  await autostart.click();
   await expect(page.getByText('Failed to save', { exact: true })).toBeVisible();
   await expect(autostart).toBeChecked();
+});
+
+test('rapid changes submit only the edited field and keep both values', async ({ page }) => {
+  await openSettings(page);
+  await page.evaluate(() => ((window as any).holdSave = true));
+  const autostart = page.locator('#enable-autostart');
+  await autostart.check();
+  await page.waitForFunction(() => !!(window as any).finishSave);
+  await page.locator('.settings-shell summary').click();
+  const labels = page.locator('#tray-labels-only');
+  await labels.check();
+  await expect(autostart).toBeChecked();
+  await page.evaluate(() => (window as any).finishSave());
+  await expect(page.locator('.settings-shell aside [role=status]')).toBeEmpty();
+  expect((await calls(page, 'update_settings')).map((call) => call.args)).toEqual([
+    { settings: { enableAutostart: true } },
+    { settings: { trayLabelsOnly: true } },
+  ]);
+  await expect(autostart).toBeChecked();
+  await expect(labels).toBeChecked();
 });
 
 test('reset delegates defaults to backend and keeps the saved value on failure', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const shortcut = page.getByRole('group', { name: 'Open favorites' });
   await shortcut.getByRole('button').click();
@@ -257,7 +290,7 @@ test('data path errors allow retry and folder errors are shown', async ({ page }
   await page.addInitScript(() => {
     (window as any).failDataPath = true;
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Could not read the storage location');
   const openFolder = page.getByRole('button', { name: 'Open folder', exact: true });
@@ -274,22 +307,22 @@ test('data path errors allow retry and folder errors are shown', async ({ page }
 });
 
 test('storage errors can be retried without switching tabs', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.evaluate(() => ((window as any).failUsage = true));
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
-  const failure = page.locator('main').getByRole('alert');
+  const failure = page.locator('.settings-shell main').getByRole('alert');
   await expect(failure).toBeVisible();
   await page.evaluate(() => ((window as any).failUsage = false));
   await failure.getByRole('button', { name: 'Re-check' }).click();
   await expect(failure).toHaveCount(0);
-  await expect(page.locator('main')).toContainText('4.0 KB');
+  await expect(page.locator('.settings-shell main')).toContainText('4.0 KB');
 });
 
 test('old backup controls appear only when backups exist', async ({ page }) => {
   await page.addInitScript(() => {
     (window as any).backups = [{ name: 'history.db.old', bytes: 128 }];
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   await expect(page.getByText('history.db.old')).toBeVisible();
   await expect(page.getByText(/They may contain deleted content/)).toBeVisible();
@@ -304,7 +337,7 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
     await page.addInitScript((value) => {
       Object.defineProperty(navigator, 'userAgent', { get: () => value });
     }, platform);
-    await page.goto('/');
+    await openSettings(page);
     await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
     const app = page.getByPlaceholder('App name, e.g. 1Password');
     if (platform === 'Linux') {
@@ -343,11 +376,48 @@ for (const platform of ['Mac', 'Windows', 'Linux']) {
   });
 }
 
+test('settings refresh keeps an unfinished number and updates other controls', async ({ page }) => {
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
+  await page.locator('summary').filter({ hasText: 'Size limits' }).click();
+  const size = page.locator('#max-image-dimension');
+  await size.fill('1234');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.settings.maxImageDimension = 2048;
+    w.settings.skipSecrets = false;
+    w.emitTestEvent('settings-changed');
+  });
+  await expect(page.locator('#skip-secrets')).not.toBeChecked();
+  await expect(size).toHaveValue('1234');
+  expect(await calls(page, 'update_settings')).toEqual([]);
+  await size.press('Tab');
+  await expect
+    .poll(() => calls(page, 'update_settings'))
+    .toEqual([{ cmd: 'update_settings', args: { settings: { maxImageDimension: 1234 } } }]);
+});
+
+test('tray slider previews input and saves on change', async ({ page }) => {
+  await openSettings(page);
+  await page.locator('.settings-shell summary').click();
+  const slider = page.locator('#tray-text-length');
+  await slider.evaluate((el: HTMLInputElement) => {
+    el.value = '90';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(page.getByText('90', { exact: true })).toBeVisible();
+  expect(await calls(page, 'update_settings')).toEqual([]);
+  await slider.dispatchEvent('change');
+  await expect
+    .poll(() => calls(page, 'update_settings'))
+    .toEqual([{ cmd: 'update_settings', args: { settings: { trayTextLength: 90 } } }]);
+});
+
 test('size inputs keep typed values and invalid fields are not saved', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'userAgent', { get: () => 'Linux' });
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   await page
     .locator('summary')
@@ -385,11 +455,10 @@ test('size inputs keep typed values and invalid fields are not saved', async ({ 
 });
 
 test('image size enforces the backend bounds and uses the app language', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByText('简体中文', { exact: true }).click();
   await page.getByRole('button', { name: '记录', exact: true }).click();
-  await page.clock.install();
   await page
     .locator('summary')
     .filter({ hasText: /Size limits|容量限制/ })
@@ -402,14 +471,12 @@ test('image size enforces the backend bounds and uses the app language', async (
     await imageSize.press('Tab');
     await expect(imageSize).toHaveValue(value);
     await expect(imageSize).toHaveAccessibleDescription('请输入 512～16384，或输入 0 保留原尺寸。');
-    await page.clock.runFor(500);
     expect(await saves()).toHaveLength(before);
   }
   for (const value of [512, 16384, 0]) {
     await imageSize.fill(String(value));
     await imageSize.press('Tab');
     await expect(imageSize).toHaveAttribute('aria-invalid', 'false');
-    await page.clock.runFor(500);
     await expect
       .poll(async () => (await saves()).at(-1)?.args.settings.maxImageDimension)
       .toBe(value);
@@ -418,22 +485,22 @@ test('image size enforces the backend bounds and uses the app language', async (
 
 test('a slow save keeps narrow settings in place', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 450 });
-  await page.goto('/');
+  await openSettings(page);
   await page.evaluate(() => ((window as any).holdSave = true));
   const sheet = page.locator('.settings-sheet');
   const before = await sheet.boundingBox();
   await page.locator('#enable-autostart').check();
   await page.waitForFunction(() => !!(window as any).finishSave);
-  await expect(page.locator('aside [role=status]')).toBeVisible();
+  await expect(page.locator('.settings-shell aside [role=status]')).toBeVisible();
   expect(await sheet.boundingBox()).toEqual(before);
   await page.evaluate(() => (window as any).finishSave());
-  await expect(page.locator('aside [role=status]')).toBeEmpty();
+  await expect(page.locator('.settings-shell aside [role=status]')).toBeEmpty();
   expect(await sheet.boundingBox()).toEqual(before);
 });
 
 test('sidebar changes without fading and only announces active saves', async ({ page }) => {
-  await page.goto('/');
-  const sidebar = page.locator('aside');
+  await openSettings(page);
+  const sidebar = page.locator('.settings-shell aside');
   await expect(sidebar.getByRole('status')).toBeEmpty();
   const general = sidebar.getByRole('button', { name: 'General' });
   const about = sidebar.getByRole('button', { name: 'About' });
@@ -446,7 +513,7 @@ test('sidebar changes without fading and only announces active saves', async ({ 
 });
 
 test('shortcut buttons accept Space and Enter, Escape keeps the binding', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const open = page.locator('#globalShortcut-record');
   await expect(page.getByRole('button', { name: 'Clear', exact: true })).toHaveCount(0);
@@ -466,7 +533,7 @@ test('Open favorites rejects Command Shift P and restores the previous shortcut'
     Object.defineProperty(navigator, 'userAgent', { get: () => 'Mac' });
     (window as any).settings.pinnedShortcut = 'CommandOrControl+Shift+F';
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const favorites = page.getByRole('group', { name: 'Open favorites' });
   const offsets = () =>
@@ -501,7 +568,7 @@ test('Chinese recorders reject QuickBar settings and numbered slots without savi
   await page.addInitScript(() => {
     (window as any).settings.locale = 'zh-CN';
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: '快捷键', exact: true }).click();
   for (const [field, key, action] of [
     ['globalShortcut', 'Control+,', '设置'],
@@ -517,7 +584,7 @@ test('Chinese recorders reject QuickBar settings and numbered slots without savi
 });
 
 test('shortcut recording ignores a modifier alone and records the main key', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await page.locator('#globalShortcut-record').click();
   await page.keyboard.down('Control');
@@ -534,7 +601,7 @@ test('shortcut recording ignores a modifier alone and records the main key', asy
 });
 
 test('clicking search ends shortcut recording before the first keystroke', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await page.locator('#globalShortcut-record').click();
   const search = page.getByPlaceholder('Search settings');
@@ -549,7 +616,7 @@ test('clicking search ends shortcut recording before the first keystroke', async
 test('ordinary keys keep the recorder open and a function key works on its own', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const favorites = page.getByRole('group', { name: 'Open favorites' });
   await favorites.getByRole('button').click();
@@ -566,38 +633,21 @@ test('ordinary keys keep the recorder open and a function key works on its own',
 });
 
 test('leaving settings restores shortcuts even while disable is pending', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await page.evaluate(() => {
     (window as any).holdDisable = true;
   });
   await page.locator('#globalShortcut-record').click();
   await expect(page.locator('#globalShortcut-record')).toHaveText('Press shortcut');
-  await page.evaluate(async () => {
-    await (window as any).__TAURI_INTERNALS__.invoke('plugin:event|emit', {
-      event: 'settings-hidden',
-    });
-  });
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+  await expect(page.locator('.settings-shell')).toHaveCount(0);
   expect(
     await page.evaluate(() =>
       (window as any).calls.some((c: any) => c.cmd === 'enable_global_shortcut')
     )
   ).toBe(false);
   await page.evaluate(() => (window as any).finishDisable());
-  await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
-  await expect(page.locator('#globalShortcut-record')).toHaveAttribute('aria-pressed', 'false');
-});
-
-test('native hidden event and blur restore a recording only once', async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
-  await page.locator('#globalShortcut-record').click();
-  await page.evaluate(async () => {
-    await (window as any).__TAURI_INTERNALS__.invoke('plugin:event|emit', {
-      event: 'settings-hidden',
-    });
-    window.dispatchEvent(new Event('blur'));
-  });
   await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
 });
 
@@ -608,7 +658,7 @@ test('segments slide on selection and snap on resize, theme reveal and reduced m
   await page.addInitScript(() => {
     (window as any).settings.historyRetentionDays = 1;
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   const group = page.locator('#history-retention');
   const indicator = page.locator('#history-retention > span');
@@ -648,7 +698,7 @@ test('segments slide on selection and snap on resize, theme reveal and reduced m
 test('native radios support arrow navigation and saved locale updates document language', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'General', exact: true }).click();
   const english = page.getByRole('radio', { name: 'English', exact: true });
   await english.focus();
@@ -658,7 +708,7 @@ test('native radios support arrow navigation and saved locale updates document l
 });
 
 test('destructive confirmation focuses Cancel and Escape cancels', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
@@ -670,7 +720,7 @@ test('destructive confirmation focuses Cancel and Escape cancels', async ({ page
 test('migration dialog focuses Cancel, Escape cancels and screenshots cover backup deletion', async ({
   page,
 }, info) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   await page.getByRole('button', { name: 'Change location', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Confirm data migration' });
@@ -687,20 +737,23 @@ test('migration dialog focuses Cancel, Escape cancels and screenshots cover back
   ).toBe(false);
 });
 
-test('settings-open-tab switches the visible page', async ({ page }) => {
+test('tray opens General and About in QuickBar', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('#enable-autostart')).toBeVisible();
-  await page.evaluate(async () => {
-    await (window as any).__TAURI_INTERNALS__.invoke('plugin:event|emit', {
-      event: 'settings-open-tab',
-      payload: 'about',
-    });
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitTestEvent('quickbar-opened');
+    w.emitTestEvent('settings-open-tab', 'general');
   });
-  await expect(page.locator('#auto-check-updates')).toBeVisible();
+  const title = page.locator('.settings-shell h2');
+  await expect(title).toHaveText('General');
+  await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'about'));
+  await expect(title).toHaveText('About');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('combobox')).toBeFocused();
 });
 
 test('retention changes confirm expiration before updating settings', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   const retention = page.locator('#history-retention');
   const unlimited = retention.getByRole('radio', { name: 'No time limit', exact: true });
@@ -724,7 +777,7 @@ test('retention changes confirm expiration before updating settings', async ({ p
 });
 
 test('history limit validates on commit and confirms deletions before saving', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   await page.locator('summary').filter({ hasText: 'Size limits' }).click();
   const limit = page.locator('#max-items');
@@ -734,7 +787,6 @@ test('history limit validates on commit and confirms deletions before saving', a
     await expect(limit).toHaveAccessibleDescription('Enter a whole number from 1 to 10000.');
   }
   await limit.fill('1');
-  await page.waitForTimeout(500);
   expect(await calls(page, 'update_settings')).toEqual([]);
 
   await limit.press('Tab');
@@ -742,7 +794,6 @@ test('history limit validates on commit and confirms deletions before saving', a
   await expect(dialog).toContainText('The oldest 1 non-favorite items will be deleted now.');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(limit).toHaveValue('321');
-  await page.waitForTimeout(500);
   expect(await calls(page, 'update_settings')).toEqual([]);
 
   await limit.fill('1');
@@ -761,7 +812,7 @@ test('history limit validates on commit and confirms deletions before saving', a
 });
 
 test('a reset confirmed while a save is in flight runs after it', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.evaluate(() => {
     (window as any).holdSave = true;
   });
@@ -776,9 +827,9 @@ test('a reset confirmed while a save is in flight runs after it', async ({ page 
 });
 
 test('About keeps updates beside the version and groups diagnostic actions', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'About', exact: true }).click();
-  const row = page.locator('main div:has(> img)').filter({ hasText: 'v2.5.3' });
+  const row = page.locator('.settings-shell main div:has(> img)').filter({ hasText: 'v2.5.3' });
   const github = row.getByRole('button', { name: 'GitHub' });
   await expect(row.locator('p').filter({ has: page.getByText('GitHub') })).toContainText(
     'Clipboard manager ·'
@@ -811,9 +862,9 @@ test('an installed update keeps the restart button after switching tabs', async 
     const w = window as any;
     w.update = { ...w.update, available: true, latestVersion: '2.6.0' };
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'About', exact: true }).click();
-  const row = page.locator('main div:has(> img)').filter({ hasText: 'v2.5.3' });
+  const row = page.locator('.settings-shell main div:has(> img)').filter({ hasText: 'v2.5.3' });
   await expect(row.getByText('Update available 2.6.0')).toBeVisible();
   await row.getByRole('button', { name: 'Install update', exact: true }).click();
   const restart = row.getByRole('button', { name: 'Restart now', exact: true });
@@ -826,19 +877,17 @@ test('an installed update keeps the restart button after switching tabs', async 
 
 test('wheel scrolling stays inside the settings page', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 360 });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   await expectFixedWindow(page);
-  await expectInternalScroll(page.locator('.settings-shell'), page.locator('main'));
+  await expectInternalScroll(page.locator('.settings-shell'), page.locator('.settings-shell main'));
 });
 
-test('tabs restore their own scroll position and a shortcut conflict opens the requested recorder', async ({
-  page,
-}) => {
+test('tabs restore their own scroll position', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 360 });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
-  const content = page.locator('main');
+  const content = page.locator('.settings-shell main');
   const previousScroll = await content.evaluate((main) => {
     main.scrollTop = 90;
     return main.scrollTop;
@@ -848,11 +897,6 @@ test('tabs restore their own scroll position and a shortcut conflict opens the r
   await expect.poll(() => content.evaluate((main) => main.scrollTop)).toBe(0);
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
   await expect.poll(() => content.evaluate((main) => main.scrollTop)).toBe(previousScroll);
-  await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'pinnedShortcut'));
-  await expect(page.locator('#pinnedShortcut-record')).toBeFocused();
-  await expect(page.locator('#pinnedShortcut-record')).toHaveText('Press shortcut');
-  await page.keyboard.press('Escape');
-  await expect.poll(async () => (await calls(page, 'enable_global_shortcut')).length).toBe(1);
 });
 
 test('QuickBar privacy changes preserve local edits without enabling automatic paste again', async ({
@@ -861,10 +905,9 @@ test('QuickBar privacy changes preserve local edits without enabling automatic p
   await page.addInitScript(() =>
     Object.defineProperty(navigator, 'userAgent', { get: () => 'Mac' })
   );
-  await page.goto('/');
+  await openSettings(page);
   await expect(page.getByRole('button', { name: 'Open System Settings' })).toBeVisible();
   await page.getByRole('button', { name: 'Clipboard', exact: true }).click();
-  await page.clock.install();
   await page.locator('#skip-secrets').uncheck();
   await page.evaluate(() => {
     const w = window as any;
@@ -876,14 +919,9 @@ test('QuickBar privacy changes preserve local edits without enabling automatic p
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0);
   await expect(page.getByRole('radio', { name: 'Copy', exact: true })).toBeChecked();
-  await page.clock.runFor(500);
-  await expect
-    .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings)
-    .toMatchObject({
-      autoPaste: false,
-      ignoredApps: ['Notes'],
-      skipSecrets: false,
-    });
+  expect(await calls(page, 'update_settings')).toEqual([
+    { cmd: 'update_settings', args: { settings: { skipSecrets: false } } },
+  ]);
 });
 
 test('returning to About restores a pending download with known or unknown total size', async ({
@@ -898,12 +936,12 @@ test('returning to About restores a pending download with known or unknown total
       progress: { downloaded: 700, total: 1000 },
     };
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'About', exact: true }).click();
   await expect(page.getByText('Downloading 70%')).toBeVisible();
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('button', { name: 'About', exact: true }).click();
-  const bar = page.locator('main div:has(> img)').getByRole('progressbar');
+  const bar = page.locator('.settings-shell main div:has(> img)').getByRole('progressbar');
   await expect(bar).toHaveAttribute('value', '70');
   await expect(page.getByRole('button', { name: 'Install update', exact: true })).toHaveCount(0);
   await page.evaluate(() =>
@@ -925,13 +963,13 @@ test('returning to About restores a pending download with known or unknown total
 test('a new shortcut saves before restoring shortcuts even if another save is pending', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.evaluate(() => {
     (window as any).holdSave = true;
   });
   await page.locator('#enable-autostart').check();
   await expect.poll(async () => (await calls(page, 'update_settings')).length).toBe(1);
-  const saving = page.locator('aside [role=status]');
+  const saving = page.locator('.settings-shell aside [role=status]');
   await expect(saving).toHaveText('Saving');
   await expect(saving.locator('svg')).toBeVisible();
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
@@ -961,9 +999,21 @@ test('a new shortcut saves before restoring shortcuts even if another save is pe
 
 test.describe('Devices', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    await openSettings(page);
     await page.getByRole('button', { name: 'Devices' }).click();
     await expect(page.getByRole('button', { name: 'Add computer' })).toBeVisible();
+  });
+
+  test('pairing survives window blur and refocus', async ({ page }) => {
+    await page.getByRole('button', { name: 'Add computer' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    expect(await calls(page, 'cancel_pairing')).toEqual([]);
   });
 
   test('one-time code expires, regenerates and cancels on close or window hide', async ({
@@ -992,7 +1042,7 @@ test.describe('Devices', () => {
     await expect.poll(() => calls(page, 'cancel_pairing')).toHaveLength(1);
     await add.click();
     await expect(dialog).toContainText('5678 ABCD 2345');
-    await page.evaluate(() => (window as any).emitTestEvent('settings-hidden'));
+    await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
     await expect(dialog).toBeHidden();
     await expect.poll(() => calls(page, 'cancel_pairing')).toHaveLength(2);
   });
@@ -1172,7 +1222,9 @@ test.describe('Devices', () => {
       await expect(menu.getByRole('menuitem').first()).toBeFocused();
       const close = await menu.evaluate(async (el) => {
         await Promise.all(el.getAnimations().map((animation) => animation.finished));
-        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
         await new Promise(requestAnimationFrame);
         const inert = el.hasAttribute('inert');
         const blocked = getComputedStyle(el).pointerEvents === 'none';
@@ -1195,33 +1247,28 @@ test.describe('Devices', () => {
     }
   });
 
-  test('a phone connects without paired computers, closes on hide and disconnects', async ({
+  test('a phone connects without paired computers, survives blur and disconnects', async ({
     page,
   }) => {
     const connect = page.getByRole('button', { name: 'Connect phone' });
     await expect(connect).toHaveCount(1);
     await connect.click();
-    const dialog = page.locator('main');
+    const dialog = page.locator('.settings-shell main');
     await expect(dialog.getByRole('img', { name: 'QR code to connect your phone' })).toBeVisible();
     await expect(dialog).toContainText('Scan with your phone camera');
-    await page.keyboard.press('Escape');
-    await expect(dialog.getByRole('img')).toBeHidden();
-    await expect(page.getByRole('textbox', { name: 'Search settings' })).toBeFocused();
-    await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(1);
-    await connect.click();
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+    });
     await expect(dialog.getByRole('img')).toBeVisible();
-    await page.evaluate(() => (window as any).emitTestEvent('settings-hidden'));
-    await expect(dialog.getByRole('img')).toBeHidden();
-    await expect.poll(() => calls(page, 'cancel_phone_link')).toHaveLength(2);
-    await connect.click();
-    await expect(dialog.getByRole('img')).toBeVisible();
+    expect(await calls(page, 'cancel_phone_link')).toHaveLength(0);
     await page.evaluate(() => (window as any).connectPhone('iPhone'));
     await expect(dialog.getByRole('img')).toBeHidden();
     await expect(page.getByRole('status').filter({ hasText: 'Connected to iPhone' })).toBeVisible();
     const disconnect = page.getByRole('button', { name: 'Disconnect', exact: true });
     await expect(disconnect).toBeFocused();
     await expect(connect).toHaveAttribute('aria-current', 'page');
-    expect(await calls(page, 'cancel_phone_link')).toHaveLength(2);
+    expect(await calls(page, 'cancel_phone_link')).toHaveLength(0);
     await disconnect.click();
     await expect(dialog.getByRole('button', { name: 'Connect phone' })).toBeFocused();
     expect(await calls(page, 'disconnect_phone')).toHaveLength(1);
@@ -1247,7 +1294,7 @@ test.describe('Devices', () => {
     await expect(add).toBeVisible();
     await expect(connect).toBeVisible();
     await connect.click();
-    const dialog = page.locator('main');
+    const dialog = page.locator('.settings-shell main');
     await expect(dialog.getByRole('alert')).toHaveText('Couldn’t create the QR code. Try again.');
     await page.evaluate(() => ((window as any).phoneLinkError = null));
     await dialog.getByRole('button', { name: 'Try again' }).click();
@@ -1300,9 +1347,9 @@ test.describe('Devices', () => {
       w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
     });
     await expect(page.getByText('Connected', { exact: true })).toHaveCount(2);
-    expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
-      true
-    );
+    expect(
+      await page.locator('.settings-shell main').evaluate((el) => el.scrollWidth <= el.clientWidth)
+    ).toBe(true);
     for (const [from, to] of [
       ['MacBook Pro', 'Work Mac'],
       ['Office PC', 'Desktop'],
@@ -1387,19 +1434,18 @@ test('screenshots cover the devices page with a phone and the QR code', async ({
     const w = window as any;
     w.settings.locale = 'zh-CN';
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: '同步电脑', exact: true }).click();
-  const connect = page.locator('aside').getByRole('button', { name: '连接手机' });
+  const connect = page.locator('.settings-shell aside').getByRole('button', { name: '连接手机' });
   await expect(connect).toBeVisible();
   await page.screenshot({ path: info.outputPath('settings-devices-phone-empty.png') });
   await connect.click();
-  const dialog = page.locator('main');
+  const dialog = page.locator('.settings-shell main');
   await expect(dialog.getByRole('img', { name: '扫码连接手机' })).toBeVisible();
   await page.screenshot({
     path: info.outputPath('settings-devices-phone-qr.png'),
     animations: 'disabled',
   });
-  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '同步电脑', exact: true }).click();
   await expect(dialog.getByRole('img', { name: '扫码连接手机' })).toBeHidden();
   await connect.click();
@@ -1448,7 +1494,7 @@ test('screenshots cover the devices page with a phone and the QR code', async ({
 });
 
 test('paste previous shortcut records, rejects duplicates and clears', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const previous = page.getByRole('group', { name: 'Paste previous item' });
   await expect(previous.getByText('Not set')).toBeVisible();
@@ -1465,10 +1511,13 @@ test('paste previous shortcut records, rejects duplicates and clears', async ({ 
   await previous.getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(previous.getByText('Not set')).toBeVisible();
   await expect
-    .poll(async () =>
-      (await calls(page, 'update_settings')).map((call) => call.args.settings.previousShortcut)
-    )
-    .toEqual([null, 'F9', 'F10', null]);
+    .poll(async () => (await calls(page, 'update_settings')).map((call) => call.args.settings))
+    .toEqual([
+      { pinnedShortcut: 'F10' },
+      { previousShortcut: 'F9' },
+      { previousShortcut: 'F10' },
+      { previousShortcut: null },
+    ]);
 });
 
 test('storage image cleanup shows breakdown, disables empty ranges, cleans with progress and refreshes', async ({
@@ -1493,7 +1542,7 @@ test('storage image cleanup shows breakdown, disables empty ranges, cleans with 
     ];
     w.holdCleanImages = true;
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   await expect(page.getByText('256.0 MB', { exact: true })).toBeVisible();
   await expect(page.getByText('Received files', { exact: true })).toBeVisible();
@@ -1547,7 +1596,7 @@ test('storage image cleanup shows breakdown, disables empty ranges, cleans with 
 test('storage image cleanup handles empty state and backend errors without faking success', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   await page.getByRole('button', { name: 'Clean images', exact: true }).click();
   await expect(page.getByText('No non-favorite images to clean.')).toBeVisible();
@@ -1589,7 +1638,7 @@ test('screenshots cover storage totals and skipped file favorites', async ({ pag
     });
   });
   await page.setViewportSize({ width: 640, height: 640 });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   await expect(page.getByText('14.0 KB', { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('settings-storage-usage.png') });
@@ -1602,7 +1651,7 @@ test('screenshots cover storage totals and skipped file favorites', async ({ pag
 
 test('screenshots cover theme reveal from pointer and keyboard', async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'General', exact: true }).click();
   test.skip(!(await page.evaluate(() => typeof document.startViewTransition === 'function')));
   const root = page.locator('html');
@@ -1640,7 +1689,7 @@ test('screenshots cover theme reveal from pointer and keyboard', async ({ page }
 
 test('theme changes from other windows apply without being written back', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await openSettings(page);
   const root = page.locator('html');
   await expect(root).toHaveClass(/dark/);
   await page.evaluate(() => {
@@ -1668,7 +1717,7 @@ test('theme changes immediately with reduced motion or without View Transitions'
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'General', exact: true }).click();
   const root = page.locator('html');
   await page.evaluate(() => {
@@ -1682,20 +1731,20 @@ test('theme changes immediately with reduced motion or without View Transitions'
       };
   });
   await page.getByText('Dark', { exact: true }).click();
-  await expect(root).toHaveClass('dark');
+  await expect(root).toHaveClass(/\bdark\b/);
   await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
   await page.evaluate(() =>
     window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'system' }))
   );
   await expect(root).not.toHaveClass(/dark/);
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(root).toHaveClass('dark');
+  await expect(root).toHaveClass(/\bdark\b/);
   expect(await page.evaluate(() => (window as any).transitions)).toBe(0);
   await page.evaluate(() =>
     Object.defineProperty(document, 'startViewTransition', { value: undefined })
   );
   await page.getByText('Pink', { exact: true }).click();
-  await expect(root).toHaveClass('light-pink');
+  await expect(root).toHaveClass(/\blight-pink\b/);
 });
 
 test('screenshots cover all settings tabs in light, dark, storage cleanup states and narrow window', async ({
@@ -1744,8 +1793,8 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
     });
   });
 
-  await page.setViewportSize({ width: 860, height: 640 });
-  await page.goto('/');
+  await page.setViewportSize({ width: 820, height: 600 });
+  await openSettings(page);
   await expect(page.locator('#enable-autostart')).toBeVisible();
 
   const tabs = [
@@ -1769,7 +1818,7 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
 
   const palettes = new Set<string>();
   async function checkPalette() {
-    const markers = page.locator('main [class*="--usage-"]');
+    const markers = page.locator('.settings-shell main [class*="--usage-"]');
     await expect(markers).toHaveCount(8);
     const colors = await markers.evaluateAll((elements) =>
       elements.map((el) => getComputedStyle(el).backgroundColor)
@@ -1788,7 +1837,10 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
       if (tab.id === 'devices')
         await expect(page.getByRole('switch', { name: '共享剪贴板' })).toBeVisible();
       if (tab.id === 'about') await expect(page.getByText('v2.5.3')).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`settings-${tab.id}-${theme}.png`) });
+      await page.screenshot({
+        path: testInfo.outputPath(`settings-${tab.id}-${theme}.png`),
+        animations: 'disabled',
+      });
     }
   }
 
@@ -1819,9 +1871,9 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
   await page.setViewportSize({ width: 480, height: 560 });
   for (const tab of tabs) {
     await page.getByRole('button', { name: tab.label, exact: true }).click();
-    expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
-      true
-    );
+    expect(
+      await page.locator('.settings-shell main').evaluate((el) => el.scrollWidth <= el.clientWidth)
+    ).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`settings-narrow-${tab.id}.png`) });
     if (tab.id === 'shortcuts') {
       for (const field of ['globalShortcut', 'pinnedShortcut', 'previousShortcut']) {
@@ -1848,7 +1900,7 @@ for (const [platform, visible] of [
     await page.addInitScript((value) => {
       Object.defineProperty(navigator, 'userAgent', { get: () => value });
     }, platform);
-    await page.goto('/');
+    await openSettings(page);
     await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
     const toggle = page.locator('#win-v-opens-quickbar');
     if (visible) {
@@ -1877,7 +1929,7 @@ test('Win+V switch uses Chinese labels on Windows', async ({ page }) => {
     Object.defineProperty(navigator, 'userAgent', { get: () => 'Windows NT 10.0' });
     (window as any).settings.locale = 'zh-CN';
   });
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: '快捷键', exact: true }).click();
   await expect(page.getByText('用 Win+V 打开', { exact: true })).toBeVisible();
   await expect(page.getByText('代替系统剪贴板历史，关闭后恢复', { exact: true })).toBeVisible();
@@ -1886,17 +1938,17 @@ test('Win+V switch uses Chinese labels on Windows', async ({ page }) => {
 test('settings search, capture pause and yearly expiration use the stored settings', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openSettings(page);
   const search = page.getByRole('textbox', { name: 'Search settings' });
   await search.press('ArrowDown');
-  await expect(page.locator('aside [aria-current]')).toHaveText('Shortcuts');
+  await expect(page.locator('.settings-shell aside [aria-current]')).toHaveText('Shortcuts');
   await search.press('Enter');
-  await expect(page.locator('aside [aria-current]')).toBeFocused();
+  await expect(page.locator('.settings-shell aside [aria-current]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(page.locator('aside [aria-current]')).toHaveText('Clipboard');
-  await expect(page.locator('aside [aria-current]')).toBeFocused();
+  await expect(page.locator('.settings-shell aside [aria-current]')).toHaveText('Clipboard');
+  await expect(page.locator('.settings-shell aside [aria-current]')).toBeFocused();
   await search.fill('retention');
-  await expect(page.locator('aside [aria-current]')).toHaveText('Clipboard');
+  await expect(page.locator('.settings-shell aside [aria-current]')).toHaveText('Clipboard');
   const pause = page.locator('#pause-recording');
   await expect(pause).toBeChecked();
   await pause.uncheck();
@@ -1927,7 +1979,7 @@ test('cleanup keeps unchecked photos, supports undo and survives switching pages
   await page.route('**/clip/thumb/**', (route) =>
     route.fulfill({ path: 'src/assets/practice.jpg', contentType: 'image/jpeg' })
   );
-  await page.goto('/');
+  await openSettings(page);
   const storage = page.getByRole('button', { name: 'Storage', exact: true });
   await storage.click();
   await page.getByRole('button', { name: 'Clean images', exact: true }).click();
@@ -1960,7 +2012,7 @@ test('cleanup keeps unchecked photos, supports undo and survives switching pages
 });
 
 test('migration invalidates a stale source and opens the current directory', async ({ page }) => {
-  await page.goto('/');
+  await openSettings(page);
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
   await page.getByRole('button', { name: 'Change location', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Confirm data migration' });

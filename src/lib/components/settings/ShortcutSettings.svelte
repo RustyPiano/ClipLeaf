@@ -1,7 +1,6 @@
 <script lang="ts">
   import Switch from '$lib/components/ui/Switch.svelte';
-  import { onDestroy, onMount } from 'svelte';
-  import { listen } from '@tauri-apps/api/event';
+  import { onDestroy, tick } from 'svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -12,15 +11,9 @@
   import { quickbarAction, quickbarLabel, quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { formatShortcut, formatShortcutKey } from '$lib/utils/shortcut';
-  import type { Settings } from '$lib/types';
+  import type { SettingsControls } from '$lib/types';
 
-  let {
-    settings = $bindable(),
-    saveShortcut,
-  }: {
-    settings: Settings;
-    saveShortcut: () => Promise<void>;
-  } = $props();
+  let { settings, save }: SettingsControls = $props();
 
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
@@ -91,33 +84,13 @@
     recording = null;
     recordedKeys = [];
     shortcutTask = shortcutTask
-      .then(async () => {
-        if (value) {
-          settings[field] = value;
-          await saveShortcut();
-        }
-      })
+      .then(() => (value ? save({ [field]: value }) : undefined))
       .finally(() => invoke<void>('enable_global_shortcut'))
       .catch((error) => {
         toastStore.add(userError(error), 'error');
       });
     return shortcutTask;
   }
-
-  onMount(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listen('settings-hidden', () => {
-      void stopRecording();
-    }).then((stop) => {
-      if (disposed) stop();
-      else unlisten = stop;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  });
 
   function handleKeyDown(event: KeyboardEvent) {
     if (!recording || event.isComposing || event.keyCode === 229) return;
@@ -158,7 +131,7 @@
   }
 
   onDestroy(() => {
-    void stopRecording();
+    void tick().then(() => stopRecording());
   });
 </script>
 
@@ -246,7 +219,7 @@
                 aria-label={t.clear}
                 class="absolute right-1 grid size-5 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
                 disabled={!!recording}
-                onclick={() => (settings[field] = null)}
+                onclick={() => save({ [field]: null })}
               >
                 <X class="size-3.5" aria-hidden="true" />
               </button>
@@ -265,7 +238,12 @@
             </span>
             <p class="text-xs leading-snug text-muted-foreground">{t.winVOpensQuickbarDesc}</p>
           </div>
-          <Switch id="win-v-opens-quickbar" bind:checked={settings.winVOpensQuickbar} />
+          <Switch
+            id="win-v-opens-quickbar"
+            bind:checked={
+              () => settings.winVOpensQuickbar, (value) => save({ winVOpensQuickbar: value })
+            }
+          />
         </label>
       {/if}
     {/each}

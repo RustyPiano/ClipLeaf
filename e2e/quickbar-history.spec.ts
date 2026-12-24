@@ -232,10 +232,7 @@ test('opening settings invalidates an unfinished remote paste', async ({ page })
   await page.keyboard.press('Escape');
   await expect(page.getByRole('combobox')).toBeFocused();
   expect(await calls(page, 'paste_clip')).toEqual([]);
-  expect((await calls(page, 'set_embedded_settings')).map((c) => c.args.open)).toEqual([
-    true,
-    false,
-  ]);
+  expect((await calls(page, 'set_settings_open')).map((c) => c.args.open)).toEqual([true, false]);
 });
 
 test('a paused sequence continues only on request and capture errors persist until recovery', async ({

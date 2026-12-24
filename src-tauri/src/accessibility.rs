@@ -63,6 +63,9 @@ mod imp {
             }
             let app_for_main = app.clone();
             let dispatch = app.run_on_main_thread(move || {
+                if crate::window::settings_open() {
+                    return;
+                }
                 let state = app_for_main.state::<AppState>();
                 if let Err(e) = crate::window::show_quickbar(
                     &app_for_main,

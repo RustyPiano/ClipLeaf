@@ -11,10 +11,11 @@
   import { isMac, isLinux } from '$lib/utils/platform';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { userError } from '$lib/utils/user-error';
-  import type { Settings } from '$lib/types';
+  import type { SettingsControls } from '$lib/types';
 
-  let { settings = $bindable(), resetSettings }: { settings: Settings; resetSettings: () => void } =
+  let { settings, save, resetSettings }: SettingsControls & { resetSettings: () => void } =
     $props();
+  const sliding = $state<Record<string, number>>({});
   const traySliders = [
     {
       id: 'tray-text-length',
@@ -93,7 +94,7 @@
       { value: 'copy', label: t.copy },
     ]}
     value={settings.autoPaste ? 'paste' : 'copy'}
-    onSelect={(mode) => (settings.autoPaste = mode === 'paste')}
+    onSelect={(mode) => save({ autoPaste: mode === 'paste' })}
   />
   {#if settings.autoPaste && hasAccess === false}
     <div role="status" class="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
@@ -114,7 +115,7 @@
     labelledBy="paste-format-label"
     options={formats}
     value={settings.pasteFormat}
-    onSelect={(value) => (settings.pasteFormat = value)}
+    onSelect={(value) => save({ pasteFormat: value })}
   />
   {#if settings.pasteFormat !== 'original'}
     <p class="w-full text-xs text-muted-foreground">
@@ -157,17 +158,20 @@
     labelledBy="lang-label"
     options={languages}
     value={settings.followSystemLocale ? 'system' : settings.locale}
-    onSelect={(locale) => {
-      settings.followSystemLocale = locale === 'system';
-      if (locale !== 'system') settings.locale = locale;
-    }}
+    onSelect={(locale) =>
+      save(
+        locale === 'system' ? { followSystemLocale: true } : { followSystemLocale: false, locale }
+      )}
   />
 </div>
 
 <div class="settings-rows divide-y divide-border">
   <label class="flex cursor-pointer items-center justify-between gap-4">
     <span class="text-sm font-medium leading-snug text-foreground">{t.autostart}</span>
-    <Switch id="enable-autostart" bind:checked={settings.enableAutostart} />
+    <Switch
+      id="enable-autostart"
+      bind:checked={() => settings.enableAutostart, (value) => save({ enableAutostart: value })}
+    />
   </label>
 </div>
 
@@ -182,20 +186,32 @@
           </span>
           <p class="text-xs leading-snug text-muted-foreground">{t.trayClickOpensQuickbarDesc}</p>
         </div>
-        <Switch id="tray-click-opens-quickbar" bind:checked={settings.trayClickOpensQuickbar} />
+        <Switch
+          id="tray-click-opens-quickbar"
+          bind:checked={
+            () => settings.trayClickOpensQuickbar,
+            (value) => save({ trayClickOpensQuickbar: value })
+          }
+        />
       </label>
     {/if}
     <label class="flex cursor-pointer items-center justify-between gap-4">
       <span class="text-sm font-medium leading-snug text-foreground">
         {labels.trayLabelsOnly}
       </span>
-      <Switch id="tray-labels-only" bind:checked={settings.trayLabelsOnly} />
+      <Switch
+        id="tray-labels-only"
+        bind:checked={() => settings.trayLabelsOnly, (value) => save({ trayLabelsOnly: value })}
+      />
     </label>
     <label class="flex cursor-pointer items-center justify-between gap-4">
       <span class="text-sm font-medium leading-snug text-foreground">
         {labels.hideTrayRecent}
       </span>
-      <Switch id="hide-tray-recent" bind:checked={settings.hideTrayRecent} />
+      <Switch
+        id="hide-tray-recent"
+        bind:checked={() => settings.hideTrayRecent, (value) => save({ hideTrayRecent: value })}
+      />
     </label>
     {#each traySliders as slider (slider.id)}
       {#if !(slider.field === 'maxRecentInTray' && settings.hideTrayRecent)}
@@ -207,7 +223,7 @@
             <span
               class="min-w-9 rounded-md bg-muted px-2 py-0.5 text-center text-xs font-medium tabular-nums text-foreground"
             >
-              {settings[slider.field]}
+              {sliding[slider.field] ?? settings[slider.field]}
             </span>
           </div>
           <Slider
@@ -215,7 +231,14 @@
             min={slider.min}
             max={slider.max}
             step={slider.step}
-            bind:value={settings[slider.field]}
+            bind:value={
+              () => sliding[slider.field] ?? settings[slider.field],
+              (value) => (sliding[slider.field] = value)
+            }
+            onchange={(value) => {
+              delete sliding[slider.field];
+              void save({ [slider.field]: value });
+            }}
           />
         </div>
       {/if}

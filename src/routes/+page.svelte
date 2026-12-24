@@ -4,8 +4,6 @@
   import { i18n } from '$lib/i18n';
   import QuickBar from '$lib/components/QuickBar.svelte';
   import SequencePanel from '$lib/components/SequencePanel.svelte';
-  import SettingsPage from './settings/+page.svelte';
-  import Toast from '$lib/components/Toast.svelte';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
 
   const windowLabel = getCurrentWindow().label;
@@ -42,10 +40,5 @@
   <SequencePanel />
 {:else}
   <ConfirmDialog />
-  {#if windowLabel === 'settings'}
-    <Toast />
-    <SettingsPage />
-  {:else}
-    <QuickBar />
-  {/if}
+  <QuickBar />
 {/if}

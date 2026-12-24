@@ -1,4 +1,9 @@
+<script lang="ts" module>
+  let saving = $state.raw<Promise<void>>();
+</script>
+
 <script lang="ts">
+  import { RequestSequencer } from '$lib/utils/request-sequencer';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -14,16 +19,16 @@
   import { settingsText } from '$lib/i18n/settings';
   import type { Settings, SettingsTab, SettingsUpdateResult } from '$lib/types';
 
-  import Sidebar from '$lib/components/settings/Sidebar.svelte';
-  import ShortcutSettings from '$lib/components/settings/ShortcutSettings.svelte';
-  import GeneralSettings from '$lib/components/settings/GeneralSettings.svelte';
-  import ClipboardSettings from '$lib/components/settings/ClipboardSettings.svelte';
-  import DeviceSettings from '$lib/components/settings/DeviceSettings.svelte';
-  import StorageSettings from '$lib/components/settings/StorageSettings.svelte';
-  import AboutSection from '$lib/components/settings/AboutSection.svelte';
-  import PhoneSettings from '$lib/components/settings/PhoneSettings.svelte';
+  import Sidebar from './Sidebar.svelte';
+  import ShortcutSettings from './ShortcutSettings.svelte';
+  import GeneralSettings from './GeneralSettings.svelte';
+  import ClipboardSettings from './ClipboardSettings.svelte';
+  import DeviceSettings from './DeviceSettings.svelte';
+  import StorageSettings from './StorageSettings.svelte';
+  import AboutSection from './AboutSection.svelte';
+  import PhoneSettings from './PhoneSettings.svelte';
 
-  let { initialTab, onBack }: { initialTab?: string; onBack?: () => void } = $props();
+  let { initialTab, onBack }: { initialTab: string; onBack: () => void } = $props();
   let sidebar: ReturnType<typeof Sidebar>;
   let storage = $state<ReturnType<typeof StorageSettings>>();
   let shell: HTMLDivElement;
@@ -31,7 +36,7 @@
   let entrance: Animation | undefined;
 
   async function leave() {
-    if (!onBack || leaving || changingDataPath) return;
+    if (leaving || changingDataPath) return;
     if (entrance && !prefersReducedMotion.current) {
       leaving = true;
       entrance.reverse();
@@ -46,7 +51,6 @@
   let query = $state('');
   let empty = $state(false);
   const labels = $derived(settingsText[i18n.locale]);
-  const SAVE_DELAY_MS = 300;
 
   const t = $derived(i18n.t);
   const tabLabels = $derived({
@@ -59,15 +63,9 @@
     about: t.settingsAbout,
   } satisfies Record<SettingsTab, string>);
 
-  let settings = $state<Settings | null>(null);
-  let settingsRequest = 0;
-  let savedSnapshot = '';
+  let settings = $state.raw<Settings>();
+  const reads = new RequestSequencer();
   let loading = $state(true);
-  let saving = $state<Promise<void> | null>(null);
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  let saveAgain = false;
-  let resetQueued = false;
-  let refreshQueued = false;
 
   let recentApps = $state.raw<string[]>([]);
   let currentDataPath = $state('');
@@ -87,11 +85,10 @@
   let activeTab = $state<SettingsTab>('general');
   let content: HTMLElement;
   let shortcuts = $state<ReturnType<typeof ShortcutSettings>>();
-  let devices = $state<ReturnType<typeof DeviceSettings>>();
   let shortcutRequest: 'globalShortcut' | 'pinnedShortcut' | 'previousShortcut' | null = null;
   const scrollPositions: Partial<Record<SettingsTab, number>> = {};
 
-  function openTab(value: string) {
+  export function openTab(value: string) {
     sidebar.clearQuery();
     if (value === 'globalShortcut' || value === 'pinnedShortcut' || value === 'previousShortcut') {
       shortcutRequest = value;
@@ -135,11 +132,7 @@
       if (query) {
         sidebar.clearQuery();
         sidebar.focusSearch();
-      } else if (onBack) void leave();
-      else if (activeTab === 'phone') {
-        void switchTab('general');
-        sidebar.focusSearch();
-      }
+      } else void leave();
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault();
       sidebar.focusSearch();
@@ -179,7 +172,7 @@
   }
 
   onMount(() => {
-    if (onBack && !prefersReducedMotion.current) {
+    if (!prefersReducedMotion.current) {
       entrance = shell.animate([{ opacity: 0 }, { opacity: 1 }], {
         duration: 160,
         easing: 'ease-in-out',
@@ -188,82 +181,41 @@
     }
     void refreshSettings();
     void loadDataPath();
-    if (initialTab) openTab(initialTab);
+    openTab(initialTab);
     sidebar.focusSearch();
     const unlisteners: (() => void)[] = [];
     let disposed = false;
     for (const subscription of [
-      listen<string>('settings-open-tab', (event) => {
-        if (!onBack) openTab(event.payload);
-      }),
       listen('settings-changed', () => void refreshSettings()),
       listen('received-moved', () => {
         if (migrationDialog.open) migrationDialog.close();
         void loadDataPath();
         void storage?.refresh();
       }),
-      listen('settings-hidden', () => {
-        if (onBack) return;
-        if (activeTab === 'phone') void switchTab('general');
-        shortcutRequest = null;
-        devices?.hideDialogs();
-        void flushSave();
-      }),
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
     return () => {
       disposed = true;
-      settingsRequest++;
+      reads.next();
       entrance?.cancel();
-      void flushSave();
       unlisteners.forEach((stop) => stop());
     };
   });
 
-  $effect(() => {
-    if (!settings) return;
-    const snapshot = JSON.stringify(settings);
-    if (snapshot === savedSnapshot) return;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => void flushSave(), SAVE_DELAY_MS);
-  });
-
-  function mergeChanges(before: Settings, latest: Settings) {
-    if (!settings) return;
-    for (const key of Object.keys(latest) as (keyof Settings)[]) {
-      if (JSON.stringify(settings[key]) === JSON.stringify(before[key])) {
-        Object.assign(settings, { [key]: latest[key] });
-      }
-    }
-    const ignored = settings.ignoredApps;
-    const added = latest.ignoredApps.filter(
-      (app) =>
-        !before.ignoredApps.includes(app) &&
-        !ignored.some((value) => value.toLowerCase() === app.toLowerCase())
-    );
-    if (added.length) ignored.push(...added);
-  }
-
   async function refreshSettings() {
-    if (saving) {
-      refreshQueued = true;
-      return;
-    }
-    const request = ++settingsRequest;
-    const snapshot = savedSnapshot;
+    const request = reads.next();
     loading = !settings;
+    await saving;
+    if (!reads.isCurrent(request)) return;
     try {
       const latest = await invoke<Settings>('get_settings');
-      if (request !== settingsRequest || snapshot !== savedSnapshot) return;
-      if (settings) mergeChanges(JSON.parse(snapshot), latest);
-      else settings = latest;
-      savedSnapshot = JSON.stringify(latest);
+      if (!reads.isCurrent(request)) return;
+      settings = latest;
       i18n.setLocale(latest.locale);
     } catch (error) {
-      if (request === settingsRequest)
-        toastStore.add(userError(error, 'loadSettingsFailed'), 'error');
+      if (reads.isCurrent(request)) toastStore.add(userError(error, 'loadSettingsFailed'), 'error');
     } finally {
-      if (request === settingsRequest) {
+      if (reads.isCurrent(request)) {
         loading = false;
         if (settings && shortcutRequest) void switchTab('shortcuts');
       }
@@ -285,50 +237,27 @@
     }
   }
 
-  async function flushSave(reset = false): Promise<void> {
-    clearTimeout(saveTimer);
-    if (!settings) return;
-    if (saving) {
-      saveAgain = true;
-      resetQueued ||= reset;
-      return saving;
-    }
-    const request = reset ? null : $state.snapshot(settings);
-    const requestSnapshot = JSON.stringify(request);
-    if (!reset && requestSnapshot === savedSnapshot) return;
-    saving = saveSettings(request, requestSnapshot);
-    return saving;
-  }
-
-  async function saveSettings(request: Settings | null, requestSnapshot: string) {
-    try {
-      const previous: Settings = JSON.parse(savedSnapshot);
-      const result = await invoke<SettingsUpdateResult>('update_settings', {
-        settings: request,
-        ...(request && { previous }),
-      });
-      savedSnapshot = JSON.stringify(result.settings);
-      if (!request || JSON.stringify(settings) === requestSnapshot) settings = result.settings;
-      else mergeChanges(request, result.settings);
-      i18n.setLocale(result.settings.locale);
-      if (result.warning) toastStore.add(t.historyCleanupFailed, 'info');
-      if (!request) toastStore.add(t.saved, 'success');
-    } catch (err) {
-      toastStore.add(userError(err, 'saveSettingsFailed'), 'error');
-      settings = JSON.parse(savedSnapshot);
-    } finally {
-      saving = null;
-      if (refreshQueued) {
-        refreshQueued = false;
+  function save(changes: Partial<Settings> | null) {
+    reads.next();
+    if (settings && changes) settings = { ...settings, ...changes };
+    const task: Promise<void> = (saving ?? Promise.resolve()).then(async () => {
+      try {
+        const result = await invoke<SettingsUpdateResult>('update_settings', { settings: changes });
+        if (saving === task) {
+          settings = result.settings;
+          i18n.setLocale(settings.locale);
+        }
+        if (result.warning) toastStore.add(t.historyCleanupFailed, 'info');
+        if (!changes) toastStore.add(t.saved, 'success');
+      } catch (error) {
+        toastStore.add(userError(error, 'saveSettingsFailed'), 'error');
         void refreshSettings();
+      } finally {
+        if (saving === task) saving = undefined;
       }
-      if (saveAgain) {
-        const queuedReset = resetQueued;
-        saveAgain = false;
-        resetQueued = false;
-        await flushSave(queuedReset);
-      }
-    }
+    });
+    saving = task;
+    return task;
   }
 
   async function resetSettings() {
@@ -340,7 +269,7 @@
     });
     if (!confirmed) return;
 
-    await flushSave(true);
+    await save(null);
   }
 
   async function changeDataLocation() {
@@ -388,12 +317,12 @@
 
 <svelte:window onkeydown={handleKey} />
 
-<div class="settings-shell" class:embedded={!!onBack} bind:this={shell} inert={leaving}>
+<div class="settings-shell" bind:this={shell} inert={leaving}>
   <Sidebar
     bind:this={sidebar}
     {tabLabels}
     {activeTab}
-    onBack={onBack ? leave : undefined}
+    onBack={leave}
     apps={[
       ...recentApps,
       ...(settings?.ignoredApps ?? []),
@@ -420,13 +349,13 @@
       {:else if settings}
         {#key activeTab}<div class="pane">
             {#if activeTab === 'general'}
-              <GeneralSettings bind:settings {resetSettings} />
+              <GeneralSettings {settings} {save} {resetSettings} />
             {:else if activeTab === 'shortcuts'}
-              <ShortcutSettings bind:this={shortcuts} bind:settings saveShortcut={flushSave} />
+              <ShortcutSettings bind:this={shortcuts} {settings} {save} />
             {:else if activeTab === 'clipboard'}
-              <ClipboardSettings bind:settings bind:recentApps />
+              <ClipboardSettings {settings} {save} bind:recentApps />
             {:else if activeTab === 'devices'}
-              <DeviceSettings bind:this={devices} />
+              <DeviceSettings />
             {:else if activeTab === 'phone'}
               <PhoneSettings
                 focusAction={() => !query && (initialTab === 'phone' || !sidebar.isSearching())}
@@ -442,7 +371,7 @@
                 {changeDataLocation}
               />
             {:else if activeTab === 'about'}
-              <AboutSection bind:settings />
+              <AboutSection {settings} {save} />
             {/if}
           </div>{/key}
       {:else}
@@ -510,8 +439,6 @@
     background: var(--qb-surface);
     color: var(--foreground);
     font-size: 14px;
-  }
-  .embedded {
     position: absolute;
     inset: 0;
     z-index: 40;

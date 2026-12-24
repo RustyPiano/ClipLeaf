@@ -48,7 +48,7 @@ pub(crate) fn serve(
     label: &str,
     request: &Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
-    let Some(reader) = reader.filter(|_| matches!(label, "main" | "settings" | "sequence")) else {
+    let Some(reader) = reader.filter(|_| matches!(label, "main" | "sequence")) else {
         return error(StatusCode::NOT_FOUND);
     };
     if request.method() != Method::GET {
@@ -199,13 +199,13 @@ mod tests {
         second.insert(&item, 10).unwrap();
         let get = request(&format!("/image/{id}"));
         assert_eq!(
-            serve(Some(&reader), "settings", &get).status(),
+            serve(Some(&reader), "main", &get).status(),
             StatusCode::NOT_FOUND
         );
         reader.replace(second.open_output_reader().unwrap());
         drop(first);
         std::fs::remove_file(&first_path).unwrap();
-        let result = serve(Some(&reader), "settings", &get);
+        let result = serve(Some(&reader), "main", &get);
         assert_eq!(result.headers()[header::CONTENT_TYPE], "image/jpeg");
         assert_eq!(result.body(), jpeg.get_ref());
         drop(reader);
@@ -262,7 +262,7 @@ mod tests {
         );
         let post = Request::post(url).body(Vec::new()).unwrap();
         assert_eq!(
-            serve(Some(&reader), "settings", &post).status(),
+            serve(Some(&reader), "main", &post).status(),
             StatusCode::METHOD_NOT_ALLOWED
         );
     }

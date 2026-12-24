@@ -34,7 +34,7 @@
     tabLabels: Record<SettingsTab, string>;
     apps: string[];
     saving: boolean;
-    onBack?: () => void;
+    onBack: () => void;
     onSelect: (tab: SettingsTab) => void;
     query: string;
     empty: boolean;
@@ -257,15 +257,15 @@
 
 <aside>
   <div class="search">
-    {#if onBack}<button
-        type="button"
-        class="back"
-        aria-label={labels.back}
-        title={labels.back + ' Esc'}
-        onclick={onBack}
-      >
-        <ArrowLeft size={16} />
-      </button>{/if}
+    <button
+      type="button"
+      class="back"
+      aria-label={labels.back}
+      title={labels.back + ' Esc'}
+      onclick={onBack}
+    >
+      <ArrowLeft size={16} />
+    </button>
     <input
       type="text"
       bind:this={search}
