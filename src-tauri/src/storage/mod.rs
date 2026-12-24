@@ -313,6 +313,9 @@ pub struct FrontendClipDetail {
     pub report_sites: Vec<String>,
     pub report_params: Vec<String>,
     pub cleaned_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub joined_text: Option<String>,
     pub has_photos: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

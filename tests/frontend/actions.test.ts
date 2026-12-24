@@ -92,7 +92,7 @@ function groups(clip: ClipItem, full: ClipDetail | null, table = false) {
 }
 describe('QuickBar actions', () => {
   test('takes precede content, files, management and deletion', () => {
-    const full = detail('b\na');
+    const full = { ...detail('b\na'), joinedText: 'b a' };
     const clip = { ...item, sourceApp: 'Editor', sourceUrl: 'https://example.org/' };
     expect(groups(clip, full)).toEqual([
       ['paste', 'copy'],
@@ -107,7 +107,6 @@ describe('QuickBar actions', () => {
       'sourceUrl',
       'sort',
       'upper',
-      'filename',
     ]);
     expect(content(clip, full)[2].preview?.()).toBe('b\na\nhttps://example.org/');
     expect(groups({ ...item, contentBytes: 1048577 }, null)).toEqual([
@@ -158,7 +157,8 @@ describe('QuickBar actions', () => {
     ['const a = 1;\nconst b = 2;', false, false, []],
   ] as const) {
     test('featured text actions for ' + JSON.stringify(text), () => {
-      expect(featured({ ...item, hasHtml }, detail(text), table)).toEqual([...expected]);
+      const full = text === 'A\nB' ? { ...detail(text), joinedText: 'A B' } : detail(text);
+      expect(featured({ ...item, hasHtml }, full, table)).toEqual([...expected]);
     });
   }
 
@@ -205,7 +205,7 @@ describe('QuickBar actions', () => {
   test('only result actions open previews and direct actions receive the default mode', async () => {
     const opened: string[] = [];
     const target = { ...host, preview: (action: { id: string }) => opened.push(action.id) };
-    for (const action of content(item, detail('b\na'))) {
+    for (const action of content(item, { ...detail('b\na?'), joinedText: 'b a?' })) {
       await runQuickAction({ ...action, run: (mode) => opened.push(mode) }, target);
     }
     expect(opened).toEqual(['default', 'joinLines', 'sort', 'upper', 'filename']);
@@ -249,7 +249,7 @@ describe('QuickBar actions', () => {
     try {
       for (const locale of ['zh-CN', 'en'] as const) {
         i18n.setLocale(locale);
-        const actions = actionGroups(item, detail('test'), host)
+        const actions = actionGroups(item, detail('test?'), host)
           .flat()
           .flatMap((a) => ('children' in a ? a.children : [a]));
         for (const query of [
@@ -289,7 +289,7 @@ describe('QuickBar actions', () => {
       [json, ['formatJson']],
       ['[1,2,3]', ['formatJson']],
       ['#abc', ['hex', 'rgb', 'hsl']],
-      ['rgb(18, 52, 86)', ['hex', 'rgb', 'hsl']],
+      ['rgb(18, 52, 86)', ['hex', 'hsl']],
       ['1735793445', ['date']],
       ['1735793445000', ['date']],
     ] as const) {
@@ -306,7 +306,7 @@ describe('QuickBar actions', () => {
     expect(ids('a'.repeat(501))).toContain('upper');
   });
   test('tracking cleanup precedes source and text conversions, QR has a byte limit', () => {
-    const tracked = { ...detail('a\nb'), cleanedText: 'a' };
+    const tracked = { ...detail('a\nb'), joinedText: 'a b', cleanedText: 'a' };
     expect(groups({ ...item, sourceUrl: 'https://example.org/' }, tracked)[1]).toEqual([
       'split',
       'joinLines',
@@ -424,11 +424,26 @@ describe('text transformations', () => {
     );
     for (const invalid of ['true', 'null', '123', '"[]"', '{} extra', '[1,]'])
       expect(ids(invalid)).not.toContain('formatJson');
-    for (const valid of [input, '[]', ' [1] ']) {
+    expect(ids('[]')).toEqual([]);
+    for (const valid of [input, ' [1] ']) {
       const json = content(item, detail(valid)).find((action) => action.id === 'formatJson')!;
       expect(json.preview?.(0)).toBe(formatJson(valid, true));
       expect(json.preview?.(1)).toBe(formatJson(valid, false));
     }
+  });
+  test('only changed and distinct text results keep their original option IDs', () => {
+    const choices = (text: string, id: string) =>
+      content(item, detail(text)).find((a) => a.id === id)?.optionIds;
+    expect(choices('a b', 'upper')).toEqual([0]);
+    expect(choices('abc', 'upper')).toEqual([0, 2]);
+    expect(choices('a\na', 'sort')).toEqual([1]);
+    expect(choices('[1]', 'formatJson')).toEqual([0]);
+    expect(choices('[\n  1\n]', 'formatJson')).toEqual([1]);
+    expect(ids('中文')).toEqual(['split']);
+    expect(ids('abc')).not.toContain('filename');
+    expect(ids('a\nb')).not.toContain('sort');
+    const long = content(item, detail('a\n'.repeat(100000)));
+    expect(long.find((action) => action.id === 'sort')?.options).toHaveLength(2);
   });
   test('deduplicates in source order and sorts without dropping duplicates or final newline', () => {
     expect(transformLines('b\r\na\r\nb\r\n', false)).toBe('b\r\na\r\n');

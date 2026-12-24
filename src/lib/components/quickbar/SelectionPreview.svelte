@@ -45,9 +45,7 @@
   const ids = $derived(items.map((item) => item.id));
   const kind = $derived(selectionKind(items));
   const stitch = $derived(kind === 'stitch');
-  const bundle = $derived(kind === 'bundle');
   const sequential = $derived(kind === 'sequence');
-  const count = $derived(items.reduce((total, item) => total + item.fileCount, 0));
   const busy = $derived(clipboardStore.interactionPending || clipActions.isUsing);
   const pinned = $derived(items.every((item) => item.isPinned));
   const sequenceHint = $derived(
@@ -69,19 +67,7 @@
           ? ['换行', '空行', '逗号', '不分隔']
           : ['New line', 'Blank line', 'Comma', 'None']
   );
-  const primary = $derived.by(() => {
-    if (sequential) return sequence.label;
-    if (bundle) return (paste ? t.paste : t.copy) + ' ' + i18n.format(t.fileCount, { n: count });
-    if (stitch)
-      return zh
-        ? paste
-          ? '拼接粘贴'
-          : '拼接复制'
-        : paste
-          ? 'Stitch and paste'
-          : 'Stitch and copy';
-    return mergeAction?.label ?? (paste ? t.paste : t.copy);
-  });
+  const primary = $derived(mergeAction?.label ?? (paste ? t.paste : t.copy));
   let imageError = $state('');
   const error = $derived(
     stitch ? imageError : !menuOpen && selectionOutput.error ? userError(selectionOutput.error) : ''
@@ -435,6 +421,8 @@
           class="qb-action"
           onmousedown={(event) => event.preventDefault()}
           disabled={busy || !!error}
+          data-tip={paste ? t.copy : t.paste}
+          data-tip-keys={quickbarLabel('oppositeAction')}
           onclick={() => take('opposite')}
         >
           {paste ? t.copy : t.paste}

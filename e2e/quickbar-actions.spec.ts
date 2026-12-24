@@ -4,6 +4,116 @@ import { useQuickbarMock, expectMenu, take, save, organize } from './quickbar-fi
 
 useQuickbarMock();
 
+for (const autoPaste of [false, true]) {
+  test(
+    'inline, preview and selection shortcuts follow auto paste ' + autoPaste,
+    async ({ page }) => {
+      await page.evaluate((enabled) => {
+        for (const tip of ['menu', 'drag', 'firstUse', 'edit', 'sequence'])
+          localStorage.setItem('learned-' + tip, '3');
+        (window as any).autoPaste = enabled;
+        (window as any).emitTestEvent('settings-changed');
+      }, autoPaste);
+      const primary = autoPaste ? 'Paste' : 'Copy';
+      const alternate = autoPaste ? 'Copy' : 'Paste';
+      for (const index of [0, 2, 4]) {
+        const row = page.locator('#clip-item-clip-' + index);
+        if (index) {
+          await page.keyboard.press('ArrowDown');
+          await page.keyboard.press('ArrowDown');
+        }
+        await expect(row).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('aside footer .qb-go')).toContainText(primary);
+        const button = page
+          .locator('aside footer')
+          .getByRole('button', { name: alternate, exact: true });
+        await expect(button).toHaveAttribute('data-tip-keys', /⌘↵|Ctrl\+Enter/);
+        await page.keyboard.press('Meta+Shift+i');
+        await expect(row.getByRole('button', { name: alternate, exact: true })).toHaveAttribute(
+          'data-tip-keys',
+          /⌘↵|Ctrl\+Enter/
+        );
+        await expect(page.locator('.qb-hint-text').first()).toContainText(primary);
+        await expect(page.locator('.qb-hint-text').nth(1)).toContainText(alternate);
+        await page.keyboard.press('Meta+Shift+i');
+      }
+      await page.keyboard.press('Home');
+      await page.keyboard.press('Shift+ArrowDown');
+      await expect(page.locator('[data-selection] .qb-go')).toContainText(
+        autoPaste ? 'Merge paste' : 'Merge and copy'
+      );
+      await page.keyboard.press('Meta+k');
+      await page.locator('#action-column').click();
+      await expect(page.locator('[data-result=column] .qb-tabs button')).toHaveText([
+        primary + ' as a column',
+        primary + ' as a row',
+      ]);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Meta+Enter');
+      await expect
+        .poll(async () => (await calls(page, 'paste_clips'))[0]?.args.mode)
+        .toBe('opposite');
+    }
+  );
+
+  test('menu Enter follows auto paste ' + autoPaste, async ({ page }) => {
+    await page.evaluate((value) => {
+      (window as any).autoPaste = value;
+      (window as any).emitTestEvent('settings-changed');
+    }, autoPaste);
+    await page.keyboard.press('Meta+k');
+    const primary = autoPaste ? 'paste' : 'copy';
+    const alternate = autoPaste ? 'copy' : 'paste';
+    const rows = page.getByRole('menuitem');
+    await expect(rows.first()).toHaveId('action-' + primary);
+    await expect(rows.nth(1)).toHaveId('action-' + alternate);
+    await expect(rows.first().locator('kbd')).toHaveText(/^(Enter|↵)$/);
+    await page.keyboard.press('ArrowDown');
+    await expect(rows.nth(1).locator('kbd')).toHaveText(/^(Enter|↵)$/);
+    await expect(rows.first().locator('kbd')).toHaveText(/⌘↵|Ctrl\+Enter/);
+    if (!autoPaste) await page.keyboard.press('ArrowUp');
+    await page.keyboard.press(autoPaste ? 'Meta+Enter' : 'Enter');
+    await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.mode).toBe('default');
+  });
+}
+
+test('pure list text offers only lowercase for case conversion and skips an unavailable saved choice', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    localStorage.setItem('action-option-upper', '2');
+    (window as any).splitExample('- A\n- B', null);
+  });
+  await expect(page.locator('#clip-item-split-example')).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+k');
+  await expect(page.locator('#action-transform')).toBeVisible();
+  await expect(page.locator('#action-joinLines')).toHaveCount(0);
+  await page.locator('#action-transform').click();
+  await expect(page.locator('#action-sort')).toHaveCount(0);
+  const result = page.locator('[data-result=upper]');
+  await expect(result.locator('.qb-tabs')).toHaveCount(0);
+  await expect(result.locator('pre').first()).toHaveText('- a\n- b');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await calls(page, 'use_draft'))[0]?.args.text).toBe('- a\n- b');
+});
+
+test('a sole deduplication choice uses the original option in a merge', async ({ page }) => {
+  await page.evaluate(() => (window as any).splitExample('A\nA', null));
+  await expect(page.locator('#clip-item-split-example')).toBeVisible();
+  for (const id of ['split-example', 'clip-6']) {
+    await page.locator('#clip-item-' + id + ' .clip-glyph').click();
+  }
+  await page.keyboard.press('Meta+k');
+  await page.locator('#action-sort').click();
+  const result = page.locator('[data-result=sort]');
+  const expected = 'A\nbun run check && bun run test:ui';
+  await expect(result.locator('pre')).toHaveText(expected);
+  await expect(result.locator('.qb-tabs')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await calls(page, 'use_draft'))[0]?.args.text).toBe(expected);
+});
+
 test('actions filter by name, pinyin and initials, preview results, and restore search and scroll', async ({
   page,
 }) => {
@@ -15,11 +125,11 @@ test('actions filter by name, pinyin and initials, preview results, and restore 
   await input.press('Meta+k');
   const search = page.getByPlaceholder('Search actions');
   await expect(search).toBeFocused();
-  for (const term of ['file', 'wenjianming', 'zcwjm']) {
+  for (const term of ['uppercase', 'zhuandaxie', 'zdx']) {
     await search.fill(term);
-    await expect(page.getByRole('menuitem')).toHaveCount(term === 'file' ? 3 : 1);
+    await expect(page.getByRole('menuitem')).toHaveCount(1);
     await expect(page.locator('#menu-entries hr')).toHaveCount(0);
-    await expect(search).toHaveAttribute('aria-activedescendant', 'action-filename');
+    await expect(search).toHaveAttribute('aria-activedescendant', 'action-upper');
   }
   await search.fill('case');
   await search.press('ArrowRight');
@@ -299,7 +409,7 @@ test('the text action list supports keyboard and pointer navigation', async ({ p
   const submenu = page.locator('#menu-entries');
   await expect(submenu).toBeVisible();
   await expect(submenu.getByRole('menuitem')).toHaveText([
-    'Sort or remove duplicates',
+    'Sort lines',
     'Change case',
     'Convert to filename',
   ]);

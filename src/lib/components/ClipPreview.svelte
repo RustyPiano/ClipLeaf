@@ -1123,6 +1123,8 @@
             <button
               type="button"
               class="qb-action shrink-0"
+              data-tip={clipboardStore.autoPaste ? t.copy : t.paste}
+              data-tip-keys={quickbarLabel('oppositeAction')}
               disabled={clipActions.isUsing || blocked}
               onmousedown={(event) => event.preventDefault()}
               onclick={() => take('opposite', false, clipboardStore.autoPaste)}

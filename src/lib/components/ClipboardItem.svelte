@@ -17,6 +17,7 @@
     highlightSegments,
   } from '$lib/utils/clip-items';
   import { ROW_HEIGHT_REM, SEARCH_INPUT_ID } from '$lib/constants';
+  import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { splitContent } from '$lib/split/model';
   import { getNow } from '$lib/utils/now.svelte';
   import {
@@ -626,6 +627,7 @@
           type="button"
           class="row-action-btn"
           data-tip={alternate}
+          data-tip-keys={quickbarLabel('oppositeAction')}
           aria-label={alternate}
           disabled={busy || missing}
           onmousedown={(event) => event.preventDefault()}

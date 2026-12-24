@@ -232,6 +232,8 @@ export function useQuickbarMock() {
       const index = clips.findIndex((item) => item.id === id);
       if (index >= 0) clips.splice(index, 1);
     };
+    w.recopyDeleted = () =>
+      w.capture({ ...deleted!.item, id: 'recopy', timestamp: Date.now() / 1000 + 1 });
     w.capture = (item: (typeof clips)[number]) => {
       forget(item.id);
       clips.unshift(item);
@@ -499,9 +501,13 @@ export function useQuickbarMock() {
       }
       if (cmd === 'undo_delete_clip') {
         if (!deleted || deleted.item.id !== args.id) throw new Error('Missing deleted clip');
+        const merged = clips.find(
+          (row) => row.id === 'recopy' && row.content === deleted!.item.content
+        );
+        if (merged) forget(merged.id);
         clips.splice(deleted.index, 0, deleted.item);
         deleted = undefined;
-        return null;
+        return merged?.id ?? null;
       }
       if (cmd === 'get_preview_highlights') {
         if (args.query === 'review' && args.id === 'clip-9')
@@ -876,6 +882,8 @@ export function useQuickbarMock() {
           id: args.id,
           contentType: 'text',
           sourceDevice: item?.sourceDevice ?? null,
+          joinedText:
+            args.id === 'needle' ? 'A wrapped line '.repeat(120) + 'needle at the end' : undefined,
           text:
             args.id === 'large' && args.forActions
               ? 'long '.repeat(210000) + 'tail'

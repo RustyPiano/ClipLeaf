@@ -8,11 +8,12 @@
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { matchesAction, type MenuEntry } from '$lib/actions';
   import ActionResult from './ActionResult.svelte';
-  import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
+  import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { motionDuration } from '$lib/motion';
   import { selectionStore } from '$lib/stores/selection.svelte';
+  import { selectionOutput } from '$lib/stores/selection-output.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
-  import { toastStore } from '$lib/stores/toast.svelte';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { growButton } from './grow-button';
   import { userError } from '$lib/utils/user-error';
   import { i18n } from '$lib/i18n';
@@ -123,6 +124,13 @@
   const active = $derived(
     selectedId ? options.find((entry) => entry.id === selectedId) : options[0]
   );
+  function shortcut(entry: MenuEntry) {
+    if (entry.id === 'copy' || entry.id === 'paste') {
+      if (active?.id !== 'copy' && active?.id !== 'paste') return;
+      return entry === active ? shortcutLabel('Enter') : quickbarLabel('oppositeAction');
+    }
+    return entry.shortcut && shortcutLabel(entry.shortcut);
+  }
   $effect.pre(() => {
     if (!selectedId && active && !status) selectedId = active.id;
   });
@@ -247,6 +255,10 @@
 
   async function waitForDetail() {
     while (reading) await reading;
+    if (multi && active?.id === 'sort') {
+      while (selectionOutput.pending) await selectionOutput.read();
+      if (selectionOutput.error) return false;
+    }
     await tick();
     return !closing && layer?.isConnected && !layer.inert && !status;
   }
@@ -303,7 +315,7 @@
     )
       return;
     if (action === 'copy' && preview && result?.take) return preview.handleKey(event);
-    if (action === 'undo' && !query && toastStore.undo()) {
+    if (action === 'undo' && !query && clipboardStore.undo()) {
       event.preventDefault();
       return;
     }
@@ -342,7 +354,7 @@
     } else if (
       (key === 'ArrowLeft' || key === 'ArrowRight') &&
       preview &&
-      result?.options &&
+      (result?.options?.length ?? 0) > 1 &&
       (!query || input.selectionStart === input.value.length)
     )
       return preview.handleKey(event);
@@ -433,6 +445,7 @@
         {#if i}<hr class="mx-3 my-1.5" />{/if}
         {#each group as entry (entry.id)}
           {@const Icon = actionIcons[entry.id]}
+          {@const keys = shortcut(entry)}
           <button
             type="button"
             role="menuitem"
@@ -455,8 +468,8 @@
                 aria-hidden="true"
               ></span>{/if}
             <span class="min-w-0 flex-1 truncate text-left">{entry.label}</span>
-            {#if 'children' in entry}<ChevronRight size={16} />{:else if entry.shortcut}<kbd>
-                {shortcutLabel(entry.shortcut)}
+            {#if 'children' in entry}<ChevronRight size={16} />{:else if keys}<kbd>
+                {keys}
               </kbd>{/if}
           </button>
         {/each}

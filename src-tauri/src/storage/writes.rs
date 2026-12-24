@@ -516,7 +516,7 @@ impl ClipStorage {
         Ok(deleted_at)
     }
 
-    pub fn undo_delete(&mut self, id: &str, limit: usize) -> Result<()> {
+    pub fn undo_delete(&mut self, id: &str, limit: usize) -> Result<Option<String>> {
         let deleted = self
             .deleted
             .as_ref()
@@ -525,8 +525,9 @@ impl ClipStorage {
         let item = &deleted.item;
         let hash = hash_bytes(&item.content);
         let tx = self.conn.unchecked_transaction()?;
+        let mut recopy: Option<String> = None;
         if !deleted.had_duplicate && !deleted.origin.as_ref().is_some_and(sync::Origin::remote) {
-            let recopy: Option<String> = tx
+            recopy = tx
                 .query_row(
                     "SELECT id FROM clips WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2
                    AND is_pinned = 0 AND label IS NULL
@@ -542,11 +543,11 @@ impl ClipStorage {
                     |row| row.get(0),
                 )
                 .optional()?;
-            if let Some(id) = recopy {
+            if let Some(id) = &recopy {
                 if self.paired {
-                    sync::delete_local(&tx, &id)?;
+                    sync::delete_local(&tx, id)?;
                 }
-                Self::delete_rows(&tx, &[id])?;
+                Self::delete_rows(&tx, std::slice::from_ref(id))?;
             }
         }
         if !item.is_pinned
@@ -571,7 +572,7 @@ impl ClipStorage {
         tx.commit()?;
         self.deleted = None;
         self.discard_files();
-        Ok(())
+        Ok(recopy)
     }
 
     pub fn clear_non_pinned(&self) -> Result<(Vec<String>, bool)> {
@@ -959,6 +960,25 @@ mod tests {
 
         drop(storage);
         cleanup_db(&db_path);
+    }
+
+    #[test]
+    fn undo_reports_only_the_merged_recopy() {
+        let path = temp_db_path("undo_merged_id");
+        let mut storage = ClipStorage::new(&path).unwrap();
+        let original = test_item("a", b"text", 1, false, None);
+        storage.insert(&original, 10).unwrap();
+        storage.delete("a").unwrap();
+        assert_eq!(storage.undo_delete("a", 10).unwrap(), None);
+        storage.delete("a").unwrap();
+        storage
+            .insert(&test_item("b", b"text", 2, false, None), 10)
+            .unwrap();
+        assert_eq!(storage.undo_delete("a", 10).unwrap().as_deref(), Some("b"));
+        assert!(storage.get_by_id("b").unwrap().is_none());
+        assert!(storage.get_by_id("a").unwrap().is_some());
+        drop(storage);
+        cleanup_db(&path);
     }
 
     #[test]

@@ -228,6 +228,10 @@ fn describe_detail_actions(
     if detail.content_type != ContentType::Text || detail.truncated {
         return;
     }
+    if detail.text.len() <= 8192 && detail.text.contains(['\r', '\n', '\u{2028}']) {
+        let joined = crate::paste::join_wrapped_lines(&detail.text);
+        detail.joined_text = (joined != detail.text).then_some(joined);
+    }
     if let Some(original) = &detail.original_text {
         let cleaned = rules.clean_links(original, excluded_domains);
         if cleaned.text == detail.text {
@@ -378,16 +382,16 @@ pub async fn undo_delete_clip(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let settings = state.settings.clone();
-    with_storage(state.storage.clone(), move |storage| {
+    let merged = with_storage(state.storage.clone(), move |storage| {
         storage
             .undo_delete(&id, settings.get().max_history_items)
             .map_err(|e| e.to_string())
     })
     .await?;
     update_tray_menu(&app);
-    Ok(())
+    Ok(merged)
 }
 
 pub(crate) fn settings_dialog<T>(

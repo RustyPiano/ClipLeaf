@@ -371,7 +371,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
   }
   const bar = page.locator('[data-selection], .qb-filter-bar:has(.selection)');
   const sequence = bar.getByRole('button', { name: 'Paste in order' });
-  const stitch = bar.getByRole('button', { name: 'Stitch images' });
+  const stitch = bar.getByRole('button', { name: 'Stitch and paste' });
   const cancel = bar.getByRole('button', { name: 'Cancel' });
   await expect(sequence).toBeVisible();
   for (const label of ['Favorite selected', 'Delete selected']) {

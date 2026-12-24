@@ -751,24 +751,27 @@ class ClipboardStore {
     if (this.interactionPending) return;
     try {
       await invoke('delete_clip', { id });
+      const recent = this.recentItems.find((item) => item.id === id);
       this.copyHistory?.rememberDeleted(id);
       this.lastDeleted = { id };
-      this.removeClipsLocally([id]);
+      await this.removeDeleted([id]);
       this.dismissDelete?.();
       this.dismissDelete = toastStore.add(
         i18n.t.deletedToast,
         'info',
-        () => void this.undoDelete(id)
+        () => void this.undoDelete(id, recent)
       );
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
   }
 
-  private async undoDelete(id: string) {
+  private async undoDelete(id: string, recent?: ClipItem) {
     try {
-      await invoke('undo_delete_clip', { id });
+      const merged = await invoke<string | null>('undo_delete_clip', { id });
+      if (merged) this.removeClipsLocally([merged]);
       this.copyHistory?.restore(id);
+      if (recent) this.applyIncomingItem(recent);
       await this.reloadFromBackend();
     } catch (error) {
       toastStore.add(userError(error), 'error');
@@ -788,7 +791,7 @@ class ClipboardStore {
 
     try {
       await invoke('batch_delete_clips', { ids });
-      this.removeClipsLocally(ids);
+      await this.removeDeleted(ids);
       toastStore.add(i18n.format(t.batchDeletedToast, { n: ids.length }), 'info');
     } catch (error) {
       toastStore.add(userError(error), 'error');
@@ -931,6 +934,25 @@ class ClipboardStore {
     }
   }
 
+  private ordering?: Promise<void>;
+
+  undo() {
+    if (!this.ordering) return toastStore.undo();
+    void this.ordering.then(
+      () => toastStore.undo(),
+      () => false
+    );
+    return true;
+  }
+
+  private queueOrder(change: () => Promise<void>) {
+    const task = this.ordering ? this.ordering.then(change, change) : change();
+    this.ordering = task;
+    return task.finally(() => {
+      if (this.ordering === task) this.ordering = undefined;
+    });
+  }
+
   private rememberOrder(id: string, items: ClipItem[]) {
     const index = items.findIndex((item) => item.id === id);
     if (index < 0) return;
@@ -938,18 +960,20 @@ class ClipboardStore {
     toastStore.add(
       i18n.locale === 'zh-CN' ? '已调整收藏顺序' : 'Favorites reordered',
       'info',
-      async () => {
-        try {
+      () => {
+        void this.queueOrder(async () => {
           await invoke('move_pinned', { id, after });
           await this.reloadFromBackend();
-        } catch (error) {
-          toastStore.add(userError(error), 'error');
-        }
+        }).catch((error) => toastStore.add(userError(error), 'error'));
       }
     );
   }
 
-  async movePinned(id: string, after: string | null) {
+  movePinned(id: string, after: string | null) {
+    return this.queueOrder(() => this.placePinned(id, after));
+  }
+
+  private async placePinned(id: string, after: string | null) {
     const previous = this.pinnedItems;
     const next = [...previous].sort(comparePinOrder);
     const from = next.findIndex((item) => item.id === id);
@@ -957,6 +981,7 @@ class ClipboardStore {
     const [moved] = next.splice(from, 1);
     const target = after === null ? 0 : next.findIndex((item) => item.id === after) + 1;
     if (after !== null && !target) throw new Error(i18n.t.operationFailed);
+    if (target === from) return;
     next.splice(target, 0, moved);
     const ordered = next.map((item, index) => ({ ...item, pinOrder: index + 1 }));
     this.pinnedItems = ordered;
@@ -971,11 +996,15 @@ class ClipboardStore {
     if (this.pinnedItems !== ordered || this.historyRead) await this.reloadFromBackend();
   }
 
-  async reorderPinned(id: string, direction: ReorderDirection) {
-    const previous = this.pinnedItems;
-    await invoke('reorder_pinned', { id, direction });
-    this.rememberOrder(id, previous);
-    await this.reloadFromBackend();
+  reorderPinned(id: string, direction: ReorderDirection) {
+    return this.queueOrder(async () => {
+      const previous = this.pinnedItems;
+      const index = previous.findIndex((item) => item.id === id);
+      if (index < 0 || !previous[index + (direction === 'up' ? -1 : 1)]) return;
+      await invoke('reorder_pinned', { id, direction });
+      this.rememberOrder(id, previous);
+      await this.reloadFromBackend();
+    });
   }
 
   async hideQuickbar() {
@@ -1075,6 +1104,18 @@ class ClipboardStore {
     );
   }
 
+  private async removeDeleted(ids: string[]) {
+    if (this.searchHasMore && this.searchQuery && this.searchQuery === this.activeSearchQuery) {
+      selectionStore.cancelUse();
+      this.pendingSearch = null;
+      this.isSearchPending = true;
+      await this.search(this.searchQuery, { silent: true });
+      this.removeClipsLocally(ids, false);
+      return;
+    }
+    this.removeClipsLocally(ids);
+  }
+
   private removeClipsLocally(ids: string[], cancelUse = true) {
     const idSet = new Set(ids);
     if (cancelUse && !this.interactionPending) selectionStore.cancelUse();
@@ -1082,6 +1123,7 @@ class ClipboardStore {
     this.isLoadingMore = false;
     for (const id of ids) {
       clipDetails.remove(id);
+      selectionOutput.invalidate(id);
       this.historyRead?.removed.add(id);
       this.searchRead?.removed.add(id);
       this.labelUndos.get(id)?.();

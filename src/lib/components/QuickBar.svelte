@@ -869,7 +869,7 @@
       !editing &&
       !repeat &&
       !target.closest('textarea,[contenteditable=true]') &&
-      toastStore.undo()
+      clipboardStore.undo()
     )
       return event.preventDefault();
     if (action === 'settings') {

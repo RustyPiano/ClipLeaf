@@ -675,7 +675,7 @@ fn use_outcome(simulate: bool, action: Result<(), String>) -> UseOutcome {
     }
 }
 
-fn join_wrapped_lines(text: &str) -> String {
+pub(crate) fn join_wrapped_lines(text: &str) -> String {
     static BREAKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:[ \t]*(?:\r\n|[\r\n\u2028\u2029]))+[ \t]*").unwrap()
     });
@@ -1595,6 +1595,7 @@ mod tests {
 
     #[test]
     fn joins_pdf_and_terminal_lines_without_losing_paragraphs() {
+        assert_eq!(join_wrapped_lines("- A\n- B"), "- A\n- B");
         assert_eq!(
             join_wrapped_lines("  first \r\n  paragraph\r\n \r\n第 一\n行，\n继续。\n"),
             "  first paragraph\r\n \r\n第 一行，继续。\n"

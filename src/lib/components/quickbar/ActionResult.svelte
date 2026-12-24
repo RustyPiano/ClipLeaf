@@ -53,15 +53,20 @@
   );
   const available = $derived(options?.length ?? 0);
   const tabs = $derived(available > 1 && available <= 3 ? options : undefined);
-  let option = $derived.by(() => {
+  let preferred = $derived.by(() => {
     const action = untrack(() => current);
     if (action.id === 'compress') return 0;
     const match = matchingOption(action, query ?? '');
-    if (match >= 0) return match;
+    if (match >= 0) return action.optionIds?.[match] ?? match;
     if (action.id === 'stitch') return Number(selectionOutput.horizontal);
-    const saved = action.options ? Number(localStorage.getItem('action-option-' + action.id)) : 0;
-    return action.options?.[saved] ? saved : 0;
+    return action.options ? Number(localStorage.getItem('action-option-' + action.id)) : 0;
   });
+  const option = $derived.by(() => {
+    if (compress) return preferred;
+    const index = current.optionIds?.indexOf(preferred) ?? preferred;
+    return current.options?.[index] ? index : 0;
+  });
+  const optionId = $derived(current.optionIds?.[option] ?? option);
   let table = $state.raw<Content>();
   let image = $state.raw<ResultImage>();
   let retry = $state(0);
@@ -136,7 +141,7 @@
     const action = current;
     const signal = getAbortSignal();
     previewSignal = signal;
-    const selectedOption = compress ? 0 : option;
+    const selectedOption = compress ? 0 : optionId;
     if (compress) {
       image = undefined;
       ready = false;
@@ -173,8 +178,10 @@
     if (clipActions.isUsing || store.interactionPending || (mode === 'opposite' && !current.take))
       return;
     const revision = selectionStore.beginUse();
+    const chosen = optionId;
     if (waitForDetail && (!(await waitForDetail()) || !selectionStore.isCurrentUse(revision)))
       return;
+    if (chosen !== optionId) return;
     const action = current;
     const signal = previewSignal;
     const selected = request;
@@ -191,7 +198,7 @@
       if (action.imagePreview && !image) return;
       if (compress && choices.length && image?.tier !== choices[option].tier) return;
       const before = clipActions.useCount;
-      const used = await action.run(mode, result, image ?? undefined, option);
+      const used = await action.run(mode, result, image ?? undefined, chosen);
       if (signal.aborted) return;
       if (
         !action.take ||
@@ -207,7 +214,7 @@
   function selectOption(index: number) {
     if (index === option) return;
     selectionStore.cancelUse();
-    option = index;
+    preferred = current.optionIds?.[index] ?? index;
     if (compress) {
       waitFor(display(choices[index], previewSignal, index), previewSignal);
       return;
@@ -216,7 +223,7 @@
       selectionOutput.horizontal = index === 1;
       return;
     }
-    localStorage.setItem('action-option-' + current.id, String(option));
+    localStorage.setItem('action-option-' + current.id, String(preferred));
   }
 
   function changeOption(delta: number) {

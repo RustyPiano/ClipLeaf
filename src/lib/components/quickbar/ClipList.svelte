@@ -84,7 +84,13 @@
   const listInset = $derived(gallery ? 6 : 4);
   const today = $derived(new Date(getNow()).setHours(0, 0, 0, 0));
   const dayByRow = $derived.by(() => {
-    if (gallery || history || clipboardStore.displayPanel === 'pinned') return [];
+    if (
+      gallery ||
+      history ||
+      clipboardStore.displayQuery ||
+      clipboardStore.displayPanel === 'pinned'
+    )
+      return [];
     const dates: { start: number; midnight: number; number: number }[] = [];
     let midnight = today;
     let section;

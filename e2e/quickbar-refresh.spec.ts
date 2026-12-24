@@ -1,8 +1,116 @@
 import { test, expect, type Page } from '@playwright/test';
 import { calls } from './tauri-mock';
-import { useQuickbarMock, showInHistory, keepQuickBarOpen } from './quickbar-fixture';
+import {
+  useQuickbarMock,
+  showInHistory,
+  keepQuickBarOpen,
+  openFavorites,
+} from './quickbar-fixture';
 
 useQuickbarMock();
+test.use({ userAgent: 'Macintosh' });
+
+test('recopy undo removes the merged row from copy history', async ({ page }) => {
+  await keepQuickBarOpen(page);
+  await page.getByRole('button', { name: 'Links', exact: true }).click();
+  await expect(page.getByRole('row')).toHaveCount(1);
+  await showInHistory(page);
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Meta+Backspace');
+  await expect(page.locator('#clip-item-clip-0')).toHaveCount(0);
+  await page.evaluate(() => (window as any).recopyDeleted());
+  await expect(page.locator('#clip-item-recopy')).toBeVisible();
+  await page.keyboard.press('Meta+z');
+  await expect(page.locator('#clip-item-clip-0')).toBeVisible();
+  await expect(page.locator('#clip-item-recopy')).toHaveCount(0);
+});
+
+test('rapid favorite moves undo one step at a time and ignore both edges', async ({ page }) => {
+  await openFavorites(page);
+  const row = page.locator('#clip-item-clip-1');
+  const gate = await hold(page, 'get_recent_clips');
+  await page.keyboard.press('Meta+Shift+ArrowDown');
+  await gate.waiting();
+  await page.keyboard.press('Meta+Shift+ArrowDown');
+  await gate.release();
+  await expect(row).toHaveAttribute('aria-rowindex', '3');
+  await page.keyboard.press('Meta+Shift+ArrowDown');
+  await page.keyboard.press('Meta+z');
+  await expect(row).toHaveAttribute('aria-rowindex', '2');
+  await page.keyboard.press('Meta+z');
+  await expect(row).toHaveAttribute('aria-rowindex', '1');
+  await page.keyboard.press('Meta+Shift+ArrowUp');
+  expect(await calls(page, 'reorder_pinned')).toHaveLength(2);
+  await expect(page.getByText('Favorites reordered')).toHaveCount(0);
+});
+
+test('undo pressed during a favorite move applies to the last queued step', async ({ page }) => {
+  await openFavorites(page);
+  const gate = await hold(page, 'get_recent_clips');
+  await page.keyboard.press('Meta+Shift+ArrowDown');
+  await gate.waiting();
+  await page.keyboard.press('Meta+Shift+ArrowDown');
+  await page.keyboard.press('Meta+z');
+  await gate.release();
+  await expect.poll(async () => (await calls(page, 'move_pinned'))[0]?.args.after).toBe('clip-2');
+  await expect(page.locator('#clip-item-clip-1')).toHaveAttribute('aria-rowindex', '2');
+});
+
+test('last loaded row returns on undo at the bottom', async ({ page }) => {
+  for (let limit = 200; limit <= 1100; limit += 100) {
+    await page.keyboard.press('End');
+    await expect(page.getByRole('grid')).toHaveAttribute(
+      'aria-rowcount',
+      String(Math.min(limit, 1001))
+    );
+  }
+  await page.keyboard.press('End');
+  const row = page.locator('#clip-item-clip-1000');
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Meta+Backspace');
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('#clip-item-clip-999')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Meta+z');
+  await expect(page.locator('.qb-count')).toHaveText('1001 items');
+  expect(
+    (await calls(page, 'get_recent_clips')).filter((call) => !call.args.beforeId).at(-1)?.args.limit
+  ).toBe(1001);
+  await expect(page.getByRole('grid')).toHaveAttribute('aria-rowcount', '1001');
+  await page.keyboard.press('End');
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+});
+
+test('capped search refills the last match after deletion', async ({ page }) => {
+  await page.getByRole('combobox').fill('many');
+  await expect(page.locator('.qb-count')).toHaveText('1000+ items');
+  const gate = await hold(page, 'search_clips');
+  await page.locator('aside button[aria-label="Delete"]').click();
+  await gate.waiting();
+  await expect(page.locator('.qb-count')).toHaveText('1000+ items');
+  await expect(page.locator('#clip-item-clip-0')).toBeVisible();
+  await gate.release();
+  await expect(page.locator('.qb-count')).toHaveText('1000 items');
+  await page.getByRole('grid').evaluate((node) => (node.scrollTop = node.scrollHeight));
+  await expect(page.locator('#clip-item-clip-1000')).toBeVisible();
+});
+
+test('relevance search omits day headings but keeps row times', async ({ page }) => {
+  await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    (window as any).capture({
+      ...clipboardStore.recentItems[0],
+      id: 'old',
+      timestamp: Date.now() / 1000 - 86400,
+    });
+  });
+  await expect(page.locator('.qb-count')).toHaveText('1002 items');
+  await page.getByRole('combobox').fill('many');
+  await expect(page.getByRole('grid')).toHaveAttribute('aria-rowcount', '1000');
+  await expect(page.locator('#clip-item-old')).toBeVisible();
+  await expect(page.locator('.day')).toHaveCount(0);
+  await expect(page.locator('#clip-item-clip-0')).toContainText(/Just now/i);
+});
 
 async function hold(page: Page, command: string) {
   await page.evaluate((command) => {
@@ -142,6 +250,30 @@ test('sync keeps the active submenu and waits for its transformation', async ({ 
   await expect
     .poll(async () => (await calls(page, 'use_draft', 'paste_clip'))[0]?.args.text)
     .toContain('KEEP COMMON');
+});
+
+test('Enter during refresh never substitutes another case option', async ({ page }) => {
+  await page.keyboard.press('Meta+k');
+  await page.locator('#action-transform').click();
+  await page.locator('#action-upper').click();
+  const result = page.locator('[data-result=upper] pre').first();
+  await expect(result).toContainText('KEEP COMMON');
+  await page.evaluate(() =>
+    (window as any).__TAURI_INTERNALS__.invoke('update_clip_content', {
+      id: 'clip-0',
+      content: 'ABC',
+    })
+  );
+  const read = await hold(page, 'get_clip');
+  await sync(page);
+  await read.waiting();
+  await page.keyboard.press('Enter');
+  await expect(result).toContainText('KEEP COMMON');
+  await read.release();
+  await expect(result).toHaveText('abc');
+  expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await calls(page, 'use_draft'))[0]?.args.text).toBe('abc');
 });
 
 test('a removed transformation cannot redirect Enter to another command', async ({ page }) => {

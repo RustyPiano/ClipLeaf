@@ -42,6 +42,7 @@ export interface Action {
   preview?: (option?: number) => string | Promise<string>;
   compareOriginal?: boolean;
   options?: string[];
+  optionIds?: number[];
   take?: 'paste' | 'copy' | 'default';
   shortcut?: string;
   disabled?: boolean;
@@ -116,7 +117,6 @@ function standardActions(item: ClipItem, full?: ClipDetail | null) {
       label: t.paste,
       pinyin: 'zhan tie',
       disabled,
-      shortcut: store.autoPaste ? 'Enter' : quickbarShortcuts.oppositeAction[0],
       run: (mode) => clipActions.useClip(item, mode === 'default' ? pasteMode : copyMode),
     },
     {
@@ -125,10 +125,10 @@ function standardActions(item: ClipItem, full?: ClipDetail | null) {
       label: t.copy,
       pinyin: 'fu zhi',
       disabled,
-      shortcut: store.autoPaste ? quickbarShortcuts.oppositeAction[0] : 'Enter',
       run: (mode) => clipActions.useClip(item, mode === 'default' ? copyMode : pasteMode),
     },
   ];
+  if (!store.autoPaste) options.reverse();
   if (template && full) {
     options.push({
       id: 'literal',
@@ -225,13 +225,13 @@ function textResult(
   };
 }
 
-function transform(
+function transform<T extends NonNullable<Action['preview']>>(
   id: string,
   label: string,
   pinyin: string,
-  preview: NonNullable<Action['preview']>
-): Action {
-  return { ...textResult(id, label, pinyin, preview), compareOriginal: true };
+  preview: T
+) {
+  return { ...textResult(id, label, pinyin, preview), preview, compareOriginal: true };
 }
 
 function splitAction(full: ClipDetail, detail: ActionHost['detail']): Action {
@@ -330,7 +330,39 @@ function linkActions(item: ClipItem, text: string) {
   return actions;
 }
 
-function formatJsonAction(text: string): Action {
+type TextTransform = Omit<Action, 'preview'> & { preview: (option?: number) => string };
+
+function distinctTransforms(
+  text: string,
+  actions: TextTransform[],
+  earlier: string[] = []
+): Action[] {
+  if (text.length > 4096) return actions;
+  const seen = new Set([text, ...earlier]);
+  return actions.flatMap((action) => {
+    const ids = (action.options ?? [action.label]).flatMap((_, index) => {
+      const result = action.preview(index);
+      if (seen.has(result)) return [];
+      seen.add(result);
+      return [index];
+    });
+    if (!ids.length) return [];
+    const { options, optionPinyin } = action;
+    if (!options || ids.length === options.length) return [action];
+    return [
+      {
+        ...action,
+        label: action.id === 'sort' ? options[ids[0]] : action.label,
+        pinyin: action.id === 'sort' ? optionPinyin?.[ids[0]] : action.pinyin,
+        optionIds: ids,
+        options: ids.map((id) => options[id]),
+        optionPinyin: optionPinyin && ids.map((id) => optionPinyin[id]),
+      },
+    ];
+  });
+}
+
+function formatJsonAction(text: string) {
   return {
     ...transform('formatJson', name('整理 JSON', 'Format JSON'), 'json ge shi hua', (option = 0) =>
       formatJson(text, option === 0)
@@ -340,7 +372,7 @@ function formatJsonAction(text: string): Action {
   };
 }
 
-function lineAction(text: string): Action {
+function lineAction(text: string) {
   return {
     ...transform(
       'sort',
@@ -401,22 +433,23 @@ export function contentActions(
     const ordinary = table || (!link && !json && !color && !date);
     if (ordinary) {
       if (!full.previewTruncated) actions.push(splitAction(full, host.detail));
-      if (!table && canJoin(text))
+      if (!table && (full.joinedText || (item.contentBytes > 8192 && canJoin(text))))
         actions.push(
           transform(
             'joinLines',
             name('合并段内换行', 'Join wrapped lines'),
             'he bing duan nei huan hang',
-            () => invoke<string>('preview_clip_text', { id: item.id })
+            () => full.joinedText ?? invoke<string>('preview_clip_text', { id: item.id })
           )
         );
     } else if (link) {
       actions.push(...linkActions(item, text));
     } else if (json) {
-      actions.push(formatJsonAction(text));
+      actions.push(...distinctTransforms(text, [formatJsonAction(text)]));
     } else if (color) {
       for (const key of ['hex', 'rgb', 'hsl'] as const)
-        actions.push(transform(key, key.toUpperCase(), key, () => color[key]));
+        if (color[key] !== text)
+          actions.push(transform(key, key.toUpperCase(), key, () => color[key]));
     } else if (date) {
       actions.push(
         transform(
@@ -440,7 +473,7 @@ export function contentActions(
         )
       );
     if (ordinary) {
-      const conversions: Action[] = [];
+      const conversions: TextTransform[] = [];
       if (hasLines(text)) conversions.push(lineAction(text));
       if (hasLatin(text))
         conversions.push({
@@ -471,12 +504,16 @@ export function contentActions(
             () => filename
           )
         );
-      if (conversions.length)
+      const earlier = [!table && full.joinedText, full.cleanedText, full.originalText].filter(
+        (value): value is string => !!value
+      );
+      const children = distinctTransforms(text, conversions, earlier);
+      if (children.length)
         actions.push({
           id: 'transform',
           label: name('文本转换', 'Transform text'),
           pinyin: 'wen ben zhuan huan',
-          children: conversions,
+          children,
         });
     }
   }
@@ -634,7 +671,9 @@ function contentFeatured(
   if (json.length) return json;
   const featured = [...clean];
   if (table || (hasLines(full.text) && !looksLikeCode(full.text)))
-    featured.push(...pick(!table && canJoin(full.text) ? 'joinLines' : 'split'));
+    featured.push(
+      ...pick(content.some((entry) => entry.id === 'joinLines') ? 'joinLines' : 'split')
+    );
   if (item.hasHtml)
     featured.push(...standardActions(item, full).filter((action) => action.id === 'format'));
   return featured.slice(0, 2);
@@ -773,7 +812,9 @@ export function primarySelectionAction(items: ClipItem[]): Action {
     const ids = items.map((item) => item.id);
     return {
       id: 'stitch',
-      label: name('拼接图片', 'Stitch images'),
+      label: store.autoPaste
+        ? name('拼接粘贴', 'Stitch and paste')
+        : name('拼接复制', 'Stitch and copy'),
       pinyin: 'pin jie tu pian',
       take: 'default',
       options: [name('竖排', 'Vertical'), name('横排', 'Horizontal')],
@@ -834,13 +875,15 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
         run: (mode) => clipActions.useSelectedClips(mode, { includePaths: true }),
       });
     if (words.length && hasLines(selectionOutput.text)) {
-      const sort = lineAction(selectionOutput.text);
-      actions.push({
-        ...sort,
-        compareOriginal: false,
-        run: (mode, _text, _image, option) =>
-          clipActions.useSelectedClips(mode, { sort: option === 0 }),
-      });
+      const text = selectionOutput.text;
+      const [sort] = distinctTransforms(text, [lineAction(text)]);
+      if (sort)
+        actions.push({
+          ...sort,
+          compareOriginal: false,
+          run: (mode, _text, _image, option) =>
+            clipActions.useSelectedClips(mode, { sort: option === 0 }),
+        });
     }
     if (withFiles.length > 1) {
       actions.push({
@@ -850,8 +893,12 @@ export function selectionActions(items: ClipItem[], full?: ClipDetail | null) {
           : name('合并成表格', 'Merge as table'),
         pinyin: 'he bing cheng biao ge',
         take: 'default',
-        options: [name('粘贴为一列', 'Paste as a column'), name('粘贴为一行', 'Paste as a row')],
-        optionPinyin: ['zhan tie wei yi lie', 'zhan tie wei yi hang'],
+        options: store.autoPaste
+          ? [name('粘贴为一列', 'Paste as a column'), name('粘贴为一行', 'Paste as a row')]
+          : [name('复制为一列', 'Copy as a column'), name('复制为一行', 'Copy as a row')],
+        optionPinyin: store.autoPaste
+          ? ['zhan tie wei yi lie', 'zhan tie wei yi hang']
+          : ['fu zhi wei yi lie', 'fu zhi wei yi hang'],
         tablePreview: cells,
         run: (mode, _text, _image, option) =>
           clipActions.useSelectedClips(mode, {
