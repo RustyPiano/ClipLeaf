@@ -60,6 +60,7 @@
   } satisfies Record<SettingsTab, string>);
 
   let settings = $state<Settings | null>(null);
+  let settingsRequest = 0;
   let savedSnapshot = '';
   let loading = $state(true);
   let saving = $state<Promise<void> | null>(null);
@@ -130,11 +131,12 @@
     ) {
       event.preventDefault();
       if (storage?.cancelCleanup()) return;
-      if (onBack) void leave();
-      else if (query) {
+      if (event.repeat) return;
+      if (query) {
         sidebar.clearQuery();
         sidebar.focusSearch();
-      } else if (activeTab === 'phone') {
+      } else if (onBack) void leave();
+      else if (activeTab === 'phone') {
         void switchTab('general');
         sidebar.focusSearch();
       }
@@ -184,7 +186,7 @@
         fill: 'both',
       });
     }
-    void loadSettings();
+    void refreshSettings();
     void loadDataPath();
     if (initialTab) openTab(initialTab);
     sidebar.focusSearch();
@@ -211,6 +213,7 @@
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
     return () => {
       disposed = true;
+      settingsRequest++;
       entrance?.cancel();
       void flushSave();
       unlisteners.forEach((stop) => stop());
@@ -224,21 +227,6 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => void flushSave(), SAVE_DELAY_MS);
   });
-
-  async function loadSettings() {
-    try {
-      loading = true;
-      const loaded = await invoke<Settings>('get_settings');
-      savedSnapshot = JSON.stringify(loaded);
-      settings = loaded;
-      i18n.setLocale(loaded.locale);
-    } catch (err) {
-      toastStore.add(userError(err, 'loadSettingsFailed'), 'error');
-    } finally {
-      loading = false;
-      if (settings && shortcutRequest) void switchTab('shortcuts');
-    }
-  }
 
   function mergeChanges(before: Settings, latest: Settings) {
     if (!settings) return;
@@ -257,21 +245,28 @@
   }
 
   async function refreshSettings() {
-    if (!settings) return;
     if (saving) {
       refreshQueued = true;
       return;
     }
+    const request = ++settingsRequest;
     const snapshot = savedSnapshot;
+    loading = !settings;
     try {
       const latest = await invoke<Settings>('get_settings');
-      if (snapshot !== savedSnapshot) return;
-      const saved: Settings = JSON.parse(snapshot);
-      mergeChanges(saved, latest);
+      if (request !== settingsRequest || snapshot !== savedSnapshot) return;
+      if (settings) mergeChanges(JSON.parse(snapshot), latest);
+      else settings = latest;
       savedSnapshot = JSON.stringify(latest);
       i18n.setLocale(latest.locale);
     } catch (error) {
-      toastStore.add(userError(error, 'loadSettingsFailed'), 'error');
+      if (request === settingsRequest)
+        toastStore.add(userError(error, 'loadSettingsFailed'), 'error');
+    } finally {
+      if (request === settingsRequest) {
+        loading = false;
+        if (settings && shortcutRequest) void switchTab('shortcuts');
+      }
     }
   }
 
@@ -453,7 +448,7 @@
       {:else}
         <div class="flex h-full flex-col items-center justify-center gap-3">
           <p>{t.loadSettingsFailed}</p>
-          <Button onclick={loadSettings}>{t.recheck}</Button>
+          <Button onclick={refreshSettings}>{t.recheck}</Button>
         </div>
       {/if}
     </main>
@@ -575,6 +570,11 @@
   }
   .pane :global(.advanced > summary::after) {
     content: '›';
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    line-height: 1;
     font-size: 20px;
     color: var(--muted-foreground);
     transition: rotate 150ms var(--qb-ease);

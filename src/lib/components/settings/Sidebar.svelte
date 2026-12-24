@@ -232,7 +232,7 @@
   function filter(value: string) {
     query = value;
     empty = !filtered.length;
-    if (filtered.length) onSelect(filtered[0].id);
+    if (filtered.length) onSelect(query.trim() ? filtered[0].id : activeTab);
   }
 
   async function handleKey(event: KeyboardEvent) {
@@ -394,6 +394,20 @@
     pointer-events: none;
   }
   @media (max-width: 470px) {
+    aside {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+    }
+    nav {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    p[role='status'] {
+      grid-column: 2;
+      grid-row: 1;
+      margin: 0;
+    }
     .indicator {
       display: none;
     }

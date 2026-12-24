@@ -96,7 +96,7 @@
   const editing = $derived(
     !!form ||
       labelEditorVisible ||
-      clipboardStore.newFavoriteOpen ||
+      clipboardStore.newFavoriteVisible ||
       (showPreview && selectedItem?.id === clipboardStore.editingClipId)
   );
   const selectedVisible = $derived(list?.isVisible(selectedItem?.id));
@@ -178,6 +178,7 @@
   }
 
   let settingsTab = $state<string>();
+  let settingsReturnFocus: HTMLElement | null = null;
   let selectionView = $state<SelectionPreview>();
 
   let captureFailed = $state(false);
@@ -191,14 +192,23 @@
   }
 
   function closeSettings() {
+    const target = settingsReturnFocus;
+    settingsReturnFocus = null;
     setSettingsTab();
     void checkShortcuts();
     hover.disarm();
-    void tick().then(focusSearch);
+    void tick().then(() => {
+      if (target?.isConnected && !target.closest('[inert], :disabled')) {
+        target.focus({ preventScroll: true });
+      } else focusSearch();
+    });
   }
 
   function openSettings(tab = 'general') {
     if (!onboardingOpen) {
+      const current = document.activeElement;
+      settingsReturnFocus =
+        current instanceof HTMLElement && current.closest('[data-row-editor]') ? current : null;
       requestQuickbarFocus();
       hover.disarm();
       menu = undefined;
@@ -338,7 +348,7 @@
       !result &&
       !editorOpen &&
       !labelEditorVisible &&
-      !clipboardStore.newFavoriteOpen &&
+      !clipboardStore.newFavoriteVisible &&
       !newsOpen &&
       !phoneLink.dialog,
     drag:
@@ -641,20 +651,19 @@
     hover.disarm();
     if (result) return closeResult();
     selectionStore.cancelUse();
+    viewportWidth = window.innerWidth;
     if (selectionOutput.needsInput) {
       selectionOutput.needsInput = false;
-      focusSearch();
-      return;
-    }
-    if (narrow) narrowOpen = !narrowOpen;
-    else {
+    } else if (narrow) {
+      narrowOpen = !narrowOpen;
+    } else {
       resizing = true;
       clearTimeout(previewTimer);
       previewTimer = setTimeout(() => (resizing = false), 180);
       previewEnabled = !previewEnabled;
       localStorage.setItem('preview-enabled', String(previewEnabled));
     }
-    focusSearch();
+    void tick().then(focusSearch);
   }
 
   const hover = createQuickbarHover(
@@ -785,7 +794,8 @@
     hover.disarm();
     selectionStore.cancelUse();
     if (selectionOutput.needsInput || (narrow && narrowOpen)) togglePreview();
-    else if (clipboardStore.newFavoriteOpen) {
+    else if (clipboardStore.newFavoriteVisible) {
+      if (clipboardStore.newFavoriteSaving) return;
       clipboardStore.resetNewFavoriteDraft();
       focusSearch();
     } else if (multiCount) {
@@ -1049,6 +1059,7 @@
       list?.scrollToTop();
     } else if (action === 'switchPanel' && !(event.altKey && clipboardStore.searchQuery)) {
       event.preventDefault();
+      if (event.repeat) return;
       resetPanel(selectionStore.panel === 'recent' ? 'pinned' : 'recent', false, true);
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -1080,6 +1091,7 @@
       }
     } else if (action === 'pin') {
       event.preventDefault();
+      if (event.repeat) return;
       if (multiCount) {
         void clipboardStore.batchTogglePin([...selectionStore.selectedIds]);
       } else if (selectedItem) {
@@ -1186,6 +1198,7 @@
           clipActions.form = null;
           clipboardStore.quickbarOpen = true;
           settingsTab = undefined;
+          settingsReturnFocus = null;
           result = null;
           menu = undefined;
           void checkShortcuts();
@@ -1239,6 +1252,7 @@
         practice.close();
         clipboardStore.quickbarOpen = false;
         settingsTab = undefined;
+        settingsReturnFocus = null;
         openAnimation?.cancel();
         clearTimeout(previewTimer);
         resizing = false;

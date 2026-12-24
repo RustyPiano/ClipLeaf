@@ -14,7 +14,7 @@
   } = $props();
 
   const t = $derived(i18n.t);
-  let saving = $state(false);
+  const saving = $derived(clipboardStore.newFavoriteSaving);
 
   function cancel() {
     clipboardStore.resetNewFavoriteDraft();
@@ -34,20 +34,10 @@
 
   async function submit(event?: Event) {
     event?.preventDefault();
-    if (saving || !clipboardStore.newFavoriteContent.trim()) return;
-    saving = true;
-    try {
-      const created = await clipboardStore.createPinnedClip(
-        clipboardStore.newFavoriteContent,
-        clipboardStore.newFavoriteLabel
-      );
-      if (created) {
-        clipboardStore.resetNewFavoriteDraft();
-        onCreated(created.id);
-      }
-    } finally {
-      saving = false;
-    }
+    const created = await clipboardStore.createPinnedClip();
+    if (!created) return;
+    if (clipboardStore.newFavoriteVisible && clipboardStore.quickbarOpen) onCreated(created.id);
+    clipboardStore.resetNewFavoriteDraft();
   }
 </script>
 
@@ -62,6 +52,7 @@
       type="button"
       class="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
       aria-label={t.cancel}
+      disabled={saving}
       onclick={cancel}
     >
       <X class="h-3.5 w-3.5" />

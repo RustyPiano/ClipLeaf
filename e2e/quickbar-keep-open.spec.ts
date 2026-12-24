@@ -139,6 +139,9 @@ test.describe('Keep open', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('.settings-shell')).toHaveCount(0);
     await expect(text).toHaveValue('Still editing');
+    await expect(text).toBeFocused();
+    await page.keyboard.type(' now');
+    await expect(text).toHaveValue('Still editing now');
     await text.press('Escape');
     const row = page.locator('#clip-item-clip-0');
     await row.hover();

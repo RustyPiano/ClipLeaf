@@ -131,6 +131,7 @@
     }
 
     if (['Meta', 'Control', 'Shift', 'Alt', 'AltGraph'].includes(event.key)) {
+      needsModifier = false;
       recordedKeys = modifierKeys(event).map(formatShortcutKey);
       return;
     }
@@ -163,6 +164,9 @@
 
 <svelte:window
   onkeydown={handleKeyDown}
+  onkeyup={(event) => {
+    if (recording) recordedKeys = modifierKeys(event).map(formatShortcutKey);
+  }}
   onblur={() => {
     void stopRecording();
   }}
@@ -208,6 +212,9 @@
                 clearable ? 'px-6' : 'px-1.5',
               ]}
               disabled={!!recording && !active}
+              onblur={() => {
+                if (recording === field) void stopRecording();
+              }}
               onclick={() => (active ? stopRecording() : startRecording(field))}
             >
               <span

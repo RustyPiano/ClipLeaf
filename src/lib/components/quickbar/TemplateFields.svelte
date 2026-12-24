@@ -21,6 +21,13 @@
   const readOnly = untrack(() =>
     template.fields.map((field, i) => !!field.automatic && !!values[i])
   );
+  const firstOccurrence = $derived.by(() => {
+    const starts: number[] = [];
+    for (const part of template.parts) {
+      if (part.field !== undefined) starts[part.field] ??= part.start;
+    }
+    return starts;
+  });
   function inputs() {
     return [...root.querySelectorAll('textarea')];
   }
@@ -48,14 +55,16 @@
     return true;
   }
 
-  export function next(direction: 1 | -1) {
+  function next(direction: 1 | -1) {
     const list = inputs();
     const current = list.findIndex((input) => input === document.activeElement);
-    const seen = new Set(list.slice(0, current + 1).map((input) => input.dataset.field));
     const input =
       direction < 0
-        ? list[current - 1]
-        : list.slice(current + 1).find((input) => !seen.has(input.dataset.field));
+        ? list
+            .slice(0, current)
+            .reverse()
+            .find((input) => input.tabIndex === 0)
+        : list.slice(current + 1).find((input) => input.tabIndex === 0);
     if (!input) return false;
     select(input);
     return true;
@@ -85,6 +94,7 @@
         placeholder={label}
         data-field={part.field}
         data-start={part.start}
+        tabindex={part.start === firstOccurrence[part.field] ? 0 : -1}
         bind:value={values[part.field]}
         onkeydown={key}
         oninput={(event) => {

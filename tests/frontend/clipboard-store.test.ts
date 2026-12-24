@@ -95,6 +95,22 @@ describe('clipboard store races', () => {
     resetStore();
   });
 
+  test('a late settings read cannot restore an outdated capture state', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    installTauriInvoke(async () => {
+      const capturePaused = ++reads === 1;
+      if (capturePaused) await pending;
+      return { capturePaused, autoPaste: true, locale: 'en', onboardingCompleted: true };
+    });
+    const earlier = clipboardStore.refreshSettings();
+    await clipboardStore.refreshSettings();
+    release();
+    await earlier;
+    expect(clipboardStore.capturePaused).toBe(false);
+  });
+
   test('image text refresh keeps the selected result when a new image ranks first', async () => {
     const current = clip({ id: 'current' });
     const image = clip({ id: 'photo', contentType: 'image' });

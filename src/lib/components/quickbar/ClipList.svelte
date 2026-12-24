@@ -517,7 +517,7 @@
   onblur={() => (modifier = false)}
 />
 
-{#if clipboardStore.newFavoriteOpen}
+{#if clipboardStore.newFavoriteVisible}
   <NewFavoriteForm
     onCreated={(id) => {
       selectionStore.selectedId = id;
@@ -542,7 +542,7 @@
       <Loader2 class="h-4 w-4 animate-spin" />{t.loading}
     </span>
   </div>
-{:else if !displayItems.length && !clipboardStore.newFavoriteOpen}
+{:else if !displayItems.length && !clipboardStore.newFavoriteVisible}
   <div
     class="flex flex-1 flex-col items-center justify-center gap-2.5 p-5 text-center text-sm text-muted-foreground"
   >

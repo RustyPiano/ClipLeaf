@@ -368,7 +368,9 @@ test.describe('phone', () => {
     const search = page.getByRole('textbox', { name: 'Search settings' });
     await search.fill('recent items');
     await expect(page.locator('#hide-tray-recent')).toBeVisible();
-    await search.fill('');
+    await search.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(search).toBeFocused();
     await search.press('Backspace');
     await expect(page.getByRole('combobox')).toBeFocused();
   });

@@ -3,7 +3,7 @@
   import Toast from '../Toast.svelte';
   import type { Snippet } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
-  import { scale } from 'svelte/transition';
+  import { fade } from 'svelte/transition';
   import { growButton } from './grow-button';
   import { i18n } from '$lib/i18n';
   import { confirmStore } from '$lib/stores/confirm.svelte';
@@ -47,7 +47,7 @@
   function panelTransition(node: HTMLElement, enter: boolean) {
     const duration =
       prefersReducedMotion.current || !clipboardStore.quickbarOpen ? 0 : enter ? 180 : 100;
-    if (!onSave) return scale(node, { start: 0.98, duration });
+    if (!onSave) return fade(node, { duration });
     const color = getComputedStyle(node).backgroundColor;
     return {
       duration: duration && (enter ? 160 : 170),

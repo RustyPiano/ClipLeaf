@@ -74,6 +74,8 @@
   const labels = $derived(settingsText[i18n.locale]);
 
   const optionRequests = new RequestSequencer();
+  const usageRequests = new RequestSequencer();
+  let usageError = $state('');
   let usage = $state<StorageUsage | null>(null);
   let backups = $state.raw<BackupFile[]>([]);
   let busy = $state(false);
@@ -118,13 +120,17 @@
   });
 
   export async function refresh() {
+    const request = usageRequests.next();
+    usageError = '';
     try {
-      [usage, backups] = await Promise.all([
+      const result = await Promise.all([
         invoke<StorageUsage>('get_storage_usage'),
         invoke<BackupFile[]>('list_old_backups'),
       ]);
+      if (usageRequests.isCurrent(request)) [usage, backups] = result;
     } catch (err) {
-      toastStore.add(userError(err), 'error');
+      if (!usageRequests.isCurrent(request)) return;
+      usageError = userError(err);
     }
   }
 
@@ -271,7 +277,12 @@
     <h3 class="px-1 text-xs font-medium text-muted-foreground">{t.storageUsage}</h3>
     <div class="settings-rows divide-y divide-border">
       <div class="space-y-3">
-        {#if usage}
+        {#if usageError}
+          <div class="flex min-h-24 items-center justify-between gap-2" role="alert">
+            <span class="break-words text-xs text-destructive">{usageError}</span>
+            <Button variant="outline" size="sm" onclick={refresh}>{t.recheck}</Button>
+          </div>
+        {:else if usage}
           <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <div class="flex items-baseline gap-2">
               <span class="text-xl font-semibold tracking-tight tabular-nums text-foreground">

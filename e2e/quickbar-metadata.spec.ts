@@ -167,6 +167,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
   await shot('metadata-files.png');
 
   await page.setViewportSize({ width: 390, height: 480 });
+  await expect(preview).toHaveCount(0);
   await select('meta-notes');
   await page.keyboard.press('Control+Shift+i');
   expect((await preview.boundingBox())!.width).toBeGreaterThan(370);
@@ -191,6 +192,9 @@ test('screenshots cover preview metadata for links, text, images and files', asy
   const fontSize = await site.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   expect((await site.locator('..').boundingBox())!.width).toBeCloseTo(fontSize * 4.5, 0);
   await shot('metadata-narrow-long-source.png');
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('combobox')).toBeFocused();
 
   await page.setViewportSize({ width: 820, height: 600 });
   await select('remote-0');

@@ -138,6 +138,19 @@ test('saving rich text creates a separate plain copy and undo removes only the c
   await expect(panel.getByRole('button', { name: 'Paste as plain text' })).toBeVisible();
 });
 
+test('Tab and Shift+Tab visit a repeated template field once', async ({ page }) => {
+  await showTemplate(page, '{{Name}} {{City}} {{Name}} {{Date of visit}}');
+  await page.keyboard.press('Enter');
+  const fields = page.locator('aside textarea');
+  await expect(fields.first()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(fields.nth(1)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(fields.last()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(fields.nth(1)).toBeFocused();
+});
+
 test('clicked template occurrence is editable, and edited template can be used once', async ({
   page,
 }) => {

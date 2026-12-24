@@ -64,6 +64,7 @@ class ClipboardStore {
   private searchRead: { removed: Set<string> } | null = null;
 
   newFavoriteOpen = $state(false);
+  newFavoriteSaving = $state(false);
   newFavoriteLabel = $state('');
   newFavoriteContent = $state('');
   contentDrafts = $state<Record<string, string>>({});
@@ -89,6 +90,10 @@ class ClipboardStore {
   update = $state.raw<UpdateInfo | null>(null);
 
   copyHistory = $state.raw<CopyHistory | null>(null);
+
+  get newFavoriteVisible() {
+    return this.newFavoriteOpen && selectionStore.panel === 'pinned' && !this.copyHistory;
+  }
 
   get panelItems() {
     return selectionStore.panel === 'pinned' ? this.pinnedDisplayItems : this.recentDisplayItems;
@@ -404,10 +409,13 @@ class ClipboardStore {
   }
 
   private qrCleaning?: string;
+  private settingsRequests = new RequestSequencer();
 
   async refreshSettings() {
+    const request = this.settingsRequests.next();
     try {
       const settings = await invoke<Settings>('get_settings');
+      if (!this.settingsRequests.isCurrent(request)) return;
       const cleaning = JSON.stringify([
         settings.cleanTrackingLinks,
         settings.trackingExcludedDomains,
@@ -429,7 +437,8 @@ class ClipboardStore {
       this.pasteFormat = settings.pasteFormat;
       i18n.setLocale(settings.locale);
     } catch (error) {
-      toastStore.add(userError(error, 'loadSettingsFailed'), 'error');
+      if (this.settingsRequests.isCurrent(request))
+        toastStore.add(userError(error, 'loadSettingsFailed'), 'error');
     }
   }
 
@@ -902,11 +911,13 @@ class ClipboardStore {
     return id;
   }
 
-  async createPinnedClip(content: string, label: string): Promise<ClipItem | null> {
+  async createPinnedClip(): Promise<ClipItem | null> {
+    if (this.newFavoriteSaving || !this.newFavoriteContent.trim()) return null;
+    this.newFavoriteSaving = true;
     try {
       const created = await invoke<ClipItem>('create_pinned_clip', {
-        content,
-        label: label.trim() || null,
+        content: this.newFavoriteContent,
+        label: this.newFavoriteLabel.trim() || null,
       });
       this.pinnedItems = [...this.pinnedItems, created].sort(comparePinOrder);
       toastStore.add(i18n.t.createdPinnedToast, 'pin');
@@ -914,6 +925,8 @@ class ClipboardStore {
     } catch (error) {
       toastStore.add(userError(error), 'error');
       return null;
+    } finally {
+      this.newFavoriteSaving = false;
     }
   }
 

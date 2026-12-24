@@ -12,6 +12,20 @@ import {
 
 useQuickbarMock();
 
+test('switching to history puts the new favorite draft away until returning', async ({ page }) => {
+  await openFavorites(page);
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  const draft = page.getByPlaceholder('Type reusable text, snippet, or prompt...');
+  await draft.fill('Unfinished draft');
+  const favorites = page.getByRole('button', { name: /^Favorites/ }).first();
+  await favorites.click();
+  await expect(draft).toHaveCount(0);
+  await favorites.click();
+  await expect(draft).toHaveValue('Unfinished draft');
+  await expect(draft).toBeFocused();
+  expect(await calls(page, 'create_pinned_clip')).toEqual([]);
+});
+
 test('hiding QuickBar cancels a reorder without animation frames', async ({ page }) => {
   await openFavorites(page);
   await dragFavorite(page, 1, 3);

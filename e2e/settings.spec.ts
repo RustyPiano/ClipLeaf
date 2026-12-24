@@ -85,7 +85,10 @@ useTauriMock('settings', () => {
     if (cmd === 'export_favorites') return { exported: 3, skipped: 2 };
     if (cmd === 'count_expired_clips') return 2;
     if (cmd === 'get_diagnostics') return 'ClipLeaf diagnostics';
-    if (cmd === 'get_storage_usage') return structuredClone(w.storageUsage);
+    if (cmd === 'get_storage_usage') {
+      if (w.failUsage) throw new Error('storage unavailable');
+      return structuredClone(w.storageUsage);
+    }
     if (cmd === 'image_cleanup_options') {
       if (w.failImageCleanupOptions) throw new Error('options unavailable');
       return structuredClone(w.imageCleanupOptions);
@@ -270,6 +273,18 @@ test('data path errors allow retry and folder errors are shown', async ({ page }
   await expect(page.getByText('Could not open the folder')).toBeVisible();
 });
 
+test('storage errors can be retried without switching tabs', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => ((window as any).failUsage = true));
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  const failure = page.locator('main').getByRole('alert');
+  await expect(failure).toBeVisible();
+  await page.evaluate(() => ((window as any).failUsage = false));
+  await failure.getByRole('button', { name: 'Re-check' }).click();
+  await expect(failure).toHaveCount(0);
+  await expect(page.locator('main')).toContainText('4.0 KB');
+});
+
 test('old backup controls appear only when backups exist', async ({ page }) => {
   await page.addInitScript(() => {
     (window as any).backups = [{ name: 'history.db.old', bytes: 128 }];
@@ -401,6 +416,21 @@ test('image size enforces the backend bounds and uses the app language', async (
   }
 });
 
+test('a slow save keeps narrow settings in place', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 450 });
+  await page.goto('/');
+  await page.evaluate(() => ((window as any).holdSave = true));
+  const sheet = page.locator('.settings-sheet');
+  const before = await sheet.boundingBox();
+  await page.locator('#enable-autostart').check();
+  await page.waitForFunction(() => !!(window as any).finishSave);
+  await expect(page.locator('aside [role=status]')).toBeVisible();
+  expect(await sheet.boundingBox()).toEqual(before);
+  await page.evaluate(() => (window as any).finishSave());
+  await expect(page.locator('aside [role=status]')).toBeEmpty();
+  expect(await sheet.boundingBox()).toEqual(before);
+});
+
 test('sidebar changes without fading and only announces active saves', async ({ page }) => {
   await page.goto('/');
   const sidebar = page.locator('aside');
@@ -492,12 +522,28 @@ test('shortcut recording ignores a modifier alone and records the main key', asy
   await page.locator('#globalShortcut-record').click();
   await page.keyboard.down('Control');
   await expect(page.locator('#globalShortcut-record')).toHaveText(/^(⌃|Ctrl)$/);
+  await page.keyboard.up('Control');
+  await expect(page.locator('#globalShortcut-record')).toHaveText('Press shortcut');
+  await page.keyboard.down('Control');
   await page.keyboard.press('j');
   await page.keyboard.up('Control');
   await expect(page.locator('#globalShortcut-record')).toHaveAttribute('aria-pressed', 'false');
   await expect(
     page.getByRole('group', { name: 'Open ClipLeaf' }).getByText('J', { exact: true })
   ).toBeVisible();
+});
+
+test('clicking search ends shortcut recording before the first keystroke', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
+  await page.locator('#globalShortcut-record').click();
+  const search = page.getByPlaceholder('Search settings');
+  await search.click();
+  await page.keyboard.type('theme');
+  await expect(search).toHaveValue('theme');
+  await expect(page.locator('#settings-tabs [aria-current]')).toHaveText('General');
+  expect(await calls(page, 'enable_global_shortcut')).toHaveLength(1);
+  expect(await calls(page, 'update_settings')).toEqual([]);
 });
 
 test('ordinary keys keep the recorder open and a function key works on its own', async ({
