@@ -619,7 +619,7 @@ async fn finish_copy(
                 return paste_to_foreground(app, foreground, source);
             }
             let result = simulate_paste(app, foreground).await;
-            if !cfg!(target_os = "macos") && result.is_err() && crate::accessibility::is_trusted() {
+            if !cfg!(target_os = "macos") && result.is_err() {
                 if let Err(restore_error) = crate::window::finish_quickbar_use(app, true) {
                     log::debug!(
                         "Could not restore previous app after paste failure: {restore_error}"
@@ -639,9 +639,14 @@ async fn finish_copy(
         }
     }
     let outcome = use_outcome(simulate, action);
-    if outcome == UseOutcome::CopiedOnly
-        && (source == PasteSource::Previous || crate::accessibility::is_trusted())
-    {
+    if outcome == UseOutcome::CopiedOnly {
+        #[cfg(target_os = "macos")]
+        if state.settings.get().auto_paste
+            && foreground.is_some_and(|pid| !crate::accessibility::can_paste_to(pid as i32))
+        {
+            crate::accessibility::guide_reauthorization(app);
+            return outcome;
+        }
         use tauri_plugin_notification::NotificationExt;
         let chinese = state.settings.get().locale == "zh-CN";
         let _ = app
@@ -1138,9 +1143,6 @@ fn check_target(
 }
 
 async fn wait_for_modifiers() -> Result<(), String> {
-    if !crate::accessibility::is_trusted() {
-        return Err("Accessibility permission missing".into());
-    }
     #[cfg(target_os = "linux")]
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         return Err("Wayland does not support simulated paste; copied only".into());
@@ -1200,8 +1202,8 @@ fn paste_to_foreground(
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     let pid = foreground.ok_or("No external paste target")? as i32;
-    if !crate::accessibility::is_trusted() {
-        return Err("Accessibility permission missing".into());
+    if !crate::accessibility::can_paste_to(pid) {
+        return Err("Paste permission missing for target".into());
     }
     let source = CGEventSource::new(CGEventSourceStateID::Private)
         .map_err(|_| "Could not create paste event source")?;
@@ -1298,14 +1300,6 @@ fn macos_target_ready(pid: i32, frontmost: Option<i32>, panel_key: bool, pinned:
 
 #[cfg(target_os = "macos")]
 fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
-    if !crate::accessibility::is_trusted() {
-        if let Err(e) = app.emit("accessibility-permission-required", ()) {
-            log::error!("Failed to emit accessibility-permission-required event: {e}");
-        }
-        crate::accessibility::guide_reauthorization(app);
-        return Err("Accessibility permission missing; cannot auto-paste".into());
-    }
-
     let pid = foreground.ok_or("Missing paste target")? as i32;
     let window = crate::window::get_window(app, crate::window::QUICKBAR_WINDOW_LABEL)?;
     let pinned = crate::window::window_pinned();
@@ -1343,14 +1337,17 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
     }
     thread::sleep(Duration::from_millis(20));
 
-    if pinned {
-        if !crate::window::window_pinned() {
-            return Err("QuickBar unpinned before paste".into());
+    if pinned || !crate::accessibility::is_trusted() {
+        if !ready()? {
+            return Err("Paste target changed".into());
         }
         return paste_to_foreground(app, foreground, PasteSource::Regular);
     }
-    let mut enigo = Enigo::new(&EnigoSettings::default())
-        .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
+    let mut enigo = Enigo::new(&EnigoSettings {
+        open_prompt_to_get_permissions: false,
+        ..EnigoSettings::default()
+    })
+    .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
     if !ready()? {
         return Err("Paste target changed".into());
     }

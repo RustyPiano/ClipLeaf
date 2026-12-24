@@ -11,6 +11,8 @@ const QUICKBAR_MAX_HEIGHT: f64 = 600.0;
 pub const QUICKBAR_HIDDEN_EVENT: &str = "quickbar-hidden";
 const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod guide;
 #[cfg(windows)]
 mod input;
 #[cfg(target_os = "macos")]
@@ -626,23 +628,58 @@ fn floating_window(
 pub const ACCESSIBILITY_WINDOW_LABEL: &str = "accessibility";
 
 #[cfg(target_os = "macos")]
-pub fn show_accessibility_guide(app: &AppHandle) -> Result<(), String> {
-    const HEIGHT: f64 = 216.0;
+pub fn show_accessibility_guide(
+    app: &AppHandle,
+    pane: crate::accessibility::PermissionPane,
+) -> Result<Option<objc2_foundation::NSPoint>, String> {
+    use crate::accessibility::PermissionPane;
     let bar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
-    let monitor = quickbar_monitor(&bar).ok_or("No monitor for Accessibility guidance")?;
-    let area = monitor.work_area();
-    let scale = monitor.scale_factor();
-    let x = area.position.x + (10.0 * scale).round() as i32;
-    let y =
-        area.position.y + (area.size.height as i32 - (HEIGHT * scale).round() as i32).max(0) / 2;
-    let guide = floating_window(app, ACCESSIBILITY_WINDOW_LABEL, 176.0, HEIGHT, true)?;
-    guide
-        .set_position(PhysicalPosition::new(x, y))
-        .map_err(to_string)?;
     if window_pinned() && bar.is_visible().map_err(to_string)? {
         hide_quickbar_window(&bar, HideReason::Dismiss)?;
     }
-    show_floating_panel(&guide)
+    if app.get_webview_window(ACCESSIBILITY_WINDOW_LABEL).is_some() {
+        return Ok(None);
+    }
+    let (width, height) = match pane {
+        PermissionPane::Accessibility => (176.0, 216.0),
+        PermissionPane::DeviceControl => (196.0, 206.0),
+        PermissionPane::ProtectionOverride => {
+            let chinese = app.state::<crate::AppState>().settings.get().locale == "zh-CN";
+            (312.0, if chinese { 224.0 } else { 264.0 })
+        }
+    };
+    let monitor = quickbar_monitor(&bar).ok_or("No monitor for permission guide")?;
+    let guide = floating_window(app, ACCESSIBILITY_WINDOW_LABEL, width, height, true)?;
+    let panel = ns_window(&guide)?;
+    let settings = guide::settings_window();
+    if let Some(bounds) = settings {
+        guide::place(panel, bounds)?;
+    } else {
+        let area = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let x = area.position.x + (10.0 * scale).round() as i32;
+        let y = area.position.y
+            + (area.size.height as i32 - (height * scale).round() as i32).max(0) / 2;
+        guide
+            .set_position(PhysicalPosition::new(x, y))
+            .map_err(to_string)?;
+    }
+    show_floating_panel(&guide)?;
+    Ok(settings.is_none().then(|| panel.frame().origin))
+}
+
+#[cfg(target_os = "macos")]
+pub fn position_accessibility_guide(
+    app: &AppHandle,
+    origin: objc2_foundation::NSPoint,
+    bounds: guide::Bounds,
+) -> Result<(), String> {
+    let guide = get_window(app, ACCESSIBILITY_WINDOW_LABEL)?;
+    let panel = ns_window(&guide)?;
+    if panel.frame().origin == origin {
+        guide::place(panel, bounds)?;
+    }
+    Ok(())
 }
 
 pub fn sequence_window(app: &AppHandle) -> Result<WebviewWindow, String> {

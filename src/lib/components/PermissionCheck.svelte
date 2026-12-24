@@ -7,9 +7,16 @@
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
-  export const accessibility = $state<{ granted: boolean | null }>({
-    granted: isMac ? null : true,
+  import type { AccessLevel, PermissionPane } from '$lib/types';
+
+  export const accessibility = $state<{ level: AccessLevel | null; pane: PermissionPane }>({
+    level: isMac ? null : 'full',
+    pane: 'accessibility',
   });
+
+  export function permissionText(template: string) {
+    return i18n.format(template, { permission: i18n.t[accessibility.pane] });
+  }
 
   export async function openAccessibilitySettings() {
     try {
@@ -83,13 +90,22 @@
   <Button variant="ghost" size="sm" onclick={useCopyOnly}>
     {guide[i18n.locale].copyOnly}
   </Button>
-  <Button onclick={openAccessibilitySettings} size="sm">{t.grantAccess}</Button>
+  <Button onclick={openAccessibilitySettings} size="sm">
+    {accessibility.level === 'partial' ? t.openSettings : t.grantAccess}
+  </Button>
 {/snippet}
 
 {#if errorMessage}
   {@render notice(t.clipboardAccessTitle, errorMessage, t.clipboardAccessHint, clipboardActions)}
 {/if}
 
-{#if clipboardStore.autoPaste && accessibility.granted === false}
-  {@render notice(t.accessibilityTitle, t.accessibilityDesc, '', accessibilityActions)}
+{#if clipboardStore.autoPaste && accessibility.level && accessibility.level !== 'full'}
+  {@render notice(
+    t.accessibilityTitle,
+    accessibility.level === 'partial'
+      ? t.accessibilityPartial
+      : permissionText(t.accessibilityDesc),
+    '',
+    accessibilityActions
+  )}
 {/if}

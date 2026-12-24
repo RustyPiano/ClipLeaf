@@ -1,5 +1,8 @@
 import type { Settings } from './bindings/Settings';
 
+export type { AccessLevel } from './bindings/AccessLevel';
+export type { AccessibilityInfo } from './bindings/AccessibilityInfo';
+export type { PermissionPane } from './bindings/PermissionPane';
 export type { AnnotationSource } from './bindings/AnnotationSource';
 export type { AnnotationUpdate } from './bindings/AnnotationUpdate';
 export type { BackupFile } from './bindings/BackupFile';

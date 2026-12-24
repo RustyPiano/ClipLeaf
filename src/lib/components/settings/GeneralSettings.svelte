@@ -32,7 +32,11 @@
 </script>
 
 <script lang="ts">
-  import { accessibility, openAccessibilitySettings } from '../PermissionCheck.svelte';
+  import {
+    accessibility,
+    openAccessibilitySettings,
+    permissionText,
+  } from '../PermissionCheck.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import { themeStore } from '$lib/stores/theme.svelte';
   import { i18n } from '$lib/i18n';
@@ -78,9 +82,13 @@
     value={settings.autoPaste ? 'paste' : 'copy'}
     onSelect={(mode) => save({ autoPaste: mode === 'paste' })}
   />
-  {#if settings.autoPaste && accessibility.granted === false}
+  {#if settings.autoPaste && accessibility.level && accessibility.level !== 'full'}
     <div role="status" class="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
-      <span class="text-muted-foreground">{labels.accessibilityRequired}</span>
+      <span class="text-muted-foreground">
+        {accessibility.level === 'partial'
+          ? t.accessibilityPartial
+          : permissionText(labels.accessibilityRequired)}
+      </span>
       <button
         type="button"
         class="font-medium text-primary underline underline-offset-2"

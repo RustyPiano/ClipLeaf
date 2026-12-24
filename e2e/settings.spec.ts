@@ -69,7 +69,8 @@ useTauriMock('main', () => {
       if (w.failLoad) throw new Error('load unavailable');
       return structuredClone(w.settings);
     }
-    if (cmd === 'check_accessibility_permission') return w.hasAccess ?? false;
+    if (cmd === 'check_accessibility_permission')
+      return { pane: w.permissionPane ?? 'accessibility', level: w.accessLevel ?? 'missing' };
     if (cmd === 'recent_source_apps') return ['Browser', 'Editor'];
     if (cmd === 'set_capture_paused') {
       w.settings.capturePaused = args.paused;
@@ -192,6 +193,41 @@ async function openSettings(page: Page) {
 test.describe('macOS Accessibility', () => {
   test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' });
 
+  test('partial permission follows the target restriction and copy preference', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const w = window as any;
+      w.permissionPane = 'protectionOverride';
+      w.accessLevel = 'partial';
+    });
+    await openSettings(page);
+    const message = page.getByText('Pastes only into the apps you chose', { exact: false });
+    const settings = page.locator('.settings-shell');
+    await expect(settings.getByText('Pastes only into the apps you chose')).toBeVisible();
+    await settings.getByRole('button', { name: 'Open System Settings' }).click();
+    await page.keyboard.press('Escape');
+    await expect(message).toBeVisible();
+    await page.getByRole('button', { name: 'Open System Settings' }).click();
+    expect(await calls(page, 'open_accessibility_settings')).toHaveLength(2);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('radio', { name: 'Copy', exact: true }).click();
+    await expect(message).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(message).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0);
+  });
+
+  test('missing access uses the current pane in settings and the notice', async ({ page }) => {
+    await page.addInitScript(() => ((window as any).permissionPane = 'protectionOverride'));
+    await openSettings(page);
+    await expect(page.getByText('System & App Protection Override access required')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(
+      page.getByText(/Allow ClipLeaf to use System & App Protection Override/)
+    ).toBeVisible();
+  });
+
   for (const source of ['settings', 'notice', 'paste failure']) {
     test(
       'granting access from ' + source + ' returns to QuickBar with feedback',
@@ -212,7 +248,7 @@ test.describe('macOS Accessibility', () => {
         await page.evaluate(() => {
           const w = window as any;
           w.emitTestEvent('quickbar-hidden');
-          w.hasAccess = true;
+          w.accessLevel = 'full';
           w.emitTestEvent('quickbar-opened');
           w.emitTestEvent('accessibility-permission-granted');
         });
@@ -1836,7 +1872,7 @@ test('screenshots cover all settings tabs in light, dark, storage cleanup states
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'userAgent', { get: () => 'Mac' });
     const w = window as any;
-    w.hasAccess = true;
+    w.accessLevel = 'full';
     w.settings.locale = 'zh-CN';
     w.settings.maxHistoryItems = 5000;
     w.settings.historyRetentionDays = 30;

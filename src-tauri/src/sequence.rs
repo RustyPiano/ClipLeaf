@@ -322,7 +322,7 @@ async fn start(
     state: State<'_, AppState>,
     steps: &mut Vec<Step>,
 ) -> Result<(), String> {
-    if !crate::accessibility::is_trusted()
+    if crate::accessibility::level() == crate::accessibility::AccessLevel::Missing
         || (cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some())
     {
         return Err("Paste simulation unavailable".into());

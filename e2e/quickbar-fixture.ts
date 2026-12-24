@@ -414,7 +414,7 @@ export function useQuickbarMock() {
           body: null,
           date: null,
         };
-      if (cmd === 'check_accessibility_permission') return true;
+      if (cmd === 'check_accessibility_permission') return { pane: 'accessibility', level: 'full' };
       if (cmd === 'get_app_icon')
         return args.name === 'Editor'
           ? appIcon

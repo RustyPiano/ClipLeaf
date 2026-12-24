@@ -154,14 +154,21 @@ fn application_bundle() -> Result<Option<PathBuf>, String> {
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-pub fn accessibility_guide_info(state: State<'_, AppState>) -> Result<(String, bool), String> {
-    Ok((state.settings.get().locale, application_bundle()?.is_some()))
+pub fn accessibility_guide_info(
+    state: State<'_, AppState>,
+) -> Result<(String, bool, crate::accessibility::AccessibilityInfo), String> {
+    let info = crate::accessibility::info();
+    let draggable = info.pane == crate::accessibility::PermissionPane::Accessibility
+        && application_bundle()?.is_some();
+    Ok((state.settings.get().locale, draggable, info))
 }
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn drag_application(window: WebviewWindow) -> Result<(), String> {
-    if window.label() != window::ACCESSIBILITY_WINDOW_LABEL {
+    if window.label() != window::ACCESSIBILITY_WINDOW_LABEL
+        || crate::accessibility::pane() != crate::accessibility::PermissionPane::Accessibility
+    {
         return Err("Unexpected drag source".into());
     }
     let files = DragFiles {

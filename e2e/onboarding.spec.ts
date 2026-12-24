@@ -4,7 +4,8 @@ import { calls, useTauriMock } from './tauri-mock';
 useTauriMock('main', () => {
   const w = window as any;
   w.onboardingCompleted = false;
-  w.accessibility = !location.search.includes('permission=missing');
+  const params = new URLSearchParams(location.search);
+  w.accessibility = params.get('permission') ?? 'full';
   w.autoPaste = true;
   return async (cmd: string, args: any) => {
     if (cmd === 'get_settings')
@@ -26,7 +27,8 @@ useTauriMock('main', () => {
         body: null,
         date: null,
       };
-    if (cmd === 'check_accessibility_permission') return w.accessibility;
+    if (cmd === 'check_accessibility_permission')
+      return { pane: params.get('pane') ?? 'accessibility', level: w.accessibility };
     if (cmd === 'shortcut_failures')
       return location.search.includes('shortcut=failed') ? ['globalShortcut'] : [];
     if (cmd === 'complete_onboarding') {
@@ -94,6 +96,30 @@ test('welcome offers to change an unavailable shortcut instead of showing its ke
 test.describe('macOS Accessibility', () => {
   test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' });
 
+  for (const [pane, name] of [
+    ['accessibility', 'Accessibility'],
+    ['deviceControl', 'Device Control and Data Access'],
+    ['protectionOverride', 'System & App Protection Override'],
+  ]) {
+    test('welcome names ' + name, async ({ page }) => {
+      await page.goto('/?permission=missing&pane=' + pane);
+      await expect(
+        page.getByRole('region').getByText('Allow ClipLeaf to use ' + name, { exact: false })
+      ).toBeVisible();
+    });
+  }
+
+  test('partial access allows starting with the chosen apps', async ({ page }) => {
+    await page.goto('/?permission=partial&pane=protectionOverride');
+    const welcome = page.getByRole('region', { name: 'Try pasting with ClipLeaf' });
+    await expect(welcome.getByText('Pastes only into the apps you chose')).toBeVisible();
+    await welcome.getByRole('button', { name: 'Get started' }).click();
+    await expect(page.getByRole('button', { name: 'Open System Settings' })).toBeVisible();
+    expect(await calls(page, 'complete_onboarding', 'open_accessibility_settings')).toEqual([
+      { cmd: 'complete_onboarding', args: { autoPaste: true } },
+    ]);
+  });
+
   test('copy only completes onboarding without prompting when QuickBar reopens', async ({
     page,
   }) => {
@@ -112,7 +138,7 @@ test.describe('macOS Accessibility', () => {
     await expect(page.getByText('Allow auto-paste')).toHaveCount(0);
     await page.evaluate(() => {
       const w = window as any;
-      w.accessibility = true;
+      w.accessibility = 'full';
       w.emitTestEvent('accessibility-permission-granted');
     });
     await expect(page.getByText('Accessibility access granted')).toBeVisible();
@@ -130,7 +156,7 @@ test.describe('macOS Accessibility', () => {
     await page.evaluate(() => {
       const w = window as any;
       w.emitTestEvent('quickbar-hidden');
-      w.accessibility = true;
+      w.accessibility = 'full';
       w.emitTestEvent('quickbar-opened');
       w.emitTestEvent('accessibility-permission-granted');
     });
@@ -140,7 +166,7 @@ test.describe('macOS Accessibility', () => {
     await page.getByRole('button', { name: 'Get started' }).click();
     await expect(page.locator('#quickbar-search')).toBeFocused();
     await page.evaluate(() => {
-      (window as any).accessibility = false;
+      (window as any).accessibility = 'missing';
       window.dispatchEvent(new Event('focus'));
     });
     await expect(page.getByText('Allow auto-paste')).toBeVisible();

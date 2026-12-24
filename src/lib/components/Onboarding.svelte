@@ -8,7 +8,11 @@
   import picture from '../../assets/practice.jpg';
   import { practice } from '$lib/stores/practice.svelte';
   import { selectionStore } from '$lib/stores/selection.svelte';
-  import { accessibility, openAccessibilitySettings } from './PermissionCheck.svelte';
+  import {
+    accessibility,
+    openAccessibilitySettings,
+    permissionText,
+  } from './PermissionCheck.svelte';
   import Button from './ui/Button.svelte';
   import { i18n } from '$lib/i18n';
   import { guide } from '$lib/i18n/guide';
@@ -130,10 +134,12 @@
     {/if}
 
     <div class="flex w-full flex-wrap items-center justify-end gap-3">
-      {#if isMac && accessibility.granted !== null}
-        {#if !accessibility.granted}
+      {#if isMac && accessibility.level !== null}
+        {#if accessibility.level !== 'full'}
           <span class="min-w-40 flex-1 text-xs text-muted-foreground">
-            {t.welcomeAccessibilityDesc}
+            {accessibility.level === 'partial'
+              ? t.accessibilityPartial
+              : permissionText(t.welcomeAccessibilityDesc)}
           </span>
         {/if}
         <Button variant="ghost" disabled={saving} onclick={() => finish(false)}>
@@ -144,15 +150,15 @@
         id={ONBOARDING_START_ID}
         class="rounded-[9px]"
         onclick={() => {
-          if (accessibility.granted !== null)
-            void (accessibility.granted ? finish(true) : openAccessibilitySettings());
+          if (accessibility.level !== null)
+            void (accessibility.level !== 'missing' ? finish(true) : openAccessibilitySettings());
         }}
         disabled={saving}
-        aria-disabled={accessibility.granted === null || saving}
+        aria-disabled={accessibility.level === null || saving}
       >
-        {accessibility.granted === null
+        {accessibility.level === null
           ? t.checking
-          : accessibility.granted
+          : accessibility.level !== 'missing'
             ? t.getStarted
             : labels.enablePaste}
       </Button>

@@ -19,6 +19,7 @@
   import { settingsText } from '$lib/i18n/settings';
   import type { Settings, SettingsTab, SettingsUpdateResult } from '$lib/types';
 
+  import { permissionText } from '../PermissionCheck.svelte';
   import Sidebar from './Sidebar.svelte';
   import { isMac, isWindows, isLinux } from '$lib/utils/platform';
   import { quickbarLabels } from '$lib/i18n/quickbar';
@@ -124,7 +125,7 @@
         t.paste,
         t.copy,
         t.autoPaste,
-        isMac ? labels.accessibilityRequired : '',
+        isMac ? permissionText(labels.accessibilityRequired) : '',
         '复制 粘贴 paste copy',
       ],
       [

@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::accessibility::AccessibilityInfo;
 use crate::links::LinkRules;
 use crate::settings::Settings;
 use crate::storage::annotations::{Annotation, AnnotationSource, AnnotationUpdate};
@@ -454,8 +455,8 @@ pub async fn check_clipboard_permission(state: State<'_, AppState>) -> Result<()
 }
 
 #[tauri::command]
-pub async fn check_accessibility_permission() -> Result<bool, String> {
-    Ok(crate::accessibility::is_trusted())
+pub async fn check_accessibility_permission() -> Result<AccessibilityInfo, String> {
+    Ok(crate::accessibility::info())
 }
 
 #[tauri::command]

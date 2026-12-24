@@ -77,10 +77,7 @@ pub fn report(
             os_version()
         ),
         format!("Locale: {}", settings.locale),
-        format!(
-            "Accessibility trusted: {}",
-            crate::accessibility::is_trusted()
-        ),
+        format!("Auto-paste access: {:?}", crate::accessibility::level()),
         format!(
             "Items: {} (favorites {}, images {}), database {} bytes",
             usage.total, usage.pinned, usage.images, usage.database_bytes

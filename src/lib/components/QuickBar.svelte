@@ -44,7 +44,13 @@
   import { createQuickbarTips, finishTip } from '$lib/utils/quickbar-tips.svelte';
   import { acknowledgeFeatures, recordLaunch } from '$lib/utils/feature-history';
   import { SEARCH_INPUT_ID, ONBOARDING_START_ID } from '$lib/constants';
-  import type { ClipDetail, ClipItem, PasteMode, RemoteFilesProgress } from '$lib/types';
+  import type {
+    AccessibilityInfo,
+    ClipDetail,
+    ClipItem,
+    PasteMode,
+    RemoteFilesProgress,
+  } from '$lib/types';
   import { createQuickbarHover } from '$lib/utils/quickbar-hover.svelte';
   import QuickBarToolbar from './quickbar/QuickBarToolbar.svelte';
   import QuickBarHints from './quickbar/QuickBarHints.svelte';
@@ -53,7 +59,10 @@
   import ClipList from './quickbar/ClipList.svelte';
   import SearchBar from '$lib/components/SearchBar.svelte';
   import ClipPreview from '$lib/components/ClipPreview.svelte';
-  import PermissionCheck, { accessibility } from '$lib/components/PermissionCheck.svelte';
+  import PermissionCheck, {
+    accessibility,
+    permissionText,
+  } from '$lib/components/PermissionCheck.svelte';
   import Onboarding from '$lib/components/Onboarding.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import SettingsPage from './settings/SettingsPage.svelte';
@@ -991,11 +1000,11 @@
     if (!needsAccessibility) return;
     const request = accessibilityChecks.next();
     try {
-      const granted = await invoke<boolean>('check_accessibility_permission');
-      if (accessibilityChecks.isCurrent(request)) accessibility.granted = granted;
+      const info = await invoke<AccessibilityInfo>('check_accessibility_permission');
+      if (accessibilityChecks.isCurrent(request)) Object.assign(accessibility, info);
     } catch (error) {
       if (!accessibilityChecks.isCurrent(request)) return;
-      if (!clipboardStore.onboardingCompleted) accessibility.granted = false;
+      if (!clipboardStore.onboardingCompleted) accessibility.level = 'missing';
       reportError(error);
     }
   }
@@ -1019,14 +1028,13 @@
       ),
       listen<boolean>('capture-failed', ({ payload }) => (captureFailed = payload)),
       listen('accessibility-permission-required', () => {
-        accessibilityChecks.next();
-        accessibility.granted = false;
+        void checkAccessibility();
       }),
       listen('accessibility-permission-granted', () => {
         accessibilityChecks.next();
-        accessibility.granted = true;
+        accessibility.level = 'full';
         toastStore.add(
-          clipboardStore.autoPaste ? t.autoPasteEnabled : t.accessibilityGranted,
+          clipboardStore.autoPaste ? t.autoPasteEnabled : permissionText(t.accessibilityGranted),
           'success'
         );
       }),
