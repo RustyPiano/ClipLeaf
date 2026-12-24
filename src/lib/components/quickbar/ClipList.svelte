@@ -84,7 +84,7 @@
   const listInset = $derived(gallery ? 6 : 4);
   const today = $derived(new Date(getNow()).setHours(0, 0, 0, 0));
   const dayByRow = $derived.by(() => {
-    if (gallery || history || selectionStore.panel === 'pinned') return [];
+    if (gallery || history || clipboardStore.displayPanel === 'pinned') return [];
     const dates: { start: number; midnight: number; number: number }[] = [];
     let midnight = today;
     let section;
@@ -613,7 +613,7 @@
     aria-colcount={multiCount || showPreview ? 2 : 3}
     aria-label={history
       ? labels.copyOrder
-      : selectionStore.panel === 'pinned'
+      : clipboardStore.displayPanel === 'pinned'
         ? t.pinned
         : t.history}
     aria-multiselectable={!history}

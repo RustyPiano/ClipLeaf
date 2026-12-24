@@ -3,7 +3,7 @@
   import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
   import CellGrid from '$lib/split/CellGrid.svelte';
   import { tableContent, type Content } from '$lib/split/model';
-  import { getAbortSignal } from 'svelte';
+  import { getAbortSignal, untrack } from 'svelte';
   import { ChevronLeft, FileText } from 'lucide-svelte';
   import { fade } from '$lib/motion';
   import { decodeResult, showResult, type ResultImage } from './result-image';
@@ -29,9 +29,16 @@
     original,
     narrow,
     query,
+    waitForDetail,
     close,
-  }: { current: Action; original: string; narrow: boolean; query?: string; close: () => void } =
-    $props();
+  }: {
+    current: Action;
+    original: string;
+    narrow: boolean;
+    query?: string;
+    waitForDetail?: () => Promise<boolean>;
+    close: () => void;
+  } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
   const compress = $derived(current.id === 'compress');
@@ -47,12 +54,13 @@
   const available = $derived(options?.length ?? 0);
   const tabs = $derived(available > 1 && available <= 3 ? options : undefined);
   let option = $derived.by(() => {
-    if (current.id === 'compress') return 0;
-    const match = matchingOption(current, query ?? '');
+    const action = untrack(() => current);
+    if (action.id === 'compress') return 0;
+    const match = matchingOption(action, query ?? '');
     if (match >= 0) return match;
-    if (current.id === 'stitch') return Number(selectionOutput.horizontal);
-    const saved = current.options ? Number(localStorage.getItem('action-option-' + current.id)) : 0;
-    return current.options?.[saved] ? saved : 0;
+    if (action.id === 'stitch') return Number(selectionOutput.horizontal);
+    const saved = action.options ? Number(localStorage.getItem('action-option-' + action.id)) : 0;
+    return action.options?.[saved] ? saved : 0;
   });
   let table = $state.raw<Content>();
   let image = $state.raw<ResultImage>();
@@ -162,10 +170,12 @@
   });
 
   export async function take(mode: PasteMode = 'default') {
-    const action = current;
-    if (clipActions.isUsing || store.interactionPending || (mode === 'opposite' && !action.take))
+    if (clipActions.isUsing || store.interactionPending || (mode === 'opposite' && !current.take))
       return;
     const revision = selectionStore.beginUse();
+    if (waitForDetail && (!(await waitForDetail()) || !selectionStore.isCurrentUse(revision)))
+      return;
+    const action = current;
     const signal = previewSignal;
     const selected = request;
     await selected;

@@ -1,0 +1,361 @@
+import { test, expect, type Page } from '@playwright/test';
+import { calls } from './tauri-mock';
+import { useQuickbarMock, showInHistory, keepQuickBarOpen } from './quickbar-fixture';
+
+useQuickbarMock();
+
+async function hold(page: Page, command: string) {
+  await page.evaluate((command) => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      const result = await invoke(cmd, args);
+      if (cmd === command && !w.resumeRead)
+        await new Promise<void>((resolve) => (w.resumeRead = resolve));
+      return result;
+    };
+  }, command);
+  return {
+    waiting: () => page.waitForFunction(() => !!(window as any).resumeRead),
+    release: () => page.evaluate(() => (window as any).resumeRead()),
+  };
+}
+
+async function sync(page: Page) {
+  await page.evaluate(() =>
+    (window as any).emitTestEvent('clips-used', { changed: 1, removed: [] })
+  );
+}
+
+async function capture(page: Page) {
+  await page.evaluate(async () => {
+    const w = window as any;
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    w.capture({
+      ...clipboardStore.recentItems[0],
+      id: 'fresh',
+      timestamp: Date.now() / 1000 + 1,
+      content: 'New',
+    });
+  });
+  await expect(page.locator('.qb-count')).toHaveText('1002 items');
+}
+
+test('capture preserves picked lines, format and scroll position', async ({ page }) => {
+  await page.evaluate(() =>
+    (window as any).splitExample('Private\nPublic\n' + 'More\n'.repeat(80), '<p>Private</p>')
+  );
+  await expect(page.locator('#clip-item-split-example')).toBeVisible();
+  await page.locator('#quickbar-search').press('ArrowDown');
+  await keepQuickBarOpen(page);
+  await page.getByRole('button', { name: 'Paste as plain text' }).click();
+  await page.locator('aside pre [data-part="1"]').click();
+  const body = page.locator('aside .preview-body');
+  await body.evaluate((el) => (el.scrollTop = 100));
+  await capture(page);
+  await expect(page.locator('aside pre .picked')).toHaveText('Public');
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(100);
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await calls(page, 'use_draft'))[0]?.args.text).toBe('Public');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Paste as plain text' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+});
+
+for (const [kind, text, expected] of [
+  ['cell', 'A\tB\nC\tD', 'B'],
+  ['sentence', '第一句。第二句！第三句。', '第二句！'],
+]) {
+  test('sync preserves a picked ' + kind, async ({ page }) => {
+    await page.evaluate((text) => (window as any).splitExample(text, null), text);
+    await page.locator('#clip-item-split-example').hover();
+    await page.locator('aside [data-part="1"]').click();
+    const read = await hold(page, 'get_clip');
+    await sync(page);
+    await read.waiting();
+    await page.keyboard.press('Enter');
+    expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
+    await read.release();
+    await expect
+      .poll(async () => (await calls(page, 'use_draft', 'paste_clip'))[0]?.args.text)
+      .toBe(expected);
+  });
+}
+
+test('file selection waits for a synced detail without taking all files', async ({ page }) => {
+  await page.locator('#clip-item-clip-4').hover();
+  const file = page.locator('aside li').nth(1).locator('[data-part]');
+  await file.click();
+  const read = await hold(page, 'get_clip');
+  await sync(page);
+  await read.waiting();
+  await expect(file).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Enter');
+  expect(await calls(page, 'paste_clip', 'use_file_selection')).toEqual([]);
+  await sync(page);
+  await expect(page.locator('aside .preview-body')).toHaveAttribute('aria-busy', 'false');
+  await expect
+    .poll(async () => (await calls(page, 'use_file_selection', 'paste_clip'))[0]?.args.indices)
+    .toEqual([1]);
+  await read.release();
+  expect(await calls(page, 'paste_clip', 'use_file_selection')).toHaveLength(1);
+});
+
+test('plain copy uses the full text before search highlights arrive', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      const result = await invoke(cmd, args);
+      if (cmd === 'search_clips') result[0].hasHtml = true;
+      return result;
+    };
+  });
+  const read = await hold(page, 'get_preview_highlights');
+  await page.getByRole('combobox').fill('needle');
+  await read.waiting();
+  await page.getByRole('button', { name: 'Paste as plain text' }).click();
+  await page.getByRole('button', { name: 'Copy', exact: true }).first().click();
+  await read.release();
+  await expect
+    .poll(async () => (await calls(page, 'copy_plain_text'))[0]?.args.text)
+    .toBe('A wrapped line\n'.repeat(120) + 'needle at the end');
+});
+
+test('sync keeps the active submenu and waits for its transformation', async ({ page }) => {
+  await page.locator('#quickbar-search').press('ControlOrMeta+k');
+  await page.locator('#action-transform').click();
+  await page.locator('#action-upper').click();
+  const result = page.locator('[data-result=upper] pre').first();
+  await expect(result).toContainText('KEEP COMMON');
+  const read = await hold(page, 'get_clip');
+  await sync(page);
+  await read.waiting();
+  await expect(page.locator('#action-upper')).toHaveAttribute('data-active', 'true');
+  await expect(result).toContainText('KEEP COMMON');
+  await page.keyboard.press('Enter');
+  expect(await calls(page, 'paste_clip', 'use_draft')).toEqual([]);
+  await read.release();
+  await expect
+    .poll(async () => (await calls(page, 'use_draft', 'paste_clip'))[0]?.args.text)
+    .toContain('KEEP COMMON');
+});
+
+test('a removed transformation cannot redirect Enter to another command', async ({ page }) => {
+  await page.locator('#quickbar-search').press('ControlOrMeta+k');
+  await page.locator('#action-transform').click();
+  await page.locator('#action-upper').click();
+  await page.evaluate(() =>
+    (window as any).__TAURI_INTERNALS__.invoke('update_clip_content', {
+      id: 'clip-0',
+      content: '123',
+    })
+  );
+  const read = await hold(page, 'get_clip');
+  await sync(page);
+  await read.waiting();
+  await page.keyboard.press('Enter');
+  await read.release();
+  await expect(page.locator('#menu-entries [role=status]')).toContainText('Action unavailable');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#menu-entries')).toBeVisible();
+  expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
+});
+
+test('merge keeps the focused field and caret through a sync read', async ({ page }) => {
+  await page.evaluate(() => (window as any).loadTemplate('Dear {{Name}}', ''));
+  for (const id of ['template', 'clip-0'])
+    await page.locator('#clip-item-' + id + ' .clip-glyph').click();
+  const field = page.locator('[data-selection] textarea').first();
+  await field.fill('Jy');
+  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 1));
+  const read = await hold(page, 'preview_table_cells');
+  await sync(page);
+  await read.waiting();
+  await expect(field).toBeFocused();
+  await field.dispatchEvent('compositionstart');
+  await field.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await field.dispatchEvent('compositionend');
+  await page.keyboard.type('a');
+  await page.keyboard.press('Enter');
+  expect(await calls(page, 'use_draft')).toEqual([]);
+  await read.release();
+  await expect
+    .poll(async () => (await calls(page, 'use_draft'))[0]?.args.text)
+    .toContain('Dear Jay');
+});
+
+test('extending a merge keeps the output and waits for the new text', async ({ page }) => {
+  const input = page.locator('#quickbar-search');
+  await input.press('Shift+ArrowDown');
+  const output = page.locator('[data-selection] [aria-busy]');
+  await expect(output).toContainText('Keep common');
+  const read = await hold(page, 'preview_table_cells');
+  await input.press('Shift+ArrowDown');
+  await input.press('Shift+ArrowDown');
+  await read.waiting();
+  await expect(output).toContainText('Keep common');
+  await input.press('Enter');
+  expect(await calls(page, 'paste_clips')).toEqual([]);
+  await read.release();
+  await expect
+    .poll(async () => (await calls(page, 'paste_clips'))[0]?.args.ids)
+    .toEqual(['clip-0', 'clip-1', 'clip-3']);
+});
+
+test('a changed body cancels a pending local take even at the same length', async ({ page }) => {
+  await page.evaluate(() => (window as any).splitExample('First\nSecond', null));
+  await page.locator('#clip-item-split-example').hover();
+  await page.locator('aside pre [data-part="1"]').click();
+  await page.evaluate(() =>
+    (window as any).__TAURI_INTERNALS__.invoke('update_clip_content', {
+      id: 'split-example',
+      content: 'First\nHidden',
+    })
+  );
+  const read = await hold(page, 'get_clip');
+  await sync(page);
+  await read.waiting();
+  await page.keyboard.press('Enter');
+  await read.release();
+  await expect(page.locator('aside pre')).toContainText('Hidden');
+  await expect(page.locator('aside .picked')).toHaveCount(0);
+  expect(await calls(page, 'use_draft', 'paste_clip')).toEqual([]);
+});
+
+test('capture keeps the last selected row during paging', async ({ page }) => {
+  const input = page.locator('#quickbar-search');
+  const read = await hold(page, 'get_recent_clips');
+  await input.press('End');
+  await read.waiting();
+  await capture(page);
+  await read.release();
+  await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-99');
+  await input.press('Enter');
+  await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.id).toBe('clip-99');
+});
+
+test('an insertion during paging keeps the selected last row and checked IDs', async ({ page }) => {
+  const input = page.locator('#quickbar-search');
+  const read = await hold(page, 'get_recent_clips');
+  await input.press('End');
+  await read.waiting();
+  await input.press('Shift+ArrowUp');
+  await page.evaluate(() => {
+    const w = window as any;
+    const emit = w.emitTestEvent;
+    w.emitTestEvent = (name: string, payload: unknown) =>
+      name === 'clipboard-changed'
+        ? emit('clips-used', { changed: 1, removed: [] })
+        : emit(name, payload);
+  });
+  await capture(page);
+  expect(await page.locator('[data-selection] .card').count()).toBe(2);
+  await read.release();
+  await input.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clips'))[0]?.args.ids)
+    .toEqual(['clip-99', 'clip-98']);
+});
+
+test('late favorite completion leaves the next selection intact', async ({ page }) => {
+  const input = page.locator('#quickbar-search');
+  await input.press('Shift+ArrowDown');
+  const read = await hold(page, 'batch_toggle_pin');
+  await input.press('ControlOrMeta+p');
+  await read.waiting();
+  await input.press('Escape');
+  await input.press('PageDown');
+  await input.press('Shift+ArrowDown');
+  await expect(page.locator('[data-selection] .card')).toHaveCount(2);
+  await read.release();
+  await expect.poll(async () => (await calls(page, 'get_pinned_clips')).length).toBeGreaterThan(1);
+  await input.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'start_paste_sequence'))[0]?.args.ids)
+    .toEqual(['clip-9', 'clip-10']);
+});
+
+test('copy history refreshes the favorite state and keeps file details', async ({ page }) => {
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await showInHistory(page);
+  const path = page.locator('aside li').nth(1).locator('[data-part]');
+  await expect(path).toBeVisible();
+  await page.evaluate(() =>
+    (window as any).__TAURI_INTERNALS__.invoke('toggle_pin', { id: 'clip-4', isPinned: true })
+  );
+  await page.evaluate(() =>
+    (window as any).__TAURI_INTERNALS__.invoke('set_clip_label', {
+      id: 'clip-4',
+      label: 'Synced label',
+    })
+  );
+  await sync(page);
+  await expect(page.locator('#clip-item-clip-4')).toContainText('Synced label');
+  await expect(page.locator('aside button[aria-label="Unfavorite"]')).toBeVisible();
+  await expect(path).toBeVisible();
+  await page.locator('#quickbar-search').press('ControlOrMeta+p');
+  await expect.poll(async () => (await calls(page, 'toggle_pin'))[1]?.args.isPinned).toBe(false);
+});
+
+test('reopening a failed merge retries the missing text', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    let failures = 2;
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, args: any) => {
+      if (cmd === 'preview_table_cells' && failures-- > 0) {
+        return Promise.reject('read failed');
+      }
+      return invoke(cmd, args);
+    };
+  });
+  const input = page.locator('#quickbar-search');
+  await input.press('Shift+ArrowDown');
+  await expect(page.locator('[data-selection] [role=alert]')).toBeVisible();
+  await input.press('ControlOrMeta+Shift+i');
+  await expect(page.locator('[data-selection]')).toHaveCount(0);
+  await input.press('ControlOrMeta+Shift+i');
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.locator('[data-selection] [aria-busy]')).toContainText('Keep common');
+});
+
+for (const [filter, expected] of [
+  ['Favorites', 'clip-1000'],
+  ['Files', 'clip-4'],
+]) {
+  test(
+    'search keeps the rows and preview until ' + filter + ' is ready for Enter',
+    async ({ page }) => {
+      if (filter === 'Favorites')
+        await page.evaluate(() =>
+          (window as any).__TAURI_INTERNALS__.invoke('toggle_pin', {
+            id: 'clip-1000',
+            isPinned: true,
+          })
+        );
+      const input = page.getByRole('combobox');
+      await input.fill('many');
+      const grid = page.getByRole('grid');
+      await expect(grid).toHaveAttribute('aria-rowcount', '1000');
+      await input.press('ArrowDown');
+      await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-1');
+      const read = await hold(page, 'search_clips');
+      await page
+        .getByRole('button', { name: filter === 'Favorites' ? /^Favorites/ : 'Files' })
+        .first()
+        .click();
+      await read.waiting();
+      await expect(grid).toHaveAttribute('aria-rowcount', '1000');
+      await expect(input).toHaveAttribute('aria-activedescendant', 'clip-item-clip-1');
+      await expect(page.locator('aside')).toContainText('developer.apple.com');
+      await input.press('Enter');
+      expect(await calls(page, 'paste_clip')).toEqual([]);
+      await read.release();
+      await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.id).toBe(expected);
+    }
+  );
+}

@@ -19,6 +19,7 @@ class SelectionStore {
     return this.pendingTake && 'intent' in this.pendingTake ? this.pendingTake : undefined;
   }
   private uses = new RequestSequencer();
+  private selectionRevision = 0;
   private span: { id: string; added: boolean }[] = [];
   private retained = new SvelteMap<string, ClipItem>();
 
@@ -80,6 +81,7 @@ class SelectionStore {
   }
 
   private include(id: string) {
+    this.selectionRevision++;
     this.span.push({ id, added: !this.selectedIds.has(id) });
     this.selectedIds.add(id);
   }
@@ -91,6 +93,7 @@ class SelectionStore {
     const step = start > end ? -1 : 1;
     this.setSelectedIndex(end, items);
     this.span = [];
+    this.selectionRevision++;
     for (let i = start < 0 ? end : start; i !== end + step; i += step)
       this.selectedIds.add(items[i].id);
   }
@@ -98,6 +101,7 @@ class SelectionStore {
   reorder(ids: string[]) {
     this.cancelUse();
     this.span = [];
+    this.selectionRevision++;
     this.selectedIds.clear();
     for (const id of ids) this.selectedIds.add(id);
   }
@@ -115,12 +119,14 @@ class SelectionStore {
   }
 
   private remove(id: string) {
+    this.selectionRevision++;
     this.retained.delete(id);
     this.selectedIds.delete(id);
   }
 
   forget(id: string) {
     if (!this.selectedIds.has(id)) return;
+    this.cancelUse();
     this.span = [];
     this.remove(id);
   }
@@ -129,11 +135,24 @@ class SelectionStore {
     this.cancelUse();
     this.span = [];
     if (this.selectedIds.has(id)) this.remove(id);
-    else this.selectedIds.add(id);
+    else {
+      this.selectionRevision++;
+      this.selectedIds.add(id);
+    }
+  }
+
+  selectionCleanup() {
+    const revision = this.selectionRevision;
+    return () => {
+      if (revision === this.selectionRevision) this.clearSelection();
+    };
   }
 
   clearSelection() {
-    if (this.selectedIds.size) this.cancelUse();
+    if (this.selectedIds.size) {
+      this.selectionRevision++;
+      this.cancelUse();
+    }
     this.span = [];
     this.retained.clear();
     this.selectedIds.clear();

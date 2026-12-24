@@ -170,6 +170,7 @@
   $effect(() => {
     void clipboardStore.activeSearchQuery;
     void clipboardStore.activeFilter;
+    void clipboardStore.displayPanel;
     untrack(() => list?.scrollToTop());
   });
 
@@ -254,18 +255,19 @@
     clipboardStore.leaveCopyHistory();
     narrowOpen = false;
     const changed = selectionStore.panel !== panel;
+    const searching = preserveFilter && changed && !!clipboardStore.searchQuery.trim();
     if (preserveFilter) {
       selectionStore.cancelUse();
       selectionStore.retain(displayItems);
       selectionStore.panel = panel;
-      selectionStore.resetCursor();
+      if (!searching) selectionStore.resetCursor();
     } else selectionStore.reset(panel);
     clipboardStore.syncQuickbarPanel(panel);
     if (preserveFilter)
       clipboardStore.setFilter(clipboardStore.filter, clipboardStore.sourceApp, changed);
     else clipboardStore.setFilter('all', null, changed);
     if (panel === 'recent') clipboardStore.resetRecentPagination();
-    list?.scrollToTop();
+    if (!searching) list?.scrollToTop();
     if (unfocused) (document.activeElement as HTMLElement | null)?.blur();
     else focusSearch();
   }
@@ -330,6 +332,9 @@
   $effect.pre(() => {
     const item = selectedItem;
     const visible = showPreview;
+    void clipDetails.revision;
+    const stale = untrack(() => clipDetails.stale);
+    if (stale && (item?.id !== stale.id || multiCount || !visible)) clipDetails.stale = null;
     clipDetails.loading = false;
     if (
       !item ||
@@ -367,7 +372,7 @@
       (contentType === 'text' && item.isPinned && contentBytes <= MAX_TEXT_DETAIL_BYTES) ||
       contentBytes <= (image ? AUTO_LOAD_IMAGE_BYTES : 256 * 1024);
     let stop: (() => void) | undefined;
-    if (autoLoad && visible && !browsing) {
+    if (visible && (stale?.id === id || (autoLoad && !browsing))) {
       void clipDetails.load(id);
     } else if (autoLoad) {
       clipDetails.loading = !textOnly;

@@ -21,9 +21,20 @@
   } = $props();
 
   let root: HTMLParagraphElement;
-  const readOnly = untrack(() =>
-    template.fields.map((field, i) => !!field.automatic && !!values[i])
+  const fields = $derived(template.fields);
+  const readOnly = $derived(
+    fields.map((field, i) => !!field.automatic && untrack(() => !!values[i]))
   );
+  const parts = $derived.by(() => {
+    const occurrences = new Map<string, number>();
+    return template.parts.map((part) => {
+      if (part.field === undefined) return { part, key: part.start };
+      const name = fields[part.field].name;
+      const count = occurrences.get(name) ?? 0;
+      occurrences.set(name, count + 1);
+      return { part, key: name + ':' + count };
+    });
+  });
   const firstOccurrence = $derived.by(() => {
     const starts: number[] = [];
     for (const part of template.parts) {
@@ -70,7 +81,7 @@
     return true;
   }
 
-  function key(event: KeyboardEvent) {
+  function handleKey(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (event.key === 'Tab') {
       if (next(event.shiftKey ? -1 : 1)) event.preventDefault();
@@ -85,7 +96,7 @@
 </script>
 
 <p bind:this={root} class="fields">
-  {#each template.parts as part (part.start)}{#if part.field === undefined}{part.text}{:else if readOnly[part.field]}<span
+  {#each parts as { part, key } (key)}{#if part.field === undefined}{part.text}{:else if readOnly[part.field]}<span
         class="automatic"
       >
         {values[part.field]}
@@ -96,7 +107,7 @@
         data-start={part.start}
         tabindex={part.start === firstOccurrence[part.field] ? 0 : -1}
         value={values[part.field]}
-        onkeydown={key}
+        onkeydown={handleKey}
         oninput={(event) => {
           const index = Number(event.currentTarget.dataset.field);
           const next = [...values];

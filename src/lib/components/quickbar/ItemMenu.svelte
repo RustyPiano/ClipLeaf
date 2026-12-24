@@ -16,7 +16,7 @@
   import { growButton } from './grow-button';
   import { userError } from '$lib/utils/user-error';
   import { i18n } from '$lib/i18n';
-  import { clipDetails, trackSplitTable } from '$lib/stores/clip-details.svelte';
+  import { clipDetails } from '$lib/stores/clip-details.svelte';
   import type { ClipItem, ClipDetail, ImageTextLine } from '$lib/types';
   let {
     item,
@@ -42,20 +42,31 @@
   let full = $state.raw<ClipDetail | null>(null);
   let imageText = $state.raw<ImageTextLine[]>([]);
   let status = $state('');
-  $effect(() => {
-    const id = target.id;
-    void target.timestamp;
+  let reading: Promise<void> | undefined;
+  let table = $state(false);
+  const targetId = $derived(target.id);
+  const type = $derived(target.contentType);
+  const hasHtml = $derived(target.hasHtml);
+  const download = $derived(clipDetails.needsDownload(target));
+  $effect.pre(() => {
+    void subjectKey;
     full = null;
+    imageText = [];
+    table = false;
+  });
+  $effect.pre(() => {
+    const id = targetId;
+    void clipDetails.revision;
+    void subjectKey;
+    reading = undefined;
     status = '';
-    if (multi) return;
-    if (clipDetails.needsDownload(target)) return;
+    if (multi || download) return;
     const signal = getAbortSignal();
     status = t.loading;
     function failed(error: unknown) {
       if (!signal.aborted) status = userError(error, 'loadContentFailed');
     }
-    if (target.contentType === 'image') {
-      imageText = [];
+    if (type === 'image') {
       return clipDetails.watchImageText(
         id,
         true,
@@ -66,24 +77,28 @@
         failed
       );
     }
-    void clipDetails
+    const html = hasHtml;
+    const request = clipDetails
       .forActions(id, signal)
-      .then((detail) => {
+      .then(async (detail) => {
         if (signal.aborted) return;
+        const split =
+          detail?.contentType === 'text' && (html || detail.text.includes('\t'))
+            ? await clipDetails.forSplit(detail, html)
+            : null;
+        if (signal.aborted) return;
+        table = !!split?.columns;
         full = detail;
         status = detail ? '' : t.loadContentFailed;
       })
-      .catch(failed);
+      .catch(failed)
+      .finally(() => {
+        if (reading === request) reading = undefined;
+      });
+    reading = request;
   });
-  const isTable = trackSplitTable(
-    () => (multi ? null : full),
-    () => target.hasHtml
-  );
-  const table = $derived(isTable());
   const groups = $derived(
-    multi
-      ? selectionActions(selected)
-      : actionGroups(target, table == null ? null : full, host, { table: !!table, imageText })
+    multi ? selectionActions(selected) : actionGroups(target, full, host, { table, imageText })
   );
   let input: HTMLInputElement;
   let query = $state('');
@@ -105,7 +120,12 @@
     return filtered.length ? [filtered] : [];
   });
   const options = $derived(visible.flat().filter((entry) => !entry.disabled));
-  const active = $derived(options.find((entry) => entry.id === selectedId) ?? options[0]);
+  const active = $derived(
+    selectedId ? options.find((entry) => entry.id === selectedId) : options[0]
+  );
+  $effect.pre(() => {
+    if (!selectedId && active && !status) selectedId = active.id;
+  });
   const result = $derived(
     active &&
       !('children' in active) &&
@@ -118,7 +138,13 @@
       : null
   );
   const message = $derived(
-    table === null ? t.loadContentFailed : table === undefined ? t.loading : status
+    selectedId && !active && !status
+      ? i18n.locale === 'zh-CN'
+        ? '操作已失效，请重新选择'
+        : 'Action unavailable. Choose another action.'
+      : full && status === t.loading
+        ? ''
+        : status
   );
   const subject = $derived(
     multi
@@ -201,7 +227,7 @@
 
   function openChildren(entry: MenuEntry) {
     parentId = entry.id;
-    selectedId = '';
+    selectedId = options[0]?.id ?? '';
     reveal();
     input.focus();
   }
@@ -219,7 +245,13 @@
     else choose();
   }
 
-  function activate(entry: MenuEntry, event?: KeyboardEvent) {
+  async function waitForDetail() {
+    while (reading) await reading;
+    await tick();
+    return !closing && layer?.isConnected && !layer.inert && !status;
+  }
+
+  async function activate(entry: MenuEntry, event?: KeyboardEvent) {
     if ('children' in entry) return openChildren(entry);
     if (entry.disabled || clipActions.isUsing) return;
     if (
@@ -234,6 +266,13 @@
       if (event) preview?.handleKey(event);
       else input.focus();
       return;
+    }
+    if (full && (reading || status)) {
+      const revision = selectionStore.beginUse();
+      if (!(await waitForDetail()) || !selectionStore.isCurrentUse(revision)) return;
+      const latest = options.find((option) => option.id === entry.id);
+      if (!latest || 'children' in latest || (event && active !== latest)) return;
+      entry = latest;
     }
     close();
     void runQuickAction(
@@ -314,11 +353,11 @@
       options.length &&
       (!query || key.startsWith('Arrow'))
     ) {
-      const index = options.indexOf(active);
+      const index = active ? options.indexOf(active) : -1;
       const next =
-        key === 'Home'
+        key === 'Home' || (index === -1 && key === 'ArrowDown')
           ? 0
-          : key === 'End'
+          : key === 'End' || index === -1
             ? options.length - 1
             : (index + (key === 'ArrowUp' ? -1 : 1) + options.length) % options.length;
       selectedId = options[next].id;
@@ -438,6 +477,7 @@
           <ActionResult
             bind:this={preview}
             current={result}
+            {waitForDetail}
             {query}
             original={full?.text ?? ''}
             {narrow}

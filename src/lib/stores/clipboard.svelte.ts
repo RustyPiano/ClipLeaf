@@ -46,7 +46,8 @@ class ClipboardStore {
   private historyRead: { incoming: ClipItem[]; removed: Set<string> } | null = null;
   private pendingReload: Promise<void> | null = null;
   private reloadNeeded = false;
-  private syncChanges = 0;
+  private incomingCount = 0;
+  private searchPanel = $state<QuickBarPanel>('recent');
   private pendingPinIds = new Set<string>();
 
   searchResults = $state.raw<ClipItem[]>([]);
@@ -101,13 +102,17 @@ class ClipboardStore {
     return this.newFavoriteOpen && selectionStore.panel === 'pinned' && !this.copyHistory;
   }
 
+  get displayPanel() {
+    return this.activeSearchQuery || this.isSearchPending ? this.searchPanel : selectionStore.panel;
+  }
+
   get panelItems() {
-    return selectionStore.panel === 'pinned' ? this.pinnedDisplayItems : this.recentDisplayItems;
+    return this.displayPanel === 'pinned' ? this.pinnedDisplayItems : this.recentDisplayItems;
   }
 
   get displayCount() {
     const remaining =
-      !this.activeSearchQuery && selectionStore.panel === 'recent' ? this.recentRemaining : 0;
+      !this.activeSearchQuery && this.displayPanel === 'recent' ? this.recentRemaining : 0;
     return this.panelItems.length + remaining;
   }
 
@@ -211,11 +216,13 @@ class ClipboardStore {
         return;
       }
       if (payload) {
-        clipDetails.clear(true);
-        if (payload.changed)
+        if (payload.changed) {
+          clipDetails.refresh();
           for (const id of selectionStore.selectedIds) selectionOutput.invalidate(id);
+        }
         if (payload.removed.length) this.removeClipsLocally(payload.removed, false);
-        this.syncChanges += payload.changed;
+        this.incomingCount += payload.changed;
+        if (payload.changed) void this.copyHistory?.refresh(payload.changed);
       }
       void this.reloadFromBackend();
     });
@@ -228,10 +235,11 @@ class ClipboardStore {
     });
     await listen<ClipItem>('clipboard-changed', async ({ payload }) => {
       selectionStore.cancelUse();
-      clipDetails.invalidate(payload.id);
+      clipDetails.refresh(payload.id);
       selectionOutput.invalidate(payload.id);
       this.copyHistory?.capture(payload);
       if (this.orderChanged || this.searchQuery.trim() || this.recentRemaining) {
+        this.incomingCount++;
         await this.reloadFromBackend();
         return;
       }
@@ -300,15 +308,15 @@ class ClipboardStore {
     this.historyError = null;
 
     let pageLimit = Math.max(ClipboardStore.PAGE_SIZE, this.recentItems.length);
-    if (this.syncChanges) {
+    const incomingCount = this.incomingCount;
+    if (incomingCount) {
       for (let i = this.recentItems.length - 1; i >= 0; i--) {
         const { id } = this.recentItems[i];
         if (selectionStore.selectedId === id || selectionStore.selectedIds.has(id)) {
-          pageLimit = Math.max(pageLimit, i + 1 + this.syncChanges);
+          pageLimit = Math.max(pageLimit, i + 1 + incomingCount);
           break;
         }
       }
-      this.syncChanges = 0;
     }
 
     try {
@@ -320,7 +328,10 @@ class ClipboardStore {
         invoke<ClipItem[]>('get_pinned_clips'),
       ]);
 
-      if (this.historyRead === read) {
+      if (this.historyRead === read && this.incomingCount === incomingCount) {
+        this.incomingCount = 0;
+        selectionStore.retain(this.recentItems);
+        selectionStore.retain(this.pinnedItems);
         let nextItems = { recentItems: page.items, pinnedItems: pinned };
         for (const incoming of read.incoming) {
           nextItems = applyClipboardChanged({
@@ -365,7 +376,8 @@ class ClipboardStore {
   }
 
   async loadMoreRecent() {
-    if (this.interactionPending || this.isLoadingMore || !this.recentRemaining) return;
+    if (this.interactionPending || this.historyRead || this.isLoadingMore || !this.recentRemaining)
+      return;
     if (this.searchQuery.trim() || this.activeSearchQuery.trim()) return;
 
     const cursor = this.recentItems[this.recentItems.length - 1];
@@ -511,6 +523,7 @@ class ClipboardStore {
     this.pendingSearch = null;
     selectionStore.cancelUse();
     if (query !== this.searchQuery) selectionStore.retain(this.panelItems);
+    this.searchPanel = this.displayPanel;
     this.searchQuery = query;
     this.isSearchPending = pending;
     this.searchError = null;
@@ -542,6 +555,7 @@ class ClipboardStore {
       return this.clearSearch();
     }
 
+    const panel = selectionStore.panel;
     const silent = options.silent ?? false;
     const read = { removed: new Set<string>() };
     this.searchRead = read;
@@ -553,7 +567,7 @@ class ClipboardStore {
     try {
       const results = await invoke<ClipItem[]>('search_clips', {
         query,
-        ...(selectionStore.panel === 'pinned' ? { pinnedOnly: true } : {}),
+        ...(panel === 'pinned' ? { pinnedOnly: true } : {}),
         ...this.filterArgs,
       });
       if (this.searchRead === read) {
@@ -561,8 +575,11 @@ class ClipboardStore {
           ? results.filter((item) => !read.removed.has(item.id))
           : results;
         this.searchHasMore = matches.length > 1000;
+        selectionStore.retain(this.searchResults);
         this.searchResults = matches.slice(0, 1000);
-        if (this.activeSearchQuery !== query) selectionStore.resetCursor();
+        if (this.activeSearchQuery !== query || this.searchPanel !== panel)
+          selectionStore.resetCursor();
+        this.searchPanel = panel;
         this.activeSearchQuery = query;
         this.searchError = null;
       }
@@ -570,6 +587,8 @@ class ClipboardStore {
       if (this.searchRead === read) {
         if (!silent) {
           this.searchResults = [];
+          this.searchHasMore = false;
+          this.searchPanel = panel;
           this.activeSearchQuery = query;
         }
         this.searchError = userError(error, 'searchFailed');
@@ -696,6 +715,7 @@ class ClipboardStore {
       .map((item) => item.id);
     if (!targetIds.length) return;
 
+    const clear = selectionStore.selectionCleanup();
     for (const id of targetIds) this.pendingPinIds.add(id);
     this.historyRead = null;
     this.applyPinLocally(targetIds, nextPinned);
@@ -705,7 +725,7 @@ class ClipboardStore {
         ids: targetIds,
         isPinned: nextPinned,
       });
-      selectionStore.clearSelection();
+      clear();
       const count = typeof changed === 'number' ? changed : targetIds.length;
       if (count > 0) {
         toastStore.add(

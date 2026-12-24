@@ -30,7 +30,6 @@
     MonitorOff,
     Pencil,
   } from 'lucide-svelte';
-  import { selectionStore } from '$lib/stores/selection.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { copyTime } from '$lib/stores/copy-history.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
@@ -119,7 +118,7 @@
   );
 
   const clock = $derived(
-    history || selectionStore.panel === 'pinned' || getNow() - timestamp < 3600000
+    history || clipboardStore.displayPanel === 'pinned' || getNow() - timestamp < 3600000
       ? time
       : new Date(timestamp).toTimeString().slice(0, 5)
   );
@@ -539,7 +538,7 @@
               <span class="row-meta">
                 <span class="at">
                   {clock}
-                  {#if item.isPinned && (selectionStore.panel !== 'pinned' || history)}
+                  {#if item.isPinned && (clipboardStore.displayPanel !== 'pinned' || history)}
                     <span
                       class="qb-pin-text animate-pin-pop ml-auto block w-fit"
                       data-pin-badge
@@ -642,7 +641,7 @@
             {/if}
           </SwapLabel>
         </button>
-        {#if selectionStore.panel !== 'pinned' || history}
+        {#if clipboardStore.displayPanel !== 'pinned' || history}
           <button
             type="button"
             class="row-action-btn {item.isPinned ? 'is-pinned' : ''}"

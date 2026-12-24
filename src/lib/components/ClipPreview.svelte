@@ -32,6 +32,7 @@
   import { RequestSequencer } from '$lib/utils/request-sequencer';
   import { userError } from '$lib/utils/user-error';
   import type { PreviewTip } from '$lib/utils/quickbar-tips.svelte';
+  import { selectionStore } from '$lib/stores/selection.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import {
@@ -109,7 +110,8 @@
   } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(previewLabels[i18n.locale]);
-  const detail = $derived(clipDetails.current);
+  const detail = $derived(clipDetails.current ?? clipDetails.stale);
+  const refreshing = $derived(clipDetails.stale?.id === item?.id && !!clipDetails.stale);
   const full = $derived(detail && detail.id === item?.id && 'text' in detail ? detail : null);
   let flipFormat = $state(false);
   const withoutLocation = $derived(!!item && clipDetails.withoutLocation.has(item.id));
@@ -129,7 +131,14 @@
   const itemId = $derived(item?.id ?? null);
   const itemType = $derived(item?.contentType ?? null);
   const itemBytes = $derived(item?.contentBytes ?? 0);
-  const itemTimestamp = $derived(item?.timestamp ?? 0);
+  const imageVersion = $derived(item?.imageVersion);
+  const source = $derived(
+    itemType === 'files'
+      ? JSON.stringify(full?.filePaths)
+      : itemType === 'text'
+        ? (full?.text ?? item?.content)
+        : imageVersion
+  );
   const remote = $derived(item && isRemoteFileClip(item));
   const ready = $derived(item && !clipDetails.needsDownload(item));
   const remoteStatus = $derived(remote && item ? clipDetails.remote.get(item.id) : undefined);
@@ -157,10 +166,7 @@
   const transferCompleted = trackTransfer(() => itemId);
   $effect.pre(() => {
     void itemId;
-    void itemTimestamp;
-    void item?.content;
-    void item?.imageVersion;
-    void ready;
+    void source;
     copied = null;
     if (body) body.scrollTop = 0;
   });
@@ -201,10 +207,14 @@
   const highlightTarget = $derived.by(() => {
     const id = itemId;
     const query = highlightQuery;
-    if (!id || !query || !highlightContent?.length || !highlightMetadata) return null;
+    if (!id || !query || !highlightContent?.length) return null;
     return { id, query };
   });
-  let resolved = $state.raw<{ target: typeof highlightTarget; ranges: PreviewHighlights }>();
+  let resolved = $state.raw<{
+    target: typeof highlightTarget;
+    metadata: string | null;
+    ranges: PreviewHighlights;
+  }>();
   const highlights = $derived(resolved?.target === highlightTarget ? resolved.ranges : undefined);
   $effect(() => {
     const target = highlightTarget;
@@ -212,15 +222,20 @@
       resolved = undefined;
       return;
     }
-    if (clipboardStore.interactionPending || highlights) return;
+    const metadata = highlightMetadata;
+    if (
+      clipboardStore.interactionPending ||
+      (resolved?.target === target && resolved.metadata === metadata)
+    )
+      return;
     const request = highlightRequests.next();
     void invoke<PreviewHighlights>('get_preview_highlights', target)
       .then((ranges) => {
-        if (highlightRequests.isCurrent(request)) resolved = { target, ranges };
+        if (highlightRequests.isCurrent(request)) resolved = { target, metadata, ranges };
       })
       .catch((error) => {
         if (!highlightRequests.isCurrent(request)) return;
-        resolved = { target, ranges: { textRanges: [], imageRanges: [] } };
+        resolved = { target, metadata, ranges: { textRanges: [], imageRanges: [] } };
         toastStore.add(userError(error, 'searchFailed'), 'error');
       });
     return () => {
@@ -242,14 +257,14 @@
       : []
   );
 
+  let centered: typeof highlightTarget;
   $effect(() => {
     if (!body || !text || !matches.length || editingContent || layoutPending) return;
     const first = body.querySelector('pre mark');
-    if (first)
-      body.scrollTop +=
-        first.getBoundingClientRect().top -
-        body.getBoundingClientRect().top -
-        body.clientHeight / 2;
+    if (!first || (centered && centered === highlightTarget)) return;
+    centered = highlights ? highlightTarget : null;
+    body.scrollTop +=
+      first.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2;
   });
 
   const textIsPartial = $derived(
@@ -332,7 +347,9 @@
     return () => observer.disconnect();
   }
 
-  const color = $derived(itemType === 'text' && !layoutPending ? parseColorValue(text) : null);
+  const color = $derived(
+    itemType === 'text' && !textIsPartial && !layoutPending ? parseColorValue(text) : null
+  );
   const isUrl = $derived(item?.contentType === 'text' && isSingleUrl(text));
   const isCode = $derived(
     item?.contentType === 'text' && !color && !template && looksLikeCode(text)
@@ -403,7 +420,7 @@
       return;
     }
     const targetId = item.id;
-    const loaded = full ?? (await clipDetails.load(targetId));
+    const loaded = await clipDetails.ready(targetId);
     if (!item || item.id !== targetId || clipboardStore.interactionPending) return;
     if (!loaded) {
       toastStore.add(t.loadContentFailed, 'error');
@@ -470,6 +487,7 @@
   const ordered = $derived([...selected].sort((a, b) => a - b));
   const fragments = $derived.by(() => {
     if (exact) return [exact];
+    if (ordered.some((index) => index >= count)) return [];
     return ordered.map((index) => {
       if (table) {
         const cell = table.cells[index];
@@ -490,9 +508,10 @@
   );
   const blocked = $derived(
     active
-      ? itemType === 'files' && itemId
-        ? ordered.some((index) => clipDetails.fileInfo(itemId)?.[index]?.missing)
-        : fragments.length === 1 && !fragments[0].trim()
+      ? !fragments.length ||
+          (itemType === 'files' && itemId
+            ? ordered.some((index) => clipDetails.fileInfo(itemId)?.[index]?.missing)
+            : fragments.length === 1 && !fragments[0].trim())
       : !!fileMissing
   );
 
@@ -521,18 +540,23 @@
     return true;
   }
 
+  const cellText = $derived(sourceTable?.text);
+  const columns = $derived(sourceTable?.columns);
   $effect.pre(() => {
     void itemId;
-    void itemTimestamp;
-    void item?.imageVersion;
+    void source;
+    void cellText;
+    void columns;
     void clipboardStore.quickbarOpen;
-    void clipboardStore.displayQuery;
-    void clipboardStore.interactionPending;
     void editingContent;
     untrack(() => {
       clearSelection();
       flipFormat = false;
     });
+  });
+
+  $effect.pre(() => {
+    if (hasSelection() && itemId && !selectionStore.selectedId) selectionStore.selectedId = itemId;
   });
 
   function readSelection() {
@@ -614,11 +638,39 @@
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
+  const localSelection = $derived({ itemId, selected, exact, flipFormat });
+
   export async function take(mode: PasteMode = 'default', alternate = false, copyOnly = false) {
     if (!item || blocked || clipboardStore.interactionPending || clipActions.isUsing) return;
+    const plainCopy = !active && flipFormat && !alternate && copyOnly && plain;
+    if (refreshing || (active && (loading || split)) || plainCopy) {
+      const revision = selectionStore.beginUse();
+      const selection = localSelection;
+      try {
+        const loaded = await clipDetails.ready(item.id);
+        if (!loaded || loaded.id !== selection.itemId) return;
+        if (active && split) await clipDetails.forSplit(loaded, item.hasHtml);
+        const complete =
+          plainCopy && loaded.truncated ? await clipDetails.forActions(loaded.id) : loaded;
+        await tick();
+        if (
+          !complete ||
+          !selectionStore.isCurrentUse(revision) ||
+          localSelection !== selection ||
+          refreshing ||
+          blocked ||
+          clipboardStore.interactionPending
+        )
+          return;
+        if (plainCopy) return copyText(complete.text, 'item');
+      } catch (error) {
+        if (selectionStore.isCurrentUse(revision))
+          toastStore.add(userError(error, 'loadContentFailed'), 'error');
+        return;
+      }
+    }
     if (!active) {
       if (flipFormat && !alternate) {
-        if (copyOnly && plain) return copyText(text, 'item');
         await clipActions.useClip(item, mode, { plain });
       } else if (copyOnly) await handleCopy();
       else if (mode === 'default') onUseSelection();
@@ -652,7 +704,7 @@
       if (search && search.selectionStart !== search.selectionEnd) return false;
       if (!active && !window.getSelection()?.isCollapsed) return false;
       if (!event.repeat) void take(clipboardStore.autoPaste ? 'opposite' : 'default', false, true);
-    } else if (hasSelection() && event.key === 'Enter') {
+    } else if ((hasSelection() || refreshing) && event.key === 'Enter') {
       if (!event.repeat)
         void take(action === 'oppositeAction' ? 'opposite' : 'default', event.altKey);
     } else if (
@@ -681,9 +733,10 @@
   async function copyFilePath(index: number) {
     if (!item) return;
     const id = item.id;
-    const loaded = full ?? (await clipDetails.load(id));
+    const path = full?.filePaths[index];
+    const loaded = await clipDetails.ready(id);
     if (item?.id !== id || !loaded || clipboardStore.interactionPending) return;
-    await copyText(loaded.filePaths[index], index);
+    if (path && loaded.filePaths[index] === path) await copyText(path, index);
   }
 
   async function copyText(value: string, key: string | number) {
@@ -993,7 +1046,10 @@
                   class="qb-action shrink-0"
                   aria-label={t.sequence}
                   data-tip={t.sequence}
-                  disabled={blocked || clipActions.isUsing || fragments.length > 10000}
+                  disabled={refreshing ||
+                    blocked ||
+                    clipActions.isUsing ||
+                    fragments.length > 10000}
                   onmousedown={(event) => event.preventDefault()}
                   onclick={() =>
                     itemType === 'files'
@@ -1023,7 +1079,7 @@
                       : action.id === 'withoutLocation'
                         ? withoutLocation
                         : undefined}
-                    disabled={clipActions.isUsing || action.disabled}
+                    disabled={refreshing || clipActions.isUsing || action.disabled}
                     onmousedown={(event) => event.preventDefault()}
                     class:suggested={(activeTip === 'join' && action.id === 'joinLines') ||
                       (activeTip === 'clean' && action.id === 'cleanLinks')}

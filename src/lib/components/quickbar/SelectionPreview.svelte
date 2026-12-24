@@ -351,8 +351,19 @@
         aria-busy={pending}
       >
         <div class="h-full w-[100cqw]">
-          {#if error}<p role="alert">{error}</p>
-          {:else if image}<figure class="flex h-full flex-col items-center justify-center gap-1">
+          {#if error}
+            <p role="alert">
+              {error}
+              {#if !stitch && selectionOutput.canRetry}<button
+                  type="button"
+                  class="qb-action"
+                  onclick={() => selectionOutput.read()}
+                >
+                  {zh ? '重试' : 'Retry'}
+                </button>{/if}
+            </p>
+          {/if}
+          {#if image}<figure class="flex h-full flex-col items-center justify-center gap-1">
               <div
                 class="flex min-h-0 max-w-full justify-center overflow-hidden rounded-lg"
                 {@attach showResult(image)}
@@ -361,19 +372,17 @@
                 {image.width} × {image.height}
               </figcaption>
             </figure>
-          {:else if pending}<p class="qb-wait">{t.loading}</p>
+          {:else if pending && !selectionOutput.hasPreview}<p class="qb-wait">{t.loading}</p>
           {:else if template}
-            {#key template.fields}
-              <TemplateFields
-                missing={pendingTake?.missing}
-                onEdit={() => {
-                  if (pendingTake) pendingTake.missing = undefined;
-                }}
-                {template}
-                bind:values={selectionOutput.values}
-                onSubmit={(opposite) => clipActions.submitSelection(opposite)}
-              />
-            {/key}
+            <TemplateFields
+              missing={pendingTake?.missing}
+              onEdit={() => {
+                if (pendingTake) pendingTake.missing = undefined;
+              }}
+              {template}
+              bind:values={selectionOutput.values}
+              onSubmit={(opposite) => clipActions.submitSelection(opposite)}
+            />
           {:else}{text.slice(0, 1048576)}{#if text.length > 1048576}<p>
                 {t.previewTruncated}
               </p>{/if}{/if}

@@ -349,8 +349,9 @@ class ClipActions {
   }
 
   async useImage({ token, tier }: ImagePreview, mode: PasteMode, name?: string) {
+    const clear = selectionStore.selectionCleanup();
     const used = await this.performUse('use_image_result', { token, tier, mode, name }, mode);
-    if (used && !name && !clipboardStore.keepOpen) selectionStore.clearSelection();
+    if (used && !name && !clipboardStore.keepOpen) clear();
     return used;
   }
 
@@ -393,6 +394,7 @@ class ClipActions {
       toastStore.add(i18n.t.operationFailed, 'error');
       return false;
     }
+    const clear = selectionStore.selectionCleanup();
     const kind = selectionKind(selected);
     const sequence = intent === 'start_paste_sequence' || (kind === 'sequence' && !options);
     const command = sequence ? 'start_paste_sequence' : 'paste_clips';
@@ -436,7 +438,14 @@ class ClipActions {
       controller.abort();
       return false;
     }
-    if (selected.some(canBeTemplate)) {
+    const withTemplates = selected.some(canBeTemplate);
+    if (
+      selectionOutput.pending ||
+      selectionOutput.error ||
+      withTemplates ||
+      options?.fileName ||
+      options?.sort !== undefined
+    ) {
       try {
         if (!(await selectionOutput.check(revision)) || !selectionStore.isCurrentUse(revision))
           return false;
@@ -450,7 +459,7 @@ class ClipActions {
         return false;
       }
     }
-    const templates = selectionOutput.replacements;
+    const templates = withTemplates ? selectionOutput.replacements : undefined;
     if (kind === 'single') {
       const item = selected[0];
       const replacement = templates?.[item.id];
@@ -507,7 +516,7 @@ class ClipActions {
       else if (selectionOutput.option) args.separator = selectionOutput.separator;
       used = await this.performUse(command, args, mode, items);
     }
-    if (used && (sequence || !clipboardStore.keepOpen)) selectionStore.clearSelection();
+    if (used && (sequence || !clipboardStore.keepOpen)) clear();
     return used;
   }
 

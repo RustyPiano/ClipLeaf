@@ -65,24 +65,30 @@ class SelectionOutput {
   read() {
     if (!this.request) {
       const words = this.words;
+      this.loadError = undefined;
       this.pending = true;
       this.request = this.load(words)
         .catch((error) => {
           if (this.words === words) this.loadError = error;
         })
         .finally(() => {
-          if (this.words === words) this.pending = false;
+          if (this.words !== words) return;
+          this.pending = false;
+          if (this.loadError) this.request = undefined;
         });
     }
     return this.request;
   }
 
   async check(revision: number) {
-    const request = this.read();
-    await request;
-    if (this.request !== request || !selectionStore.isCurrentUse(revision)) return false;
-    if (this.error) throw this.error;
-    return true;
+    while (selectionStore.isCurrentUse(revision)) {
+      const request = this.read();
+      await request;
+      if (!selectionStore.isCurrentUse(revision)) return false;
+      if (this.error) throw this.error;
+      if (this.request === request) return true;
+    }
+    return false;
   }
 
   get separator() {
@@ -120,21 +126,28 @@ class SelectionOutput {
     );
   }
 
-  text = $derived(this.error ? '' : this.lines.join(this.separator));
+  get canRetry() {
+    return !!this.loadError;
+  }
+
+  get hasPreview() {
+    return this.entries.length > 0;
+  }
+
+  text = $derived(this.lines.join(this.separator));
 
   refresh(items: ClipItem[]) {
-    selectionStore.pendingTake = undefined;
     const words = items.filter((item) => item.contentType === 'text');
     const selected = new Map(words.map((item) => [item.id, item.timestamp]));
     for (const [id, entry] of this.texts) {
       if (selected.get(id) !== entry.timestamp) this.texts.delete(id);
     }
     this.words = words;
-    this.entries = [];
     this.request = words.length ? undefined : Promise.resolve();
     this.pending = false;
     this.loadError = undefined;
-    if (!words.some(canBeTemplate)) {
+    if (!words.length) {
+      this.entries = [];
       this.fields = [];
       this.values = [];
     }
@@ -160,7 +173,7 @@ class SelectionOutput {
     }
     const texts = await Promise.all(items.map(({ id }) => this.texts.get(id)!.text));
     if (this.words !== items) return;
-    const previous = new Map(this.fields.map(({ name }, i) => [name, this.values[i]]));
+    const previous = new Map(this.fields.map(({ name }, i) => [name, i]));
     const fields: Template['fields'] = [];
     const indices = new Map<string, number>();
     const entries = items.map((item, i) => {
@@ -188,10 +201,13 @@ class SelectionOutput {
       : '';
     if (this.words !== items) return;
     this.entries = entries;
+    if (fields.length === previous.size && fields.every(({ name }, i) => previous.get(name) === i))
+      return;
     this.fields = fields;
-    this.values = templateValues({ fields, parts: [] }, clipboard, new Date()).map(
-      (value, i) => previous.get(fields[i].name) ?? value
-    );
+    this.values = templateValues({ fields, parts: [] }, clipboard, new Date()).map((value, i) => {
+      const index = previous.get(fields[i].name);
+      return index === undefined ? value : this.values[index];
+    });
   }
 }
 
