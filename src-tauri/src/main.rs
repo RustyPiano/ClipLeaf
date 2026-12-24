@@ -568,6 +568,7 @@ fn main() {
             paste_clip,
             paste_clips,
             set_clip_label,
+            commands::undo_clip_label,
             update_clip_content,
             create_pinned_clip,
             move_pinned,

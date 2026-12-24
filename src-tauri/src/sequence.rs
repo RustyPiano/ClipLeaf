@@ -7,7 +7,7 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::mpsc;
 
 use crate::paste::{ClipAction, UseOutcome, UseRequest};
-use crate::storage::FrontendClipItem;
+use crate::storage::{ContentType, FrontendClipItem};
 use crate::window::QuickBarSession;
 use crate::{tray, window, AppState};
 
@@ -22,6 +22,7 @@ pub struct PasteProgress {
     total: usize,
     next: Option<FrontendClipItem>,
     fragment: Option<String>,
+    fragment_type: Option<ContentType>,
     #[ts(type = "\"zh-CN\" | \"en\"")]
     locale: String,
 }
@@ -282,10 +283,15 @@ impl PasteProgress {
     async fn show_step(&mut self, state: &AppState, step: &Step) -> Result<(), String> {
         self.next = None;
         self.fragment = None;
+        self.fragment_type = None;
         match step {
             Step::Clip(id) => self.next = Some(preview(state, id).await?),
-            Step::Fragment(text) => self.fragment = Some(text.chars().take(160).collect()),
+            Step::Fragment(text) => {
+                self.fragment_type = Some(ContentType::Text);
+                self.fragment = Some(text.chars().take(160).collect());
+            }
             Step::File(path) => {
+                self.fragment_type = Some(ContentType::Files);
                 self.fragment = std::path::Path::new(path)
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
@@ -347,6 +353,7 @@ async fn start(
         total,
         next: None,
         fragment: None,
+        fragment_type: None,
         locale: state.settings.get().locale,
     };
     progress.show_step(&state, &steps[0]).await?;
@@ -432,6 +439,7 @@ async fn start(
         if progress.completed == total {
             progress.next = None;
             progress.fragment = None;
+            progress.fragment_type = None;
             state.sequence.update(&panel, Some(progress));
             tokio::time::sleep(Duration::from_millis(180)).await;
             #[cfg(target_os = "macos")]

@@ -734,13 +734,18 @@
     return true;
   }
 
-  async function copyFilePath(index: number) {
-    if (!item) return;
+  async function copyFilePath(index: number, path: string) {
+    if (!item || clipboardStore.interactionPending) return;
     const id = item.id;
-    const path = full?.filePaths[index];
+    const revision = selectionStore.beginUse();
     const loaded = await clipDetails.ready(id);
-    if (item?.id !== id || !loaded || clipboardStore.interactionPending) return;
-    if (path && loaded.filePaths[index] === path) await copyText(path, index);
+    if (
+      !selectionStore.isCurrentUse(revision) ||
+      item?.id !== id ||
+      clipboardStore.interactionPending
+    )
+      return;
+    if (loaded?.filePaths[index] === path) await copyText(path, index);
   }
 
   async function copyText(value: string, key: string | number) {

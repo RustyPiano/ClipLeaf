@@ -668,8 +668,8 @@ pub async fn set_clip_label(
     state: State<'_, AppState>,
     id: String,
     label: Option<String>,
-) -> Result<(), String> {
-    with_storage(state.storage.clone(), move |storage| {
+) -> Result<Option<String>, String> {
+    let previous = with_storage(state.storage.clone(), move |storage| {
         storage
             .set_clip_label(&id, label)
             .map_err(|e| e.to_string())
@@ -677,7 +677,27 @@ pub async fn set_clip_label(
     .await?;
 
     update_tray_menu(&app);
-    Ok(())
+    Ok(previous)
+}
+
+#[tauri::command]
+pub async fn undo_clip_label(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    label: Option<String>,
+    expected: Option<String>,
+) -> Result<bool, String> {
+    let changed = with_storage(state.storage.clone(), move |storage| {
+        storage
+            .undo_clip_label(&id, label, expected.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+    if changed {
+        update_tray_menu(&app);
+    }
+    Ok(changed)
 }
 
 pub(crate) fn validate_edit(content: &str, max_bytes: usize) -> Result<(), String> {

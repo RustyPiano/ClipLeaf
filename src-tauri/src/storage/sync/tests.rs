@@ -1612,9 +1612,11 @@ fn simulate(seed: u64, n: usize, trace: &mut Replay) -> std::result::Result<(), 
                         }
                     }
                     5 => pin(local, id, !pinned(&record(local, id))),
-                    6 => local
-                        .set_clip_label(id, Some(format!("tag-{step}")))
-                        .unwrap(),
+                    6 => {
+                        local
+                            .set_clip_label(id, Some(format!("tag-{step}")))
+                            .unwrap();
+                    }
                     7 => {
                         assert!(local
                             .update_text_content(id, &format!("edit-{step}"))

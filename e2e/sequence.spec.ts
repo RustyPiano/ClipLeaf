@@ -78,6 +78,40 @@ test('sequence shows the next item, progress and paste key without focusable con
   await expect(panel).toHaveCount(0);
 });
 
+test('hidden fragments show only their type and a resumed final step counts as one item', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const panel = page.getByRole('status');
+  await expect(panel).toContainText('First field');
+  for (const fragmentType of ['files', 'text']) {
+    await page.evaluate((fragmentType) => {
+      localStorage.setItem('preview-enabled', 'false');
+      (window as any).emitTestEvent('paste-progress', {
+        locale: 'zh-CN',
+        completed: 0,
+        total: 2,
+        next: null,
+        fragment: 'private.pdf',
+        fragmentType,
+      });
+    }, fragmentType);
+    await expect(panel).toContainText(fragmentType === 'files' ? '文件' : '文字');
+    await expect(panel).not.toContainText('private.pdf');
+  }
+  await page.evaluate(() =>
+    (window as any).emitTestEvent('paste-progress', {
+      locale: 'en',
+      completed: 1,
+      total: 1,
+      next: null,
+      fragment: null,
+      fragmentType: null,
+    })
+  );
+  await expect(panel).toHaveText('Pasted 1 item');
+});
+
 test('fragment summary includes blank cells in the sequence', async ({ page }) => {
   await page.goto('/');
   const panel = page.getByRole('status');
@@ -90,6 +124,7 @@ test('fragment summary includes blank cells in the sequence', async ({ page }) =
           completed,
           total: 3,
           next: null,
+          fragmentType: 'text',
           fragment,
         }),
       { completed, fragment }

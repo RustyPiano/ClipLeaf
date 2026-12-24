@@ -162,21 +162,49 @@ impl ClipStorage {
         Self::sync_fts_for_clip_id_with_conn(conn, &item.id)
     }
 
-    pub fn set_clip_label(&self, id: &str, label: Option<String>) -> Result<()> {
-        let label = normalize_label(label);
+    pub fn set_clip_label(&self, id: &str, label: Option<String>) -> Result<Option<String>> {
         let tx = self.conn.unchecked_transaction()?;
-        let changed = tx.execute(
+        let previous: Option<String> =
+            tx.query_row("SELECT label FROM clips WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })?;
+        self.write_label(&tx, id, label, previous.as_deref())?;
+        tx.commit()?;
+        Ok(previous)
+    }
+
+    pub fn undo_clip_label(
+        &self,
+        id: &str,
+        label: Option<String>,
+        expected: Option<&str>,
+    ) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = self.write_label(&tx, id, label, expected)?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    fn write_label(
+        &self,
+        conn: &Connection,
+        id: &str,
+        label: Option<String>,
+        expected: Option<&str>,
+    ) -> Result<bool> {
+        let label = normalize_label(label);
+        let changed = conn.execute(
             "UPDATE clips SET label = ?1, local_only=CASE WHEN ?3 THEN 1 ELSE local_only END
-             WHERE id = ?2 AND label IS NOT ?1",
-            params![label, id, sync::private_label(label.as_deref())],
+             WHERE id = ?2 AND label IS NOT ?1 AND label IS ?4",
+            params![label, id, sync::private_label(label.as_deref()), expected],
         )?;
         if changed > 0 {
             if self.paired {
-                sync::stamp_local(&tx, id, Change::Label)?;
+                sync::stamp_local(conn, id, Change::Label)?;
             }
-            Self::sync_fts_for_clip_id_with_conn(&tx, id)?;
+            Self::sync_fts_for_clip_id_with_conn(conn, id)?;
         }
-        tx.commit()
+        Ok(changed > 0)
     }
 
     pub fn update_text_content(&self, id: &str, text: &str) -> std::result::Result<bool, String> {
@@ -1112,9 +1140,17 @@ mod tests {
             .collect();
         assert_eq!(vec!["clip"], search_ids);
 
-        storage
+        assert!(!storage
+            .undo_clip_label("clip", None, Some("earlier"))
+            .unwrap());
+        let previous = storage
             .set_clip_label("clip", Some("   ".to_string()))
             .unwrap();
+        assert_eq!(previous.as_deref(), Some("work email"));
+        assert!(storage.undo_clip_label("clip", previous, None).unwrap());
+        assert!(storage
+            .undo_clip_label("clip", None, Some("work email"))
+            .unwrap());
 
         let item = storage.get_by_id("clip").unwrap().unwrap();
         assert_eq!(None, item.label);

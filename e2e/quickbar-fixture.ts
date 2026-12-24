@@ -538,6 +538,7 @@ export function useQuickbarMock() {
       }
       if (cmd === 'search_clips') {
         await new Promise((resolve) => setTimeout(resolve, 90));
+        if (args.query === 'entry 800') return clips.filter((item) => item.id === 'clip-800');
         if (args.query === 'needle' || args.query === 'abc "设计"') {
           const needle = args.query === 'needle';
           const excerpt = needle ? 'needle' : searchExample;
@@ -591,11 +592,16 @@ export function useQuickbarMock() {
               },
             ];
       }
-      if (cmd === 'toggle_pin' || cmd === 'set_clip_label') {
+      if (cmd === 'toggle_pin' || cmd === 'set_clip_label' || cmd === 'undo_clip_label') {
         const item = clips.find((item) => item.id === args.id);
         if (item) {
           if (cmd === 'toggle_pin') item.isPinned = args.isPinned;
-          else item.label = args.label;
+          else {
+            const previous = item.label;
+            if (cmd === 'undo_clip_label' && previous !== args.expected) return false;
+            item.label = args.label?.trim() || null;
+            return cmd === 'undo_clip_label' ? true : previous;
+          }
         }
         return null;
       }

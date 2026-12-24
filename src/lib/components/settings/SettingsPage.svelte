@@ -352,18 +352,26 @@
 
   function highlight(...labels: string[]) {
     if (!match || !labels.includes(match)) return;
-    void search;
+    const term = search;
     return (node: HTMLElement) => {
-      node.dispatchEvent(new Event('reveal-setting', { bubbles: true }));
-      void tick().then(() => node.scrollIntoView({ block: 'nearest' }));
-      const animation = node.animate(
-        [{ background: 'var(--qb-pick)' }, { background: 'transparent' }],
-        {
-          duration: 1600,
-          easing: prefersReducedMotion.current ? 'steps(1)' : 'ease-out',
-        }
-      );
-      return () => animation.cancel();
+      const signal = getAbortSignal();
+      void reveal();
+      async function reveal() {
+        await tick();
+        if (signal.aborted || !node.isConnected || search !== term) return;
+        node.dispatchEvent(new Event('reveal-setting', { bubbles: true }));
+        await tick();
+        if (signal.aborted || !node.isConnected || search !== term) return;
+        node.scrollIntoView({ block: 'nearest' });
+        const animation = node.animate(
+          [{ background: 'var(--qb-pick)' }, { background: 'transparent' }],
+          {
+            duration: 1600,
+            easing: prefersReducedMotion.current ? 'steps(1)' : 'ease-out',
+          }
+        );
+        signal.addEventListener('abort', () => animation.cancel(), { once: true });
+      }
     };
   }
 
@@ -374,7 +382,7 @@
     if (!content || activeTab !== tab) return;
     if (!search) content.scrollTop = scrollPositions[tab] ?? 0;
     if (shortcutRequest && shortcuts) {
-      void shortcuts.startRecording(shortcutRequest);
+      shortcuts.startRecording(shortcutRequest);
       shortcutRequest = null;
     }
   }

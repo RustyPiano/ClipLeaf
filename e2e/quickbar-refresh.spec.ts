@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { calls } from './tauri-mock';
 import {
   useQuickbarMock,
+  editRowLabel,
   showTemplate,
   showInHistory,
   keepQuickBarOpen,
@@ -10,6 +11,54 @@ import {
 
 useQuickbarMock();
 test.use({ userAgent: 'Macintosh' });
+
+test('label undo works outside the loaded page and respects later edits', async ({ page }) => {
+  const search = page.locator('#quickbar-search');
+  const row = page.locator('#clip-item-clip-800');
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  for (const changed of [false, true]) {
+    await search.fill('entry 800');
+    await editRowLabel(page, row);
+    await row.locator('input').fill('Special');
+    await row.locator('input').press('Enter');
+    await expect(row).toContainText('Special');
+    await search.fill('');
+    await expect(row).toHaveCount(0);
+    if (changed)
+      await page.evaluate(() =>
+        (window as any).__TAURI_INTERNALS__.invoke('set_clip_label', {
+          id: 'clip-800',
+          label: 'Later',
+        })
+      );
+    await undo.click();
+    if (changed) await expect(page.getByText(/Label changed/)).toBeVisible();
+    await search.fill('entry 800');
+    await expect(row).toBeVisible();
+    await expect(row).not.toContainText('Special');
+    if (changed) await expect(row).toContainText('Later');
+  }
+});
+
+for (const switchRow of [false, true]) {
+  test(
+    'pending path copy ' + (switchRow ? 'stops on selection change' : 'uses the displayed path'),
+    async ({ page }) => {
+      const gate = await hold(page, 'get_clip');
+      await page.locator('#clip-item-clip-4 .clip-hit').hover();
+      await gate.waiting();
+      await page.locator('aside button[aria-label="Copy path"]').first().click();
+      if (switchRow) {
+        await page.locator('#clip-item-clip-1 .clip-hit').hover();
+        await expect(page.locator('#clip-item-clip-1')).toHaveAttribute('data-active', 'true');
+      }
+      await gate.release();
+      await expect
+        .poll(() => calls(page, 'copy_plain_text'))
+        .toEqual(switchRow ? [] : [{ cmd: 'copy_plain_text', args: { text: '/tmp/report.pdf' } }]);
+    }
+  );
+}
 
 test('recopy undo removes the merged row from copy history', async ({ page }) => {
   await keepQuickBarOpen(page);

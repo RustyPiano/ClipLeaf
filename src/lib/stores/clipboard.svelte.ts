@@ -875,9 +875,8 @@ class ClipboardStore {
   async setClipLabel(id: string, label: string) {
     this.savingLabelIds.add(id);
     try {
-      const previous = this.findItem(id)?.label ?? null;
       const normalized = label.trim() || null;
-      await invoke('set_clip_label', { id, label });
+      const previous = await invoke<string | null>('set_clip_label', { id, label });
       phoneLink.invalidate(id);
       this.patchItem(id, { label: normalized });
       if (previous !== normalized) {
@@ -887,11 +886,18 @@ class ClipboardStore {
           'success',
           async () => {
             this.labelUndos.delete(id);
-            if (this.findItem(id)?.label !== normalized) return;
             try {
-              await invoke('set_clip_label', { id, label: previous });
-              phoneLink.invalidate(id);
-              this.patchItem(id, { label: previous });
+              const restored = await invoke<boolean>('undo_clip_label', {
+                id,
+                label: previous,
+                expected: normalized,
+              });
+              if (restored) {
+                phoneLink.invalidate(id);
+                this.patchItem(id, { label: previous });
+              } else {
+                toastStore.add(i18n.t.labelUndoSkipped, 'info');
+              }
               await this.reloadFromBackend();
             } catch (error) {
               toastStore.add(userError(error), 'error');

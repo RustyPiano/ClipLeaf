@@ -93,7 +93,7 @@ const en: typeof zh = {
       action: 'Set shortcut',
     },
   ],
-  historyLimit: 'ClipLeaf keeps up to {n} history items',
+  historyLimit: 'ClipLeaf keeps up to {n} history item{n:s}',
   raiseLimit: 'Change to {n}',
   limitRaised: 'Changed to {n}',
   allReleases: 'All release notes',

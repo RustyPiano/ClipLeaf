@@ -59,6 +59,10 @@ useTauriMock('main', () => {
     { olderThanDays: 0, images: 0, bytes: 0 },
   ];
   return async (cmd: string, args: any) => {
+    if (cmd === 'check_clipboard_permission' && w.clipboardBusy) {
+      if (w.holdCheck) await new Promise<void>((resolve) => (w.finishClipboardCheck = resolve));
+      throw new Error('Failed to create clipboard: Clipboard busy');
+    }
     if (cmd === 'disable_global_shortcut' && w.holdDisable)
       return new Promise<void>((resolve) => {
         w.finishDisable = resolve;
@@ -97,6 +101,8 @@ useTauriMock('main', () => {
       return structuredClone(w.imageCleanupOptions);
     }
     if (cmd === 'image_cleanup_previews') {
+      if (w.holdPreviews) await new Promise<void>((resolve) => (w.finishPreviews = resolve));
+      if (w.failPreviews) throw new Error('Read failed');
       const range = w.imageCleanupOptions.find(
         (option: any) => option.olderThanDays === args.olderThanDays
       );
@@ -786,6 +792,63 @@ test('ordinary keys keep the recorder open and a function key works on its own',
     .toBe('F12');
 });
 
+test('clipboard access ignores a late failed re-check after focus succeeds', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.settings.capturePaused = false;
+    w.clipboardBusy = true;
+  });
+  await page.goto('/');
+  const retry = page.getByRole('button', { name: 'Re-check' });
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => ((window as any).holdCheck = true));
+  await retry.click();
+  await page.waitForFunction(() => !!(window as any).finishClipboardCheck);
+  await page.evaluate(() => {
+    (window as any).clipboardBusy = false;
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(retry).toHaveCount(0);
+  await page.evaluate(() => (window as any).finishClipboardCheck());
+  await expect(retry).toHaveCount(0);
+});
+
+test('shortcut recording serializes disable and restore across remounts', async ({ page }) => {
+  await openSettings(page);
+  const tab = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await tab('Shortcuts');
+  await page.evaluate(() => ((window as any).holdDisable = true));
+  await page.locator('#globalShortcut-record').click();
+  await page.waitForFunction(() => !!(window as any).finishDisable);
+  await tab('General');
+  await tab('Shortcuts');
+  await page.evaluate(() => ((window as any).holdDisable = false));
+  const recorder = page.locator('#previousShortcut-record');
+  await recorder.click();
+  await expect(recorder).toHaveAttribute('aria-busy', 'true');
+  await expect(recorder).toHaveAttribute('aria-pressed', 'false');
+  await page.evaluate(() => (window as any).finishDisable());
+  const disable = 'disable_global_shortcut';
+  const enable = 'enable_global_shortcut';
+  await expect
+    .poll(async () => (await calls(page, disable, enable)).map((c) => c.cmd))
+    .toEqual([disable, enable, disable]);
+  await expect(recorder).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => ((window as any).holdSave = true));
+  await page.keyboard.press('F12');
+  await page.waitForFunction(() => !!(window as any).finishSave);
+  await tab('General');
+  await tab('Shortcuts');
+  await recorder.click();
+  await expect(recorder).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(() => (window as any).finishSave());
+  await expect(recorder).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(async () => (await calls(page, disable, enable, 'update_settings')).map((c) => c.cmd))
+    .toEqual([disable, enable, disable, 'update_settings', enable, disable, enable]);
+});
+
 test('leaving settings restores shortcuts even while disable is pending', async ({ page }) => {
   await openSettings(page);
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
@@ -793,7 +856,7 @@ test('leaving settings restores shortcuts even while disable is pending', async 
     (window as any).holdDisable = true;
   });
   await page.locator('#globalShortcut-record').click();
-  await expect(page.locator('#globalShortcut-record')).toHaveText('Press shortcut');
+  await expect(page.locator('#globalShortcut-record')).toHaveAttribute('aria-busy', 'true');
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
   await expect(page.locator('.settings-shell')).toHaveCount(0);
   expect(
@@ -980,7 +1043,7 @@ test('history limit validates on commit and confirms deletions before saving', a
 
   await limit.press('Tab');
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('The oldest 1 non-favorite items will be deleted now.');
+  await expect(dialog).toContainText('The oldest 1 non-favorite item will be deleted now.');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(limit).toHaveValue('321');
   expect(await calls(page, 'update_settings')).toEqual([]);
@@ -2184,6 +2247,99 @@ test('search finds recent apps before visiting Clipboard', async ({ page }) => {
   await expect(app).toBeInViewport();
   await expect.poll(() => app.evaluate((node) => node.getAnimations().length)).toBeGreaterThan(0);
   expect(await calls(page, 'recent_source_apps')).toHaveLength(1);
+});
+
+test('cross-page search reveals and scrolls to a collapsed setting', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 460 });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const search = page.getByPlaceholder('Search settings');
+  await search.fill('max image');
+  const target = page.locator('#max-image-dimension');
+  await expect(target).toBeVisible();
+  await expect(target).toBeInViewport();
+  const row = page.locator('label[for=max-image-dimension]').locator('../..');
+  await expect.poll(() => row.evaluate((node) => node.getAnimations().length)).toBeGreaterThan(0);
+  await search.fill('retention');
+  await expect(page.locator('#history-retention')).toBeInViewport();
+  expect(await row.evaluate((node) => node.getAnimations().length)).toBe(0);
+});
+
+test('storage counts items, favorites and images independently', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.assign((window as any).storageUsage, { total: 1, pinned: 1, images: 1 })
+  );
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  await expect(
+    page.getByText('1 item, including 1 favorite and 1 image', { exact: true })
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+  await page.evaluate(() => Object.assign((window as any).storageUsage, { total: 2, pinned: 0 }));
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  await expect(
+    page.getByText('2 items, including 0 favorites and 1 image', { exact: true })
+  ).toBeVisible();
+});
+
+test('image ranges keep the previous selection disabled until loaded and retry after cancel or failure', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).imageCleanupOptions = [
+      { olderThanDays: 7, images: 3, bytes: 3000 },
+      { olderThanDays: 30, images: 2, bytes: 2000 },
+    ];
+  });
+  await openSettings(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Storage').click();
+  await button('Clean images').click();
+  const ranges = page.locator('[name=image-cleanup-range]');
+  const thumbs = page.locator('.thumbs button');
+  await ranges.first().check();
+  await expect(thumbs).toHaveCount(3);
+  await thumbs.first().click();
+  const clean = page.getByRole('button', { name: /^Clean 2 images/ });
+  await expect(clean).toBeEnabled();
+  const label = await clean.innerText();
+  const height = await page.locator('.thumbs').evaluate((node) => node.clientHeight);
+  await page.evaluate(() => ((window as any).holdPreviews = true));
+  await ranges.last().check();
+  await page.waitForFunction(() => !!(window as any).finishPreviews);
+  await expect(clean).toBeDisabled();
+  await expect(clean).toHaveText(label);
+  await expect(thumbs).toHaveCount(3);
+  await expect(thumbs.first()).toBeDisabled();
+  expect(await page.locator('.thumbs').evaluate((node) => node.clientHeight)).toBe(height);
+  await button('Cancel').click();
+  await button('Clean images').click();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.holdPreviews = false;
+    w.finishPreviews();
+    w.failPreviews = true;
+  });
+  await expect(ranges.last()).toBeVisible();
+  await expect(page.locator('main .animate-spin')).toHaveCount(0);
+  await ranges.last().click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(ranges.last()).not.toBeChecked();
+  await page.evaluate(() => ((window as any).failPreviews = false));
+  await ranges.last().click();
+  await expect(thumbs).toHaveCount(2);
+  await ranges.first().check();
+  await expect(thumbs).toHaveCount(3);
+  await thumbs.first().click();
+  await ranges.last().check();
+  await expect(thumbs).toHaveCount(2);
+  expect(await calls(page, 'clean_images')).toEqual([]);
+  await page.clock.install();
+  await page.getByRole('button', { name: /^Clean 1 image/ }).click();
+  await page.clock.fastForward(8100);
+  const [request] = await calls(page, 'clean_images');
+  expect(request.args.olderThanDays).toBe(30);
+  expect(request.args.selected.map((image: any) => image.id)).toEqual(['photo-1']);
 });
 
 test('settings search, capture pause and yearly expiration use the stored settings', async ({

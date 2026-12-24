@@ -24,7 +24,7 @@
     selected: ReadonlySet<number>;
     copied: string | number | null;
     withoutLocation: boolean;
-    onCopy: (index: number) => void;
+    onCopy: (index: number, path: string) => void;
   } = $props();
 
   const t = $derived(i18n.t);
@@ -97,7 +97,7 @@
           data-tip={t.copyPath}
           aria-label={t.copyPath}
           onmousedown={(event) => event.preventDefault()}
-          onclick={() => onCopy(index)}
+          onclick={() => onCopy(index, path)}
         >
           <SwapLabel value={copied === index}>
             {#if copied === index}

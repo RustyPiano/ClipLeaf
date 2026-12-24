@@ -3,6 +3,7 @@
   import { settingsText } from '$lib/i18n/settings';
   import { quickbarAction, quickbarLabel, quickbarShortcuts } from '$lib/utils/quickbar-shortcuts';
   import { quickbarLabels } from '$lib/i18n/quickbar';
+  let shortcutTask = Promise.resolve();
   export const windowKeys = Object.keys(quickbarShortcuts) as (keyof typeof quickbarShortcuts)[];
   export function actionLabel(action: keyof typeof quickbarShortcuts) {
     if (action === 'pause' || action === 'previewShortcut')
@@ -16,7 +17,7 @@
   import { expand, fade } from '$lib/motion';
   import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -33,11 +34,10 @@
   const shortcutFields = ['globalShortcut', 'pinnedShortcut', 'previousShortcut'] as const;
   type ShortcutField = (typeof shortcutFields)[number];
 
-  let recording = $state<ShortcutField | null>(null);
+  type Recording = { field: ShortcutField; ready: boolean; finish: (key?: string) => void };
+  let recording = $state.raw<Recording | null>(null);
   let recordedKeys = $state<string[]>([]);
   let needsModifier = $state(false);
-  let shortcutTask = Promise.resolve();
-  let recordingRevision = 0;
 
   const holdKeys = $derived(
     settings.globalShortcut
@@ -51,24 +51,32 @@
   }
 
   export function startRecording(field: ShortcutField) {
-    if (recording) return shortcutTask;
+    if (recording) return;
     document.getElementById(field + '-record')?.focus();
-    const revision = ++recordingRevision;
-    recording = field;
+    let finish!: Recording['finish'];
+    const result = new Promise<string | undefined>((resolve) => {
+      finish = resolve;
+    });
+    const session = { field, ready: false, finish };
+    recording = session;
     recordedKeys = [];
     needsModifier = false;
     shortcutTask = shortcutTask
-      .then(() => invoke<void>('disable_global_shortcut'))
-      .catch(async (error) => {
-        toastStore.add(userError(error), 'error');
-        if (revision === recordingRevision) {
-          recording = null;
-          await invoke<void>('enable_global_shortcut').catch((restoreError) =>
-            toastStore.add(userError(restoreError), 'error')
-          );
+      .then(async () => {
+        if (recording !== session) return;
+        try {
+          await invoke('disable_global_shortcut');
+          if (recording === session) recording = { ...session, ready: true };
+          const value = await result;
+          if (value) await save({ [field]: value });
+        } finally {
+          await invoke('enable_global_shortcut');
         }
+      })
+      .catch((error) => {
+        toastStore.add(userError(error), 'error');
+        if (recording === session) stopRecording();
       });
-    return shortcutTask;
   }
 
   function modifierKeys(event: KeyboardEvent) {
@@ -81,18 +89,10 @@
   }
 
   function stopRecording(value?: string) {
-    if (!recording) return shortcutTask;
-    const field = recording;
-    recordingRevision++;
+    if (!recording) return;
+    recording.finish(value);
     recording = null;
     recordedKeys = [];
-    shortcutTask = shortcutTask
-      .then(() => (value ? save({ [field]: value }) : undefined))
-      .finally(() => invoke<void>('enable_global_shortcut'))
-      .catch((error) => {
-        toastStore.add(userError(error), 'error');
-      });
-    return shortcutTask;
   }
 
   function handleKeyDown(event: KeyboardEvent) {
@@ -102,9 +102,10 @@
     event.stopPropagation();
 
     if (event.key === 'Escape') {
-      void stopRecording();
+      stopRecording();
       return;
     }
+    if (!recording.ready) return;
 
     if (['Meta', 'Control', 'Shift', 'Alt', 'AltGraph'].includes(event.key)) {
       needsModifier = false;
@@ -125,26 +126,24 @@
     if (conflict) {
       const action = actionLabel(conflict);
       toastStore.add(i18n.format(t.quickbarConflict, { action }), 'error');
-      void stopRecording();
+      stopRecording();
       return;
     }
     const keys = modifierKeys(event);
     keys.push(event.code.replace(/^(?:Key|Digit)([A-Z0-9])$/, '$1'));
-    void stopRecording(keys.join('+'));
+    stopRecording(keys.join('+'));
   }
 
-  onDestroy(() => {
-    void tick().then(() => stopRecording());
-  });
+  onDestroy(stopRecording);
 </script>
 
 <svelte:window
   onkeydown={handleKeyDown}
   onkeyup={(event) => {
-    if (recording) recordedKeys = modifierKeys(event).map(formatShortcutKey);
+    if (recording?.ready) recordedKeys = modifierKeys(event).map(formatShortcutKey);
   }}
   onblur={() => {
-    void stopRecording();
+    stopRecording();
   }}
 />
 
@@ -152,7 +151,7 @@
   <div class="settings-rows divide-y divide-border">
     {#each shortcutFields as field (field)}
       {@const value = settings[field]}
-      {@const active = recording === field}
+      {@const active = recording?.field === field}
       {@const clearable = !active && field !== 'globalShortcut' && !!value}
       {@const label = field === 'globalShortcut' ? t.openClipLeaf : t[field]}
       <div
@@ -188,14 +187,15 @@
               type="button"
               id={field + '-record'}
               aria-labelledby={field + '-label ' + field + '-value'}
-              aria-pressed={active}
+              aria-pressed={active && recording?.ready}
+              aria-busy={active && !recording?.ready}
               class={[
                 'h-full min-w-0 flex-1 rounded-lg disabled:opacity-50',
                 clearable ? 'px-6' : 'px-1.5',
               ]}
               disabled={!!recording && !active}
               onblur={() => {
-                if (recording === field) void stopRecording();
+                if (active) stopRecording();
               }}
               onclick={() => (active ? stopRecording() : startRecording(field))}
             >
@@ -208,11 +208,11 @@
                   value={active ? (recordedKeys.length ? 'recorded' : 'recording') : value}
                   class="gap-0.5"
                 >
-                  {#if active && recordedKeys.length}
+                  {#if active && recording?.ready && recordedKeys.length}
                     {#each recordedKeys as key, index (index)}
                       <kbd class="kbd-keycap">{key}</kbd>
                     {/each}
-                  {:else if active}
+                  {:else if active && recording?.ready}
                     {t.recordingHint}
                   {:else if value}
                     {#each formatShortcut(value) as key, index (index)}
@@ -234,7 +234,7 @@
                 aria-label={t.clear}
                 class="pressable absolute right-1 grid size-5 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
                 disabled={!!recording}
-                onclick={() => save({ [field]: null })}
+                onclick={() => (shortcutTask = shortcutTask.then(() => save({ [field]: null })))}
               >
                 <X class="size-3.5" aria-hidden="true" />
               </button>

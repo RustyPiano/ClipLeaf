@@ -29,6 +29,7 @@
 
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
+  import { RequestSequencer } from '$lib/utils/request-sequencer';
   import { expand } from '$lib/motion';
   import Button from './ui/Button.svelte';
   import SwapLabel from './ui/SwapLabel.svelte';
@@ -36,18 +37,20 @@
 
   const t = $derived(i18n.t);
 
+  const checks = new RequestSequencer();
   let isChecking = $state(true);
   let errorMessage = $state('');
 
   async function checkPermission() {
+    const request = checks.next();
     isChecking = true;
     try {
       await invoke('check_clipboard_permission');
-      errorMessage = '';
+      if (checks.isCurrent(request)) errorMessage = '';
     } catch (e) {
-      errorMessage = userError(e, 'clipboardAccessDesc');
+      if (checks.isCurrent(request)) errorMessage = userError(e, 'clipboardAccessDesc');
     } finally {
-      isChecking = false;
+      if (checks.isCurrent(request)) isChecking = false;
     }
   }
 

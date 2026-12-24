@@ -75,8 +75,8 @@
   let cleanupOptions = $state.raw<ImageCleanup[] | null>(null);
   let selectedDays = $state<number | null>(null);
   let previews = $state.raw<CleanupSelection[]>([]);
-  let loadingPreviews = $state(false);
-  let thumbsHeight = $state(0);
+  let loadedDays = $state<number | null>(null);
+  const rangeReady = $derived(selectedDays !== null && selectedDays === loadedDays);
   const keep = new SvelteSet<string>();
   const selectedImages = $derived(previews.filter((image) => !keep.has(image.id)));
   const selectedBytes = $derived(selectedImages.reduce((total, image) => total + image.bytes, 0));
@@ -104,13 +104,7 @@
       : []
   );
   const previewStep = $derived(
-    loadingPreviews
-      ? 'loading'
-      : previews.length
-        ? 'images'
-        : selectedDays !== null && !cleanupError
-          ? 'none'
-          : 'empty'
+    previews.length ? 'images' : rangeReady ? 'none' : selectedDays !== null ? 'loading' : 'empty'
   );
   const totalBytes = $derived(categories.reduce((sum, item) => sum + item.bytes, 0));
   const hasCleanableImages = $derived(!!cleanupOptions?.some((opt) => opt.images > 0));
@@ -153,6 +147,7 @@
     cleanupResult = null;
     cleanupError = '';
     selectedDays = null;
+    loadedDays = null;
     previews = [];
     keep.clear();
     cleanupOptions = null;
@@ -188,21 +183,22 @@
   async function selectRange(olderThanDays: number) {
     const request = optionRequests.next();
     selectedDays = olderThanDays;
+    loadedDays = null;
     cleanupError = '';
-    loadingPreviews = true;
-    previews = [];
     try {
       const rows = await invoke<CleanupSelection[]>('image_cleanup_previews', { olderThanDays });
-      if (optionRequests.isCurrent(request)) previews = rows;
+      if (!optionRequests.isCurrent(request)) return;
+      previews = rows;
+      loadedDays = olderThanDays;
     } catch (error) {
-      if (optionRequests.isCurrent(request)) cleanupError = userError(error, 'operationFailed');
-    } finally {
-      if (optionRequests.isCurrent(request)) loadingPreviews = false;
+      if (!optionRequests.isCurrent(request)) return;
+      selectedDays = null;
+      cleanupError = userError(error, 'operationFailed');
     }
   }
 
   function confirmCleanImages() {
-    if (!selectedImages.length || selectedDays === null || busy || cleaningImages) return;
+    if (!rangeReady || !selectedImages.length || busy || cleaningImages) return;
     cleanupError = '';
     const olderThanDays = selectedDays;
     const selected = selectedImages;
@@ -453,16 +449,16 @@
 
               <Swap value={previewStep} class="-mt-3">
                 {#if previewStep === 'loading'}
-                  <div class="grid place-items-center pt-3" style:min-height="{thumbsHeight}px">
+                  <div class="grid place-items-center pt-3">
                     <Loader2 class="size-5 animate-spin" aria-label={t.loading} />
                   </div>
                 {:else if previewStep === 'images'}
-                  <div class="pt-3" bind:clientHeight={thumbsHeight}>
+                  <div class="pt-3">
                     <div class="thumbs">
                       {#each previews as image, index (image.id)}
                         <button
                           type="button"
-                          disabled={cleaningImages}
+                          disabled={cleaningImages || !rangeReady}
                           aria-pressed={!keep.has(image.id)}
                           aria-label={t.image +
                             ' ' +
@@ -516,7 +512,7 @@
                   variant="destructive"
                   size="sm"
                   class="gap-1.5 rounded-lg"
-                  disabled={cleaningImages || !selectedImages.length}
+                  disabled={cleaningImages || !rangeReady || !selectedImages.length}
                   onclick={confirmCleanImages}
                 >
                   <SwapLabel value={cleaningImages} class="gap-1.5">

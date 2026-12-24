@@ -257,6 +257,7 @@ const zh = {
   loadContentFailed: '无法加载完整内容，请重试',
   contentSavedToast: '内容已更新',
   labelSavedToast: '标签已更新',
+  labelUndoSkipped: '标签已更改或记录已删除，未撤销',
   openLink: '打开链接',
   showQrCode: '显示二维码',
   qrCode: '链接二维码',
@@ -370,7 +371,7 @@ const en: Translations = {
   actions: 'Item actions',
   moreActions: 'More actions',
   original: 'Original',
-  mergeImagesSkipped: 'Merge skips {n} image(s)',
+  mergeImagesSkipped: 'Merge skips {n} image{n:s}',
   capturePausedNotice: 'Recording paused',
   fullPreview: 'Expand preview',
   previewTruncated: 'Showing part of the content',
@@ -409,7 +410,7 @@ const en: Translations = {
   justNow: 'Just now',
   minutesAgo: '{n}m ago',
   yesterday: 'Yesterday',
-  characterCount: '{n} chars',
+  characterCount: '{n} char{n:s}',
 
   noPinnedItems: 'No favorites yet',
   noClipboardHistory: 'Nothing copied yet',
@@ -460,12 +461,12 @@ const en: Translations = {
   sequencePasted: 'Pasted',
   sequenceNext: 'Paste next',
   sequenceEnd: 'Stop',
-  sequenceDone: 'Pasted all {n} items',
+  sequenceDone: 'Pasted {n} item{n:s}',
   simulationUnavailable: 'Automatic paste is unavailable.',
   pasteOnce: 'Paste once',
   copyOnce: 'Copy once',
   confirmShrinkHistory:
-    'The oldest {count} non-favorite items will be deleted now. This cannot be undone.',
+    'The oldest {count} non-favorite item{count:s} will be deleted now. This cannot be undone.',
   autoPaste: 'Auto-paste',
   pasteFormat: 'Paste in the other format',
   pasteFormatOriginalDesc: 'Keep fonts, colors, and links when pasting.',
@@ -560,7 +561,7 @@ const en: Translations = {
   pasteRich: 'Paste rich text',
 
   files: 'Files',
-  fileCount: '{n} files',
+  fileCount: '{n} file{n:s}',
 
   ignoredApps: 'Exclude apps from history',
   ignoredAppsDesc: 'ClipLeaf won’t record anything you copy in these apps.',
@@ -582,14 +583,14 @@ const en: Translations = {
   multiSelectHint: 'Multi-select',
   pinnedToast: 'Added to Favorites',
   unpinnedToast: 'Removed from Favorites',
-  batchPinnedToast: 'Added {n} items to Favorites',
-  batchUnpinnedToast: 'Removed {n} items from Favorites',
+  batchPinnedToast: 'Added {n} item{n:s} to Favorites',
+  batchUnpinnedToast: 'Removed {n} item{n:s} from Favorites',
   deletedToast: 'Deleted',
   undo: 'Undo',
   undoFull: 'History is full. Could not undo deletion.',
   unpinLimit: 'Increase the history limit before removing this many favorites.',
-  batchDeletedToast: 'Deleted {n} items',
-  confirmDeleteSelected: 'Delete the {n} selected items?',
+  batchDeletedToast: 'Deleted {n} item{n:s}',
+  confirmDeleteSelected: 'Delete the {n} selected item{n:s}?',
   deleteSelected: 'Delete selected',
   batchPin: 'Favorite selected',
   batchUnpin: 'Unfavorite',
@@ -622,6 +623,7 @@ const en: Translations = {
   loadContentFailed: 'Could not load full content; please try again',
   contentSavedToast: 'Content updated',
   labelSavedToast: 'Label updated',
+  labelUndoSkipped: 'Label changed or item deleted. Nothing undone.',
   openLink: 'Open link',
   showQrCode: 'Show QR code',
   qrCode: 'QR code for this link',
@@ -671,15 +673,16 @@ const en: Translations = {
   resetSettings: 'Restore defaults',
   resetSettingsDesc: `Resets shortcuts, paste, privacy, and ${isMac ? 'menu bar icon' : 'tray'} settings. History, favorites, and the data location are kept.`,
   storageUsage: 'Storage used',
-  usageSummary: '{count} items, including {pinned} favorites and {images} images',
+  usageSummary:
+    '{count} item{count:s}, including {pinned} favorite{pinned:s} and {images} image{images:s}',
   favoritesBackup: 'Favorites backup',
   favoritesBackupDesc: 'Duplicates are skipped on import.',
   exportFavorites: 'Export favorites',
   importFavorites: 'Import favorites',
   filesNotReady: 'Receive the files first.',
-  partialExport: 'Exported {n} favorites. Skipped {skipped} with files from other computers.',
-  exportedFavorites: 'Exported {n} favorites',
-  importedFavorites: 'Imported {n} favorites, skipped {skipped} duplicates',
+  partialExport: 'Exported {n} favorite{n:s}. Skipped {skipped} with files from other computers.',
+  exportedFavorites: 'Exported {n} favorite{n:s}',
+  importedFavorites: 'Imported {n} favorite{n:s}, skipped {skipped} duplicate{skipped:s}',
   exportFavoritesFailed: 'Failed to export favorites',
   importFavoritesFailed: 'Failed to import favorites',
   oldBackups: 'Old backup files',
@@ -750,13 +753,16 @@ class I18n {
   }
 
   fileCount(count: number, folder: boolean): string {
-    if (this.locale === 'en' && count === 1) return folder ? '1 folder' : '1 file';
+    if (this.locale === 'en' && count === 1 && folder) return '1 folder';
     return this.format(this.t.fileCount, { n: count });
   }
 
   format(template: string, params: Record<string, string | number>): string {
     let result = template;
     for (const [key, value] of Object.entries(params)) {
+      if (template.includes(`{${key}:s}`)) {
+        result = result.replace(`{${key}:s}`, String(value) === '1' ? '' : 's');
+      }
       result = result.replace(`{${key}}`, String(value));
     }
     return result;

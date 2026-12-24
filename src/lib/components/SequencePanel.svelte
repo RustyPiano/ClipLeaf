@@ -26,9 +26,14 @@
   const visible = $derived(progress !== null);
   const label = $derived(showContent ? next?.label?.trim() : '');
   const summary = $derived.by(() => {
+    if (!showContent && progress) {
+      const type = next?.contentType ?? progress.fragmentType;
+      if (type === 'text' && i18n.locale === 'zh-CN') return '文字';
+      return type ? t[type] : '';
+    }
     if (progress?.fragment != null) {
       if (progress.fragment === '') return i18n.format(t.emptyCell, { n: progress.completed + 1 });
-      return showContent ? progress.fragment : t.text;
+      return progress.fragment;
     }
     if (!next) return '';
     if (!clip || next.contentType === 'image') return t[next.contentType];
