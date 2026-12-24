@@ -45,7 +45,7 @@ fn layout_fits(original: usize, panel: usize, state_offset: isize) -> bool {
 
 pub(super) fn install(window: &NSWindow) -> Result<(), String> {
     let object: &AnyObject = window.as_ref();
-    let original = object.class();
+    let original: &AnyClass = unsafe { msg_send![window, class] };
     let panel = QuickBarPanel::class();
     if Some(original) != AnyClass::get(c"TaoWindow")
         || original.superclass() != Some(NSWindow::class())

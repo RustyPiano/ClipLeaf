@@ -6,7 +6,7 @@
 
 QuickBar 使用非激活的 `NSPanel`。面板成为 key window 后，`WKWebView` 接收键盘和输入法事件，原应用留在前台。这样可以在访达改名时搜索并粘贴文件名。
 
-- 在主线程用 `object_setClass` 将隐藏的 `TaoWindow` 换成无新增实例变量的 `ClipLeafQuickBarPanel`，保留原窗口、代理和 WebView。换类前核对原类及父类、实例大小和 tao 的 `ivars` 偏移。面板必须完全放在 tao 的状态区之前。
+- 在主线程用 `object_setClass` 将隐藏的 `TaoWindow` 换成无新增实例变量的 `ClipLeafQuickBarPanel`，保留原窗口、代理和 WebView。WebKit 会用 KVO 观察窗口，运行时的类可能是系统生成的 `NSKVONotifying_TaoWindow`，所以用 `-class` 取声明的类。换类前核对这个类及其父类、实例大小和 tao 的 `ivars` 偏移。面板必须完全放在 tao 的状态区之前。
 - tao 0.38.0 把 `focusable` 和 `maximizable` 放在 `WindowState` 中，代理仍会直接读写。四个重写方法从 `TaoWindow` 开始查找实现，沿用 `canBecomeKeyWindow`、`canBecomeMainWindow` 的聚焦判断、`sendEvent:` 的背景拖动和 `setStyleMask:` 的缩放按钮处理。每次设置样式都加上 `NonactivatingPanel`，再调用 `_setPreventsActivation:YES` 同步 WindowServer 的点击激活标记。布局不兼容、私有方法缺失或签名不符、样式设置失败时记录错误，应用照常启动，保证用户仍能更新到修复后的版本。预览包工作流启动应用后检查面板配置成功的日志。
 - 初始化时单独把 WebView 设为第一响应者。显示和重新聚焦只调用 `orderFrontRegardless` 和 `makeKeyWindow`。保留 `NSFloatingWindowLevel` 和 `Auxiliary | CanJoinAllSpaces | FullScreenAuxiliary | Transient | IgnoresCycle`，让面板可在其他应用的全屏 Space 上显示。显示器选择、阴影和淡入见 [ADR 0015](0015-quickbar-window-geometry-and-shadow.md)。
 - tao 的 `is_focused` 查询 `isKeyWindow`。`windowDidResignKey:` 发出 `Focused(false)`，未钉住时收起。切换应用时，另用 `NSWorkspace` 的激活通知处理新应用已到前台、面板尚未失去 key 的情况。忽略已隐藏窗口和重新聚焦后迟到的失焦事件。钉住时更新目标，配对、迁移、文件对话框和拖出期间保留窗口。

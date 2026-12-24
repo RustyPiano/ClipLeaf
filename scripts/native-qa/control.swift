@@ -53,7 +53,10 @@ case "state":
   {
     print("app \(a.bundleIdentifier ?? "unbundled-clipleaf") pid=\(a.processIdentifier)")
   }
-case "tree": tree(AXUIElementCreateApplication(app(args[2]).processIdentifier))
+case "tree":
+  let target = AXUIElementCreateApplication(app(args[2]).processIdentifier)
+  tree(target)
+  if let extras = attr(target, "AXExtrasMenuBar") { tree(extras as! AXUIElement) }
 case "focus": print(app(args[2]).activate(options: [.activateAllWindows]))
 case "panel":
   let pid = app(args[2]).processIdentifier
@@ -218,6 +221,7 @@ case "press":
     for c in attr(e, "AXChildren") as? [AXUIElement] ?? [] { if find(c, depth + 1) { return true } }
     return false
   }
-  print(find(AXUIElementCreateApplication(app(args[2]).processIdentifier)))
+  let target = AXUIElementCreateApplication(app(args[2]).processIdentifier)
+  print(find(target) || attr(target, "AXExtrasMenuBar").map { find($0 as! AXUIElement) } == true)
 default: fatalError("Unknown command")
 }
