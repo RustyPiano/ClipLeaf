@@ -25,7 +25,6 @@
     Check,
     MoreHorizontal,
     X,
-    Monitor,
     MonitorOff,
     Pencil,
   } from 'lucide-svelte';
@@ -40,6 +39,7 @@
   import Button from './ui/Button.svelte';
   import FileBadge from './FileBadge.svelte';
   import ClipGlyph from './ClipGlyph.svelte';
+  import SourceDeviceIcon from './SourceDeviceIcon.svelte';
   import TransferProgress from './TransferProgress.svelte';
 
   const MATCH_LEADING_CHARS = 12;
@@ -293,6 +293,20 @@
   {/if}
 {/snippet}
 
+{#snippet deviceBadge()}
+  {#if item.sourceDevice}
+    <span
+      class="badge device"
+      class:overlay={item.contentType !== 'text' || !!clip.color}
+      title={item.sourceDevice}
+    >
+      {#if transferCompleted()}<Check size={14} class="qb-success-text qb-fade-enter" />
+      {:else if remoteOffline}<MonitorOff size={14} />
+      {:else}<SourceDeviceIcon {item} />{/if}
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet tile()}
   <span class="tile">
     {#if item.contentType === 'image'}
@@ -308,13 +322,8 @@
     {:else if !appIcon}
       <ClipGlyph {clip} size={22} />
     {/if}
-    {#if item.sourceDevice}
-      <span class="badge">
-        {#if transferCompleted()}<Check size={16} class="qb-success-text qb-fade-enter" />
-        {:else if remoteOffline}<MonitorOff size={16} />
-        {:else}<Monitor size={16} />{/if}
-      </span>
-    {:else if appIcon}
+    {@render deviceBadge()}
+    {#if appIcon}
       <img
         class={clip.color || item.contentType === 'image' ? 'badge' : 'app'}
         src={appIcon}
@@ -369,7 +378,7 @@
       >
         {#if !gallery}{@render tile()}{/if}
         <span class="clip-check" class:numbered={!!selectionPosition} aria-hidden="true">
-          {#if selectionPosition}{selectionPosition}{:else}<Check size={14} />{/if}
+          {selectionPosition ?? ''}
         </span>
       </button>
     {/if}
@@ -434,6 +443,7 @@
       >
         {#if gallery}
           {@render thumbnail()}
+          {@render deviceBadge()}
           {#if slotLabel}<span class="photo-slot" aria-hidden="true">{position + 1}</span>{/if}
         {:else}
           <span class="summary" class:compact={!showActions} class:transferring={!!transfer}>
@@ -737,6 +747,17 @@
   .badge {
     right: -3px;
   }
+  .device {
+    right: 0;
+    bottom: 0;
+  }
+  .device.overlay {
+    right: -2px;
+    bottom: -1px;
+    border-radius: 5px;
+    background: var(--qb-surface);
+    color: var(--foreground);
+  }
   .annotated {
     left: -2px;
     color: var(--primary-foreground);
@@ -753,14 +774,13 @@
     position: absolute;
     inset: 0;
     margin: auto;
-    width: 24px;
-    height: 24px;
+    width: 20px;
+    height: 20px;
     display: grid;
     place-items: center;
-    border-radius: 50%;
+    border-radius: 999px;
     background: var(--qb-preview-surface);
-    color: var(--muted-foreground);
-    box-shadow: 0 0 0 1.5px var(--muted-foreground);
+    border: 1px solid color-mix(in srgb, var(--muted-foreground) 80%, transparent);
     opacity: 0;
     visibility: hidden;
     transition:
@@ -773,28 +793,26 @@
     opacity: 1;
     visibility: visible;
   }
-  .clip-glyph:is(:hover, :focus-visible) .tile,
-  .clip-row.selecting:hover .tile {
-    opacity: 0.18;
-  }
   .clip-row.unavailable .tile,
   .clip-row.unavailable .summary {
     opacity: 0.55;
   }
+  .clip-glyph:is(:hover, :focus-visible) .tile,
+  .clip-row.selecting:hover .tile,
   .clip-glyph[aria-pressed='true'] .tile {
     opacity: 0;
   }
   .clip-check.numbered {
-    min-width: 30px;
-    height: 30px;
+    min-width: 22px;
+    height: 22px;
     width: fit-content;
     padding-inline: 4px;
-    font-size: 14px;
+    font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: white;
     background: var(--pin-accent);
-    box-shadow: none;
+    border: none;
     animation: number-in 160ms var(--qb-ease);
   }
   :global(.dark) .clip-check.numbered {
@@ -911,6 +929,11 @@
   .photo .annotated {
     top: 6px;
     left: 6px;
+  }
+  .photo .device {
+    inset: 6px 6px auto auto;
+    width: 20px;
+    height: 20px;
   }
   .photo-slot {
     position: absolute;

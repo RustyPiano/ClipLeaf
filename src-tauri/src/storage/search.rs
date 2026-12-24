@@ -268,8 +268,8 @@ impl ClipStorage {
                         }
                         item.apply_highlights(
                             &words,
-                            row.get_ref(18)?.as_str_or_null()?,
                             row.get_ref(19)?.as_str_or_null()?,
+                            row.get_ref(20)?.as_str_or_null()?,
                         );
                         Ok(item)
                     })

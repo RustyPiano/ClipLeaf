@@ -153,6 +153,9 @@ fn history_downloads_and_output() -> Result<()> {
     let saved = dir.path().join("photo (2).heic");
     assert_eq!(fs::read(&saved)?, b"next");
     let db = store.db.lock().unwrap();
+    for received in [&id, &image, &file] {
+        assert!(db.get_preview_by_id(received)?.unwrap().from_phone);
+    }
     let preview = db.get_preview_by_id(&file)?.unwrap();
     assert!(preview.local_files);
     assert_eq!(preview.source_device.as_deref(), Some("Android"));

@@ -506,6 +506,20 @@ fn restart_identity_clock_options_and_machine_change() {
 }
 
 #[test]
+fn a_synced_computer_named_iphone_keeps_its_desktop_badge() {
+    let [a, mut b] = devices::<2>();
+    copy(&a, "sample", 1);
+    transfer(&a, &b);
+    let mut group = roster(2);
+    group.members[0].changed = 3;
+    group.members[0].name = "iPhone".into();
+    b.merge_group(&group).unwrap();
+    let item = b.get_preview_by_id(&only(&b)).unwrap().unwrap();
+    assert_eq!(item.source_device.as_deref(), Some("iPhone"));
+    assert!(!item.from_phone);
+}
+
+#[test]
 fn merge_group_renames_indexes_removes_and_rejects_stale_members() {
     let [a, mut b] = devices::<2>();
     copy(&a, "sample", 1);

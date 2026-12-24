@@ -4,6 +4,49 @@ import { useQuickbarMock } from './quickbar-fixture';
 
 useQuickbarMock();
 
+test('device badges follow the sender in rows, preview and the image grid', async ({ page }) => {
+  await page.evaluate(async () => {
+    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const { clipboardStore } = await import(path);
+    const items = clipboardStore.recentItems;
+    for (const [index, sourceDevice, fromPhone] of [
+      [0, 'iPhone', true],
+      [2, 'Android', true],
+      [4, 'iPad', true],
+      [5, 'iPhone', false],
+    ] as const) {
+      (window as any).capture({
+        ...items[index],
+        sourceApp: null,
+        sourceDevice,
+        fromPhone,
+        localFiles: index === 4,
+      });
+    }
+  });
+  for (const [index, icon] of [
+    [0, 'smartphone'],
+    [2, 'smartphone'],
+    [4, 'tablet'],
+    [5, 'monitor'],
+  ] as const) {
+    const row = page.locator('#clip-item-clip-' + index);
+    await expect(row.locator('.badge .lucide-' + icon)).toHaveCSS('width', '14px');
+    await row.hover();
+    await expect(row).toHaveAttribute('data-active', 'true');
+    await expect(page.locator('aside dl .lucide-' + icon)).toBeVisible();
+  }
+  await page.locator('.qb-filters').getByText('Images').click();
+  const photo = page.locator('.gallery #clip-item-clip-2');
+  const device = photo.locator('.badge');
+  await expect(device.locator('.lucide-smartphone')).toBeVisible();
+  await photo.locator('.clip-glyph').click();
+  const check = photo.locator('.clip-check');
+  await expect(check).toHaveText('1');
+  const badge = (await device.boundingBox())!;
+  expect(badge.y + badge.height).toBeLessThan((await check.boundingBox())!.y);
+});
+
 test('preview metadata keeps labels for screen readers and puts the full time in the title', async ({
   page,
 }) => {

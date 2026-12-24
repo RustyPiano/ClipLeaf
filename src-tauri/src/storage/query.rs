@@ -36,7 +36,8 @@ pub(super) fn preview_columns(text_preview: &str) -> String {
      (html IS NOT NULL) AS has_html, output_size AS content_bytes,
      CASE WHEN content_type='files' THEN json_array_length(CAST(content AS TEXT)) ELSE 0 END AS file_count,
      CASE WHEN {} THEN 1 ELSE 0 END AS is_link, copied_at, source_url, source_device, annotated,
-     content_type='files' AND source_device IS NOT NULL AND remote_files IS NULL",
+     content_type='files' AND source_device IS NOT NULL AND remote_files IS NULL,
+     source_device_id IS NULL AND remote_files IS NULL",
         ClipFilter::Link.sql_clause()
     )
 }
@@ -551,9 +552,14 @@ impl ClipStorage {
     }
 
     pub(super) fn preview_from_row(row: &Row<'_>) -> Result<ClipPreviewItem> {
+        let source_device: Option<String> = row.get(15)?;
         Ok(ClipPreviewItem {
             has_annotation: row.get(16)?,
             local_files: row.get(17)?,
+            from_phone: source_device
+                .as_deref()
+                .is_some_and(crate::phone::is_phone_name)
+                && row.get(18)?,
             id: row.get(0)?,
             preview_content: row.get(1)?,
             image_version: row.get(2)?,
@@ -569,7 +575,7 @@ impl ClipStorage {
             is_link: row.get(12)?,
             copied_at: row.get(13)?,
             source_url: row.get(14)?,
-            source_device: row.get(15)?,
+            source_device,
             highlights: None,
             image_width: None,
             image_height: None,

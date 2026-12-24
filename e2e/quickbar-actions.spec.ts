@@ -714,6 +714,9 @@ test('only hovering the glyph shows the selection circle and footer shortcuts ar
   await expect(row.locator('.row-actions button')).toHaveCount(0);
   await row.locator('.clip-glyph').hover();
   await expect(row.locator('.clip-check')).toBeVisible();
+  await expect(row.locator('.clip-check')).toHaveCSS('width', '20px');
+  await expect(row.locator('.clip-check svg')).toHaveCount(0);
+  await expect(row.locator('.clip-glyph')).toHaveCSS('width', '42px');
   await page.keyboard.press('Control+Shift+i');
   const hints = page.locator('.qb-hints');
   await expect(hints).toContainText('More actions');

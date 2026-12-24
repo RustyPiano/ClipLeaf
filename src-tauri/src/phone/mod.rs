@@ -31,6 +31,10 @@ use ts_rs::TS;
 
 const IDLE: Duration = Duration::from_secs(3600);
 
+pub(crate) fn is_phone_name(name: &str) -> bool {
+    matches!(name, "iPhone" | "iPad" | "Android" | "手机" | "Phone")
+}
+
 #[derive(Clone, Serialize, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -92,10 +96,7 @@ impl Gate {
     }
 
     fn authenticate(&mut self, hello: Hello) -> Result<String, &'static str> {
-        if !matches!(
-            hello.phone.as_str(),
-            "iPhone" | "iPad" | "Android" | "手机" | "Phone"
-        ) {
+        if !is_phone_name(&hello.phone) {
             return Err("invalid");
         }
         let matches =

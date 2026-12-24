@@ -10,7 +10,7 @@
   import { getNow } from '$lib/utils/now.svelte';
   import { formatClipTime, isSingleUrl } from '$lib/utils/clip-items';
   import { formatBytes } from '$lib/utils/format-bytes';
-  import { Monitor } from 'lucide-svelte';
+  import SourceDeviceIcon from '../SourceDeviceIcon.svelte';
 
   const LONG_TEXT_CHARS = 40;
 
@@ -141,7 +141,7 @@
       <dt class="sr-only">{t.infoSource}</dt>
       <dd class="flex min-w-0 items-center gap-1.5">
         {#if device}
-          <Monitor class="h-3.5 w-3.5 flex-none" aria-hidden="true" />
+          <SourceDeviceIcon {item} />
           <span class="min-w-[3em] truncate text-foreground/90" title={device}>{device}</span>
           {#if item.sourceApp}<span class="flex-none" aria-hidden="true">·</span>{/if}
         {/if}
