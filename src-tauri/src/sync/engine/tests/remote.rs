@@ -11,14 +11,6 @@ struct Pair {
     root: PathBuf,
 }
 
-impl Drop for Pair {
-    fn drop(&mut self) {
-        if let Err(e) = fs::remove_dir_all(&self.root) {
-            assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
-        }
-    }
-}
-
 impl Pair {
     async fn new() -> Self {
         let mut a = Node::new("source").await;
@@ -112,6 +104,13 @@ impl Pair {
 }
 
 impl Node {
+    async fn stop(self) {
+        let (tx, rx) = oneshot::channel();
+        self.commands.send(Command::Stop(tx)).unwrap();
+        rx.await.unwrap();
+        self.commands.closed().await;
+    }
+
     fn fetch(&self, id: &str) -> oneshot::Receiver<Result<(), String>> {
         let (tx, rx) = oneshot::channel();
         self.commands
@@ -216,6 +215,10 @@ async fn tree_names_links_migration_leave_and_cleanup() {
         assert!(!files[0].parent().unwrap().exists());
         pair.b.db.lock().unwrap().trim_history(0, 0).unwrap();
         assert!(!paths[0].parent().unwrap().exists());
+        drop(moved);
+        pair.a.stop().await;
+        pair.b.stop().await;
+        fs::remove_dir_all(pair.root).unwrap();
     })
     .await
     .unwrap()
@@ -267,15 +270,15 @@ async fn reconnect_cancel_and_text_while_receiving() {
         assert_eq!(pair.copy(&[&path]).await, id);
         assert!(pair.paths(&id).is_empty());
         until(|| !received[0].exists()).await;
-        let (tx, rx) = oneshot::channel();
-        pair.a.commands.send(Command::Stop(tx)).unwrap();
-        rx.await.unwrap();
+        pair.a.stop().await;
         pair.b.ready(0).await;
         assert!(!pair.b.status_for(&id).await.unwrap().online);
         assert_eq!(
             pair.b.fetch(&id).await.unwrap().unwrap_err(),
             "remote_device_offline"
         );
+        pair.b.stop().await;
+        fs::remove_dir_all(pair.root).unwrap();
     })
     .await
     .unwrap()
@@ -316,6 +319,9 @@ async fn changing_and_deleting_a_source_during_a_read() {
         );
         assert!(pair.paths(&id).is_empty());
         until(|| !received[0].exists()).await;
+        pair.a.stop().await;
+        pair.b.stop().await;
+        fs::remove_dir_all(pair.root).unwrap();
     })
     .await
     .unwrap()
