@@ -34,6 +34,27 @@ test('rich preview uses only matching text for heading and list styling', async 
     });
 });
 
+test('plain text keeps the same selectable lines while details arrive', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    const pending = new Promise<void>((resolve) => (w.releaseDetail = resolve));
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      if (cmd === 'get_clip' && args.id === 'split-example') await pending;
+      return invoke(cmd, args);
+    };
+  });
+  const panel = await preview(page, '第一行\n第二行');
+  const line = panel.locator('pre [data-part="1"]');
+  await expect(line).toHaveText('第二行');
+  const node = await line.elementHandle();
+  await line.click();
+  await page.evaluate(() => (window as any).releaseDetail());
+  await expect(panel.locator('.preview-body')).toHaveAttribute('aria-busy', 'false');
+  expect(await node.evaluate((el) => el.isConnected)).toBe(true);
+  await expect(panel.locator('pre .picked')).toHaveText('第二行');
+});
+
 test('preview picks sentences and clears a partial selection before leaving', async ({ page }) => {
   const panel = await preview(page, '第一句。第二句！第三句。');
   const input = page.getByRole('combobox');

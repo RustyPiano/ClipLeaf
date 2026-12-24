@@ -289,6 +289,7 @@
     }
   }
 
+  let lastPreviewAt = -Infinity;
   $effect.pre(() => {
     const item = selectedItem;
     const visible = showPreview;
@@ -305,6 +306,9 @@
     }
     const { id, contentType, contentBytes } = item;
     const image = contentType === 'image';
+    const now = performance.now();
+    const browsing = now - lastPreviewAt < 100;
+    if (visible) lastPreviewAt = now;
     const download = clipDetails.needsDownload(item);
     const edited = contentType === 'text' && clipboardStore.textRevision?.id === id;
     void item.content;
@@ -326,9 +330,11 @@
       (contentType === 'text' && item.isPinned && contentBytes <= MAX_TEXT_DETAIL_BYTES) ||
       contentBytes <= (image ? AUTO_LOAD_IMAGE_BYTES : 256 * 1024);
     let stop: (() => void) | undefined;
-    if (autoLoad) {
+    if (autoLoad && visible && !browsing) {
+      void clipDetails.load(id);
+    } else if (autoLoad) {
       clipDetails.loading = !textOnly;
-      const delay = visible ? (image ? 120 : 40) : cached ? 0 : 150;
+      const delay = visible ? 40 : cached ? 0 : 150;
       clipDetails.autoLoadTimer = setTimeout(() => {
         if (textOnly) {
           stop = clipDetails.watchImageText(id, !cached, (imageText) => {

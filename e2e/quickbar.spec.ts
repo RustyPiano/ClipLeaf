@@ -762,6 +762,7 @@ test('image preview shows the thumbnail before the QR result and keeps the image
   const img = image.locator('img:visible');
   await expect(image).toBeVisible();
   await expect(img).toHaveAttribute('src', /\/thumb\/clip-2\?v=original$/);
+  await expect(image).toHaveCSS('animation-name', 'none');
   await expect
     .poll(
       async () => (await calls(page, 'get_clip')).filter((call) => call.args.id === 'clip-2').length

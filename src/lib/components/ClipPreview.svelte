@@ -397,13 +397,21 @@
     if (item?.hasHtml) return 'paragraph';
     return /[\n\r\u2028\u2029]/.test(text) ? 'line' : 'sentence';
   });
+  const awaitingLayout = $derived(
+    showExcerpt &&
+      (!item?.content ||
+        item.isPinned ||
+        item.hasHtml ||
+        !!clipboardStore.displayQuery ||
+        text.includes('\t'))
+  );
   const parts = $derived(
     itemType === 'text' &&
       !isUrl &&
       !template &&
       !color &&
       !table &&
-      !showExcerpt &&
+      !awaitingLayout &&
       !textIsPartial &&
       split != null
       ? textParts(text, unit === 'sentence')

@@ -1,7 +1,3 @@
-<script module lang="ts">
-  const displayed = new WeakSet<ClipItem>();
-</script>
-
 <script lang="ts">
   import ImageTextLayer from './ImageTextLayer.svelte';
   import { imageTextBody } from '$lib/utils/image-text';
@@ -50,7 +46,7 @@
   const thumbnailUrl = $derived(
     item.imageVersion && clipImageUrl('thumb', item.id, item.imageVersion)
   );
-  let loaded = $state.raw<{ url: string; width: number; height: number; reveal: boolean }>();
+  let loaded = $state.raw<{ url: string; width: number; height: number }>();
   const showingFull = $derived(loaded && loaded.url !== thumbnailUrl);
   const imageDimensions = $derived(knownSize ?? loaded);
   const sources = $derived.by(() => {
@@ -93,9 +89,7 @@
     }
     if (!img.isConnected || !img.naturalWidth || !img.naturalHeight) return;
     if (showingFull) return;
-    const first = !displayed.has(item);
-    displayed.add(item);
-    loaded = { url: img.src, width: img.naturalWidth, height: img.naturalHeight, reveal: first };
+    loaded = { url: img.src, width: img.naturalWidth, height: img.naturalHeight };
   }
 </script>
 
@@ -109,7 +103,6 @@
   <div
     data-preview-image={item.id}
     class="img-checkerboard relative min-w-0 max-w-full overflow-hidden rounded-lg select-none"
-    class:reveal={loaded?.reveal}
     style:width={imageDimensions
       ? `min(${imageDimensions.width}px, ${(100 * imageDimensions.width) / imageDimensions.height}cqh)`
       : undefined}
@@ -182,10 +175,5 @@
     box-shadow:
       0 0 0 1px var(--qb-divider),
       0 6px 20px rgb(0 0 0 / 10%);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .reveal {
-      animation: qb-fade-enter 100ms ease-out;
-    }
   }
 </style>
