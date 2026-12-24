@@ -280,4 +280,22 @@ mod tests {
             .unwrap();
         assert!(Annotation::load(&db.conn, "image").unwrap().is_none());
     }
+
+    #[test]
+    fn undo_keeps_a_recopy_annotated_after_deletion() {
+        let (mut db, body) = annotated();
+        db.update_annotation("image", None).unwrap();
+        let mut copy = db.read_item("image", true).unwrap().unwrap();
+        db.delete("image").unwrap();
+        copy.id = "second".into();
+        db.insert(&copy, 10).unwrap();
+        db.update_annotation("second", Some(&Annotation::decode(body).unwrap()))
+            .unwrap();
+        assert_eq!(db.undo_delete("image", 10).unwrap(), None);
+        assert!(db.annotation_source("image").unwrap().document.is_none());
+        assert_eq!(
+            db.annotation_source("second").unwrap().document.as_deref(),
+            Some(DOC)
+        );
+    }
 }

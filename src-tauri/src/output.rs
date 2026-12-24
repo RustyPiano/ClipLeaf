@@ -125,7 +125,7 @@ pub async fn use_clip_file(
     text: Option<String>,
 ) -> Result<UseOutcome, String> {
     let storage = state.storage.clone();
-    paste::use_output(&app, &state, &mode, move |marker| {
+    paste::use_output(&app, &state, &mode, move |writer| {
         let mut item = source(&storage, &id)?;
         if let Some(text) = text {
             if name.is_none() || item.content_type != ContentType::Text {
@@ -138,11 +138,11 @@ pub async fn use_clip_file(
         }
         if let Some(name) = name {
             let path = generate_file(&storage, &item, &name)?;
-            paste::write_file(path.to_str().ok_or("Invalid file path")?.into(), marker)
+            writer.file(path.to_str().ok_or("Invalid file path")?.into())
         } else {
             let name = path_name(item.copied_at.unwrap_or(item.timestamp))?;
             let path = generate_file(&storage, &item, &name)?;
-            paste::write_plain_text_to_system_clipboard(&path_text(&path)?, marker)
+            writer.text(&path_text(&path)?)
         }
     })
     .await
@@ -307,7 +307,7 @@ pub async fn use_image_result(
     mode: String,
 ) -> Result<UseOutcome, String> {
     let storage = state.storage.clone();
-    paste::use_output(&app, &state, &mode, move |marker| {
+    paste::use_output(&app, &state, &mode, move |writer| {
         let storage = storage.lock().unwrap();
         if let Some(tier) = tier {
             let name = name.ok_or("Missing filename")?;
@@ -324,7 +324,7 @@ pub async fn use_image_result(
             }
             let path = storage.write_output(&id, &name, &file)?;
             drop(storage);
-            return paste::write_file(path.to_str().ok_or("Invalid file path")?.into(), marker);
+            return writer.file(path.to_str().ok_or("Invalid file path")?.into());
         }
         let result = PREVIEW
             .lock()
@@ -337,7 +337,7 @@ pub async fn use_image_result(
             }
         }
         drop(storage);
-        PreparedClip::image(result.stitched.unwrap()).write(marker, false, || Ok(()))
+        writer.clip(PreparedClip::image(result.stitched.unwrap()), false)
     })
     .await
 }

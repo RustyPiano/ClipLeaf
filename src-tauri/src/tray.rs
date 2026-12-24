@@ -390,6 +390,7 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                         &app_clone,
                         &clip_id,
                         crate::paste::ClipAction::Single,
+                        None,
                     )
                     .await
                     .map(|_| true)

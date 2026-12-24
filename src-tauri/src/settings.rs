@@ -425,19 +425,33 @@ impl SettingsManager {
 
     pub fn save(&self, app: &AppHandle, settings: &Settings) -> Result<(), String> {
         let store = app
-            .store(SETTINGS_FILE)
+            .store_builder(SETTINGS_FILE)
+            .disable_auto_save()
+            .build()
             .map_err(|e| format!("Failed to access store: {}", e))?;
 
+        Self::save_to_store(&store, settings)
+    }
+
+    fn save_to_store<R: tauri::Runtime>(
+        store: &tauri_plugin_store::Store<R>,
+        settings: &Settings,
+    ) -> Result<(), String> {
         let value = serde_json::to_value(settings)
             .map_err(|e| format!("Failed to serialize settings: {}", e))?;
+        let previous = store.entries();
         store.set(SETTINGS_KEY, value);
         for key in LEGACY_SETTINGS_KEYS {
             store.delete(key);
         }
 
-        store
-            .save()
-            .map_err(|e| format!("Failed to save store: {}", e))?;
+        if let Err(error) = store.save() {
+            store.delete(SETTINGS_KEY);
+            for (key, value) in previous {
+                store.set(key, value);
+            }
+            return Err(format!("Failed to save store: {error}"));
+        }
 
         log::info!("Settings saved");
         Ok(())
@@ -460,6 +474,35 @@ impl SettingsManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_settings_are_not_saved_on_exit() {
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+        let app = mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SETTINGS_FILE);
+        let store = app
+            .store_builder(&path)
+            .disable_auto_save()
+            .build()
+            .unwrap();
+        for original in [None, Some(serde_json::json!({"historyRetentionDays": 7}))] {
+            store.set("locale", "en");
+            if let Some(value) = original {
+                store.set(SETTINGS_KEY, value);
+            }
+            let before: HashMap<_, _> = store.entries().into_iter().collect();
+            std::fs::create_dir(&path).unwrap();
+            assert!(SettingsManager::save_to_store(&store, &Settings::default()).is_err());
+            std::fs::remove_dir(&path).unwrap();
+            store.save().unwrap();
+            assert_eq!(read_settings_store(&path).unwrap(), before);
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
 
     #[test]
     fn settings_file_is_empty_only_when_missing() {

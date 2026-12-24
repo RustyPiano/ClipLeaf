@@ -588,6 +588,20 @@ describe('clipboard store races', () => {
     expect(pastes.map((entry) => entry.args?.plain)).toEqual([true, false, true, true]);
   });
 
+  test('cancelled paste and stale sequence startup leave no feedback in the new window', async () => {
+    const before = clipActions.useCount;
+    installTauriInvoke(async (cmd) => {
+      if (cmd === 'start_fragment_sequence') selectionStore.reset();
+      if (cmd === 'paste_clip' || cmd === 'start_fragment_sequence') throw 'use_cancelled';
+    });
+    expect(await clipActions.useClip(clip({}))).toBe(false);
+    expect(await clipActions.startFragments(['a', 'b'])).toBe(false);
+    expect(clipActions.useCount).toBe(before);
+    expect(clipActions.feedback).toBe('');
+    expect(clipActions.useNotice).toBe('');
+    expect(toastStore.toasts).toEqual([]);
+  });
+
   test('useClip toasts paste vs copy on failure based on the resolved action', async () => {
     installTauriInvoke((cmd) => {
       if (cmd === 'paste_clip') throw new Error('boom');

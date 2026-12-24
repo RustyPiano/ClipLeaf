@@ -20,12 +20,14 @@ use crate::{
         CopyMarker, PreviousCandidate,
     },
     tray::update_tray_menu,
+    window::QuickBarSession,
     AppState,
 };
 
 pub(crate) const MAX_MERGE_BYTES: usize = 50_000_000;
 
 const COPY_MARKER_TTL: Duration = Duration::from_secs(2);
+pub(crate) const USE_CANCELLED: &str = "use_cancelled";
 
 pub(crate) struct CopyWrite {
     marker: CopyMarker,
@@ -238,7 +240,12 @@ pub async fn use_clips(
     state: &AppState,
     request: UseRequest,
 ) -> Result<UseOutcome, String> {
-    use_if_current(app, state, request, None)
+    let session = if matches!(request.action, ClipAction::Next(_)) {
+        QuickBarSession::current()
+    } else {
+        QuickBarSession::opened()?
+    };
+    use_if_current(app, state, request, None, Some(session))
         .await?
         .ok_or_else(|| "Clipboard changed".into())
 }
@@ -274,9 +281,10 @@ pub(crate) fn select_previous(
 }
 
 pub fn paste_previous(app: &AppHandle) {
+    let session = QuickBarSession::current();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = use_previous(&app).await {
+        if let Err(error) = use_previous(&app, session).await {
             if error == crate::photos::OUTPUT_ERROR {
                 crate::photos::notify_output_error(&app);
             }
@@ -285,7 +293,7 @@ pub fn paste_previous(app: &AppHandle) {
     });
 }
 
-async fn use_previous(app: &AppHandle) -> Result<(), String> {
+async fn use_previous(app: &AppHandle, session: QuickBarSession) -> Result<(), String> {
     let state = app.state::<AppState>();
     if state.sequence.active() || state.clipboard_use_lock.try_lock().is_err() {
         return Ok(());
@@ -299,7 +307,7 @@ async fn use_previous(app: &AppHandle) -> Result<(), String> {
         crate::window::active_paste_target(app)?
     };
     let storage = state.storage.clone();
-    let sequence = clipboard_sequence();
+    let writer = ClipboardWriter::new(&state, Some(session));
     let selected = tauri::async_runtime::spawn_blocking(move || {
         let candidates = storage.lock().unwrap().previous_candidates()?;
         let selected = select_previous(&candidates).map(|(id, paths)| (id.to_owned(), paths));
@@ -321,7 +329,6 @@ async fn use_previous(app: &AppHandle) -> Result<(), String> {
         check_target(app, PasteSource::Previous, target)?;
     }
     let storage = state.storage.clone();
-    let marker = state.last_copied_by_us.clone();
     let plain = state.settings.get().takes_plain_text();
     let output = state.file_output.lock().unwrap().clone();
     let written = tauri::async_runtime::spawn_blocking(move || {
@@ -335,9 +342,7 @@ async fn use_previous(app: &AppHandle) -> Result<(), String> {
         if let Some(paths) = paths {
             let paths = output.paths(&id, paths)?;
             if !current()?
-                || !with_write_clipboard(|cb| {
-                    write_resolved_file_paths(cb, &paths, &marker, sequence)
-                })?
+                || !with_write_clipboard(|cb| write_resolved_file_paths(cb, &paths, &writer, None))?
             {
                 return Ok::<_, String>(None);
             }
@@ -349,10 +354,10 @@ async fn use_previous(app: &AppHandle) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             let Some(item) = item else { return Ok(None) };
             let prepared = PreparedClip::new(&item)?;
-            if !current()? || clipboard_sequence() != sequence {
+            if !current()? {
                 return Ok(None);
             }
-            prepared.write(&marker, plain, || Ok(()))?;
+            writer.clip(prepared, plain)?;
         }
         Ok(Some(id))
     })
@@ -365,10 +370,10 @@ async fn use_previous(app: &AppHandle) -> Result<(), String> {
             true,
             hide,
             target,
-            PasteSource::Previous,
+            PasteGuard::new(&state, PasteSource::Previous, Some(session)),
             vec![id],
         )
-        .await;
+        .await?;
     }
     Ok(())
 }
@@ -380,11 +385,112 @@ enum PasteSource {
     Previous,
 }
 
+impl PasteSource {
+    fn needs_paste_key(self, simulate: bool) -> bool {
+        simulate && (self == Self::Previous || (cfg!(windows) && self == Self::Regular))
+    }
+}
+
+pub(crate) struct ClipboardWriter {
+    marker: Arc<Mutex<Option<CopyWrite>>>,
+    session: Option<QuickBarSession>,
+    before: Option<u64>,
+}
+
+impl ClipboardWriter {
+    pub(crate) fn new(state: &AppState, session: Option<QuickBarSession>) -> Self {
+        Self {
+            marker: state.last_copied_by_us.clone(),
+            session,
+            before: session.and_then(|_| clipboard_sequence()),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if let Some(session) = self.session {
+            session.check()?;
+            check_sequence(self.before, clipboard_sequence())?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn clip(&self, clip: PreparedClip<'_>, plain: bool) -> Result<(), String> {
+        clip.write(&self.marker, plain, || self.check())
+    }
+
+    pub(crate) fn text(&self, text: &str) -> Result<(), String> {
+        let marker = CopyMarker::from_payload(ContentType::Text, text.as_bytes());
+        self.clip(PreparedClip::Text(text, None, marker), true)
+    }
+
+    pub(crate) fn file(&self, path: String) -> Result<(), String> {
+        with_write_clipboard(|cb| write_file_paths(cb, vec![path], self, None)).map(|_| ())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PasteGuard {
+    source: PasteSource,
+    session: Option<QuickBarSession>,
+    sequence: Option<u64>,
+    text_hash: Option<[u8; 64]>,
+}
+
+fn check_sequence(written: Option<u64>, current: Option<u64>) -> Result<(), String> {
+    if written.is_some() && written != current {
+        return Err(USE_CANCELLED.into());
+    }
+    Ok(())
+}
+
+impl PasteGuard {
+    fn new(state: &AppState, source: PasteSource, session: Option<QuickBarSession>) -> Self {
+        let written = state.last_copied_by_us.lock().unwrap();
+        let written = written
+            .as_ref()
+            .expect("successful write under clipboard_use_lock");
+        let marker = &written.marker;
+        Self {
+            source,
+            session,
+            sequence: written.sequence(),
+            text_hash: (marker.content_type == ContentType::Text)
+                .then(|| marker.hash.as_bytes().try_into().unwrap()),
+        }
+    }
+
+    fn check(self) -> Result<(), String> {
+        if let Some(session) = self.session {
+            session.check()?;
+        }
+        let unchanged = check_sequence(self.sequence, clipboard_sequence());
+        if unchanged.is_err() && self.text_hash.is_some() {
+            let current = crate::clipboard::current_text_marker();
+            if current.is_some_and(|marker| self.wrote_text(&marker)) {
+                return Ok(());
+            }
+        }
+        unchanged
+    }
+
+    fn wrote_text(self, current: &CopyMarker) -> bool {
+        self.text_hash
+            .is_some_and(|hash| current.hash.as_bytes() == hash.as_slice())
+    }
+
+    fn hide(&mut self, app: &AppHandle, restore: bool) -> Result<(), String> {
+        let session = self.session.ok_or("Missing QuickBar session")?;
+        self.session = Some(crate::window::finish_quickbar_use(app, session, restore)?);
+        Ok(())
+    }
+}
+
 async fn use_if_current(
     app: &AppHandle,
     state: &AppState,
     request: UseRequest,
     expected: Option<u64>,
+    session: Option<QuickBarSession>,
 ) -> Result<Option<UseOutcome>, String> {
     let _operation = state
         .clipboard_use_lock
@@ -409,10 +515,10 @@ async fn use_if_current(
     if simulate && !hide {
         check_target(app, source, foreground)?;
     }
+    let writer = ClipboardWriter::new(state, session);
     let merge = matches!(action, ClipAction::Merge(..) | ClipAction::Files(_));
     let mut items = load_items(state.storage.clone(), ids, merge).await?;
 
-    let marker = state.last_copied_by_us.clone();
     let rules = state.link_rules.lock().unwrap().clone();
     let output = state.file_output.lock().unwrap().clone();
     let Some(ids) = tauri::async_runtime::spawn_blocking(move || {
@@ -424,10 +530,10 @@ async fn use_if_current(
             ClipAction::Merge(layout, separator) => {
                 if let Some(layout) = layout {
                     let (text, html) = table_formats(&table_cells(&mut items)?, layout)?;
-                    write_table(&text, &html, false, &marker)?;
+                    write_table(&text, &html, false, &writer)?;
                 } else {
                     let merged = merge_items(&mut items, separator)?;
-                    write_plain_text_to_system_clipboard(&merged, &marker)?;
+                    writer.text(&merged)?;
                 }
             }
             ClipAction::Template(text) => {
@@ -437,11 +543,11 @@ async fn use_if_current(
                 {
                     return Err("Expected a complete text favorite".into());
                 }
-                write_plain_text_to_system_clipboard(&text, &marker)?;
+                writer.text(&text)?;
             }
             ClipAction::JoinLines => {
                 let text = clip_text(item)?;
-                write_plain_text_to_system_clipboard(&join_wrapped_lines(text), &marker)?;
+                writer.text(&join_wrapped_lines(text))?;
             }
             ClipAction::CleanLinks => {
                 let text = clip_text(item)?;
@@ -449,10 +555,10 @@ async fn use_if_current(
                 if cleaned == text {
                     return Err("This clip has no tracking parameters to remove".into());
                 }
-                write_plain_text_to_system_clipboard(&cleaned, &marker)?;
+                writer.text(&cleaned)?;
             }
             ClipAction::Single | ClipAction::Next(_) if item.content_type != ContentType::Files => {
-                PreparedClip::new(item)?.write(&marker, plain, || Ok(()))?;
+                writer.clip(PreparedClip::new(item)?, plain)?;
             }
             ClipAction::Files(_) | ClipAction::Single | ClipAction::Next(_) => {
                 let indices = match &action {
@@ -460,7 +566,7 @@ async fn use_if_current(
                     _ => None,
                 };
                 let paths = selected_files(&output, &items, indices)?;
-                if !with_write_clipboard(|cb| write_file_paths(cb, paths, &marker, expected))? {
+                if !with_write_clipboard(|cb| write_file_paths(cb, paths, &writer, expected))? {
                     return Ok(None);
                 }
             }
@@ -476,7 +582,16 @@ async fn use_if_current(
     };
 
     Ok(Some(
-        finish_use(app, state, simulate, hide, foreground, source, ids).await,
+        finish_use(
+            app,
+            state,
+            simulate,
+            hide,
+            foreground,
+            PasteGuard::new(state, source, session),
+            ids,
+        )
+        .await?,
     ))
 }
 
@@ -486,10 +601,10 @@ async fn finish_use(
     simulate: bool,
     hide: bool,
     foreground: Option<isize>,
-    source: PasteSource,
+    guard: PasteGuard,
     ids: Vec<String>,
-) -> UseOutcome {
-    let outcome = finish_copy(app, state, simulate, hide, foreground, source).await;
+) -> Result<UseOutcome, String> {
+    let outcome = finish_copy(app, state, simulate, hide, foreground, guard).await?;
     let storage = state.storage.clone();
     let timestamp = crate::storage::current_timestamp();
     match tauri::async_runtime::spawn_blocking(move || {
@@ -502,32 +617,41 @@ async fn finish_use(
     .await
     {
         Ok(Ok(())) => {
-            if source != PasteSource::Sequence {
+            if guard.source != PasteSource::Sequence {
                 let _ = app.emit("clips-used", ());
             }
         }
         result => log::warn!("Copied content, but failed to update recent history: {result:?}"),
     }
     update_tray_menu(app);
-    outcome
+    Ok(outcome)
 }
 
 pub(crate) async fn use_fragment(
     app: &AppHandle,
     state: &AppState,
     target: Option<isize>,
-    write: impl FnOnce(&Mutex<Option<CopyWrite>>) -> Result<(), String> + Send + 'static,
+    write: impl FnOnce(&ClipboardWriter) -> Result<(), String> + Send + 'static,
 ) -> Result<UseOutcome, String> {
+    let session = Some(QuickBarSession::current());
     let _operation = state
         .clipboard_use_lock
         .try_lock()
         .map_err(|_| "A clipboard operation is already running".to_string())?;
     check_target(app, PasteSource::Sequence, target)?;
-    let marker = state.last_copied_by_us.clone();
-    tauri::async_runtime::spawn_blocking(move || write(&marker))
+    let writer = ClipboardWriter::new(state, session);
+    tauri::async_runtime::spawn_blocking(move || write(&writer))
         .await
         .map_err(|e| e.to_string())??;
-    Ok(finish_copy(app, state, true, false, target, PasteSource::Sequence).await)
+    finish_copy(
+        app,
+        state,
+        true,
+        false,
+        target,
+        PasteGuard::new(state, PasteSource::Sequence, session),
+    )
+    .await
 }
 
 pub async fn use_draft(
@@ -538,13 +662,11 @@ pub async fn use_draft(
     cells: Option<Vec<Vec<String>>>,
     plain: bool,
 ) -> Result<UseOutcome, String> {
-    use_output(app, state, mode, move |marker| match (text, cells) {
-        (Some(text), None) if !text.trim().is_empty() => {
-            write_plain_text_to_system_clipboard(&text, marker)
-        }
+    use_output(app, state, mode, move |writer| match (text, cells) {
+        (Some(text), None) if !text.trim().is_empty() => writer.text(&text),
         (None, Some(rows)) if !rows.is_empty() && rows.iter().all(|row| !row.is_empty()) => {
             let (text, html) = table_rows(rows.iter().map(Vec::as_slice))?;
-            write_table(&text, &html, plain, marker)
+            write_table(&text, &html, plain, writer)
         }
         _ => Err("Expected text or selected cells".into()),
     })
@@ -555,8 +677,9 @@ pub(crate) async fn use_output(
     app: &AppHandle,
     state: &AppState,
     mode: &str,
-    write: impl FnOnce(&Mutex<Option<CopyWrite>>) -> Result<(), String> + Send + 'static,
+    write: impl FnOnce(&ClipboardWriter) -> Result<(), String> + Send + 'static,
 ) -> Result<UseOutcome, String> {
+    let session = Some(QuickBarSession::opened()?);
     let _operation = state
         .clipboard_use_lock
         .try_lock()
@@ -564,19 +687,19 @@ pub(crate) async fn use_output(
     let foreground = *state.quickbar_foreground_window.lock().unwrap();
     let mode = PasteMode::try_from(mode)?;
     let simulate = should_simulate_paste(mode, state.settings.get().auto_paste);
-    let marker = state.last_copied_by_us.clone();
-    tauri::async_runtime::spawn_blocking(move || write(&marker))
+    let writer = ClipboardWriter::new(state, session);
+    tauri::async_runtime::spawn_blocking(move || write(&writer))
         .await
         .map_err(|e| e.to_string())??;
-    Ok(finish_copy(
+    finish_copy(
         app,
         state,
         simulate,
         mode != PasteMode::Copy,
         foreground,
-        PasteSource::Regular,
+        PasteGuard::new(state, PasteSource::Regular, session),
     )
-    .await)
+    .await
 }
 
 async fn finish_copy(
@@ -585,48 +708,41 @@ async fn finish_copy(
     simulate: bool,
     hide: bool,
     foreground: Option<isize>,
-    source: PasteSource,
-) -> UseOutcome {
+    mut guard: PasteGuard,
+) -> Result<UseOutcome, String> {
+    let source = guard.source;
+    let needs_paste_key = source.needs_paste_key(simulate);
     let mut released = None;
     let action = async {
-        let ready = if source == PasteSource::Previous {
-            let result = wait_for_modifiers().await;
-            if state.sequence.active()
-                || crate::window::previous_quickbar_focused(app)? != Some(hide)
-            {
-                return Err("Paste target changed".into());
-            }
-            result
-        } else if cfg!(windows) && simulate && source == PasteSource::Regular {
+        let ready = if needs_paste_key {
             wait_for_modifiers().await
         } else {
             Ok(())
         };
+        guard.check()?;
+        if source == PasteSource::Previous
+            && (state.sequence.active()
+                || crate::window::previous_quickbar_focused(app)? != Some(hide))
+        {
+            return Err("Paste target changed".into());
+        }
         if hide && (!simulate || ready.is_err()) {
-            crate::window::finish_quickbar_use(app, true)?;
+            guard.hide(app, true)?;
             return ready;
         }
         ready?;
-        if source == PasteSource::Previous {
+        if needs_paste_key {
             released = crate::shortcuts::release_paste_key(app, &state.settings.get())?;
         }
         if hide {
-            crate::window::finish_quickbar_use(app, false)?;
+            guard.hide(app, false)?;
         }
         if simulate {
             if !hide {
                 check_target(app, source, foreground)?;
-                return paste_to_foreground(app, foreground, source);
+                return paste_to_foreground(app, foreground, guard);
             }
-            let result = simulate_paste(app, foreground).await;
-            if !cfg!(target_os = "macos") && result.is_err() {
-                if let Err(restore_error) = crate::window::finish_quickbar_use(app, true) {
-                    log::debug!(
-                        "Could not restore previous app after paste failure: {restore_error}"
-                    );
-                }
-            }
-            result
+            simulate_paste(app, foreground, guard).await
         } else {
             Ok(())
         }
@@ -638,6 +754,9 @@ async fn finish_copy(
             let _ = app.emit("shortcut-failed", ());
         }
     }
+    if action.is_err() || !simulate {
+        guard.check()?;
+    }
     let outcome = use_outcome(simulate, action);
     if outcome == UseOutcome::CopiedOnly {
         #[cfg(target_os = "macos")]
@@ -645,7 +764,7 @@ async fn finish_copy(
             && foreground.is_some_and(|pid| !crate::accessibility::can_paste_to(pid as i32))
         {
             crate::accessibility::guide_reauthorization(app);
-            return outcome;
+            return Ok(outcome);
         }
         use tauri_plugin_notification::NotificationExt;
         let chinese = state.settings.get().locale == "zh-CN";
@@ -661,7 +780,7 @@ async fn finish_copy(
             .show();
     }
 
-    outcome
+    Ok(outcome)
 }
 
 fn use_outcome(simulate: bool, action: Result<(), String>) -> UseOutcome {
@@ -733,10 +852,10 @@ fn write_table(
     text: &str,
     html: &str,
     plain: bool,
-    marker: &Mutex<Option<CopyWrite>>,
+    writer: &ClipboardWriter,
 ) -> Result<(), String> {
     let copy_marker = CopyMarker::from_payload(ContentType::Text, text.as_bytes());
-    PreparedClip::Text(text, Some(html), copy_marker).write(marker, plain, || Ok(()))
+    writer.clip(PreparedClip::Text(text, Some(html), copy_marker), plain)
 }
 
 fn table_formats(cells: &[String], layout: TableLayout) -> Result<(String, String), String> {
@@ -956,14 +1075,10 @@ fn download_still_current(expected: Option<u64>, current: Option<u64>) -> bool {
     expected.is_some() && expected == current
 }
 
-pub(crate) fn write_file(path: String, marker: &Mutex<Option<CopyWrite>>) -> Result<(), String> {
-    with_write_clipboard(|cb| write_file_paths(cb, vec![path], marker, None)).map(|_| ())
-}
-
 fn write_file_paths(
     clipboard: &mut Clipboard,
     paths: Vec<String>,
-    marker_state: &Mutex<Option<CopyWrite>>,
+    writer: &ClipboardWriter,
     expected: Option<u64>,
 ) -> Result<bool, String> {
     let paths = effective_file_paths(paths)?;
@@ -971,22 +1086,25 @@ fn write_file_paths(
     for path in &paths {
         let _ = std::fs::File::open(path);
     }
-    write_resolved_file_paths(clipboard, &paths, marker_state, expected)
+    write_resolved_file_paths(clipboard, &paths, writer, expected)
 }
 
 fn write_resolved_file_paths(
     clipboard: &mut Clipboard,
     paths: &[String],
-    marker_state: &Mutex<Option<CopyWrite>>,
+    writer: &ClipboardWriter,
     expected: Option<u64>,
 ) -> Result<bool, String> {
-    let marker = CopyMarker::from_payload(ContentType::Files, encode_file_paths(paths).as_bytes());
+    let marker = file_marker(paths);
 
     if expected.is_some() && !download_still_current(expected, clipboard_sequence()) {
         return Ok(false);
     }
-    write_with_marker(marker_state, marker, || write_file_list(clipboard, paths)).map_err(
+    write_with_marker(&writer.marker, marker, || write_file_list(clipboard, paths, || writer.check())).map_err(
         |e| {
+            if e == USE_CANCELLED {
+                return e;
+            }
             format!(
                 "Failed to write the file list ({e}). Check that the files exist and ClipLeaf can access them."
             )
@@ -1026,9 +1144,17 @@ fn effective_file_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn write_file_list(_clipboard: &mut Clipboard, paths: &[String]) -> Result<(), String> {
+fn write_file_list(
+    _clipboard: &mut Clipboard,
+    paths: &[String],
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     objc2::rc::autoreleasepool(|_| {
-        write_file_urls(&objc2_app_kit::NSPasteboard::generalPasteboard(), paths)
+        write_file_urls(
+            &objc2_app_kit::NSPasteboard::generalPasteboard(),
+            paths,
+            check,
+        )
     })
 }
 
@@ -1036,6 +1162,7 @@ fn write_file_list(_clipboard: &mut Clipboard, paths: &[String]) -> Result<(), S
 fn write_file_urls(
     pasteboard: &objc2_app_kit::NSPasteboard,
     paths: &[String],
+    check: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
@@ -1061,10 +1188,12 @@ fn write_file_urls(
     }
 
     let objects = NSArray::from_retained_slice(&urls);
+    check()?;
     pasteboard.clearContents();
     if !pasteboard.writeObjects(&objects) {
         return Err("NSPasteboard writeObjects returned false".to_string());
     }
+    let written = pasteboard.changeCount();
 
     let classes = NSArray::from_slice(&[NSURL::class()]);
     let options = NSDictionary::from_slices(
@@ -1078,14 +1207,49 @@ fn write_file_urls(
         .filter_map(|object| object.downcast::<NSURL>().ok()?.absoluteString())
         .map(|url| url.to_string())
         .collect::<Vec<_>>();
-    verify_file_list(&expected, &actual)
+    verify_file_list(&expected, &actual)?;
+    check_sequence(Some(written as u64), Some(pasteboard.changeCount() as u64))
+}
+
+#[cfg(windows)]
+fn windows_clipboard_path(path: &str) -> String {
+    use windows::Win32::UI::Shell::PathCchStripPrefix;
+
+    let mut wide: Vec<_> = path.encode_utf16().chain([0]).collect();
+    if unsafe { PathCchStripPrefix(&mut wide) } == windows::Win32::Foundation::S_OK {
+        let end = wide.iter().position(|&c| c == 0).unwrap();
+        String::from_utf16_lossy(&wide[..end])
+    } else {
+        path.to_owned()
+    }
+}
+
+#[cfg(windows)]
+fn comparable_files(paths: &[String]) -> Vec<String> {
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|p| windows_clipboard_path(p).to_lowercase())
+        .collect();
+    files.sort_unstable();
+    files
+}
+
+#[cfg(not(windows))]
+fn comparable_files(paths: &[String]) -> Vec<&String> {
+    let mut files: Vec<_> = paths.iter().collect();
+    files.sort_unstable();
+    files
+}
+
+pub(crate) fn file_marker(paths: &[String]) -> CopyMarker {
+    #[cfg(windows)]
+    let paths = &comparable_files(paths);
+    CopyMarker::from_payload(ContentType::Files, encode_file_paths(paths).as_bytes())
 }
 
 fn verify_file_list(expected: &[String], actual: &[String]) -> Result<(), String> {
-    let mut expected = expected.iter().collect::<Vec<_>>();
-    let mut actual = actual.iter().collect::<Vec<_>>();
-    expected.sort();
-    actual.sort();
+    let expected = comparable_files(expected);
+    let actual = comparable_files(actual);
     if !expected.is_empty() && expected == actual {
         Ok(())
     } else {
@@ -1094,12 +1258,18 @@ fn verify_file_list(expected: &[String], actual: &[String]) -> Result<(), String
 }
 
 #[cfg(not(target_os = "macos"))]
-fn write_file_list(clipboard: &mut Clipboard, paths: &[String]) -> Result<(), String> {
+fn write_file_list(
+    clipboard: &mut Clipboard,
+    paths: &[String],
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let path_bufs: Vec<std::path::PathBuf> = paths.iter().map(std::path::PathBuf::from).collect();
+    check()?;
     clipboard
         .set()
         .file_list(&path_bufs)
         .map_err(|e| e.to_string())?;
+    let written = clipboard_sequence();
     let actual = clipboard
         .get()
         .file_list()
@@ -1107,7 +1277,8 @@ fn write_file_list(clipboard: &mut Clipboard, paths: &[String]) -> Result<(), St
         .into_iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
-    verify_file_list(paths, &actual)
+    verify_file_list(paths, &actual)?;
+    check_sequence(written, clipboard_sequence())
 }
 
 fn write_with_marker(
@@ -1196,7 +1367,7 @@ fn modifiers_held() -> Result<bool, String> {
 fn paste_to_foreground(
     app: &AppHandle,
     foreground: Option<isize>,
-    paste_source: PasteSource,
+    guard: PasteGuard,
 ) -> Result<(), String> {
     use core_graphics::event::{CGEvent, CGEventFlags, KeyCode};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
@@ -1211,7 +1382,8 @@ fn paste_to_foreground(
         .map_err(|_| "Could not create paste key press")?;
     let up = CGEvent::new_keyboard_event(source, KeyCode::ANSI_V, false)
         .map_err(|_| "Could not create paste key release")?;
-    check_target(app, paste_source, foreground)?;
+    check_target(app, guard.source, foreground)?;
+    guard.check()?;
     for event in [down, up] {
         event.set_flags(CGEventFlags::CGEventFlagCommand);
         event.post_to_pid(pid);
@@ -1223,20 +1395,22 @@ fn paste_to_foreground(
 fn paste_to_foreground(
     app: &AppHandle,
     foreground: Option<isize>,
-    source: PasteSource,
+    guard: PasteGuard,
 ) -> Result<(), String> {
+    let source = guard.source;
     let mut keyboard = Enigo::new(&EnigoSettings::default())
         .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
     if source != PasteSource::Sequence {
         check_target(app, source, foreground)?;
-        return press_paste(&mut keyboard, Key::Control);
+        return press_paste(&mut keyboard, Key::Control, guard);
     }
     crate::sequence::forward_paste(app, || {
         check_target(app, source, foreground)?;
         if control_held()? {
+            guard.check()?;
             keyboard.key(paste_key(), Click).map_err(|e| e.to_string())
         } else {
-            press_paste(&mut keyboard, Key::Control)
+            press_paste(&mut keyboard, Key::Control, guard)
         }
     })
 }
@@ -1286,9 +1460,13 @@ pub(crate) fn key_mask(
 }
 
 #[cfg(target_os = "macos")]
-async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+async fn simulate_paste(
+    app: &AppHandle,
+    foreground: Option<isize>,
+    guard: PasteGuard,
+) -> Result<(), String> {
     let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || simulate_paste_blocking(&app, foreground))
+    tauri::async_runtime::spawn_blocking(move || simulate_paste_blocking(&app, foreground, guard))
         .await
         .map_err(|e| format!("Paste simulation task failed: {e}"))?
 }
@@ -1299,7 +1477,11 @@ fn macos_target_ready(pid: i32, frontmost: Option<i32>, panel_key: bool, pinned:
 }
 
 #[cfg(target_os = "macos")]
-fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+fn simulate_paste_blocking(
+    app: &AppHandle,
+    foreground: Option<isize>,
+    guard: PasteGuard,
+) -> Result<(), String> {
     let pid = foreground.ok_or("Missing paste target")? as i32;
     let window = crate::window::get_window(app, crate::window::QUICKBAR_WINDOW_LABEL)?;
     let pinned = crate::window::window_pinned();
@@ -1307,11 +1489,13 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
     if crate::window::frontmost_app_pid() != Some(pid) {
         let handle = app.clone();
         crate::window::run_action_on_main_thread(app, "foreground restore", move || {
+            guard.check()?;
             crate::window::check_recorded_target(&handle, foreground)?;
             crate::window::restore_recorded_foreground_window(foreground)
         })?;
     }
     let ready = || -> Result<bool, String> {
+        guard.check()?;
         if pinned != crate::window::window_pinned()
             || window.is_visible().map_err(|e| e.to_string())? != pinned
         {
@@ -1341,7 +1525,7 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
         if !ready()? {
             return Err("Paste target changed".into());
         }
-        return paste_to_foreground(app, foreground, PasteSource::Regular);
+        return paste_to_foreground(app, foreground, guard);
     }
     let mut enigo = Enigo::new(&EnigoSettings {
         open_prompt_to_get_permissions: false,
@@ -1351,8 +1535,8 @@ fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result
     if !ready()? {
         return Err("Paste target changed".into());
     }
-    check_target(app, PasteSource::Regular, foreground)?;
-    press_paste(&mut enigo, Key::Meta)
+    check_target(app, guard.source, foreground)?;
+    press_paste(&mut enigo, Key::Meta, guard)
         .map_err(|e| format!("accessibility_permission_required_or_input_simulation_failed: {e}"))
 }
 
@@ -1370,18 +1554,23 @@ async fn wait_for_paste_target(matches: impl Fn(Option<isize>) -> bool) -> Resul
 }
 
 #[cfg(target_os = "windows")]
-async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+async fn simulate_paste(
+    app: &AppHandle,
+    foreground: Option<isize>,
+    guard: PasteGuard,
+) -> Result<(), String> {
     use windows::Win32::Foundation::HWND;
 
+    guard.check()?;
     crate::window::check_recorded_target(app, foreground)?;
     if crate::window::target_kept_focus(foreground) {
         wait_for_paste_target(|current| current == foreground).await?;
-        return send_paste_shortcut(Key::Control);
+        return send_paste_shortcut(guard);
     }
     crate::window::restore_recorded_foreground_window(foreground)?;
     if crate::window::window_pinned() {
         wait_for_paste_target(|current| current == foreground).await?;
-        return paste_to_foreground(app, foreground, PasteSource::Regular);
+        return paste_to_foreground(app, foreground, guard);
     }
     let process_id =
         |window: isize| crate::window::target::window_process_id(HWND(window as *mut _));
@@ -1400,31 +1589,38 @@ async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<()
     if !target_active(crate::window::external_foreground()) {
         return Err("Paste target changed".into());
     }
-    send_paste_shortcut(Key::Control)
+    send_paste_shortcut(guard)
 }
 
 #[cfg(target_os = "linux")]
-async fn simulate_paste(_app: &AppHandle, _foreground: Option<isize>) -> Result<(), String> {
+async fn simulate_paste(
+    _app: &AppHandle,
+    _foreground: Option<isize>,
+    guard: PasteGuard,
+) -> Result<(), String> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         return Err("Wayland does not support simulated paste; copied only".into());
     }
-    send_paste_shortcut(Key::Control)
+    send_paste_shortcut(guard)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn send_paste_shortcut(modifier: Key) -> Result<(), String> {
+fn send_paste_shortcut(guard: PasteGuard) -> Result<(), String> {
     let mut enigo = Enigo::new(&EnigoSettings::default())
         .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
-    press_paste(&mut enigo, modifier)
+    press_paste(&mut enigo, Key::Control, guard)
 }
 
-fn press_paste(enigo: &mut Enigo, modifier: Key) -> Result<(), String> {
+fn press_paste(enigo: &mut Enigo, modifier: Key, guard: PasteGuard) -> Result<(), String> {
+    guard.check()?;
     enigo
         .key(modifier, Press)
         .map_err(|e| format!("Failed to press paste modifier: {e}"))?;
-    let click_result = enigo
-        .key(paste_key(), Click)
-        .map_err(|e| format!("Failed to click paste key: {e}"));
+    let click_result = guard.check().and_then(|()| {
+        enigo
+            .key(paste_key(), Click)
+            .map_err(|e| format!("Failed to click paste key: {e}"))
+    });
     let release_result = enigo
         .key(modifier, Release)
         .map_err(|e| format!("Failed to release paste modifier: {e}"));
@@ -1459,7 +1655,7 @@ pub async fn copy_download(
         action: ClipAction::Single,
         hide: false,
     };
-    Ok(use_if_current(app, &state, request, sequence)
+    Ok(use_if_current(app, &state, request, sequence, None)
         .await?
         .is_some())
 }
@@ -1468,10 +1664,11 @@ pub async fn copy_clip_to_clipboard_internal(
     app: &AppHandle,
     clip_id: &str,
     action: ClipAction,
+    session: Option<QuickBarSession>,
 ) -> Result<UseOutcome, String> {
     let state = app.state::<AppState>();
     let plain = state.settings.get().takes_plain_text();
-    use_clips(
+    use_if_current(
         app,
         state.inner(),
         UseRequest {
@@ -1481,8 +1678,11 @@ pub async fn copy_clip_to_clipboard_internal(
             action,
             hide: false,
         },
+        None,
+        session,
     )
     .await
+    .ok_or_else(|| "Clipboard changed".into())
 }
 
 #[cfg(test)]
@@ -1498,6 +1698,36 @@ mod tests {
             assert!(!macos_target_ready(42, Some(7), false, pinned));
             assert!(!macos_target_ready(42, None, false, pinned));
         }
+    }
+
+    #[test]
+    fn regular_windows_paste_and_previous_share_shortcut_handling() {
+        assert_eq!(PasteSource::Regular.needs_paste_key(true), cfg!(windows));
+        assert!(PasteSource::Previous.needs_paste_key(true));
+        assert!(!PasteSource::Regular.needs_paste_key(false));
+        assert!(!PasteSource::Sequence.needs_paste_key(true));
+    }
+
+    #[test]
+    fn paste_checks_the_written_sequence_even_after_waiting() {
+        assert!(check_sequence(Some(42), Some(42)).is_ok());
+        assert!(check_sequence(Some(42), Some(43)).is_err());
+        assert!(check_sequence(Some(42), None).is_err());
+        assert!(check_sequence(None, None).is_ok());
+        assert!(check_sequence(None, Some(43)).is_ok());
+    }
+
+    #[test]
+    fn rewriting_the_same_text_does_not_count_as_a_new_copy() {
+        let marker = |text: &[u8]| CopyMarker::from_payload(ContentType::Text, text);
+        let guard = PasteGuard {
+            source: PasteSource::Regular,
+            session: None,
+            sequence: Some(42),
+            text_hash: Some(marker(b"same").hash.as_bytes().try_into().unwrap()),
+        };
+        assert!(guard.wrote_text(&marker(b"same")));
+        assert!(!guard.wrote_text(&marker(b"other")));
     }
 
     #[test]
@@ -1561,6 +1791,39 @@ mod tests {
         assert!(state.lock().unwrap().is_none());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_file_markers_match_hdrop_and_preserve_multiplicity() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("MiXeD.txt");
+        std::fs::write(&file, b"file").unwrap();
+        let canonical = effective_file_paths(vec![file.to_str().unwrap().into()]).unwrap();
+        let local = windows_clipboard_path(&canonical[0]);
+        assert!(!local.starts_with(r"\\?\"));
+        assert_eq!(std::fs::read(&local).unwrap(), b"file");
+        let unc = r"\\?\UNC\Server\Share\Folder\First.txt";
+        assert_eq!(
+            windows_clipboard_path(unc),
+            r"\\Server\Share\Folder\First.txt"
+        );
+        let expected = [canonical[0].clone(), unc.into(), canonical[0].clone()];
+        let actual = [
+            local.to_lowercase(),
+            local,
+            r"\\server\share\folder\first.txt".into(),
+        ];
+        verify_file_list(&expected, &actual).unwrap();
+        assert_eq!(file_marker(&expected), file_marker(&actual));
+        assert!(verify_file_list(&expected, &actual[1..]).is_err());
+        let different = [actual[0].clone(), actual[2].clone(), actual[2].clone()];
+        assert!(verify_file_list(&expected, &different).is_err());
+        assert_ne!(file_marker(&expected), file_marker(&different));
+        let long = format!(r"\\?\C:\{}file.txt", r"folder\".repeat(50));
+        let output = windows_clipboard_path(&long);
+        assert_eq!(output.trim_start_matches(r"\\?\"), &long[4..]);
+        verify_file_list(&[long], &[output]).unwrap();
+    }
+
     #[test]
     fn file_verification_rejects_partial_or_different_lists() {
         let expected = vec!["file:///a".into(), "file:///b".into()];
@@ -1584,7 +1847,7 @@ mod tests {
             let board = NSPasteboard::pasteboardWithUniqueName();
             let result = (0..32).try_for_each(|index| {
                 let count = 1 + index % paths.len();
-                autoreleasepool(|_| write_file_urls(&board, &paths[..count]))
+                autoreleasepool(|_| write_file_urls(&board, &paths[..count], || Ok(())))
             });
             let _: () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
             result.unwrap();

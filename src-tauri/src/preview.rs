@@ -59,6 +59,7 @@ pub async fn start_file_sequence(
     id: String,
     indices: Vec<usize>,
 ) -> Result<(), String> {
+    let session = crate::window::QuickBarSession::opened()?;
     let output = state.file_output.lock().unwrap().clone();
     let reader = state.query_reader.clone();
     let paths = tauri::async_runtime::spawn_blocking(move || {
@@ -72,5 +73,5 @@ pub async fn start_file_sequence(
     })
     .await
     .map_err(|e| e.to_string())??;
-    crate::sequence::start_files(app, state, paths).await
+    crate::sequence::start_files(app, state, session, paths).await
 }

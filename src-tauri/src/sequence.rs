@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 
 use crate::paste::{ClipAction, UseOutcome, UseRequest};
 use crate::storage::FrontendClipItem;
+use crate::window::QuickBarSession;
 use crate::{tray, window, AppState};
 
 const PASTE: &str = "CommandOrControl+V";
@@ -208,6 +209,7 @@ pub async fn start_paste_sequence(
     ids: Vec<String>,
     templates: Option<std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
+    let session = QuickBarSession::opened()?;
     validate_sequence(ids.len())?;
     let mut templates = templates.unwrap_or_default();
     if templates.values().map(String::len).sum::<usize>() > crate::paste::MAX_MERGE_BYTES {
@@ -231,16 +233,23 @@ pub async fn start_paste_sequence(
             None => Step::Clip(id),
         })
         .collect();
-    start(app, state, &mut steps).await
+    start(app, state, session, &mut steps).await
 }
 
 pub(crate) async fn start_files(
     app: AppHandle,
     state: State<'_, AppState>,
+    session: QuickBarSession,
     paths: Vec<String>,
 ) -> Result<(), String> {
     validate_sequence(paths.len())?;
-    start(app, state, &mut paths.into_iter().map(Step::File).collect()).await
+    start(
+        app,
+        state,
+        session,
+        &mut paths.into_iter().map(Step::File).collect(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -249,6 +258,7 @@ pub async fn start_fragment_sequence(
     state: State<'_, AppState>,
     fragments: Vec<String>,
 ) -> Result<(), String> {
+    let session = QuickBarSession::opened()?;
     validate_sequence(fragments.len())?;
     if fragments.iter().map(String::len).sum::<usize>() > crate::paste::MAX_MERGE_BYTES {
         return Err("Merge exceeds the 50 MB content limit".into());
@@ -256,6 +266,7 @@ pub async fn start_fragment_sequence(
     start(
         app,
         state,
+        session,
         &mut fragments.into_iter().map(Step::Fragment).collect(),
     )
     .await
@@ -296,9 +307,11 @@ pub async fn resume_paste_sequence(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    let session = QuickBarSession::opened()?;
     let mut steps = state.sequence.take_paused()?;
-    let result = start(app.clone(), state.clone(), &mut steps).await;
+    let result = start(app.clone(), state.clone(), session, &mut steps).await;
     if result.is_err()
+        && session.check().is_ok()
         && window::get_window(&app, window::QUICKBAR_WINDOW_LABEL)?
             .is_visible()
             .map_err(|e| e.to_string())?
@@ -320,6 +333,7 @@ pub async fn resume_paste_sequence(
 async fn start(
     app: AppHandle,
     state: State<'_, AppState>,
+    session: QuickBarSession,
     steps: &mut Vec<Step>,
 ) -> Result<(), String> {
     if crate::accessibility::level() == crate::accessibility::AccessLevel::Missing
@@ -336,40 +350,16 @@ async fn start(
         locale: state.settings.get().locale,
     };
     progress.show_step(&state, &steps[0]).await?;
-    let keys = app.global_shortcut();
-    if keys.is_registered(PASTE) || keys.is_registered("Escape") {
-        return Err(UNAVAILABLE.into());
-    }
+    session.check()?;
     let panel = window::sequence_window(&app)?;
-    let mut events = state.sequence.start(total)?;
-    if let Err(error) = register_paste(&app) {
-        state.sequence.cancel();
-        return Err(error);
-    }
-    if keys
-        .on_shortcut("Escape", |app, _, event| {
-            if event.state == ShortcutState::Pressed {
-                app.state::<AppState>().sequence.cancel();
-            }
-        })
-        .is_err()
-    {
-        state.sequence.cancel();
-        keys.unregister(PASTE).map_err(|e| e.to_string())?;
-        return Err(UNAVAILABLE.into());
-    }
-    state.sequence.update(&panel, Some(progress.clone()));
-    let result = match window::show_sequence_window(&panel) {
-        Ok(()) => crate::commands::hide_quickbar(app.clone(), state.clone()).await,
-        Err(error) => Err(error),
-    };
-    if let Err(error) = result {
-        state.sequence.cancel();
-        release_keys(&app);
-        state.sequence.update(&panel, None);
-        panel.hide().map_err(|e| e.to_string())?;
-        return Err(error);
-    }
+    let handle = panel.clone();
+    let initial = progress.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(activate(&handle, session, initial));
+    })
+    .map_err(|e| e.to_string())?;
+    let mut events = rx.await.map_err(|e| e.to_string())??;
     let steps = std::mem::take(steps);
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
@@ -387,15 +377,15 @@ async fn start(
                 Step::Fragment(text) if text.is_empty() => Ok(UseOutcome::PasteRequested),
                 Step::Fragment(text) => {
                     let text = text.clone();
-                    crate::paste::use_fragment(&app, &state, target, move |marker| {
-                        crate::paste::write_plain_text_to_system_clipboard(&text, marker)
+                    crate::paste::use_fragment(&app, &state, target, move |writer| {
+                        writer.text(&text)
                     })
                     .await
                 }
                 Step::File(path) => {
                     let path = path.clone();
-                    crate::paste::use_fragment(&app, &state, target, move |marker| {
-                        crate::paste::write_file(path, marker)
+                    crate::paste::use_fragment(&app, &state, target, move |writer| {
+                        writer.file(path)
                     })
                     .await
                 }
@@ -473,6 +463,49 @@ async fn start(
         }
     });
     Ok(())
+}
+
+fn activate(
+    panel: &WebviewWindow,
+    session: QuickBarSession,
+    progress: PasteProgress,
+) -> Result<mpsc::Receiver<Option<isize>>, String> {
+    session.check()?;
+    let app = panel.app_handle();
+    let state = app.state::<AppState>();
+    let keys = app.global_shortcut();
+    if keys.is_registered(PASTE) || keys.is_registered("Escape") {
+        return Err(UNAVAILABLE.into());
+    }
+    let events = state.sequence.start(progress.total)?;
+    if let Err(error) = register_paste(app) {
+        state.sequence.cancel();
+        return Err(error);
+    }
+    if keys
+        .on_shortcut("Escape", |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                app.state::<AppState>().sequence.cancel();
+            }
+        })
+        .is_err()
+    {
+        state.sequence.cancel();
+        keys.unregister(PASTE).map_err(|e| e.to_string())?;
+        return Err(UNAVAILABLE.into());
+    }
+    state.sequence.update(panel, Some(progress));
+    let result = window::show_sequence_window(panel)
+        .and_then(|()| session.check())
+        .and_then(|()| window::hide_quickbar_and_restore(app, &state.quickbar_foreground_window));
+    if let Err(error) = result {
+        state.sequence.cancel();
+        release_keys(app);
+        state.sequence.update(panel, None);
+        panel.hide().map_err(|e| e.to_string())?;
+        return Err(error);
+    }
+    Ok(events)
 }
 
 #[cfg(test)]

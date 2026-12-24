@@ -533,6 +533,7 @@ impl ClipStorage {
                    AND is_pinned = 0 AND label IS NULL
                    AND (html IS NULL OR html IS ?3)
                    AND (original_text IS NULL OR original_text IS ?4)
+                   AND NOT EXISTS (SELECT 1 FROM annotations WHERE clip_id = clips.id)
                  ORDER BY timestamp DESC LIMIT 1",
                     params![
                         hash,

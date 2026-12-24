@@ -4,12 +4,14 @@
 
 ## 决定
 
-- 复制、单条粘贴和合并粘贴共用 `paste::use_clips`；独立纯文本复制（如色值 HEX/RGB/HSL）走 `copy_plain_text`，共用同一把 `clipboard_use_lock` 与 `last_copied_by_us` 自身复制标记。写入剪贴板成功后才更新使用记录；写入之后的步骤失败时不报告为可以重试的粘贴失败，避免用户重复粘贴。
+- 复制、单条粘贴和合并粘贴共用 `paste::use_clips`；独立纯文本复制（如色值 HEX/RGB/HSL）走 `copy_plain_text`，共用同一把 `clipboard_use_lock` 与 `last_copied_by_us` 自身复制标记。未取消的取用在写入成功后更新使用记录。自动发键失败时，内容仍在剪贴板才提示手动粘贴。
+- QuickBar 打开和收起时更新窗口编号。取用和连续粘贴在准备前记下编号，写入、启动队列、收起窗口和发键前复查。主动收起后，只有本次取用改用收起后的编号。钉住时沿用原编号。连续粘贴在主线程复查编号、注册临时快捷键并收起窗口。
+- 取用前记录剪贴板序号，内容准备好后复查。写入后以自身复制标记里的新序号为准，所有平台在发键前再核对一次，包括连续粘贴和按 PID 发键。记录时拿不到序号就跳过对应检查。发键前发现序号变化时，若剪贴板里仍是本次写入的文字就继续发键，避免与自动去格式的工具冲突。窗口编号或剪贴板序号变化时返回 `use_cancelled`，不覆盖新复制、不发键、不更新使用时间、不推进队列，也不提示已复制。
 - 操作列表取用异步预览时复用取用请求序号。切换选择、修改查询、关闭窗口、执行其他复制或收到新的复制事件时，先前的识别结果不能再写入剪贴板。远端文件未取回时，单条和合并取用均报错，不把文件名传给系统。本机文件实际取用前，macOS 检查路径，Windows 和 Linux 用路径规范化的返回结果判断是否缺失。
 - “合并换行并复制”按记录 ID 读取完整文本，写入系统剪贴板时才合并段内换行。空行、段落分隔符和下一行以列表标记（`-`、`*`、`•`、`1.`、`2)`、`一、`、`（3）` 等）开头的换行保留，历史原文与富文本格式继续用于普通复制。单个文件的“复制路径”从详情数组取完整路径，使用 `copy_plain_text`。
 - macOS 每次粘贴都重新判断[授权范围](0024-onboarding-updates-and-diagnostics.md)。只有全部授权时，普通粘贴才能用 enigo 发送系统级 ⌘V。macOS 27.3 的部分授权会丢弃这类事件，即使目标已获准。[按进程发送的实测结果](https://github.com/makecindy/cindy/pull/12506)表明，获准的应用可以接收定向按键。
 - 部分授权时，普通粘贴、钉住、连续粘贴和[粘贴上一条](0035-templates-and-previous.md)都按目标 PID 取得 bundle ID，用 `AXIsProcessTrustedWithOptions` 检查该应用，获准才用 `CGEventPostToPid`。目标没有 bundle ID 或未获准时保留剪贴板内容，返回 `copiedOnly`，开启自动粘贴时引导授权。连续粘贴就此停止，当前项不计入进度。
-- macOS 在后台线程模拟粘贴。目标进程已在前台时跳过激活，否则由主线程恢复目标。普通粘贴等待 [QuickBar](0014-quickbar-macos-window.md) 隐藏并交出键盘，并要求 `NSWorkspace.frontmostApplication` 指向目标 PID。不查询系统辅助功能的 `AXFocusedApplication`，它在 macOS 27.3 的部分授权下返回错误。每 10 ms 检查一次，最多等 500 ms。就绪后再等 20 ms，发送 ⌘V 前复查面板状态和目标。超时、面板重开或目标不符时只保留剪贴板内容，返回 `copiedOnly`。钉住时按 [ADR 0036](0036-keep-open.md) 定向发送。
+- macOS 在后台线程模拟粘贴。目标进程已在前台时跳过激活，否则由主线程恢复目标。普通粘贴等待 [QuickBar](0014-quickbar-macos-window.md) 隐藏并交出键盘，并要求 `NSWorkspace.frontmostApplication` 指向目标 PID。不查询系统辅助功能的 `AXFocusedApplication`，它在 macOS 27.3 的部分授权下返回错误。每 10 ms 检查一次，最多等 500 ms。就绪后再等 20 ms，发送 ⌘V 前复查面板状态和目标。超时或目标不符且窗口编号与剪贴板序号仍一致时返回 `copiedOnly`。钉住时按 [ADR 0036](0036-keep-open.md) 定向发送。
 - Windows 恢复原窗口且 QuickBar 未钉住时，最多等 500 ms 让目标进程的窗口到达前台，超时或 QuickBar 重新显示就不发送 Ctrl+V。原窗口一直保持焦点或 QuickBar 已钉住时，前台窗口句柄必须与目标一致。
 - macOS 复制后收起、按 Esc 或再次按面板快捷键时，仅在目标已离开前台时恢复它。自动粘贴失败后不再收起新打开的面板或切走用户刚选中的应用。
 - macOS 上用 V 键的虚拟键码 `kVK_ANSI_V = 9`，不用 `Key::Unicode('v')`：`enigo` 解析字符时会调用要求主队列执行的 `TSMGetInputSourceProperty`，在后台线程调用会触发 `EXC_BREAKPOINT`。

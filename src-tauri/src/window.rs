@@ -22,6 +22,43 @@ pub(crate) mod target;
 #[cfg(windows)]
 mod win_focus;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct QuickBarSession {
+    generation: u64,
+    open: bool,
+}
+
+static QUICKBAR_SESSION: Mutex<QuickBarSession> = Mutex::new(QuickBarSession {
+    generation: 0,
+    open: false,
+});
+
+impl QuickBarSession {
+    pub(crate) fn current() -> Self {
+        *QUICKBAR_SESSION.lock().unwrap()
+    }
+
+    pub(crate) fn opened() -> Result<Self, String> {
+        let session = Self::current();
+        if !session.open {
+            return Err(crate::paste::USE_CANCELLED.into());
+        }
+        Ok(session)
+    }
+
+    pub(crate) fn check(self) -> Result<(), String> {
+        if self != Self::current() {
+            return Err(crate::paste::USE_CANCELLED.into());
+        }
+        Ok(())
+    }
+
+    fn transition(&mut self, open: bool) {
+        self.generation = self.generation.wrapping_add(1);
+        self.open = open;
+    }
+}
+
 static WINDOW_PINNED: AtomicBool = AtomicBool::new(false);
 static WINDOW_HELD: AtomicBool = AtomicBool::new(false);
 
@@ -83,9 +120,13 @@ pub(crate) fn with_quickbar_open<T>(
     if TEMPORARY_HOLD.swap(true, Ordering::SeqCst) {
         return Err("QuickBar is busy".into());
     }
+    let session = QuickBarSession::current();
     let result = action(&window);
     let hide = result.as_ref().is_ok_and(hide_on);
     let finished = run_action_on_main_thread(app, "finish_quickbar_action", move || {
+        if session.check().is_err() {
+            return Ok(());
+        }
         if hide {
             hide_quickbar_window(&window, HideReason::Use).map(|_| ())
         } else {
@@ -264,6 +305,7 @@ pub fn toggle_quickbar_with_panel(
         if window_pinned() || *panel_store.lock().unwrap() == panel {
             return hide_quickbar_and_restore(app, foreground_store);
         }
+        QUICKBAR_SESSION.lock().unwrap().transition(true);
         *panel_store.lock().unwrap() = panel;
         return app
             .emit(
@@ -324,6 +366,7 @@ fn show_quickbar_internal(
             .emit("quickbar-focus-search", ())
             .map_err(to_string);
     }
+    QUICKBAR_SESSION.lock().unwrap().transition(true);
     remember_foreground_window(foreground_store);
     let geometry_changed = position_quickbar(&quickbar)?;
 
@@ -392,14 +435,22 @@ pub fn hide_quickbar_and_restore(
     Ok(())
 }
 
-pub(crate) fn finish_quickbar_use(app: &AppHandle, restore: bool) -> Result<(), String> {
+pub(crate) fn finish_quickbar_use(
+    app: &AppHandle,
+    mut session: QuickBarSession,
+    restore: bool,
+) -> Result<QuickBarSession, String> {
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
     let handle = app.clone();
     run_action_on_main_thread(app, "finish_quickbar_use", move || {
-        if hide_quickbar_window(&quickbar, HideReason::Use)? && restore {
-            restore_after_hide(&handle.state::<crate::AppState>().quickbar_foreground_window);
+        session.check()?;
+        if hide_quickbar_window(&quickbar, HideReason::Use)? {
+            session.transition(false);
+            if restore {
+                restore_after_hide(&handle.state::<crate::AppState>().quickbar_foreground_window);
+            }
         }
-        Ok(())
+        Ok(session)
     })
 }
 
@@ -515,6 +566,13 @@ fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bo
             return Ok(false);
         }
         *QUICKBAR_BLURRED_AT.lock().unwrap() = Some(Instant::now());
+    }
+    {
+        let mut session = QUICKBAR_SESSION.lock().unwrap();
+        if !session.open {
+            return Ok(false);
+        }
+        session.transition(false);
     }
     #[cfg(windows)]
     {
@@ -690,7 +748,7 @@ pub fn sequence_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     let window = floating_window(app, "sequence", WIDTH, HEIGHT, false)?;
     window.set_ignore_cursor_events(true).map_err(to_string)?;
     if !bar.is_visible().map_err(to_string)? {
-        return Err("QuickBar closed before starting the sequence".into());
+        return Err(crate::paste::USE_CANCELLED.into());
     }
     let monitor = quickbar_monitor(&bar).ok_or("No monitor for paste progress")?;
     let area = monitor.work_area();
@@ -732,10 +790,7 @@ pub fn sequence_pointer_inside(window: WebviewWindow) -> Result<bool, String> {
 pub fn show_sequence_window(window: &WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let handle = window.clone();
-        run_action_on_main_thread(window.app_handle(), "show_sequence_window", move || {
-            show_floating_panel(&handle)
-        })
+        show_floating_panel(window)
     }
     #[cfg(not(target_os = "macos"))]
     window.show().map_err(to_string)
@@ -1109,13 +1164,13 @@ pub fn set_quickbar_search_focus(focused: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn run_action_on_main_thread<F>(
+pub(crate) fn run_action_on_main_thread<T: Send + 'static, F>(
     app: &AppHandle,
     command_name: &'static str,
     action: F,
-) -> Result<(), String>
+) -> Result<T, String>
 where
-    F: FnOnce() -> Result<(), String> + Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
 {
     let (sender, receiver) = mpsc::channel();
 
@@ -1148,6 +1203,24 @@ fn to_string(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_use_that_hides_quickbar_can_continue_after_hide() {
+        QUICKBAR_SESSION.lock().unwrap().transition(true);
+        let original = QuickBarSession::opened().unwrap();
+        assert!(!HideReason::Use.should_hide(true));
+        original.check().unwrap();
+        let mut own_hide = original;
+        own_hide.transition(false);
+        QUICKBAR_SESSION.lock().unwrap().transition(false);
+        own_hide.check().unwrap();
+        assert!(QuickBarSession::opened().is_err());
+        assert!(original.check().is_err());
+        QUICKBAR_SESSION.lock().unwrap().transition(true);
+        assert!(original.check().is_err());
+        QUICKBAR_SESSION.lock().unwrap().transition(false);
+        assert!(own_hide.check().is_err());
+    }
 
     #[test]
     fn held_or_pinned_window_survives_blur_and_use_until_dismissed() {

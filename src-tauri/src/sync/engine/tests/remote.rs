@@ -11,6 +11,20 @@ struct Pair {
     root: PathBuf,
 }
 
+async fn wait_for_cleanup(root: &Path) {
+    let received = root.join("received");
+    until(|| {
+        !received.read_dir().unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "discard")
+        })
+    })
+    .await;
+}
+
 impl Pair {
     async fn new() -> Self {
         let mut a = Node::new("source").await;
@@ -216,6 +230,8 @@ async fn tree_names_links_migration_leave_and_cleanup() {
         pair.b.db.lock().unwrap().trim_history(0, 0).unwrap();
         assert!(!paths[0].parent().unwrap().exists());
         drop(moved);
+        wait_for_cleanup(&dest).await;
+        wait_for_cleanup(&pair.root).await;
         pair.a.stop().await;
         pair.b.stop().await;
         fs::remove_dir_all(pair.root).unwrap();
@@ -270,6 +286,7 @@ async fn reconnect_cancel_and_text_while_receiving() {
         assert_eq!(pair.copy(&[&path]).await, id);
         assert!(pair.paths(&id).is_empty());
         until(|| !received[0].exists()).await;
+        wait_for_cleanup(&pair.root).await;
         pair.a.stop().await;
         pair.b.ready(0).await;
         assert!(!pair.b.status_for(&id).await.unwrap().online);
@@ -319,6 +336,7 @@ async fn changing_and_deleting_a_source_during_a_read() {
         );
         assert!(pair.paths(&id).is_empty());
         until(|| !received[0].exists()).await;
+        wait_for_cleanup(&pair.root).await;
         pair.a.stop().await;
         pair.b.stop().await;
         fs::remove_dir_all(pair.root).unwrap();

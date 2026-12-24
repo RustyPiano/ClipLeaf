@@ -246,6 +246,7 @@ class ClipActions {
       }
       return true;
     } catch (error) {
+      if (error === 'use_cancelled') return false;
       const isPaste = sequence || (mode === 'default') === clipboardStore.autoPaste;
       const failure = isPaste ? 'pasteFailed' : 'copyFailed';
       toastStore.add(userError(error, failure), 'error');
@@ -538,6 +539,7 @@ class ClipActions {
       await invoke('copy_plain_text', { text });
       return true;
     } catch (error) {
+      if (error === 'use_cancelled') return false;
       toastStore.add(userError(error), 'error');
       return false;
     }

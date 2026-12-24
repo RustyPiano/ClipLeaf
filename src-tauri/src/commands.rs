@@ -515,7 +515,13 @@ pub async fn copy_to_system_clipboard(
     action: String,
 ) -> Result<crate::paste::UseOutcome, String> {
     let action = crate::paste::ClipAction::try_from(action.as_str())?;
-    crate::paste::copy_clip_to_clipboard_internal(&app, &clip_id, action).await
+    crate::paste::copy_clip_to_clipboard_internal(
+        &app,
+        &clip_id,
+        action,
+        Some(crate::window::QuickBarSession::opened()?),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -542,12 +548,11 @@ pub async fn copy_plain_text(state: State<'_, AppState>, text: String) -> Result
         .clipboard_use_lock
         .try_lock()
         .map_err(|_| "A clipboard operation is already running".to_string())?;
-    let marker = state.last_copied_by_us.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::paste::write_plain_text_to_system_clipboard(&text, &marker)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let writer =
+        crate::paste::ClipboardWriter::new(&state, Some(crate::window::QuickBarSession::opened()?));
+    tauri::async_runtime::spawn_blocking(move || writer.text(&text))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

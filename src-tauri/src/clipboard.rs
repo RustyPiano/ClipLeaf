@@ -47,6 +47,7 @@ impl CaptureSource {
             .unwrap_or_else(crate::storage::current_timestamp)
     }
 
+    #[cfg(not(windows))]
     fn from_clipboard(sequence: Option<u64>, settings: &Settings) -> Option<Self> {
         let mut source = Self {
             sequence,
@@ -156,11 +157,17 @@ fn read_snapshot_once(
 fn read_clipboard_snapshot(
     clipboard: &mut Clipboard,
 ) -> Result<Option<ClipboardSnapshot>, &'static str> {
+    retry_occupied(|| read_snapshot_once(clipboard))
+}
+
+fn retry_occupied<T>(
+    mut read: impl FnMut() -> Result<T, arboard::Error>,
+) -> Result<T, &'static str> {
     use std::time::Instant;
 
     let deadline = Instant::now() + Duration::from_millis(200);
     loop {
-        match read_snapshot_once(clipboard) {
+        match read() {
             Err(arboard::Error::ClipboardOccupied) => {
                 if Instant::now() + Duration::from_millis(10) >= deadline {
                     log::error!("Clipboard read: ClipboardOccupied");
@@ -174,8 +181,29 @@ fn read_clipboard_snapshot(
     }
 }
 
+#[cfg(any(windows, test))]
+fn read_windows_capture(
+    mut unchanged: impl FnMut() -> bool,
+    mut metadata: impl FnMut() -> Result<Option<CaptureSource>, arboard::Error>,
+    mut read: impl FnMut() -> Result<Option<ClipboardSnapshot>, arboard::Error>,
+) -> Option<(ClipboardSnapshot, CaptureSource)> {
+    retry_occupied(|| {
+        if !unchanged() {
+            return Ok(None);
+        }
+        let Some(source) = metadata()? else {
+            return Ok(None);
+        };
+        Ok(read()?
+            .filter(|_| unchanged())
+            .map(|snapshot| (snapshot, source)))
+    })
+    .ok()?
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn wait_for_clipboard_content(
+    wait_if_empty: bool,
     mut read: impl FnMut() -> Result<Option<ClipboardSnapshot>, &'static str>,
     mut metadata: impl FnMut() -> Option<CaptureSource>,
     mut unchanged: impl FnMut() -> bool,
@@ -183,20 +211,20 @@ fn wait_for_clipboard_content(
     mut wait: impl FnMut(Duration),
 ) -> Option<(ClipboardSnapshot, CaptureSource)> {
     while unchanged() {
+        metadata()?;
+        if let Some(snapshot) = read().ok()? {
+            let source = metadata()?;
+            return unchanged().then_some((snapshot, source));
+        }
+        if !wait_if_empty {
+            break;
+        }
         let remaining = Duration::from_secs(10).saturating_sub(elapsed());
         if remaining.is_zero() {
             log::info!("Clipboard: no recordable format");
             break;
         }
         wait(remaining.min(POLL_INTERVAL));
-        if !unchanged() {
-            return None;
-        }
-        metadata()?;
-        if let Some(snapshot) = read().ok()? {
-            let source = metadata()?;
-            return unchanged().then_some((snapshot, source));
-        }
     }
     None
 }
@@ -248,6 +276,9 @@ pub(crate) fn current_in_history(state: &AppState, empty_only: bool) -> Result<b
             )?;
             CopyMarker::from_payload(ContentType::Image, &processed.content_png)
         }
+        ClipboardSnapshot::Files(paths) => {
+            CopyMarker::from_payload(ContentType::Files, encode_file_paths(&paths).as_bytes())
+        }
         other => snapshot_marker(&other),
     };
     state
@@ -259,11 +290,15 @@ pub(crate) fn current_in_history(state: &AppState, empty_only: bool) -> Result<b
         .map_err(|e| e.to_string())
 }
 
+pub(crate) fn current_text_marker() -> Option<CopyMarker> {
+    let mut clipboard = Clipboard::new().ok()?;
+    let snapshot = read_clipboard_snapshot(&mut clipboard).ok()??;
+    matches!(snapshot, ClipboardSnapshot::Text { .. }).then(|| snapshot_marker(&snapshot))
+}
+
 fn snapshot_marker(snapshot: &ClipboardSnapshot) -> CopyMarker {
     match snapshot {
-        ClipboardSnapshot::Files(paths) => {
-            CopyMarker::from_payload(ContentType::Files, encode_file_paths(paths).as_bytes())
-        }
+        ClipboardSnapshot::Files(paths) => crate::paste::file_marker(paths),
         ClipboardSnapshot::Text { text, .. } => {
             CopyMarker::from_payload(ContentType::Text, text.as_bytes())
         }
@@ -372,10 +407,6 @@ impl ClipboardHandler for Handler {
             owner: resolve_window_candidate(windows_windows.owner),
             foreground: resolve_window_candidate(windows_windows.foreground),
         };
-        let Some(mut source) = CaptureSource::from_clipboard(sequence, &settings) else {
-            return CallbackResult::Next;
-        };
-
         let mut clipboard = match Clipboard::new() {
             Ok(cb) => cb,
             Err(e) => {
@@ -386,41 +417,54 @@ impl ClipboardHandler for Handler {
 
         #[cfg(target_os = "macos")]
         let mut settings = settings;
+        #[cfg(target_os = "macos")]
+        let Some((snapshot, mut source)) = wait_for_clipboard_content(
+            !is_excluded,
+            || read_clipboard_snapshot(&mut clipboard),
+            || {
+                settings = state.settings.get();
+                if settings.capture_paused {
+                    return None;
+                }
+                CaptureSource::from_clipboard(sequence, &settings)
+            },
+            || {
+                let poll = crate::sync::clipboard::Time::now();
+                if sequence != crate::paste::clipboard_sequence()
+                    || generation != state.capture_generation.load(Ordering::SeqCst)
+                {
+                    return false;
+                }
+                self.last_poll.set(poll);
+                true
+            },
+            || time.mono.elapsed(),
+            |delay| {
+                self.remember_front_application();
+                std::thread::sleep(delay);
+            },
+        ) else {
+            return CallbackResult::Next;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            source.detected_at = Some(detected_at);
+        }
+        #[cfg(windows)]
+        let Some((snapshot, mut source)) = read_windows_capture(
+            || sequence == crate::paste::clipboard_sequence(),
+            || read_windows_source(sequence, &settings),
+            || read_snapshot_once(&mut clipboard),
+        ) else {
+            return CallbackResult::Next;
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let Some(mut source) = CaptureSource::from_clipboard(sequence, &settings) else {
+            return CallbackResult::Next;
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
         let snapshot = match read_clipboard_snapshot(&mut clipboard) {
             Ok(Some(snapshot)) if sequence == crate::paste::clipboard_sequence() => snapshot,
-            #[cfg(target_os = "macos")]
-            Ok(None) if !is_excluded => {
-                let Some((snapshot, refreshed)) = wait_for_clipboard_content(
-                    || read_clipboard_snapshot(&mut clipboard),
-                    || {
-                        settings = state.settings.get();
-                        if settings.capture_paused {
-                            return None;
-                        }
-                        CaptureSource::from_clipboard(sequence, &settings)
-                    },
-                    || {
-                        let poll = crate::sync::clipboard::Time::now();
-                        if sequence != crate::paste::clipboard_sequence()
-                            || generation != state.capture_generation.load(Ordering::SeqCst)
-                        {
-                            return false;
-                        }
-                        self.last_poll.set(poll);
-                        true
-                    },
-                    || time.mono.elapsed(),
-                    |delay| {
-                        self.remember_front_application();
-                        std::thread::sleep(delay);
-                    },
-                ) else {
-                    return CallbackResult::Next;
-                };
-                source = refreshed;
-                source.detected_at = Some(detected_at);
-                snapshot
-            }
             _ => return CallbackResult::Next,
         };
         let marker = snapshot_marker(&snapshot);
@@ -916,7 +960,8 @@ pub async fn copy_example(
         .clipboard_use_lock
         .try_lock()
         .map_err(|_| "Clipboard busy")?;
-    let marker = state.last_copied_by_us.clone();
+    let writer =
+        crate::paste::ClipboardWriter::new(&state, Some(crate::window::QuickBarSession::opened()?));
     let generation = state.capture_generation.load(Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let settings = app.state::<AppState>().settings.get();
@@ -941,7 +986,7 @@ pub async fn copy_example(
                     image.as_raw().clone(),
                     settings.max_image_dimension,
                 )?;
-                crate::paste::PreparedClip::image(image).write(&marker, false, || Ok(()))?;
+                writer.clip(crate::paste::PreparedClip::image(image), false)?;
                 if !save_image(
                     &app,
                     processed,
@@ -960,7 +1005,7 @@ pub async fn copy_example(
             None if settings.locale == "zh-CN" => "这是我用 ClipLeaf 复制的第一段文字。",
             None => "This is my first clip in ClipLeaf.",
         };
-        crate::paste::write_plain_text_to_system_clipboard(text, &marker)?;
+        writer.text(text)?;
         let mut saved = false;
         capture_text(text, None, None, source, &settings, |item| {
             saved = save_to_storage(&app, item, generation, None, false);
@@ -1082,23 +1127,20 @@ fn read_clipboard_metadata(source: &mut CaptureSource) -> Result<bool, String> {
     Ok(sensitive)
 }
 
-#[cfg(target_os = "windows")]
-fn read_clipboard_metadata(source: &mut CaptureSource) -> Result<bool, String> {
+#[cfg(windows)]
+fn read_windows_source(
+    sequence: Option<u64>,
+    settings: &Settings,
+) -> Result<Option<CaptureSource>, arboard::Error> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
 
-    const OPEN_ATTEMPTS: u32 = 5;
-
+    let mut source = CaptureSource {
+        sequence,
+        ..Default::default()
+    };
     unsafe {
-        let mut attempt = 1;
-        while let Err(e) = OpenClipboard(HWND(std::ptr::null_mut())) {
-            if attempt == OPEN_ATTEMPTS {
-                return Err(format!("Failed to open the clipboard: {e}"));
-            }
-            attempt += 1;
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-
+        OpenClipboard(HWND(std::ptr::null_mut())).map_err(|_| arboard::Error::ClipboardOccupied)?;
         let exclude = windows_clipboard_format("ExcludeClipboardContentFromMonitorProcessing");
         let include = windows_clipboard_format("CanIncludeInClipboardHistory");
         let marker = if exclude == 0 || include == 0 {
@@ -1122,8 +1164,8 @@ fn read_clipboard_metadata(source: &mut CaptureSource) -> Result<bool, String> {
         .or_else(|| {
             windows_clipboard_data(windows_clipboard_format("HTML Format"), cf_html_source_url)
         });
-        CloseClipboard().map_err(|e| format!("Failed to close clipboard: {e}"))?;
-        marker
+        let closed = CloseClipboard().map_err(|e| format!("Failed to close clipboard: {e}"));
+        Ok(source.checked(closed.and(marker), sequence, settings))
     }
 }
 
@@ -1936,10 +1978,68 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn windows_retries_privacy_past_five_attempts_and_stops_on_new_copy() {
+        let mut attempts = 0;
+        let captured = read_windows_capture(
+            || true,
+            || {
+                attempts += 1;
+                if attempts <= 5 {
+                    return Err(arboard::Error::ClipboardOccupied);
+                }
+                Ok(Some(CaptureSource::default()))
+            },
+            || {
+                Ok(Some(ClipboardSnapshot::Text {
+                    text: "ready".into(),
+                    html: None,
+                }))
+            },
+        );
+        assert!(captured.is_some());
+        let unchanged = Cell::new(true);
+        let skipped = read_windows_capture(
+            || unchanged.get(),
+            || {
+                assert!(unchanged.replace(false));
+                Err(arboard::Error::ClipboardOccupied)
+            },
+            || panic!("read the next copy"),
+        );
+        assert!(skipped.is_none());
+    }
+
+    #[test]
+    fn windows_rechecks_sequence_and_privacy_after_either_read_is_busy() {
+        let checks = Cell::new(0);
+        let mut reads = 0;
+        let result = read_windows_capture(
+            || checks.get() < 3,
+            || {
+                checks.set(checks.get() + 1);
+                if checks.get() == 1 {
+                    return Err(arboard::Error::ClipboardOccupied);
+                }
+                Ok(Some(CaptureSource::default()))
+            },
+            || {
+                reads += 1;
+                if reads == 1 {
+                    return Err(arboard::Error::ClipboardOccupied);
+                }
+                Ok(Some(ClipboardSnapshot::Files(vec!["file".into()])))
+            },
+        );
+        assert!(result.is_none());
+        assert_eq!((checks.get(), reads), (3, 2));
+    }
+
+    #[test]
     fn delayed_content_uses_metadata_read_after_the_snapshot() {
         let elapsed = Cell::new(Duration::ZERO);
         let ready = Cell::new(false);
         let (snapshot, source) = wait_for_clipboard_content(
+            true,
             || {
                 if elapsed.get() < Duration::from_millis(700) {
                     return Ok(None);
@@ -1970,8 +2070,12 @@ mod tests {
     fn changed_sequence_stops_the_wait_before_reading_again() {
         let sequence = Cell::new(1);
         let result = wait_for_clipboard_content(
-            || panic!("read the next copy"),
-            || panic!("read metadata for the next copy"),
+            true,
+            || {
+                assert_eq!(sequence.get(), 1);
+                Ok(None)
+            },
+            || Some(CaptureSource::default()),
             || sequence.get() == 1,
             || Duration::ZERO,
             |_| sequence.set(2),
@@ -1985,6 +2089,7 @@ mod tests {
         let elapsed = Cell::new(Duration::ZERO);
         let mut reads = 0;
         let result = wait_for_clipboard_content(
+            true,
             || {
                 reads += 1;
                 Ok(None)
@@ -1999,16 +2104,17 @@ mod tests {
         );
         assert!(result.is_none());
         assert_eq!(elapsed.get(), Duration::from_secs(10));
-        assert_eq!(reads, 100);
+        assert_eq!(reads, 101);
     }
 
     #[test]
-    fn delayed_privacy_marker_blocks_capture_before_or_after_the_read() {
+    fn first_read_checks_privacy_before_and_after_content() {
         let settings = Settings::default();
         for marked_at in [1, 2] {
             let mut checks = 0;
             let mut reads = 0;
             let result = wait_for_clipboard_content(
+                true,
                 || {
                     reads += 1;
                     Ok(Some(ClipboardSnapshot::Text {

@@ -121,6 +121,7 @@ objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFNumb
 objc2-image-io = { version = "0.3.2", default-features = false, features = ["std", "CGImageDestination", "CGImageMetadata", "CGImageSource", "objc2-core-graphics"] }
 
 [dev-dependencies]
+tauri = { version = "2.13.0", default-features = false, features = ["test"] }
 tokio = { version = "1.54", features = ["test-util"] }
 ra-ap-rustc_lexer = "0.186.0"
 qrcode = { version = "0.14", default-features = false }

@@ -190,6 +190,7 @@
   }
 
   function reportError(error: unknown) {
+    if (error === 'use_cancelled') return;
     toastStore.add(userError(error), 'error');
   }
 

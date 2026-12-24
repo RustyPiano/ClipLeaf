@@ -297,6 +297,10 @@ mod tests {
     #[test]
     fn simulated_paste_recognizes_the_registered_binding_by_parsed_key() {
         assert_eq!(paste_binding(&Settings::default()).unwrap(), None);
+        assert_eq!(
+            paste_binding(&keys("CommandOrControl+V", None, None)).unwrap(),
+            Some(ShortcutAction::Recent)
+        );
         let settings = keys("F6", Some("F7"), Some("cmdorctrl+KeyV"));
         assert_eq!(
             paste_binding(&settings).unwrap(),
