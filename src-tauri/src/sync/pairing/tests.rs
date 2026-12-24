@@ -25,10 +25,10 @@ fn normalize_and_reject_invalid_codes() {
         assert!(matches!(Code::parse(code), Err(Error::InvalidCode)));
     }
     assert!(matches!(
-        Code::parse("4000-0000-0000"),
+        Code::parse("5000-0000-0000"),
         Err(Error::InvalidRelay)
     ));
-    for i in 0..4 {
+    for i in 0..RELAYS.len() {
         let code = Code::generate(i).unwrap();
         let parsed = Code::parse(&code.formatted()).unwrap();
         assert_eq!(code.0, parsed.0);
