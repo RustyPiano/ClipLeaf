@@ -30,6 +30,7 @@ useTauriMock('main', () => {
     capturePaused: true,
     onboardingCompleted: true,
     autoCheckUpdates: true,
+    shareUsageStats: true,
     trayClickOpensQuickbar: false,
     winVOpensQuickbar: false,
     cleanTrackingLinks: false,
@@ -1062,6 +1063,18 @@ test('a reset confirmed while a save is in flight runs after it', async ({ page 
   await expect
     .poll(async () => (await calls(page, 'update_settings')).map((c) => c.args.settings === null))
     .toEqual([false, true]);
+});
+
+test('About shares usage statistics by default and saves only that preference', async ({ page }) => {
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: 'Share usage statistics' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect
+    .poll(() => calls(page, 'update_settings'))
+    .toEqual([{ cmd: 'update_settings', args: { settings: { shareUsageStats: false } } }]);
 });
 
 test('About keeps updates beside the version and groups diagnostic actions', async ({ page }) => {

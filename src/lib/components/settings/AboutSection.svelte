@@ -289,6 +289,22 @@
         bind:checked={() => settings.autoCheckUpdates, (value) => save({ autoCheckUpdates: value })}
       />
     </label>
+
+    <label
+      {@attach highlight(t.shareUsageStats)}
+      class="flex cursor-pointer items-center justify-between gap-4"
+    >
+      <div class="min-w-0 space-y-0.5">
+        <span class="block text-sm font-medium leading-snug text-foreground">
+          {t.shareUsageStats}
+        </span>
+        <p class="text-xs leading-relaxed text-muted-foreground">{t.shareUsageStatsDesc}</p>
+      </div>
+      <Switch
+        id="share-usage-stats"
+        bind:checked={() => settings.shareUsageStats, (value) => save({ shareUsageStats: value })}
+      />
+    </label>
   </div>
 
   <WhatsNew {highlight} onOpen={onOpenFeature} />

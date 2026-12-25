@@ -26,6 +26,7 @@ mod storage;
 mod sync;
 mod tray;
 mod updates;
+mod usage;
 mod window;
 
 use commands::{
@@ -475,6 +476,7 @@ fn main() {
             state.sync.resume(app.handle(),&state.storage);
             settings_update::start_history_expiry(app.handle().clone());
             updates::spawn_periodic_checks(app.handle().clone());
+            usage::spawn_periodic_checks(app.handle().clone());
 
             Ok(())
         })

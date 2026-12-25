@@ -126,6 +126,7 @@
       {/if}
     </div>
   {/if}
+  <p class="mt-4 text-xs leading-relaxed text-muted-foreground">{labels.usageStats}</p>
 {/snippet}
 
 {#snippet footer()}

@@ -268,6 +268,7 @@
     about: [
       [t.checkUpdate, t.installUpdate, t.restartNow, '版本 更新 version update'],
       [t.autoCheckUpdates, t.autoCheckUpdatesDesc],
+      [t.shareUsageStats, t.shareUsageStatsDesc, '统计 隐私 telemetry privacy'],
       [guide[i18n.locale].whatsNew],
       [t.copyDiagnostics],
       [t.openLogs, '日志 log'],

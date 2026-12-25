@@ -13,6 +13,7 @@ useTauriMock('main', () => {
       return {
         autoPaste: w.autoPaste,
         autoCheckUpdates: true,
+        shareUsageStats: true,
         ignoredApps: [],
         maxHistoryItems: 100,
         capturePaused: false,

@@ -91,6 +91,7 @@ pub struct Settings {
     pub capture_paused: bool,
     pub onboarding_completed: bool,
     pub auto_check_updates: bool,
+    pub share_usage_stats: bool,
     pub tray_click_opens_quickbar: bool,
     pub win_v_opens_quickbar: bool,
     pub clean_tracking_links: bool,
@@ -124,6 +125,7 @@ impl Default for Settings {
             capture_paused: false,
             onboarding_completed: true,
             auto_check_updates: true,
+            share_usage_stats: true,
             tray_click_opens_quickbar: false,
             win_v_opens_quickbar: false,
             clean_tracking_links: false,
@@ -403,6 +405,9 @@ impl SettingsManager {
             matches!(&result, Ok((settings, true)) if !settings.onboarding_completed);
         self.apply_load_result(result.map(|(settings, _)| settings))?;
         if first_launch {
+            if let Err(e) = crate::usage::mark_new_install(app) {
+                log::warn!("Failed to record new installation: {e}");
+            }
             if let Err(e) = self.save(app, &self.get()) {
                 log::error!("Failed to record the first launch: {e}");
             }
@@ -417,7 +422,9 @@ impl SettingsManager {
                 Ok(())
             }
             Err(error) => {
-                self.settings.lock().unwrap().capture_paused = true;
+                let mut settings = self.settings.lock().unwrap();
+                settings.capture_paused = true;
+                settings.share_usage_stats = false;
                 Err(error)
             }
         }
