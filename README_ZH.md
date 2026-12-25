@@ -112,7 +112,7 @@ bun tauri dev    # 开发模式
 bun tauri build  # 生产构建
 ```
 
-设计决策见 [docs/adr/](docs/adr/)。
+检查命令和开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，设计决策见 [docs/adr/](docs/adr/)。
 
 </details>
 

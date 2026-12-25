@@ -112,7 +112,7 @@ bun tauri dev    # development
 bun tauri build  # production build
 ```
 
-See [docs/adr/](docs/adr/) for design decisions.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and conventions, and [docs/adr/](docs/adr/) for design decisions.
 
 </details>
 

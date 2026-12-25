@@ -4,7 +4,7 @@
 
 ## macOS 自动检查
 
-构建独立的 ClipLeaf QA。测试使用 `app.clipleaf.nativeqa` 的数据库，辅助功能权限需授予终端和 QA 应用。
+按 [CONTRIBUTING.md](../../CONTRIBUTING.md) 的命令构建独立的 ClipLeaf QA。测试使用 `app.clipleaf.nativeqa` 的数据库，辅助功能权限需授予终端和 QA 应用。
 
 ```sh
 python3 -B scripts/native-qa/run.py "$PWD/src-tauri/target/release/bundle/macos/ClipLeaf QA.app"

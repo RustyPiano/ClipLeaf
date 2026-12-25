@@ -26,7 +26,6 @@ src-tauri/gen/
 *.sln
 *.sw?
 
-
 .DS_Store
 .DS_Store?
 ._*
