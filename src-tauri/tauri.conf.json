@@ -91,7 +91,14 @@
     },
     "macOS": {
       "frameworks": [],
-      "minimumSystemVersion": "13.3"
+      "minimumSystemVersion": "13.3",
+      "dmg": {
+        "background": "macos/dmg-background.tiff",
+        "windowPosition": { "x": 390, "y": 200 },
+        "windowSize": { "width": 660, "height": 400 },
+        "appPosition": { "x": 170, "y": 180 },
+        "applicationFolderPosition": { "x": 475, "y": 180 }
+      }
     }
   },
   "plugins": {
