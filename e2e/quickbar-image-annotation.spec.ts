@@ -9,24 +9,76 @@ import {
 
 useQuickbarMock();
 
-test.describe('image annotation', () => {
-  const editor = (page: Page) => page.locator('section[aria-label="Annotate"]');
-  const ready = async (page: Page) => {
-    await expect(editor(page).locator('footer')).not.toHaveAttribute('inert');
-    await expect(editor(page)).toHaveCSS('transform', 'none');
-  };
-  async function drag(page: Page, x = 200, y = 170, right = 400, bottom = 300) {
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(right, bottom, { steps: 5 });
-    await page.mouse.up();
-  }
+const editor = (page: Page) => page.locator('section[aria-label="Annotate"]');
+const ready = async (page: Page) => {
+  await expect(editor(page).locator('footer')).not.toHaveAttribute('inert');
+  await expect(editor(page)).toHaveCSS('transform', 'none');
+};
+async function drag(page: Page, x = 200, y = 170, right = 400, bottom = 300) {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(right, bottom, { steps: 5 });
+  await page.mouse.up();
+}
 
+async function selectImage(page: Page, width: number, height: number) {
+  await page.evaluate(
+    ([width, height]) => (window as any).annotationImage(width, height),
+    [width, height]
+  );
+  const input = page.getByRole('combobox');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+}
+
+test('screenshots cover 4K export at original resolution without selection handles', async ({
+  page,
+}, info) => {
+  await selectImage(page, 3840, 2160);
+  await page.keyboard.press('Control+e');
+  await ready(page);
+  await drag(page);
+  await page.keyboard.press('4');
+  await page.mouse.click(220, 210);
+  await page.keyboard.insertText('Review');
+  await page.keyboard.press('Enter');
+  const image = page.locator('aside .img-checkerboard img:visible');
+  await expect(image).toHaveJSProperty('naturalWidth', 3840);
+  const previous = (await image.getAttribute('src'))!;
+  const shown = await page.evaluateHandle(() => {
+    const widths: number[] = [];
+    const track = () => {
+      const el = document.querySelector<HTMLImageElement>('aside .img-checkerboard img.block');
+      if (el) widths.push(el.naturalWidth);
+      requestAnimationFrame(track);
+    };
+    track();
+    return widths;
+  });
+  await page.route('**/clip/image/clip-2?*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.fallback();
+  });
+  await page.keyboard.press('Control+s');
+  await expect(editor(page)).toHaveCount(0);
+  await expect(image).not.toHaveAttribute('src', previous);
+  expect(await shown.evaluate((widths) => [...new Set(widths)])).toEqual([3840]);
+  expect(
+    await image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])
+  ).toEqual([3840, 2160]);
+  const { at } = (await calls(page, 'save_annotation'))[0].args.document.shapes[1];
+  const pixel = await image.evaluate((el: HTMLImageElement, at) => {
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.drawImage(el, -Math.round(at.x), -Math.round(at.y));
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+  }, at);
+  expect(pixel).toEqual([255, 255, 255, 255]);
+  await image.screenshot({ path: info.outputPath('annotation-4k.png') });
+});
+
+test.describe('image annotation', () => {
   test.beforeEach(async ({ page }) => {
-    await page.evaluate(() => (window as any).annotationImage(640, 416));
-    const input = page.getByRole('combobox');
-    await input.press('ArrowDown');
-    await input.press('ArrowDown');
+    await selectImage(page, 640, 416);
   });
 
   test.describe('kept open', () => {
@@ -279,50 +331,6 @@ test.describe('image annotation', () => {
     );
     expect(result).toEqual({ width: crop.width, height: crop.height, opaque: true });
     expect(await calls(page, 'paste_clip')).toEqual([]);
-  });
-
-  test('screenshots cover 4K export at original resolution without selection handles', async ({
-    page,
-  }, info) => {
-    await page.evaluate(() => (window as any).annotationImage(3840, 2160));
-    await page.keyboard.press('Control+e');
-    await ready(page);
-    await drag(page);
-    await page.keyboard.press('4');
-    await page.mouse.click(220, 210);
-    await page.keyboard.insertText('Review');
-    await page.keyboard.press('Enter');
-    const image = page.locator('aside .img-checkerboard img:visible');
-    const previous = (await image.getAttribute('src'))!;
-    const shown = await page.evaluateHandle(() => {
-      const widths: number[] = [];
-      const track = () => {
-        const el = document.querySelector<HTMLImageElement>('aside .img-checkerboard img.block');
-        if (el) widths.push(el.naturalWidth);
-        requestAnimationFrame(track);
-      };
-      track();
-      return widths;
-    });
-    await page.route('**/clip/image/clip-2?*', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await route.fallback();
-    });
-    await page.keyboard.press('Control+s');
-    await expect(editor(page)).toHaveCount(0);
-    await expect(image).not.toHaveAttribute('src', previous);
-    expect(await shown.evaluate((widths) => [...new Set(widths)])).toEqual([3840]);
-    expect(
-      await image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])
-    ).toEqual([3840, 2160]);
-    const { at } = (await calls(page, 'save_annotation'))[0].args.document.shapes[1];
-    const pixel = await image.evaluate((el: HTMLImageElement, at) => {
-      const ctx = document.createElement('canvas').getContext('2d')!;
-      ctx.drawImage(el, -Math.round(at.x), -Math.round(at.y));
-      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
-    }, at);
-    expect(pixel).toEqual([255, 255, 255, 255]);
-    await image.screenshot({ path: info.outputPath('annotation-4k.png') });
   });
 
   test('reopens the saved document, cancels a drag, and removes the last mark', async ({

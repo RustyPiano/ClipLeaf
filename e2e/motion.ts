@@ -77,6 +77,13 @@ export async function record(
         return `${name} on ${target?.localName}.${target?.classList} ${animation.currentTime}/${end} ${animation.playState} x${animation.playbackRate}`;
       }
 
+      function hold(animation: Animation, time: number) {
+        held.add(animation);
+        seen.add(animation);
+        animation.playbackRate = 0;
+        animation.currentTime = time;
+      }
+
       function advance() {
         const active = new Set(document.getAnimations().filter(finite));
         for (const animation of held) {
@@ -88,10 +95,7 @@ export async function record(
         for (const animation of active) {
           const time = Number(animation.currentTime);
           if (!held.has(animation)) {
-            held.add(animation);
-            animation.playbackRate = 0;
-            animation.currentTime = frames.length && !seen.has(animation) ? 0 : time;
-            seen.add(animation);
+            hold(animation, frames.length && !seen.has(animation) ? 0 : time);
             continue;
           }
           const end = Number(animation.effect!.getComputedTiming().endTime);
@@ -158,6 +162,8 @@ export async function record(
         try {
           const frame: Frame = {};
           for (const [name, selector] of Object.entries(targets)) frame[name] = sample(selector);
+          for (const animation of document.getAnimations().filter(finite))
+            if (!seen.has(animation)) hold(animation, 0);
           frames.push(frame);
           if (frames.length === 1) begin();
           const state = JSON.stringify(frame);
