@@ -200,6 +200,7 @@
             id={item.id}
             version={item.imageVersion}
             original={full?.imageVersion === item.imageVersion}
+            {loading}
             alt={imageTextBody(lines) || item.label || t.image}
             onShow={show}
             onFail={onReady}

@@ -292,12 +292,29 @@ test.describe('image annotation', () => {
     await page.mouse.click(220, 210);
     await page.keyboard.insertText('Review');
     await page.keyboard.press('Enter');
+    const image = page.locator('aside .img-checkerboard img:visible');
+    const previous = (await image.getAttribute('src'))!;
+    const shown = await page.evaluateHandle(() => {
+      const widths: number[] = [];
+      const track = () => {
+        const el = document.querySelector<HTMLImageElement>('aside .img-checkerboard img.block');
+        if (el) widths.push(el.naturalWidth);
+        requestAnimationFrame(track);
+      };
+      track();
+      return widths;
+    });
+    await page.route('**/clip/image/clip-2?*', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.fallback();
+    });
     await page.keyboard.press('Control+s');
     await expect(editor(page)).toHaveCount(0);
-    const image = page.locator('aside .img-checkerboard img:visible');
-    await expect
-      .poll(() => image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight]))
-      .toEqual([3840, 2160]);
+    await expect(image).not.toHaveAttribute('src', previous);
+    expect(await shown.evaluate((widths) => [...new Set(widths)])).toEqual([3840]);
+    expect(
+      await image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])
+    ).toEqual([3840, 2160]);
     const { at } = (await calls(page, 'save_annotation'))[0].args.document.shapes[1];
     const pixel = await image.evaluate((el: HTMLImageElement, at) => {
       const ctx = document.createElement('canvas').getContext('2d')!;
