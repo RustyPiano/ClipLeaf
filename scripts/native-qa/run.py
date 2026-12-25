@@ -114,7 +114,7 @@ def main():
             subprocess.run(['open', str(bundle)], check=True)
             wait(lambda: ctl('panel', QA).strip() == 'true', 'Reopening the app did not show QuickBar')
             app_type = subprocess.check_output(['lsappinfo', 'info', '-only', 'ApplicationType', QA], text=True)
-            if 'type="UIElement"' not in app_type:
+            if '"UIElement"' not in app_type:
                 raise AssertionError(f'Expected UIElement after reopening the app, got {app_type}')
             ctl('key', QA if front(QA) else TARGET, 53)
             wait(lambda: ctl('panel', QA).strip() == 'false', 'Esc did not close the reopened QuickBar')
