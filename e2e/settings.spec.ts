@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectMotion, record } from './motion';
 import { calls, expectFixedWindow, expectInternalScroll, useTauriMock } from './tauri-mock';
 
 useTauriMock('main', () => {
@@ -494,46 +495,28 @@ test('tray disclosure stays still on press and reverses from its current height'
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await openSettings(page);
   const toggle = page.getByRole('button', { name: /^(Menu bar icon|Tray menu)$/ });
-  const textX = () => toggle.locator('span').evaluate((node) => node.getBoundingClientRect().x);
+  const id = await toggle.getAttribute('aria-controls');
+  const panel = '#' + id;
+  const button = `button[aria-controls="${id}"]`;
   await toggle.hover();
-  const x = await textX();
-  await page.mouse.down();
-  await toggle.evaluate(() => new Promise(requestAnimationFrame));
-  expect(await textX()).toBe(x);
-  await page.mouse.up();
-
-  const sample = (reverseAt = 0) =>
-    toggle.evaluate(async (button: HTMLButtonElement, reverseAt) => {
-      const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
-      const heights: number[] = [];
-      let turn = -1;
-      if (reverseAt) button.click();
-      const start = performance.now();
-      do {
-        await new Promise(requestAnimationFrame);
-        const height = panel.getBoundingClientRect().height;
-        heights.push(height);
-        if (reverseAt && turn < 0 && height >= reverseAt) {
-          turn = heights.length - 1;
-          button.click();
-        }
-      } while (performance.now() - start < 300 || panel.getAnimations().length);
-      return { heights, turn };
-    }, reverseAt);
-
-  const { heights } = await sample();
-  const full = heights.at(-1)!;
-  expect(heights.some((height) => height > 0 && height < full)).toBe(true);
-  expect(heights).toEqual([...heights].sort((a, b) => a - b));
-  await toggle.click();
+  const press = await record(page, { title: button + ' span' }, () => page.mouse.down());
+  expectMotion(press, { title: 'still' });
+  const opening = await record(page, { panel }, () => page.mouse.up());
+  expectMotion(opening, { panel: 'smooth' });
+  const full = opening.frames.at(-1)!.panel.height;
+  expect(opening.frames.some(({ panel }) => panel.height > 0 && panel.height < full)).toBe(true);
+  expectMotion(await record(page, { panel }, () => toggle.click()), { panel: 'smooth' });
   await expect(page.locator('#tray-text-length')).toBeHidden();
-  const { heights: reversed, turn } = await sample(full / 2);
-  expect(turn).toBeGreaterThanOrEqual(0);
-  expect(reversed[turn]).toBeLessThan(full);
-  const closing = reversed.slice(turn);
-  expect(closing).toEqual([...closing].sort((a, b) => b - a));
-  expect(closing.some((height) => height > 0 && height < closing[0])).toBe(true);
-  expect(closing.at(-1)).toBe(0);
+  const reversed = await record(page, { panel }, () => toggle.click(), {
+    reverse: { target: 'panel', height: full / 2, click: button },
+  });
+  expectMotion(reversed, { panel: 'smooth' });
+  const closing = reversed.frames.slice(reversed.turn!);
+  expect(closing[0].panel.height).toBeLessThan(full);
+  expect(
+    closing.some(({ panel }) => panel.height > 0 && panel.height < closing[0].panel.height)
+  ).toBe(true);
+  expect(reversed.frames.at(-1)!.panel.height).toBe(0);
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const slider = page.locator('#tray-text-length');
   await slider.evaluate((node) => node.focus());
@@ -942,31 +925,34 @@ test('a closing dialog releases focus and input while it fades out', async ({ pa
   await openSettings(page);
   const reset = page.getByRole('button', { name: 'Reset', exact: true });
   await reset.focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('alertdialog')).toBeVisible();
-  const closing = await page.evaluate(async () => {
-    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
-    const frame = () => new Promise(requestAnimationFrame);
-    const cancel = [...dialog.querySelectorAll('button')].find(
-      (button) => button.textContent!.trim() === 'Cancel'
-    )!;
-    while (dialog.getAnimations({ subtree: true }).length) await frame();
-    cancel.click();
-    await new Promise((resolve) => setTimeout(resolve));
-    const box = dialog.getBoundingClientRect();
-    const state = {
-      open: dialog.open,
-      focus: document.activeElement!.textContent!.trim(),
-      blocks: dialog.contains(document.elementFromPoint(box.width / 2, box.height / 2)),
-    };
-    let fading = false;
-    while (dialog.isConnected) {
-      fading ||= dialog.offsetHeight > 0 && Number(getComputedStyle(dialog).opacity) < 1;
-      await frame();
-    }
-    return { ...state, fading };
+  const targets = { dialog: 'dialog', card: 'dialog .settings-dialog' };
+  const opening = await record(page, targets, () => page.keyboard.press('Enter'));
+  expectMotion(opening, { dialog: 'smooth', card: 'smooth' });
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  const closing = await record(page, targets, async () => {
+    const state = await dialog
+      .getByRole('button', { name: 'Cancel' })
+      .evaluate(async (button: HTMLButtonElement) => {
+        const dialog = button.closest('dialog')!;
+        button.click();
+        await new Promise((resolve) => setTimeout(resolve));
+        const box = dialog.getBoundingClientRect();
+        return {
+          open: dialog.open,
+          focus: document.activeElement!.textContent!.trim(),
+          blocks: dialog.contains(document.elementFromPoint(box.width / 2, box.height / 2)),
+        };
+      });
+    expect(state).toEqual({ open: false, focus: 'Reset', blocks: false });
   });
-  expect(closing).toEqual({ open: false, focus: 'Reset', blocks: false, fading: true });
+  expectMotion(closing, { dialog: 'smooth', card: 'smooth' });
+  expect(
+    closing.frames.some(
+      ({ dialog }) => dialog.height > 0 && dialog.opacity > 0 && dialog.opacity < 1
+    )
+  ).toBe(true);
+  await expect(page.locator('dialog')).toHaveCount(0);
 });
 
 test('migration dialog focuses Cancel, Escape cancels and screenshots cover backup deletion', async ({

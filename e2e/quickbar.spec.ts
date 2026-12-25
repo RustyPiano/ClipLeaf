@@ -1989,7 +1989,11 @@ test('What’s new opens each feature from the dialog and from About', async ({ 
   const about = async () => {
     await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'about'));
     await page.locator('.settings-sheet').getByRole('button', { name: 'What’s new' }).click();
-    await expect(page.locator('.settings-sheet h3').first()).toBeVisible();
+    const panel = page.locator('.settings-sheet .panel');
+    await panel.evaluate((node) =>
+      Promise.all(node.getAnimations().map((animation) => animation.finished))
+    );
+    await expect(panel.locator('li h3').first()).toBeVisible();
   };
   await about();
   await expect(page.locator('.settings-sheet li h3')).toHaveText(titles);
