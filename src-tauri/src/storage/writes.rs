@@ -44,6 +44,23 @@ impl ClipStorage {
         self.insert_capture(conn, item, max_history_items, None)
     }
 
+    pub(super) fn find_duplicate<T>(
+        conn: &Connection,
+        item: &ClipItem,
+        content_hash: &str,
+        phone: Option<&str>,
+        read: impl FnOnce(&rusqlite::Row<'_>) -> Result<T>,
+    ) -> Result<Option<T>> {
+        conn.prepare_cached(
+            "SELECT id, coalesce(copied_at > ?3, 0), source_app, source_url, source_device IS NOT ?4, is_pinned
+             FROM clips WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2
+             ORDER BY timestamp DESC LIMIT 1",
+        )?.query_row(
+            params![content_hash, item.content_type.as_db_value(), item.copied_at, phone],
+            read,
+        ).optional()
+    }
+
     fn insert_capture(
         &self,
         conn: &Connection,
@@ -53,22 +70,15 @@ impl ClipStorage {
     ) -> Result<(Option<String>, Vec<String>)> {
         let content_hash = hash_bytes(&item.content);
 
-        let existing = conn
-            .query_row(
-                "SELECT id, coalesce(copied_at > ?3, 0), source_app, source_url, source_device IS NOT ?4 FROM clips
-                 WHERE remote_files IS NULL AND content_hash = ?1 AND content_type = ?2
-                 ORDER BY timestamp DESC
-                 LIMIT 1",
-                params![content_hash, item.content_type.as_db_value(), item.copied_at, phone],
-                |row| Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, bool>(4)?,
-                )),
-            )
-            .optional()?;
+        let existing = Self::find_duplicate(conn, item, &content_hash, phone, |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, bool>(4)?,
+            ))
+        })?;
 
         let existing_id = if let Some((id, older, app, url, device_changed)) = existing {
             log::debug!(
@@ -185,7 +195,7 @@ impl ClipStorage {
         Ok(changed)
     }
 
-    fn write_label(
+    pub(super) fn write_label(
         &self,
         conn: &Connection,
         id: &str,
@@ -288,6 +298,19 @@ impl ClipStorage {
             .ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
 
+    pub(super) fn pin_at(&self, db: &Connection, id: &str, position: i32) -> Result<bool> {
+        let changed = db
+            .prepare_cached(
+                "UPDATE clips SET is_pinned = 1, pin_order = ?1 WHERE id = ?2 AND is_pinned = 0",
+            )?
+            .execute(params![position, id])?
+            > 0;
+        if changed && self.paired {
+            sync::stamp_local(db, id, Change::Pin)?;
+        }
+        Ok(changed)
+    }
+
     pub fn batch_update_pin(
         &self,
         ids: &[String],
@@ -312,14 +335,8 @@ impl ClipStorage {
         let changed_total = if is_pinned {
             let mut next_order = self.first_pin_position(&tx, ids.len(), false)?;
             let mut changed = 0;
-            let mut stmt = tx.prepare(
-                "UPDATE clips SET is_pinned = 1, pin_order = ?1 WHERE id = ?2 AND is_pinned = 0",
-            )?;
             for id in ids {
-                if stmt.execute(params![next_order, id])? > 0 {
-                    if self.paired {
-                        sync::stamp_local(&tx, id, Change::Pin)?;
-                    }
+                if self.pin_at(&tx, id, next_order)? {
                     next_order = next_order
                         .checked_add(1)
                         .ok_or(rusqlite::Error::InvalidQuery)?;
@@ -447,12 +464,16 @@ impl ClipStorage {
         count: usize,
         skip_pending: bool,
     ) -> Result<i32> {
-        let mut last: i32 = db.query_row(
-            "SELECT coalesce(max(pin_order),0) FROM clips
-             WHERE is_pinned=1 AND (NOT ?1 OR id NOT IN (SELECT id FROM sync_pending))",
-            [skip_pending],
-            |row| row.get(0),
-        )?;
+        let mut last: i32 = db
+            .query_row(
+                "SELECT coalesce(pin_order, ?2) FROM clips
+                 WHERE is_pinned=1 AND (NOT ?1 OR id NOT IN (SELECT id FROM sync_pending))
+                 ORDER BY pin_order IS NULL DESC, pin_order DESC LIMIT 1",
+                params![skip_pending, sync::MAX_PIN_ORDER],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
         let full = || super::string_to_rusqlite_error("Too many favorites".into());
         let count = i32::try_from(count).map_err(|_| full())?;
         if last > sync::MAX_PIN_ORDER - count {
@@ -654,19 +675,23 @@ impl ClipStorage {
         Ok(())
     }
 
+    pub(super) fn history_cutoff(days: u16) -> Option<f64> {
+        (days != 0).then(|| current_timestamp() - f64::from(days) * 86400.0)
+    }
+
     pub fn count_expired(&self, days: u16) -> Result<usize> {
-        if days == 0 {
+        let Some(cutoff) = Self::history_cutoff(days) else {
             return Ok(0);
-        }
+        };
         self.conn.query_row(
             "SELECT COUNT(*) FROM clips WHERE is_pinned = 0 AND timestamp < ?1",
-            [current_timestamp() - f64::from(days) * 86400.0],
+            [cutoff],
             |row| row.get(0),
         )
     }
 
     pub fn trim_history(&self, limit: usize, days: u16) -> Result<Vec<String>> {
-        let cutoff = (days != 0).then(|| current_timestamp() - f64::from(days) * 86400.0);
+        let cutoff = Self::history_cutoff(days);
         let tx = self.conn.unchecked_transaction()?;
         let removed = self.prune_history_with_conn(&tx, limit, cutoff)?;
         tx.commit()?;

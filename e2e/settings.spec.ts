@@ -91,6 +91,20 @@ useTauriMock('main', () => {
     if (cmd === 'choose_settings_path')
       return args.purpose === 'location' ? '/qa/new-data' : '/qa/favorites.json';
     if (cmd === 'export_favorites') return { exported: 3, skipped: 2 };
+    if (cmd === 'find_ecopaste') {
+      if (w.holdFind) await new Promise<void>((resolve) => (w.finishFind = resolve));
+      if (w.unsupportedEco) throw new Error('Unsupported EcoPaste database version 3');
+      return w.ecoSource ?? null;
+    }
+    if (cmd === 'import_ecopaste') {
+      if (w.ecoFail) throw new Error('Write failed');
+      w.emitTestEvent('ecopaste-import-progress', { completed: 320, total: 1234 });
+      if (w.holdEco) await new Promise<void>((resolve) => (w.finishEco = resolve));
+      return w.holdEco
+        ? { imported: 320, existing: 0, skipped: 0, unreadable: 0, stopped: true }
+        : { imported: 1200, existing: 31, skipped: 3, unreadable: 3, stopped: false };
+    }
+    if (cmd === 'stop_ecopaste_import') return w.finishEco();
     if (cmd === 'count_expired_clips') return 2;
     if (cmd === 'get_diagnostics') return 'ClipLeaf diagnostics';
     if (cmd === 'get_storage_usage') {
@@ -1887,6 +1901,156 @@ test('paste previous shortcut records, rejects duplicates and clears', async ({ 
       { previousShortcut: 'F10' },
       { previousShortcut: null },
     ]);
+});
+
+test('storage hides EcoPaste without a source and reports unknown versions', async ({ page }) => {
+  await openSettings(page);
+  const storage = page.getByRole('button', { name: 'Storage', exact: true });
+  await storage.click();
+  await expect.poll(async () => (await calls(page, 'find_ecopaste')).length).toBe(1);
+  await expect(page.getByText('Import from EcoPaste')).toHaveCount(0);
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+  await page.evaluate(() => ((window as any).unsupportedEco = true));
+  await storage.click();
+  await expect(page.getByText('Unsupported EcoPaste database version.')).toBeVisible();
+});
+
+test('storage shows EcoPaste capacity and stops after committed progress', async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.settings.locale = 'zh-CN';
+    w.ecoSource = { total: 1234, favorites: 50, recent: 800, limited: true };
+    w.holdEco = true;
+  });
+  await openSettings(page);
+  await page.getByRole('button', { name: '存储', exact: true }).click();
+  const row = page.getByRole('region', { name: '从 EcoPaste 导入' });
+  await expect(row.getByRole('status')).toHaveText(
+    '将导入收藏和最近的 800 条，历史上限可在“记录”页调整'
+  );
+  await row.scrollIntoViewIfNeeded();
+  const height = () => row.evaluate((el) => el.getBoundingClientRect().height);
+  const initial = await height();
+  await page.screenshot({ path: info.outputPath('settings-ecopaste.png') });
+  await row.getByRole('button', { name: '导入' }).click();
+  await expect(row.getByRole('status')).toHaveText('正在导入 320 / 1,234');
+  expect(await height()).toBe(initial);
+  await row.getByRole('button', { name: '停止' }).click();
+  await expect(row.getByRole('status')).toHaveText('已停止，已导入 320 条');
+  expect(await height()).toBe(initial);
+  expect(await calls(page, 'stop_ecopaste_import')).toHaveLength(1);
+});
+
+test('storage retries failed EcoPaste import and distinguishes existing and unreadable items', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 480, height: 560 });
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.ecoSource = { total: 1234, favorites: 50, recent: 1150, limited: false };
+    w.ecoFail = true;
+  });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Storage', exact: true }).click();
+  const row = page.getByRole('region', { name: 'Import from EcoPaste' });
+  const action = row.getByRole('button', { name: 'Import', exact: true });
+  await expect(row.getByRole('status')).toHaveText('Found 1,234 items');
+  await settleMotion(page);
+  const height = () => row.evaluate((el) => el.getBoundingClientRect().height);
+  const initial = await height();
+  await action.click();
+  await expect(row.getByRole('status')).toHaveText('Import failed. Try again.');
+  expect(await height()).toBe(initial);
+  await page.evaluate(() => ((window as any).ecoFail = false));
+  await action.click();
+  await expect(row.getByRole('status')).toHaveText(
+    'Imported 1,200, 31 already in ClipLeaf, 3 unreadable'
+  );
+  expect(await height()).toBe(initial);
+});
+
+async function settleMotion(page: Page) {
+  await page.waitForFunction(
+    () =>
+      !document.getAnimations().some((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+  );
+}
+
+test.describe('EcoPaste import motion', () => {
+  test.use({ reducedMotion: 'no-preference' });
+
+  for (const locale of ['zh-CN', 'en'] as const) {
+    for (const width of [510, 820]) {
+      test(`stays in place through retry, import and stop (${locale}, ${width})`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 600 });
+        await page.addInitScript((locale) => {
+          const w = window as any;
+          w.settings.locale = locale;
+          w.unsupportedEco = true;
+          w.holdEco = true;
+        }, locale);
+        await openSettings(page);
+        const zh = locale === 'zh-CN';
+        await page.getByRole('button', { name: zh ? '存储' : 'Storage', exact: true }).click();
+        const name = zh ? '从 EcoPaste 导入' : 'Import from EcoPaste';
+        const section = `section[aria-label="${name}"]`;
+        const row = page.getByRole('region', { name });
+        await expect(row.getByRole('status')).toBeVisible();
+        await row.scrollIntoViewIfNeeded();
+        await settleMotion(page);
+        const targets = { title: section + ' h3', button: section + ' button' };
+
+        await page.evaluate(() => Object.assign(window as any, { holdFind: true }));
+        const checking = await record(page, targets, () => row.getByRole('button').click());
+        expectMotion(checking, { title: 'still', button: 'still' });
+        await row.getByRole('button').click();
+        expect(await calls(page, 'find_ecopaste')).toHaveLength(2);
+        const found = await record(page, targets, () =>
+          page.evaluate(() => {
+            const w = window as any;
+            w.unsupportedEco = false;
+            w.ecoSource = { total: 1234, favorites: 50, recent: 1184, limited: false };
+            w.finishFind();
+          })
+        );
+        expectMotion(found, { title: 'still', button: 'still' });
+        await expect(row.getByRole('status')).toContainText('1,234');
+        await settleMotion(page);
+
+        const importing = await record(page, targets, () =>
+          row.getByRole('button', { name: zh ? '导入' : 'Import', exact: true }).click()
+        );
+        expectMotion(importing, { title: 'still', button: 'still' });
+        const stop = row.getByRole('button', { name: zh ? '停止' : 'Stop', exact: true });
+        const position = await stop.boundingBox();
+        const stopping = await record(page, { title: targets.title }, () => stop.click());
+        expectMotion(stopping, { title: 'still' });
+        expect(await row.getByRole('button').boundingBox()).toEqual(position);
+        await expect(row.getByRole('status')).toContainText('320');
+      });
+    }
+  }
+
+  test('says so when a retry finds nothing', async ({ page }) => {
+    await page.addInitScript(() => ((window as any).unsupportedEco = true));
+    await openSettings(page);
+    await page.getByRole('button', { name: 'Storage', exact: true }).click();
+    const row = page.getByRole('region', { name: 'Import from EcoPaste' });
+    await expect(row).toBeVisible();
+    await row.scrollIntoViewIfNeeded();
+    await settleMotion(page);
+    await page.evaluate(() => ((window as any).unsupportedEco = false));
+    const section = 'section[aria-label="Import from EcoPaste"]';
+    const film = await record(page, { title: section + ' h3', button: section + ' button' }, () =>
+      row.getByRole('button', { name: 'Re-check' }).click()
+    );
+    expectMotion(film, { title: 'still', button: 'still' });
+    await expect(row.getByRole('status')).toHaveText('Nothing to import.');
+  });
 });
 
 test('storage image cleanup shows breakdown, disables empty ranges, cleans with progress and refreshes', async ({

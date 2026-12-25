@@ -1,5 +1,6 @@
 pub(crate) mod annotations;
 pub(crate) mod clip_images;
+pub(crate) mod ecopaste;
 mod edit;
 mod favorites;
 mod fts;
@@ -46,7 +47,7 @@ pub enum ContentType {
 }
 
 impl ContentType {
-    fn as_db_value(&self) -> &str {
+    fn as_db_value(&self) -> &'static str {
         match self {
             ContentType::Text => "text",
             ContentType::Image => "image",

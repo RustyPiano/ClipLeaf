@@ -1,13 +1,23 @@
 <script lang="ts" module>
   import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
+  import type { EcoPasteSource, EcoPasteProgress, EcoPasteResult } from '$lib/types';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { userError } from '$lib/utils/user-error';
   import type { CleanupSelection, ImageCleanup } from '$lib/types';
 
   let cleaningImages = $state(false);
+  let ecoSource = $state.raw<EcoPasteSource | null>(null);
+  let ecoProgress = $state.raw<EcoPasteProgress | null>(null);
+  let ecoResult = $state.raw<EcoPasteResult | null>(null);
+  let ecoError = $state<'ecoReadFailed' | 'ecoFailed' | 'ecoUnsupported' | 'ecoMissing' | null>(
+    null
+  );
+  let stopping = $state(false);
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { expand } from '$lib/motion';
   import Button from '$lib/components/ui/Button.svelte';
   import Radio from '$lib/components/ui/Radio.svelte';
@@ -62,10 +72,108 @@
 
   const optionRequests = new RequestSequencer();
   const usageRequests = new RequestSequencer();
+  const ecoRequests = new RequestSequencer();
   let usageError = $state('');
   let usage = $state<StorageUsage | null>(null);
   let backups = $state.raw<BackupFile[]>([]);
-  let busy = $state(false);
+  let runningTask = $state(false);
+  let checkingEco = false;
+  const importing = $derived(ecoProgress !== null);
+  const ecoAction = $derived(importing ? labels.ecoStop : ecoSource ? labels.ecoImport : t.recheck);
+  const busy = $derived(runningTask || importing);
+  const number = $derived(new Intl.NumberFormat(i18n.locale));
+  const ecoMeasure = $derived.by(() => {
+    const count = number.format(ecoSource?.total ?? 99999);
+    return (
+      labels.ecoStopped +
+      labels.ecoDone(count) +
+      labels.ecoExisting(count) +
+      labels.ecoUnreadable(count) +
+      labels.ecoSkipped(count)
+    );
+  });
+  const ecoDescription = $derived.by(() => {
+    if (ecoSource?.limited)
+      return ecoSource.recent ? labels.ecoLimited(number.format(ecoSource.recent)) : labels.ecoFull;
+    return ecoSource ? labels.ecoFound(number.format(ecoSource.total)) : '';
+  });
+  const ecoStatus = $derived.by(() => {
+    if (ecoError) return labels[ecoError];
+    if (ecoProgress)
+      return labels.ecoProgress(
+        number.format(ecoProgress.completed),
+        number.format(ecoProgress.total)
+      );
+    if (!ecoResult) return ecoDescription;
+    const { stopped, imported, existing, unreadable, skipped } = ecoResult;
+    return (
+      (stopped ? labels.ecoStopped : '') +
+      labels.ecoDone(number.format(imported)) +
+      (existing ? labels.ecoExisting(number.format(existing)) : '') +
+      (unreadable ? labels.ecoUnreadable(number.format(unreadable)) : '') +
+      (skipped > unreadable ? labels.ecoSkipped(number.format(skipped - unreadable)) : '')
+    );
+  });
+
+  onMount(() => {
+    if (!importing) void findEcoPaste();
+    return () => {
+      ecoRequests.next();
+    };
+  });
+
+  async function findEcoPaste() {
+    if (checkingEco) return;
+    const request = ecoRequests.next();
+    checkingEco = true;
+    let source: EcoPasteSource | null = null;
+    let error: typeof ecoError = null;
+    try {
+      source = await invoke<EcoPasteSource | null>('find_ecopaste');
+    } catch (err) {
+      error = String(err).includes('Unsupported EcoPaste') ? 'ecoUnsupported' : 'ecoReadFailed';
+    }
+    if (!ecoRequests.isCurrent(request)) return;
+    ecoError = error ?? (!source && ecoError ? 'ecoMissing' : null);
+    ecoSource = source;
+    ecoResult = null;
+    checkingEco = false;
+  }
+
+  async function importEcoPaste() {
+    if (!ecoSource) return findEcoPaste();
+    if (busy || cleaningImages) return;
+    ecoProgress = { completed: 0, total: ecoSource.total };
+    ecoResult = null;
+    ecoError = null;
+    let unlisten;
+    try {
+      unlisten = await listen<EcoPasteProgress>('ecopaste-import-progress', ({ payload }) => {
+        if (ecoProgress) ecoProgress = payload;
+      });
+      if (stopping) {
+        ecoResult = { imported: 0, existing: 0, skipped: 0, unreadable: 0, stopped: true };
+        return;
+      }
+      ecoResult = await invoke<EcoPasteResult>('import_ecopaste');
+    } catch (err) {
+      ecoError = String(err).includes('Unsupported EcoPaste') ? 'ecoUnsupported' : 'ecoFailed';
+    } finally {
+      unlisten?.();
+      ecoProgress = null;
+      stopping = false;
+    }
+  }
+
+  async function stopEcoPaste() {
+    stopping = true;
+    try {
+      await invoke('stop_ecopaste_import');
+    } catch (err) {
+      stopping = false;
+      toastStore.add(userError(err), 'error');
+    }
+  }
 
   let cleanupError = $state('');
   let cleanupResult = $state.raw<ImageCleanup | null>(null);
@@ -110,7 +218,7 @@
   const hasCleanableImages = $derived(!!cleanupOptions?.some((opt) => opt.images > 0));
 
   $effect(() => {
-    if (!cleaningImages) void refresh();
+    if (!cleaningImages && !importing) void refresh();
   });
 
   export async function refresh() {
@@ -130,13 +238,13 @@
 
   async function run(task: () => Promise<void>, failure: keyof typeof t) {
     if (busy || cleaningImages) return;
-    busy = true;
+    runningTask = true;
     try {
       await task();
     } catch (err) {
       toastStore.add(userError(err, failure), 'error');
     } finally {
-      busy = false;
+      runningTask = false;
       await refresh();
     }
   }
@@ -613,7 +721,7 @@
             size="sm"
             class="rounded-lg"
             onclick={changeDataLocation}
-            disabled={changingDataPath || loadingDataPath || !currentDataPath}
+            disabled={importing || changingDataPath || loadingDataPath || !currentDataPath}
           >
             <SwapLabel value={changingDataPath} class="gap-1.5">
               {#if changingDataPath}
@@ -691,9 +799,57 @@
       </div>
     </section>
   {/if}
+
+  {#if ecoSource || ecoError}
+    <section in:expand class="flex items-center justify-between gap-3" aria-label={labels.ecoTitle}>
+      <div class="min-w-0 flex-1 space-y-0.5">
+        <h3 class="text-sm font-medium leading-snug text-foreground">{labels.ecoTitle}</h3>
+        <div
+          class="eco-status grid text-xs leading-relaxed tabular-nums text-muted-foreground"
+          data-description={ecoDescription}
+          data-measure={ecoMeasure}
+        >
+          <span
+            class="col-start-1 row-start-1"
+            class:text-destructive={ecoError && ecoError !== 'ecoMissing'}
+            role="status"
+          >
+            {ecoStatus}
+          </span>
+        </div>
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        class="min-w-24 shrink-0 gap-1.5 rounded-lg"
+        disabled={importing ? stopping : busy || cleaningImages || changingDataPath}
+        onclick={importing ? stopEcoPaste : importEcoPaste}
+      >
+        <SwapLabel value={ecoAction} class="gap-1.5">
+          {#if importing}
+            <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          {:else if ecoSource}
+            <Download class="h-3.5 w-3.5" aria-hidden="true" />
+          {/if}
+          {ecoAction}
+        </SwapLabel>
+      </Button>
+    </section>
+  {/if}
 </div>
 
 <style>
+  .eco-status::before,
+  .eco-status::after {
+    content: attr(data-description);
+    grid-area: 1 / 1;
+    visibility: hidden;
+  }
+
+  .eco-status::after {
+    content: attr(data-measure);
+  }
+
   .thumbs {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
