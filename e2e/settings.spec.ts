@@ -1362,6 +1362,7 @@ test.describe('Devices', () => {
     await input.fill('Office2');
     await input.press('Enter');
     await page.waitForFunction(() => !!(window as any).finishRename);
+    await expect(input).not.toBeFocused();
     await page.keyboard.press('Escape');
     await rename('MacBook Pro');
     await expect(input).toBeEditable();

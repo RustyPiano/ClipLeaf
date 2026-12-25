@@ -149,9 +149,13 @@ export function followHeight(node: HTMLElement, enabled = () => true) {
     animation = undefined;
     node.style.removeProperty('overflow');
   }
+  function yieldToContent() {
+    if (!animation) return;
+    if (isResizing(content)) release();
+    else requestAnimationFrame(yieldToContent);
+  }
   const sizes = new ResizeObserver(() => {
     height = content.offsetHeight;
-    if (animation && isResizing(content)) release();
   });
   const changes = new MutationObserver(() => {
     const next = content.offsetHeight;
@@ -168,6 +172,7 @@ export function followHeight(node: HTMLElement, enabled = () => true) {
       easing: motionEasing('--qb-ease-resize'),
     });
     animation.onfinish = release;
+    requestAnimationFrame(yieldToContent);
   });
   sizes.observe(content);
   changes.observe(content, {

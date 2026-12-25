@@ -99,6 +99,7 @@ export async function record(
             held.delete(animation);
             animation.currentTime = end - 0.01;
             animation.playbackRate = 1;
+            animation.play();
           }
         }
       }
