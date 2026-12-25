@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" viewBox="0 0 660 400">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbf9f5" />
+      <stop offset="1" stop-color="#f4efe6" />
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#fbe6c8" />
+      <stop offset="1" stop-color="#fdf3e3" />
+    </linearGradient>
+    <linearGradient id="vein" gradientUnits="userSpaceOnUse" x1="248" y1="0" x2="350" y2="0">
+      <stop offset="0" stop-color="#f59300" stop-opacity="0.3" />
+      <stop offset="0.65" stop-color="#f59300" />
+    </linearGradient>
+  </defs>
+  <rect width="660" height="400" fill="url(#paper)" />
+  <path d="M363 204 C363 126 419 76 497 76 H569 Q587 76 587 94 V172 C587 250 531 304 453 304 H381 Q363 304 363 286 Z" fill="url(#leaf)" />
+  <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M248 194 C270 166 310 158 349 182" stroke="url(#vein)" />
+    <path d="M340.5 166.5 L349.5 182.3 L331.5 184.8" stroke="#f59300" />
+  </g>
+</svg>

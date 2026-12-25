@@ -39,6 +39,7 @@ jobs:
     env:
       CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,6 +106,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" src-tauri/target/release/bundle/dmg/*.dmg
+          test -s "$RUNNER_TEMP/dmg/.DS_Store"
+          test -s "$RUNNER_TEMP/dmg/.background/dmg-background.tiff"
           cp -R "$RUNNER_TEMP/dmg/ClipLeaf Preview.app" /Applications/
           sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags) VALUES ('kTCCServiceAccessibility', 'app.clipleaf.preview', 0, 2, 4, 1, 0, 'UNUSED', 0);"
           python3 -B scripts/native-qa/run.py "/Applications/ClipLeaf Preview.app"
