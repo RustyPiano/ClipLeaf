@@ -299,19 +299,8 @@ fn main() {
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
     builder
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            log::info!("Second app instance launch detected; showing QuickBar");
             let app_for_main = app.clone();
-            if let Err(e) = app.run_on_main_thread(move || {
-                if let Some(state) = app_for_main.try_state::<AppState>() {
-                    if let Err(e) = window::show_quickbar(
-                        &app_for_main,
-                        &state.quickbar_foreground_window,
-                        &state.quickbar_panel,
-                    ) {
-                        log::error!("Failed to show QuickBar for second-instance launch: {e}");
-                    }
-                }
-            }) {
+            if let Err(e) = app.run_on_main_thread(move || window::reopen_quickbar(&app_for_main)) {
                 log::error!("Failed to schedule QuickBar for second-instance launch: {e}");
             }
         }))
@@ -613,6 +602,10 @@ fn main() {
         .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Reopen { .. }) {
+                window::reopen_quickbar(app);
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<phone::Service>().shutdown();
                 if let Some(state) = app.try_state::<AppState>() {

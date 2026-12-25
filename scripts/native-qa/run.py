@@ -111,6 +111,15 @@ def main():
             if ctl('panel', QA).strip() == 'true':
                 ctl('key', TARGET, 9, 'cmd', 'shift')
                 check_dismissed()
+            subprocess.run(['open', str(bundle)], check=True)
+            wait(lambda: ctl('panel', QA).strip() == 'true', 'Reopening the app did not show QuickBar')
+            app_type = subprocess.check_output(['lsappinfo', 'info', '-only', 'ApplicationType', QA], text=True)
+            if 'type="UIElement"' not in app_type:
+                raise AssertionError(f'Expected UIElement after reopening the app, got {app_type}')
+            ctl('key', QA if front(QA) else TARGET, 53)
+            wait(lambda: ctl('panel', QA).strip() == 'false', 'Esc did not close the reopened QuickBar')
+            wait(lambda: front(TARGET), 'TextEdit did not regain foreground after Esc')
+            results.append({'reopen': True})
 
         def captured(value):
             with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as conn:
