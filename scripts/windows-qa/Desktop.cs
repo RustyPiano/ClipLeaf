@@ -111,6 +111,13 @@ public static class Desktop
         throw new Exception("No window named " + title);
     }
 
+    public static System.Windows.Rect Bounds(string title)
+    {
+        Rect32 rect;
+        GetWindowRect(Windows().First(window => Title(window) == title), out rect);
+        return new System.Windows.Rect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
+    }
+
     static AutomationElement Named(AutomationElement root, Func<string, bool> matches)
     {
         foreach (AutomationElement element in root.FindAll(TreeScope.Descendants, Condition.TrueCondition))

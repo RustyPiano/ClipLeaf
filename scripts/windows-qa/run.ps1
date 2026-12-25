@@ -23,6 +23,9 @@ function Until($condition, $message) {
 }
 function DragIn($name, $expected) {
   $x, $y = Center ([Desktop]::Find($name, 15000))
+  DragFrom $x $y $name $expected
+}
+function DragFrom($x, $y, $name, $expected) {
   [Desktop]::Move($x, $y)
   [Desktop]::Press()
   [Desktop]::Glide($x, $y, ($x + 40), ($y + 10), 6)
@@ -136,7 +139,9 @@ try {
   Start-Sleep 2
   Start-Process $App
   $card = 'Pocket'
-  DragIn 'Words kept in history' 'Pocket, *'
+  $null = [Desktop]::Find('Words kept in history', 10000)
+  $bar = [Desktop]::Bounds('ClipLeaf QuickBar')
+  DragFrom ([int]$bar.X + 150) ([int]$bar.Y + 121) 'history' 'Pocket, *'
   $x, $y = Center ([Desktop]::InPocket($id, 'Pocket, *', 5000))
   [Desktop]::Move($x, $y)
   $x, $y = Center ([Desktop]::InPocket($id, 'Close', 5000))
