@@ -2279,6 +2279,10 @@ test('holding a dragged card at the edge scrolls through the whole selection', a
   await page.mouse.down();
   await page.mouse.move(box.x + 32, box.y + box.height - 2, { steps: 5 });
   await expect(cards.locator('.card').last()).toContainText('Keep common actions');
+  await expect
+    .poll(() => cards.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThan(1);
+  await expect(cards.locator('.card').last()).toContainText('Keep common actions');
   await page.mouse.up();
   await expect(cards.locator('.lift')).toHaveCount(0);
   await expect(cards.locator('.card').last()).toBeInViewport();

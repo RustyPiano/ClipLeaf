@@ -1,5 +1,6 @@
 <script lang="ts">
   import { expand, followHeight, motionDuration } from '$lib/motion';
+  import { flushSync } from 'svelte';
   import { flip } from 'svelte/animate';
   import StitchPreview from './StitchPreview.svelte';
   import TemplateFields from './TemplateFields.svelte';
@@ -125,7 +126,10 @@
     if (from < 0 || to === from || to < 0 || to >= order.length || busy) return;
     order.splice(from, 1);
     order.splice(to, 0, id);
+    const { scrollTop } = cards;
     selectionStore.reorder(order);
+    flushSync();
+    cards.scrollTop = scrollTop;
   }
 
   function begin(event: PointerEvent, id: string, index: number) {
