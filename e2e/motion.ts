@@ -29,6 +29,7 @@ export async function record(
     async ({ targets, settle, timeout, reverse }) => {
       const frames: Frame[] = [];
       const held = new Set<Animation>();
+      const seen = new WeakSet<Animation>();
       const ids = new WeakMap<Element, number>();
       let nextId = 1;
       let turn: number | null = null;
@@ -89,7 +90,8 @@ export async function record(
           if (!held.has(animation)) {
             held.add(animation);
             animation.playbackRate = 0;
-            animation.currentTime = time;
+            animation.currentTime = frames.length && !seen.has(animation) ? 0 : time;
+            seen.add(animation);
             continue;
           }
           const end = Number(animation.effect!.getComputedTiming().endTime);
