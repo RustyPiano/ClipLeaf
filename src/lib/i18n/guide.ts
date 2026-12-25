@@ -1,6 +1,6 @@
 import { isLinux } from '$lib/utils/platform';
 
-export type FeatureId = 'phone' | 'sync' | 'image' | 'split' | 'previous';
+export type FeatureId = 'pocket' | 'phone' | 'sync' | 'image' | 'split' | 'previous';
 type Feature = { id: FeatureId; title: string; description: string; action?: string };
 
 const zh = {
@@ -9,8 +9,17 @@ const zh = {
   shortcutFailed: '无法使用当前快捷键',
   changeShortcut: '更改快捷键',
   whatsNew: '新功能',
-  whatsNewTitle: 'ClipLeaf 3.0 新功能',
+  whatsNewTitle: 'ClipLeaf 新功能',
   features: [
+    ...(isLinux
+      ? []
+      : [
+          {
+            id: 'pocket',
+            title: '口袋',
+            description: '拖着东西晃一晃，口袋就会打开。文件、图片和链接都能先放进去，再一起拖走。',
+          },
+        ]),
     {
       id: 'phone',
       title: '连接手机',
@@ -56,8 +65,18 @@ const en: typeof zh = {
   shortcutFailed: 'Shortcut unavailable',
   changeShortcut: 'Change shortcut',
   whatsNew: 'What’s new',
-  whatsNewTitle: 'What’s new in ClipLeaf 3.0',
+  whatsNewTitle: 'What’s new in ClipLeaf',
   features: [
+    ...(isLinux
+      ? []
+      : [
+          {
+            id: 'pocket' as const,
+            title: 'Pocket',
+            description:
+              'Shake what you’re dragging to open Pocket. Drop in files, images, and links, then drag them out together.',
+          },
+        ]),
     {
       id: 'phone',
       title: 'Connect phone',

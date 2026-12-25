@@ -10,6 +10,7 @@
   import { Check } from 'lucide-svelte';
   import type { HighlightSetting, SettingsUpdateResult } from '$lib/types';
   import { expand } from '$lib/motion';
+  import PocketDemo from './PocketDemo.svelte';
   import Button from './ui/Button.svelte';
   import Dialog from './ui/Dialog.svelte';
   import SwapLabel from './ui/SwapLabel.svelte';
@@ -76,16 +77,20 @@
     {#each labels.features as { id, title, description, action } (id)}
       <li class="grid grid-cols-[clamp(8rem,40%,12rem)_minmax(0,1fr)] items-center gap-4">
         <div class="overflow-hidden rounded-lg border border-border">
-          {#each ['light', 'dark'] as const as theme (theme)}
-            <img
-              src={picture(id, theme)}
-              alt=""
-              width="560"
-              height="350"
-              loading="lazy"
-              class={['h-auto w-full', theme]}
-            />
-          {/each}
+          {#if id === 'pocket'}
+            <PocketDemo />
+          {:else}
+            {#each ['light', 'dark'] as const as theme (theme)}
+              <img
+                src={picture(id, theme)}
+                alt=""
+                width="560"
+                height="350"
+                loading="lazy"
+                class={['h-auto w-full', theme]}
+              />
+            {/each}
+          {/if}
         </div>
         <div class="min-w-0">
           <h3 class="text-sm font-semibold">{title}</h3>

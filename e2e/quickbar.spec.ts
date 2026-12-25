@@ -1963,13 +1963,14 @@ async function openNews(page: Page) {
   await page.evaluate(() => localStorage.setItem('last-run-version', '2.8.0'));
   await page.reload();
   await page.getByRole('button', { name: 'What’s new' }).click();
-  return page.getByRole('dialog', { name: 'What’s new in ClipLeaf 3.0' });
+  return page.getByRole('dialog', { name: 'What’s new in ClipLeaf' });
 }
 
 test('What’s new opens each feature from the dialog and from About', async ({ page }) => {
   const dialog = await openNews(page);
   const linux = await page.evaluate(() => /linux/i.test(navigator.userAgent));
   const titles = [
+    ...(linux ? [] : ['Pocket']),
     'Connect phone',
     'Sync computers',
     linux ? 'Image annotations' : 'Image text and annotations',
