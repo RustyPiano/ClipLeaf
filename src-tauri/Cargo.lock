@@ -572,6 +572,7 @@ version = "2.10.1"
 dependencies = [
  "arboard",
  "auto-launch",
+ "block2 0.6.2",
  "chrono",
  "clipboard-master",
  "core-graphics 0.25.0",

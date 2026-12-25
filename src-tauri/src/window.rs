@@ -12,7 +12,7 @@ pub const QUICKBAR_HIDDEN_EVENT: &str = "quickbar-hidden";
 const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 
 static QUICKBAR_BLURRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 static LAST_EXTERNAL_FOREGROUND: std::sync::atomic::AtomicIsize =
     std::sync::atomic::AtomicIsize::new(0);
 
@@ -42,11 +42,26 @@ pub fn setup_windows(app: &AppHandle) -> Result<(), String> {
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
     setup_quickbar_macos(&quickbar)?;
     setup_quickbar_windows(&quickbar)?;
+    #[cfg(target_os = "macos")]
+    watch_foreground_app();
     register_quickbar_events(&quickbar);
 
     register_settings_events(&get_window(app, SETTINGS_WINDOW_LABEL)?);
 
     Ok(())
+}
+
+pub(crate) fn reopen_quickbar(app: &AppHandle) {
+    let Some(state) = app.try_state::<crate::AppState>() else {
+        return;
+    };
+    if let Err(error) = show_quickbar(
+        app,
+        &state.quickbar_foreground_window,
+        &state.quickbar_panel,
+    ) {
+        log::error!("Failed to reopen QuickBar: {error}");
+    }
 }
 
 pub fn show_quickbar(
@@ -580,6 +595,47 @@ fn remember_foreground_window(store: &ForegroundWindowStore) {
 }
 
 #[cfg(target_os = "macos")]
+fn watch_foreground_app() {
+    use objc2_app_kit::{
+        NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
+        NSWorkspaceDidActivateApplicationNotification,
+    };
+    use objc2_foundation::{NSNotification, NSOperationQueue};
+    use std::ptr::NonNull;
+    use std::sync::atomic::Ordering;
+
+    let own_pid = std::process::id() as i32;
+    if let Some(pid) = frontmost_app_pid().filter(|&pid| pid > 0 && pid != own_pid) {
+        LAST_EXTERNAL_FOREGROUND.store(pid as isize, Ordering::Relaxed);
+    }
+    let callback = block2::RcBlock::new(move |event: NonNull<NSNotification>| {
+        let Some(value) = (unsafe { event.as_ref() })
+            .userInfo()
+            .and_then(|info| info.objectForKey(unsafe { NSWorkspaceApplicationKey }))
+        else {
+            return;
+        };
+        let Some(running) = value.downcast_ref::<NSRunningApplication>() else {
+            return;
+        };
+        let pid = running.processIdentifier();
+        if pid > 0 && pid != own_pid && frontmost_app_pid() == Some(pid) {
+            LAST_EXTERNAL_FOREGROUND.store(pid as isize, Ordering::Relaxed);
+        }
+    });
+    unsafe {
+        let _observer = NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+                Some(&NSOperationQueue::mainQueue()),
+                &callback,
+            );
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn remember_foreground_window(store: &ForegroundWindowStore) {
     use objc2_app_kit::NSWorkspace;
 
@@ -591,7 +647,10 @@ fn remember_foreground_window(store: &ForegroundWindowStore) {
 
     let pid = front.processIdentifier();
     if pid == std::process::id() as i32 {
-        log::debug!("ClipLeaf is already frontmost; keeping previous paste target");
+        let last = LAST_EXTERNAL_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed);
+        if last != 0 {
+            *store.lock().unwrap() = Some(last);
+        }
         return;
     }
 
