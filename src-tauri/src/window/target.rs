@@ -35,7 +35,12 @@ pub(super) fn watch(app: &AppHandle) {
     };
     use objc2_foundation::{NSNotification, NSOperationQueue};
     use std::ptr::NonNull;
+    use std::sync::atomic::Ordering;
 
+    let own_pid = std::process::id() as i32;
+    if let Some(pid) = super::frontmost_app_pid().filter(|&pid| pid > 0 && pid != own_pid) {
+        super::LAST_EXTERNAL_FOREGROUND.store(pid as isize, Ordering::Relaxed);
+    }
     let handle = app.clone();
     let callback = block2::RcBlock::new(move |event: NonNull<NSNotification>| {
         let Some(value) = (unsafe { event.as_ref() })
@@ -48,9 +53,10 @@ pub(super) fn watch(app: &AppHandle) {
             return;
         };
         let pid = running.processIdentifier();
-        if pid <= 0 || pid == std::process::id() as i32 || super::frontmost_app_pid() != Some(pid) {
+        if pid <= 0 || pid == own_pid || super::frontmost_app_pid() != Some(pid) {
             return;
         }
+        super::LAST_EXTERNAL_FOREGROUND.store(pid as isize, Ordering::Relaxed);
         if super::window_pinned() {
             record(&handle, pid as isize);
         } else if let Err(error) = dismiss_on_app_switch(&handle, pid) {

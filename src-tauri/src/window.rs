@@ -207,7 +207,7 @@ pub fn save_destination(
 }
 
 static QUICKBAR_BLURRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 static LAST_EXTERNAL_FOREGROUND: std::sync::atomic::AtomicIsize =
     std::sync::atomic::AtomicIsize::new(0);
 
@@ -257,6 +257,22 @@ pub fn setup_windows(app: &AppHandle) -> Result<(), String> {
     target::watch(app)?;
 
     Ok(())
+}
+
+pub(crate) fn reopen_quickbar(app: &AppHandle) {
+    if TEMPORARY_HOLD.load(Ordering::SeqCst) || WINDOW_HELD.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(state) = app.try_state::<crate::AppState>() else {
+        return;
+    };
+    if let Err(error) = show_quickbar(
+        app,
+        &state.quickbar_foreground_window,
+        &state.quickbar_panel,
+    ) {
+        log::error!("Failed to reopen QuickBar: {error}");
+    }
 }
 
 pub fn show_quickbar(
@@ -1003,7 +1019,10 @@ fn remember_foreground_window(store: &ForegroundWindowStore) {
     };
 
     if pid == std::process::id() as i32 {
-        log::debug!("ClipLeaf is already frontmost; keeping previous paste target");
+        let last = LAST_EXTERNAL_FOREGROUND.load(Ordering::Relaxed);
+        if last != 0 {
+            *store.lock().unwrap() = Some(last);
+        }
         return;
     }
 
