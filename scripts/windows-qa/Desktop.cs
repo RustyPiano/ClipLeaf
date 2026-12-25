@@ -36,7 +36,38 @@ public static class Desktop
 
     public static readonly List<string> Seen = new List<string>();
 
+    delegate void EventProc(IntPtr hook, uint kind, IntPtr window, int target, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, EventProc proc, uint process, uint thread, uint flags);
+    static EventProc listener;
+
     static Desktop() { SetProcessDPIAware(); }
+
+    public static void Listen()
+    {
+        listener = (hook, kind, window, target, child, thread, time) =>
+        {
+            var line = "event " + kind + " " + ClassOf(window) + " thread " + thread;
+            lock (Seen) Seen.Add(line);
+        };
+        var pump = new Thread(() =>
+        {
+            SetWinEventHook(8, 15, IntPtr.Zero, listener, 0, 0, 0);
+            Application.Run();
+        });
+        pump.IsBackground = true;
+        pump.SetApartmentState(ApartmentState.STA);
+        pump.Start();
+        Thread.Sleep(300);
+    }
+
+    static void Drain(string label)
+    {
+        lock (Seen)
+        {
+            foreach (var line in Seen) Console.WriteLine(label + " " + line);
+            Seen.Clear();
+        }
+    }
 
     static string ClassOf(IntPtr window)
     {
@@ -84,6 +115,7 @@ public static class Desktop
         }
         Release();
         Thread.Sleep(400);
+        Drain(label);
     }
 
     public static System.Windows.Rect Find(string name, int timeout)

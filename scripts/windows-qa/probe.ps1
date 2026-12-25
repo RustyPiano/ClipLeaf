@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $references = 'System', 'System.Core', 'System.Drawing', 'System.Windows.Forms', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase'
 Add-Type -Path "$PSScriptRoot/Desktop.cs" -ReferencedAssemblies $references
 New-Item -ItemType Directory -Force $Out | Out-Null
+[Desktop]::Listen()
 
 function Center($rect) { return [int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2) }
 
