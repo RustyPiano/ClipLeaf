@@ -38,6 +38,7 @@ use windows::Win32::{
 };
 
 pub const WINDOW_LABEL: &str = "pocket";
+const CREATING_MS: u64 = 50;
 const FADE_MS: u64 = 200;
 const LAYOUT_MS: u64 = 500;
 const DRAG_END_MS: u64 = 250;
@@ -65,6 +66,8 @@ struct Pocket {
     phone_took: bool,
     copying: bool,
     notices: u64,
+    creating: bool,
+    dragging: bool,
     state: PocketState,
 }
 
@@ -192,6 +195,8 @@ pub(super) fn start(app: &AppHandle, config: Config) -> tauri::Result<()> {
         phone_took: false,
         copying: false,
         notices: 0,
+        creating: false,
+        dragging: false,
         state: PocketState {
             revision: 0,
             visit: 0,
@@ -269,7 +274,10 @@ fn pocket_window() -> Result<isize, String> {
     if let Some(window) = existing {
         return Ok(window);
     }
-    let created = window::floating_window(&app, WINDOW_LABEL, place::WIDTH, place::HEIGHT, true)?;
+    with(|pocket| pocket.creating = true);
+    let created = window::floating_window(&app, WINDOW_LABEL, place::WIDTH, place::HEIGHT, true);
+    with(|pocket| pocket.creating = false);
+    let created = created?;
     let handle = created.hwnd().map_err(|e| e.to_string())?.0;
     transfer::receive(HWND(handle), Rc::new(Drops))?;
     let handle = handle as isize;
@@ -277,28 +285,39 @@ fn pocket_window() -> Result<isize, String> {
     Ok(handle)
 }
 
+fn creating() -> bool {
+    with(|pocket| pocket.creating).unwrap_or(false)
+}
+
 fn drag_signal(signal: Signal) {
     match signal {
         Signal::Started => {
+            with(|pocket| pocket.dragging = true);
+            if creating() {
+                return;
+            }
             if let Err(error) = pocket_window() {
                 log::error!("Create Pocket: {error}");
             }
         }
         Signal::Shaken(point) => summon(point),
-        Signal::Ended => run_after(DRAG_END_MS, || {
-            let empty = change(|pocket| {
-                if pocket.state.send != PocketSend::Ready || pocket.state.notice.is_some() {
-                    return false;
+        Signal::Ended => {
+            with(|pocket| pocket.dragging = false);
+            run_after(DRAG_END_MS, || {
+                let empty = change(|pocket| {
+                    if pocket.state.send != PocketSend::Ready || pocket.state.notice.is_some() {
+                        return false;
+                    }
+                    if !OWN_DRAG.load(Ordering::SeqCst) {
+                        pocket.set_phone_shown(false);
+                    }
+                    pocket.items.is_empty()
+                });
+                if empty == Some(true) {
+                    dismiss();
                 }
-                if !OWN_DRAG.load(Ordering::SeqCst) {
-                    pocket.set_phone_shown(false);
-                }
-                pocket.items.is_empty()
             });
-            if empty == Some(true) {
-                dismiss();
-            }
-        }),
+        }
     }
 }
 
@@ -333,6 +352,12 @@ fn open_at(window: isize, card: (f64, f64), screen: &Screen, from_left: bool) {
 }
 
 fn summon(point: POINT) {
+    if with(|pocket| pocket.dragging) != Some(true) {
+        return;
+    }
+    if creating() {
+        return run_after(CREATING_MS, move || summon(point));
+    }
     let window = match pocket_window() {
         Ok(window) => window,
         Err(error) => return log::error!("Open Pocket: {error}"),
@@ -650,24 +675,29 @@ pub fn finished(_app: &AppHandle, id: &str, success: bool) {
 }
 
 pub fn recover(_app: &AppHandle) {
-    run(|| {
-        let items: Vec<Item> = change(|pocket| {
-            let mut items = std::mem::take(&mut pocket.last);
-            items.retain(Item::is_available);
-            items
-        })
-        .unwrap_or_default();
-        if items.is_empty() {
-            return;
-        }
-        if let Err(error) = open_in_corner() {
-            with(|pocket| pocket.last = items);
-            return log::error!("Recover Pocket: {error}");
-        }
-        change(|pocket| {
-            pocket.touch();
-            pocket.add(items, None, None);
-        });
+    run(recover_last);
+}
+
+fn recover_last() {
+    if creating() {
+        return run_after(CREATING_MS, recover_last);
+    }
+    let items: Vec<Item> = change(|pocket| {
+        let mut items = std::mem::take(&mut pocket.last);
+        items.retain(Item::is_available);
+        items
+    })
+    .unwrap_or_default();
+    if items.is_empty() {
+        return;
+    }
+    if let Err(error) = open_in_corner() {
+        with(|pocket| pocket.last = items);
+        return log::error!("Recover Pocket: {error}");
+    }
+    change(|pocket| {
+        pocket.touch();
+        pocket.add(items, None, None);
     });
 }
 
@@ -694,6 +724,9 @@ pub fn receive(_app: &AppHandle, phone: &str, path: &str, image: bool) {
 }
 
 fn arrive(item: Item, phone: String) {
+    if creating() {
+        return run_after(CREATING_MS, move || arrive(item, phone));
+    }
     let untouched = with(|pocket| pocket.untouched()).unwrap_or(false);
     if let Err(error) = open_in_corner() {
         return log::error!("Show phone item in Pocket: {error}");
@@ -722,15 +755,20 @@ fn arrive(item: Item, phone: String) {
     });
 }
 
-fn drag_picture(items: &[Item], scale: f64) -> Option<Picture> {
-    let picture = items.last()?.picture.as_ref()?;
+fn drag_picture(items: &[Item], scale: f64) -> Picture {
+    let blank = files::blank_page();
+    let picture = items
+        .iter()
+        .rev()
+        .find_map(|item| item.picture.as_deref())
+        .unwrap_or(&blank);
     let (width, height) = picture.image.dimensions();
     let ratio = PICTURE_SIDE * scale / f64::from(width.max(height));
     let size = |value: u32| ((f64::from(value) * ratio).round() as u32).max(1);
-    Some(Picture {
+    Picture {
         image: image::imageops::thumbnail(&picture.image, size(width), size(height)),
         paper: picture.paper,
-    })
+    }
 }
 
 fn drag_items(ids: Vec<String>) {
@@ -775,7 +813,7 @@ fn drag_items(ids: Vec<String>) {
         pocket.state.dragged = ids.clone();
         pocket.set_phone_shown(true);
     });
-    let dropped = transfer::drag(&data, drag_picture(&chosen, scale).as_ref());
+    let dropped = transfer::drag(&data, &drag_picture(&chosen, scale));
     OWN_DRAG.store(false, Ordering::SeqCst);
     let empty = change(|pocket| {
         pocket.state.dragged.clear();

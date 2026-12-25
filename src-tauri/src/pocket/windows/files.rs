@@ -120,6 +120,17 @@ impl Picture {
     }
 }
 
+pub fn blank_page() -> Picture {
+    let mut image = image::RgbaImage::from_pixel(160, 196, image::Rgba([255, 255, 255, 235]));
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        let line = (24..172).contains(&y) && (y - 24) % 24 < 6;
+        if line && (18..142).contains(&x) {
+            *pixel = image::Rgba([190, 190, 194, 255]);
+        }
+    }
+    Picture { image, paper: true }
+}
+
 fn pixels(bitmap: HBITMAP) -> Option<image::RgbaImage> {
     let mut info = BITMAP::default();
     let mut header = BITMAPINFO {

@@ -48,11 +48,28 @@ Set-Content "$folder/source/drag-me.txt" 'pocket'
 Copy-Item "$PSScriptRoot/../../src-tauri/icons/128x128@2x.png" "$folder/picture.png"
 Set-Content "$folder/page.html" '<!doctype html><title>Pocket page</title><body style="font:24px sans-serif"><img src="picture.png" width="160" alt="Pocket picture"><p><a href="https://example.org/pocket">Pocket link</a></p><p>Plain words for a selection test</p></body>'
 
+function StopApp() {
+  Get-Process clipleaf, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep 3
+}
+
+$name = [IO.Path]::GetFileNameWithoutExtension($App)
+StopApp
+Start-Process $App
+Start-Sleep 12
+StopApp
+Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
+$settings = "$env:APPDATA/app.clipleaf.preview/settings.json"
+$saved = Get-Content $settings -Raw | ConvertFrom-Json
+$saved.settings.onboardingCompleted = $true
+[IO.File]::WriteAllText($settings, ($saved | ConvertTo-Json -Depth 20))
+
 $process = Start-Process $App -PassThru
 $id = $process.Id
 $card = 'Pocket'
 try {
   Start-Sleep 12
+  Check (-not $process.HasExited) 'ClipLeaf starts'
   [Desktop]::HideOthers($id)
   $address = "file:///$("$folder/page.html".Replace('\', '/').Replace(' ', '%20'))"
   Start-Process msedge.exe "--no-first-run --force-renderer-accessibility --user-data-dir=`"$folder/edge`" $address"
@@ -114,6 +131,19 @@ try {
   Shot 'taken'
   Get-ChildItem "$folder/taken" | ForEach-Object { "$($_.Name) $($_.Length)" }
   Check (Test-Path "$folder/taken/drag-me.txt") 'the original file arrives'
+
+  Set-Clipboard 'Words kept in history'
+  Start-Sleep 2
+  Start-Process $App
+  $card = 'Pocket'
+  DragIn 'Words kept in history' 'Pocket, *'
+  $x, $y = Center ([Desktop]::InPocket($id, 'Pocket, *', 5000))
+  [Desktop]::Move($x, $y)
+  $x, $y = Center ([Desktop]::InPocket($id, 'Close', 5000))
+  [Desktop]::Move($x, $y)
+  [Desktop]::Press()
+  [Desktop]::Release()
+  Until { -not [Desktop]::PocketVisible($id) } 'the close button closes Pocket'
   Check (-not $process.HasExited) 'ClipLeaf is still running'
 } catch {
   Shot 'failed'

@@ -108,8 +108,8 @@ fn show_image(data: &IDataObject, picture: &Picture) -> windows::core::Result<()
     }
 }
 
-pub fn drag(data: &IDataObject, picture: Option<&Picture>) -> bool {
-    if let Some(Err(error)) = picture.map(|picture| show_image(data, picture)) {
+pub fn drag(data: &IDataObject, picture: &Picture) -> bool {
+    if let Err(error) = show_image(data, picture) {
         log::warn!("Pocket drag image: {error}");
     }
     let last = Rc::new(Cell::new(DROPEFFECT_NONE));

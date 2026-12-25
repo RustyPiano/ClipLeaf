@@ -131,7 +131,7 @@ public static class Desktop
             if (window != IntPtr.Zero)
             {
                 var root = AutomationElement.FromHandle(window);
-                var found = Named(root, text => text == name);
+                var found = Named(root, text => name.EndsWith("*") ? text.StartsWith(name.TrimEnd('*')) : text == name);
                 if (found != null) return found.Current.BoundingRectangle;
                 var card = Named(root, text => text.StartsWith("Pocket"));
                 last = card == null ? "Pocket has no accessible content" : card.Current.Name;
