@@ -10,6 +10,7 @@
 
 - `clipboard::read_clipboard_snapshot` 每次变化只读取一个代表格式，优先级为 Files > Text（附带可选 HTML）> Image。图片解码要复制整张位图，只在没有文件和文本时才尝试。
 - `clipboard::start_monitor` 把 `Master::new` 的错误返回给调用方。`run()` 只在系统剪贴板不可用时返回错误，这时应用无法工作，监听线程直接 panic。
+- clipboard-master 在 Linux 上只认 `XDG_SESSION_TYPE` 为 `x11` 或 `wayland`，用 `startx` 或部分窗口管理器启动时该变量缺失或为 `tty`，监听会创建失败。`main` 在启动线程前补上：有 `WAYLAND_DISPLAY` 时设为 `wayland`，否则设为 `x11`。
 - 采集前记下剪贴板序号。开启“忽略密码类剪贴板”时，拿不到序号、任一次命中隐私标记或无法核实标记，都放弃本次采集。读完再核对序号，防止把上一次复制的标记用于新内容。
 - 读取格式时，遇到 `ContentNotAvailable` 就静默跳过，其他非占用错误只记类别，继续尝试其他格式。任一格式（含 HTML）返回 `ClipboardOccupied` 时，等 10 ms 后从头重试，约 200 ms 后仍被占用就记一次错误并放弃。每次尝试先核对序号，再检查隐私标记和读取内容。Windows 打开剪贴板检查隐私标记和读取内容共用这段重试时间。
 - macOS 上，应用可能先清空剪贴板，稍后才分批写入内容，期间 `changeCount` 不再变化。没有内容时每 100 ms 重读一次，最多等 10 秒。有项目后，每 10 ms 核对项目数和各项的格式数，连续 50 ms 不变才读取。首次和延迟读取都在读完后复查隐私标记和序号。序号变化、暂停记录或清空历史导致 `capture_generation` 变化时停止等待。
