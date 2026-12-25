@@ -76,7 +76,7 @@ async fn ping(app: &AppHandle) -> Result<()> {
 }
 
 pub fn spawn_periodic_checks(app: AppHandle) {
-    if app.config().identifier != "app.clipleaf.desktop" {
+    if app.config().identifier != crate::identity::RELEASE_IDENTIFIER {
         return;
     }
     tauri::async_runtime::spawn(async move {

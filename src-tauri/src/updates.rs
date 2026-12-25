@@ -11,6 +11,8 @@ use crate::AppState;
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(30);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
+const BETA_ENDPOINT: &str =
+    "https://github.com/RustyPiano/ClipLeaf/releases/download/beta-channel/latest.json";
 
 #[derive(Default)]
 pub struct UpdateState {
@@ -80,8 +82,17 @@ pub async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
     if is_busy(app) {
         return Ok(status(app));
     }
-    let update = app
-        .updater()
+    let mut builder = app.updater_builder();
+    if app.package_info().version.pre.starts_with("beta") {
+        builder = builder
+            .endpoints(vec![BETA_ENDPOINT.parse().unwrap()])
+            .map_err(|e| format!("Failed to set beta update endpoint: {e}"))?;
+    }
+    if app.config().identifier != crate::identity::RELEASE_IDENTIFIER {
+        builder = builder.version_comparator(|_, _| false);
+    }
+    let update = builder
+        .build()
         .map_err(|e| format!("Failed to get updater: {e}"))?
         .check()
         .await

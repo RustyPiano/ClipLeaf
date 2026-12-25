@@ -17,27 +17,28 @@ VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
 
 
-def release_fixture():
-    config = {"version": "2.3.0", "productName": "ClipLeaf"}
+def release_fixture(version="2.3.0"):
+    config = {"version": version, "productName": "ClipLeaf"}
     formats = {
-        "darwin-aarch64-app": "ClipLeaf_2.3.0_aarch64.app.tar.gz",
-        "darwin-x86_64-app": "ClipLeaf_2.3.0_x64.app.tar.gz",
-        "windows-x86_64-msi": "ClipLeaf_2.3.0_x64_en-US.msi",
-        "windows-x86_64-nsis": "ClipLeaf_2.3.0_x64-setup.exe",
-        "linux-x86_64-appimage": "ClipLeaf_2.3.0_amd64.AppImage",
-        "linux-x86_64-deb": "ClipLeaf_2.3.0_amd64.deb",
-        "linux-x86_64-rpm": "ClipLeaf-2.3.0-1.x86_64.rpm",
+        "darwin-aarch64-app": f"ClipLeaf_{version}_aarch64.app.tar.gz",
+        "darwin-x86_64-app": f"ClipLeaf_{version}_x64.app.tar.gz",
+        "windows-x86_64-nsis": f"ClipLeaf_{version}_x64-setup.exe",
+        "linux-x86_64-appimage": f"ClipLeaf_{version}_amd64.AppImage",
     }
+    if "-beta." not in version:
+        formats["windows-x86_64-msi"] = f"ClipLeaf_{version}_x64_en-US.msi"
+        formats["linux-x86_64-deb"] = f"ClipLeaf_{version}_amd64.deb"
+        formats["linux-x86_64-rpm"] = f"ClipLeaf-{version}-1.x86_64.rpm"
     names = list(formats.values())
     names += [name + ".sig" for name in names]
-    names += ["ClipLeaf_2.3.0_aarch64.dmg", "ClipLeaf_2.3.0_x64.dmg", "latest.json"]
+    names += [f"ClipLeaf_{version}_aarch64.dmg", f"ClipLeaf_{version}_x64.dmg", "latest.json"]
     assets = [{
         "id": index,
         "name": name,
         "size": 1,
         "state": "uploaded",
         "url": f"https://api.github.com/repos/owner/repo/releases/assets/{index}",
-        "browser_download_url": f"https://github.com/owner/repo/releases/download/v2.3.0/{name}",
+        "browser_download_url": f"https://github.com/owner/repo/releases/download/v{version}/{name}",
     } for index, name in enumerate(names, 1)]
     by_name = {asset["name"]: asset for asset in assets}
     signature = base64.b64encode(b"unit-test-signature").decode()
@@ -46,14 +47,45 @@ def release_fixture():
     for default, installer in {
         "darwin-aarch64": "darwin-aarch64-app",
         "darwin-x86_64": "darwin-x86_64-app",
-        "windows-x86_64": "windows-x86_64-msi",
+        "windows-x86_64": "windows-x86_64-nsis" if "-beta." in version else "windows-x86_64-msi",
         "linux-x86_64": "linux-x86_64-appimage",
     }.items():
         platforms[default] = platforms[installer].copy()
-    return config, {"version": "2.3.0", "platforms": platforms}, assets
+    return config, {"version": version, "platforms": platforms}, assets
 
 
 class ReleaseVerificationTests(unittest.TestCase):
+    def test_beta_artifacts_and_windows_default(self):
+        config, expected, assets = release_fixture("3.0.0-beta.1")
+        release = {"draft": True, "created_at": "2026-12-12T01:00:00Z", "body": "notes"}
+        manifest = VERIFY.build_manifest(config, release, assets, lambda asset: "c2ln")
+        platforms = manifest["platforms"]
+        self.assertEqual(platforms.keys(), expected["platforms"].keys())
+        self.assertEqual(platforms["windows-x86_64"], platforms["windows-x86_64-nsis"])
+        signed, installers = VERIFY.plan_assets(config, "v3.0.0-beta.1", manifest, assets)
+        self.assertEqual(len(signed), 4)
+        self.assertEqual(len(installers), 2)
+        platforms["windows-x86_64"] = platforms["linux-x86_64-appimage"]
+        with self.assertRaisesRegex(ValueError, "默认更新"):
+            VERIFY.plan_assets(config, "v3.0.0-beta.1", manifest, assets)
+
+    def test_prerelease_flag_matches_version(self):
+        for tag, beta in (("v3.0.0", False), ("v3.0.0-beta.1", True)):
+            release = {"tag_name": tag, "prerelease": beta}
+            self.assertEqual(VERIFY.find_release([release], tag), release)
+            release["prerelease"] = not beta
+            with self.assertRaisesRegex(ValueError, "预发布标记"):
+                VERIFY.find_release([release], tag)
+
+    def test_beta_version_order_and_invalid_numbers(self):
+        tags = ["v2.10.1", "v3.0.0-beta.1", "v3.0.0-beta.2", "v3.0.0-beta.10",
+                "v3.0.0", "v3.0.1-beta.1"]
+        for previous, current in zip(tags, tags[1:]):
+            self.assertLess(VERIFY.version_key(previous), VERIFY.version_key(current))
+        for version in ("3.0.0-beta.0", "3.0.0-beta.01", "3.0.0-beta", "3.0.0-preview", "03.0.0"):
+            with self.assertRaises(ValueError):
+                VERIFY.version_key("v" + version)
+
     def test_build_manifest_from_all_signed_artifacts(self):
         config, _, assets = release_fixture()
         assets = [asset for asset in assets if asset["name"] != "latest.json"]
@@ -127,9 +159,11 @@ class ReleaseVerificationTests(unittest.TestCase):
                 ("v2.3.0", False, False), ("v2.4.0", False, False),
                 ("v2.2.2", True, False), ("v2.2.1", False, False),
                 ("v2.2.0", False, True), ("v2.1.0", False, False),
+                ("v2.3.0-beta.1", False, True), ("v2.3.0-beta.2", False, False),
             )
         ]
         self.assertEqual(VERIFY.previous_release(releases, "v2.3.0")["tag_name"], "v2.2.1")
+        self.assertEqual(VERIFY.previous_release(releases, "v2.3.0-beta.3")["tag_name"], "v2.2.1")
         self.assertIsNone(VERIFY.previous_release(releases, "v1.0.0"))
         old_key = base64.b64encode(b"old public key").decode()
         old_config = '{"plugins":{"updater":{"pubkey":"' + old_key + '"}}}'

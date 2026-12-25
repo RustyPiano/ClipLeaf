@@ -4,6 +4,16 @@
 
 ## 决定
 
+### 测试版通道
+
+- 测试版 `X.Y.Z-beta.N`（N 从 1 起，无前导零）和正式版 `X.Y.Z` 共用 `app.clipleaf.desktop` 和数据目录。用户手动安装测试版后，应用按当前版本选择更新地址，无需另存通道选项。版本按 SemVer 排序，`beta.2` 早于 `beta.10`，同版本的正式版排在所有测试版之后。转正后自动回到正式版通道。
+- GitHub 的 `releases/latest` 不包含预发布版本。测试版只读固定预发布 Release `beta-channel` 的 `latest.json`，这样可以沿用 GitHub 托管和现有验签流程，无需新增服务或在客户端枚举版本。安装包仍在各自的版本标签下。正式版沿用配置中的地址。
+- 测试版和正式版公开后，`beta-channel.yml` 串行执行，用该标签下的脚本校验公开附件、直链、签名和公钥。公钥与更早的最近一个公开正式版比较。只有版本更高才替换频道清单，避免重跑或旧版修复导致回退。测试版不更新 Homebrew、官网和 README 下载文件名。
+- 测试版 Windows 只提供 NSIS，因为 MSI 不接受带字母的预发布号。Linux 只提供 AppImage，因为 deb 和 rpm 会把这种带连字符的测试版排在同版本正式版之后。macOS 仍提供两个架构的 DMG 和更新包。
+- Preview 和 QA 使用独立标识，保留检查请求，版本比较始终返回 false。`3.0.0-preview` 低于 `3.0.0`，按默认规则更新会把预览包替换为正式包，破坏数据隔离。
+
+### 构建与发布
+
 - macOS 版本用自签名证书签名。没有 Apple Developer 账号也能让签名要求（Designated Requirement）在各版本间保持不变，用户只需授予一次辅助功能权限。每次发布必须使用同一张证书，否则所有用户更新后都要重新授权。应用没有公证，首次打开仍有一次 Gatekeeper 提示。
 - 工作流自己建立 keychain，并把证书信任为代码签名根，不交给 tauri-action 导入：自签名证书默认不受信任，会被 `security find-identity -v -p codesigning` 过滤掉，Tauri bundler 因此报 "failed to resolve signing identity"。tauri-action 不设置 `APPLE_CERTIFICATE`，bundler 从默认 keychain 取得签名身份。
 - tauri-action 固定在 `dev` 分支 2026-07-07 的提交 SHA，冻结发布使用的 action 代码。新版本在这条发布流程上验证后再有意升级，最好升级到正式 tag。
@@ -26,6 +36,6 @@
 - `scripts/release.sh` 用锚定的正则改版本号：package.json 和 tauri.conf.json 只改两格缩进的顶层 `"version"`，Cargo.toml 只改从第 0 列开始的 `version =`，Cargo.lock 只改 clipleaf 包名的下一行，不碰依赖的版本。README 下载文件名里的版本整体重写，README 和清单已经不一致时也能修正；版本徽章是动态的，不需要修改。原地修改文件的 sed 写法同时兼容 GNU 和 BSD。
 - `scripts/check-versions.sh` 只用 grep 和 sed，在 macOS 和 Ubuntu runner 上行为一致。
 - `scripts/verify-release.py` 对每个附件只验签一次，默认平台条目和安装格式条目可能指向同一个附件。附件被替换后 ID 会改变，已下载的内容仍要经过验签。
-- 四个打包任务设置 `uploadUpdaterJson: false`。全部完成后，`verify-release` 从同一草稿的附件和签名生成 11 个平台条目，默认 Windows 选择 MSI。生成时直接使用标签对应的公开下载地址。安装包和签名校验通过后只上传一次 `latest.json`，再下载核验。
+- 四个打包任务设置 `uploadUpdaterJson: false`。全部完成后，`verify-release` 从同一草稿的附件和签名生成清单。正式版有 11 个平台条目，Windows 默认选 MSI。测试版有 8 个条目，Windows 默认选 NSIS。生成时直接使用标签对应的公开下载地址。安装包和签名校验通过后只上传一次 `latest.json`，再下载核验。
 - 正式版公开后，`homebrew-tap.yml` 验证最新版本、匿名下载直链和签名，再同步 Homebrew，并通过 `VERCEL_DEPLOY_HOOK` 请求重建官网。部署状态以 Vercel 为准。
 - 发布说明写在 `.github/release-notes/<版本号>.md`。`release.yml` 在打标签后要求该文件存在，并用它创建草稿 Release。

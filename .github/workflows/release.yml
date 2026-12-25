@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
 
 concurrency:
   group: release-${{ github.ref }}
@@ -53,6 +54,7 @@ jobs:
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ contains(github.ref_name, '-beta.') }}
         run: |
           set -euo pipefail
           IDS=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
@@ -65,7 +67,7 @@ jobs:
           if [ "$COUNT" -eq 0 ]; then
             IDS=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$GITHUB_REF_NAME" -f name="$GITHUB_REF_NAME" \
-              -F draft=true -F prerelease=false \
+              -F draft=true -F prerelease="$PRERELEASE" \
               -F body=@".github/release-notes/${GITHUB_REF_NAME#v}.md" --jq .id)
           fi
           echo "id=$IDS" >> "$GITHUB_OUTPUT"
@@ -85,10 +87,10 @@ jobs:
             args: '--target x86_64-apple-darwin'
             cache-key: 'release-macos-x86_64'
           - platform: 'ubuntu-22.04'
-            args: ''
+            args: ${{ contains(github.ref_name, '-beta.') && '--bundles appimage' || '' }}
             cache-key: 'release-linux'
           - platform: 'windows-latest'
-            args: ''
+            args: ${{ contains(github.ref_name, '-beta.') && '--bundles nsis' || '' }}
             cache-key: 'release-windows'
 
     runs-on: ${{ matrix.platform }}
@@ -104,7 +106,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: Configure Windows release compilation
         if: runner.os == 'Windows'
@@ -178,7 +180,7 @@ jobs:
           releaseBody: ${{ steps.release_notes.outputs.notes }}
           releaseDraft: true
           uploadUpdaterJson: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-beta.') }}
           args: ${{ matrix.args }}
 
   verify-release:

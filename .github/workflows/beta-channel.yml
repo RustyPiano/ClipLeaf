@@ -1,0 +1,74 @@
+name: Beta channel
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag, for example v3.0.0-beta.1 or v3.0.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta-channel
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: (github.event.release.tag_name || inputs.tag) != 'beta-channel'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Require a release tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Install signature verifier
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+      - name: Verify published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B scripts/verify-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --public
+          cp src-tauri/target/release-verification/*/*-latest.json "$RUNNER_TEMP/latest.json"
+      - name: Advance beta channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          channel="$RUNNER_TEMP/channel.json"
+          manifest="$RUNNER_TEMP/latest.json"
+          status=$(curl -sS -o "$channel" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/beta-channel")
+          case "$status" in
+            404)
+              gh release create beta-channel "$manifest" --prerelease --latest=false \
+                --title "Beta channel" --notes "仅供 ClipLeaf 测试版自动更新使用，无需手动下载。"
+              exit 0
+              ;;
+            200) jq -e '.prerelease == true and .draft == false' "$channel" > /dev/null ;;
+            *) echo "::error::Cannot read beta-channel (HTTP $status)" >&2; exit 1 ;;
+          esac
+          asset=$(jq -r '.assets[] | select(.name == "latest.json") | .id' "$channel")
+          if [ -n "$asset" ]; then
+            current=$(gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset" \
+              -H "Accept: application/octet-stream" | jq -er '.version')
+            newer=$(python3 -B scripts/verify-release.py --tag "$TAG" --newer-than "$current")
+            if [ "$newer" = false ]; then
+              echo "Keeping beta-channel at $current"
+              exit 0
+            fi
+            test "$newer" = true
+          fi
+          gh release upload beta-channel "$manifest" --clobber
