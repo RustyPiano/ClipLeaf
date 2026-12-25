@@ -357,7 +357,6 @@
     clipboardStore.autoPaste && pasteTarget && appIconStore.get(pasteTarget)
   );
   const primary = $derived.by(() => {
-    if (clipboardStore.keepOpen && clipActions.feedback) return clipActions.feedback;
     if (cyclingLabel) return cyclingLabel;
     if (remote && remoteResumable) return labels.resume;
     if (remote && !ready)
@@ -1153,14 +1152,23 @@
               type="button"
               class="qb-go"
               {@attach growButton}
-              data-tip={primary}
+              data-tip={(clipboardStore.keepOpen && clipActions.feedback) || primary}
               data-tip-clipped
               disabled={clipActions.isUsing || blocked}
               onmousedown={(event) => event.preventDefault()}
               onclick={() => take()}
             >
               {#if targetIcon}<img src={targetIcon} alt="" width="18" height="18" />{/if}
-              <span>{primary}</span>
+              {#if clipboardStore.keepOpen}
+                <SwapLabel
+                  value={clipActions.feedback}
+                  reserve={[primary === t.copied ? t.copy : primary, t.copied]}
+                >
+                  <span>{clipActions.feedback || primary}</span>
+                </SwapLabel>
+              {:else}
+                <span>{primary}</span>
+              {/if}
               {#if !cyclingLabel}<kbd>{shortcutLabel('Enter')}</kbd>{/if}
             </button>
           </div>

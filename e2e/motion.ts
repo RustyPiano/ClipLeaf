@@ -42,7 +42,11 @@ export async function record(
       let complete: (error?: string) => void;
       const result = new Promise<string | undefined>((resolve) => (complete = resolve));
       const timer = setTimeout(
-        () => stop('Motion recording timed out after ' + timeout + 'ms'),
+        () =>
+          stop(
+            `Motion recording timed out after ${timeout}ms at frame ${frames.length}, pending: ` +
+              (document.getAnimations().filter(finite).map(describe).join('; ') || 'none')
+          ),
         timeout
       );
 
@@ -63,6 +67,13 @@ export async function record(
           Number.isFinite(timing.endTime) &&
           animation.playState !== 'finished'
         );
+      }
+
+      function describe(animation: Animation) {
+        const { target } = animation.effect as KeyframeEffect;
+        const name = 'transitionProperty' in animation ? animation.transitionProperty : 'animation';
+        const end = animation.effect!.getComputedTiming().endTime;
+        return `${name} on ${target?.localName}.${target?.classList} ${animation.currentTime}/${end} ${animation.playState} x${animation.playbackRate}`;
       }
 
       function advance() {

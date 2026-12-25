@@ -122,7 +122,7 @@
         <button
           type="button"
           disabled={busy}
-          class="pressable"
+          class="pressable ml-auto"
           aria-label={t.moreActions}
           aria-haspopup="menu"
           data-tip={t.moreActions}
@@ -157,7 +157,7 @@
         </button>
         <button
           type="button"
-          class="pressable ml-auto"
+          class="pressable"
           onmousedown={(event) => event.preventDefault()}
           onclick={() => selectionStore.clearSelection()}
         >
@@ -264,7 +264,7 @@
   .selection :global(.more-icon) {
     display: none;
   }
-  @container (width < 33rem) {
+  @container (width < 29rem) {
     .selection .sequence {
       display: none;
     }

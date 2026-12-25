@@ -33,6 +33,12 @@
   }
 
   function show() {
+    if (!trigger?.isConnected) return dismiss();
+    const host = trigger.closest<HTMLElement>('dialog, [data-os]')!;
+    if (bubble.parentElement !== host) {
+      host.append(bubble);
+      void bubble.offsetWidth;
+    }
     switching = shown;
     shown = true;
     read();
@@ -78,8 +84,6 @@
     if (!shown) return;
     void text;
     void keys;
-    const host = trigger!.closest<HTMLElement>('dialog, [data-os]')!;
-    if (bubble.parentElement !== host) host.append(bubble);
     place();
   });
 

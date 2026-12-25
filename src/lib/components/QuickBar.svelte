@@ -3,7 +3,7 @@
   import { trackSelectionOutput } from '$lib/stores/selection-output.svelte';
   import Toast from './Toast.svelte';
   import { prefersReducedMotion } from 'svelte/motion';
-  import { expand, motionDuration, motionEasing, pauseMotion } from '$lib/motion';
+  import { expand, fade, motionDuration, motionEasing, pauseMotion } from '$lib/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide, type FeatureId } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
@@ -118,7 +118,6 @@
 
   let viewportWidth = $state(window.innerWidth);
   let resizing = $state(false);
-  let previewTimer: ReturnType<typeof setTimeout>;
   let previewEnabled = $state(localStorage.getItem('preview-enabled') !== 'false');
   let narrowOpen = $state(false);
   const narrow = $derived(viewportWidth < 620);
@@ -410,6 +409,7 @@
     layer === 'list' && quickbarOpen && !!selectedItem && !editing && !busy
   );
   const tips = createQuickbarTips(() => ({
+    newFavorite: clipboardStore.newFavoriteVisible,
     enabled: listReady && !clipboardStore.keepOpen && !history && clipboardStore.settingsLoaded,
     drag:
       rowVisible &&
@@ -634,6 +634,20 @@
     if (action === 'edit') await preview.startEditContent();
   }
 
+  function previewFade(node: HTMLElement) {
+    return narrow && quickbarOpen ? fade(node, { speed: 'fast' }) : { duration: 0 };
+  }
+
+  function finishResize(body: HTMLElement) {
+    if (!resizing) return;
+    const signal = getAbortSignal();
+    const pane = showPreview ? body.querySelector('.qb-preview') : null;
+    const animations = [...body.getAnimations(), ...(pane?.getAnimations() ?? [])];
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (!signal.aborted) resizing = false;
+    });
+  }
+
   function togglePreview() {
     if (result) return closeContent();
     viewportWidth = window.innerWidth;
@@ -644,8 +658,6 @@
       narrowOpen = !narrowOpen;
     } else {
       resizing = true;
-      clearTimeout(previewTimer);
-      previewTimer = setTimeout(() => (resizing = false), 180);
       previewEnabled = !previewEnabled;
       localStorage.setItem('preview-enabled', String(previewEnabled));
     }
@@ -1211,7 +1223,6 @@
         clipboardStore.quickbarOpen = false;
         settingsReturnFocus = null;
         openAnimation?.cancel();
-        clearTimeout(previewTimer);
         resizing = false;
         clipActions.feedback = '';
         if (clipboardStore.keepOpen) clipActions.useNotice = '';
@@ -1233,7 +1244,6 @@
     ])
       void subscription.then((stop) => (disposed ? stop() : unlisteners.push(stop)));
     return () => {
-      clearTimeout(previewTimer);
       disposed = true;
       unlisteners.forEach((stop) => stop());
       document.documentElement.classList.remove('quickbar-window');
@@ -1289,8 +1299,16 @@
     {/if}
   </div>
   {#snippet controls()}
-    {#if displayItems.length && !history && !clipboardStore.sourceApp}
-      <span class="qb-count shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
+    {#if (displayItems.length || clipboardStore.searchQuery) && !history && !clipboardStore.sourceApp}
+      <span
+        class="qb-count shrink-0 text-right text-[11.5px] tabular-nums text-muted-foreground"
+        class:invisible={!displayItems.length}
+        style:min-width={clipboardStore.searchQuery
+          ? i18n.locale === 'zh-CN'
+            ? '5em'
+            : '6.5em'
+          : undefined}
+      >
         {clipboardStore.displayCount}{clipboardStore.searchHasMore ? '+' : ''}
         {i18n.locale === 'zh-CN' ? '条' : clipboardStore.displayCount === 1 ? 'item' : 'items'}
       </span>
@@ -1378,6 +1396,7 @@
     </div>
   {/snippet}
   <div
+    {@attach finishResize}
     class="qb-body relative grid min-h-0 flex-1"
     class:side={!!menu}
     class:resizing
@@ -1492,73 +1511,80 @@
         backToList={narrow && showPreview}
       />
     {/snippet}
-    {#if !showPreview || history}
+    <div
+      class="qb-hint-slot col-start-1 row-start-2 grid min-w-0"
+      class:collapsed={showPreview && !history && !narrow}
+      inert={listInert || (showPreview && !history)}
+    >
+      {#if !showPreview || history || narrow || resizing}
+        <div class="min-h-0 overflow-clip">
+          <div class="px-3 py-1.5 text-[11px] text-muted-foreground">
+            {@render hints()}
+          </div>
+        </div>
+      {/if}
+    </div>
+    {#if showPreview && !history && !narrow && (activeTip || (clipboardStore.keepOpen && clipActions.useNotice))}
       <div
+        transition:expand
         inert={listInert}
         class="col-start-1 row-start-2 min-w-0 px-3 py-1.5 text-[11px] text-muted-foreground"
       >
         {@render hints()}
       </div>
-    {:else}
-      {#if activeTip || (clipboardStore.keepOpen && clipActions.useNotice)}
-        <div
-          transition:expand
-          inert={listInert}
-          class="col-start-1 row-start-2 min-w-0 px-3 py-1.5 text-[11px] text-muted-foreground"
-        >
-          {@render hints()}
-        </div>
-      {/if}
     {/if}
 
-    {#if showPreview}
-      <aside
-        class="qb-preview min-w-0 overflow-hidden {narrow
-          ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-3'
-          : 'col-start-2 row-span-2'}"
-      >
-        {#if form}
-          <TemplateEditor {form} close={closeContent} />
-        {:else if result}
-          {#key result}<ActionResult
-              bind:this={resultView}
-              current={result.action}
-              original={result.original}
-              query={result.query}
+    {#key narrow && !quickbarOpen}
+      {#if showPreview}
+        <aside
+          transition:previewFade
+          class="qb-preview min-w-0 overflow-hidden {narrow
+            ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-3'
+            : 'col-start-2 row-span-2'}"
+        >
+          {#if form}
+            <TemplateEditor {form} close={closeContent} />
+          {:else if result}
+            {#key result}<ActionResult
+                bind:this={resultView}
+                current={result.action}
+                original={result.original}
+                query={result.query}
+                {narrow}
+                close={closeContent}
+              />{/key}
+          {:else if multiCount > 0 && selectedClips.length === multiCount}
+            <SelectionPreview
+              bind:this={selectionView}
+              items={selectedClips}
+              menuOpen={!!menu}
+              {mergeAction}
+              {previewTransfer}
               {narrow}
-              close={closeContent}
-            />{/key}
-        {:else if multiCount > 0 && selectedClips.length === multiCount}
-          <SelectionPreview
-            bind:this={selectionView}
-            items={selectedClips}
-            menuOpen={!!menu}
-            {mergeAction}
-            {previewTransfer}
-            {narrow}
-            onBack={togglePreview}
-            onMenu={() => openMenu(selectedIndex, 'preview')}
-          />
-        {:else}
-          <ClipPreview
-            onOpenImage={() => void showDetail('view')}
-            {cyclingLabel}
-            {pasteTarget}
-            bind:this={preview}
-            {narrow}
-            {activeTip}
-            {previewTransfer}
-            onLearn={tips.learn}
-            onTip={tips.suggestPreview}
-            onBack={togglePreview}
-            item={selectedItem}
-            {host}
-            menuOpen={menu?.anchor === 'preview'}
-            onMenu={() => openMenu(selectedIndex, 'preview')}
-          />
-        {/if}
-      </aside>
-    {/if}
+              onBack={togglePreview}
+              onMenu={() => openMenu(selectedIndex, 'preview')}
+            />
+          {:else}
+            <ClipPreview
+              onOpenImage={() => void showDetail('view')}
+              {cyclingLabel}
+              {pasteTarget}
+              bind:this={preview}
+              {narrow}
+              {activeTip}
+              {previewTransfer}
+              onLearn={tips.learn}
+              onTip={tips.suggestPreview}
+              onBack={togglePreview}
+              item={selectedItem}
+              {host}
+              menuOpen={menu?.anchor === 'preview'}
+              onMenu={() => openMenu(selectedIndex, 'preview')}
+            />
+          {/if}
+        </aside>
+      {/if}
+    {/key}
     {#if quickbarOpen && !editorOpen && view.kind !== 'settings' && !onboardingOpen}<Toast
         inline
       />{/if}

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { record, expectMotion } from './motion';
 import { expectFixedWindow, useTauriMock } from './tauri-mock';
 
 useTauriMock('sequence', () => {
@@ -173,3 +174,33 @@ test('pointer dimming keeps the panel in place, and a label retains its link pre
   await page.evaluate(() => (window as any).emitTestEvent('paste-progress', null));
   await expect(panel).toHaveCount(0);
 });
+
+for (const completed of [2, 3]) {
+  test('Motion continuity at sequence step ' + completed, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/');
+    const panel = page.getByRole('status');
+    await expect(panel).toContainText('First field');
+    const advance = (count: number) =>
+      page.evaluate(
+        (completed) =>
+          (window as any).emitTestEvent('paste-progress', {
+            locale: 'en',
+            completed,
+            total: 3,
+            next:
+              completed === 3 ? null : { contentType: 'text', content: 'Field ' + (completed + 1) },
+          }),
+        count
+      );
+    await advance(completed - 1);
+    await expect(panel).toContainText('Field ' + completed);
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+    const film = await record(page, { panel: '.panel' }, () => advance(completed));
+    expectMotion(film, { panel: 'smooth' });
+    if (completed === 2) {
+      for (const { panel } of film.frames) expect(panel.y + panel.height).toBeCloseTo(100, 1);
+      await expect(panel).toContainText('Field 3');
+    } else await expect(panel).toContainText('Pasted 3 items');
+  });
+}

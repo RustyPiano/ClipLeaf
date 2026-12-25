@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fade, leaveInPlace } from '$lib/motion';
   import { clipImageUrl } from '$lib/utils/clip-image';
   import { getAbortSignal, onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -107,62 +108,65 @@
       ]}
     >
       {#if active}
-        <div class="flex items-center justify-between text-xs font-medium text-muted-foreground">
-          <span>{t.sequence}</span>
-          <span>
-            {t.sequencePasted}
-            <span class="ml-1 tabular-nums text-foreground">
-              {progress.completed} / {progress.total}
-            </span>
-          </span>
-        </div>
-        {#key progress.completed}
-          <div
-            class:advance={progress.completed > 0}
-            class="item flex min-w-0 flex-1 items-center gap-2.5"
-          >
-            {#if thumbnail && thumbnail !== failedThumbnail}
-              <img
-                src={thumbnail}
-                onerror={(event) =>
-                  (failedThumbnail = event.currentTarget.getAttribute('src') ?? undefined)}
-                class="h-8 max-w-16 rounded border object-contain"
-                alt=""
-              />
-            {:else if clip}
-              <span
-                aria-hidden="true"
-                class="shrink-0 text-muted-foreground"
-                class:qb-link-text={clip.kind === 'link'}
-              >
-                <ClipGlyph {clip} />
+        <div out:leaveInPlace class="flex min-h-0 flex-1 flex-col">
+          <div class="flex items-center justify-between text-xs font-medium text-muted-foreground">
+            <span>{t.sequence}</span>
+            <span>
+              {t.sequencePasted}
+              <span class="ml-1 tabular-nums text-foreground">
+                {progress.completed} / {progress.total}
               </span>
-            {/if}
-            <div class="min-w-0">
-              {#if label}
-                <div class="truncate text-[13px] font-medium leading-[18px]" dir="auto">
-                  {label}
-                </div>
+            </span>
+          </div>
+          {#key progress.completed}
+            <div
+              class:advance={progress.completed > 0}
+              class="item flex min-w-0 flex-1 items-center gap-2.5"
+            >
+              {#if thumbnail && thumbnail !== failedThumbnail}
+                <img
+                  src={thumbnail}
+                  onerror={(event) =>
+                    (failedThumbnail = event.currentTarget.getAttribute('src') ?? undefined)}
+                  class="h-8 max-w-16 rounded border object-contain"
+                  alt=""
+                />
+              {:else if clip}
+                <span
+                  aria-hidden="true"
+                  class="shrink-0 text-muted-foreground"
+                  class:qb-link-text={clip.kind === 'link'}
+                >
+                  <ClipGlyph {clip} />
+                </span>
               {/if}
-              <div
-                class={[
-                  'truncate',
-                  label ? 'text-xs text-muted-foreground' : 'text-sm font-medium',
-                  { 'qb-link-text': clip?.kind === 'link', 'font-mono': clip?.kind === 'code' },
-                ]}
-                dir="auto"
-              >
-                {summary}
+              <div class="min-w-0">
+                {#if label}
+                  <div class="truncate text-[13px] font-medium leading-[18px]" dir="auto">
+                    {label}
+                  </div>
+                {/if}
+                <div
+                  class={[
+                    'truncate',
+                    label ? 'text-xs text-muted-foreground' : 'text-sm font-medium',
+                    { 'qb-link-text': clip?.kind === 'link', 'font-mono': clip?.kind === 'code' },
+                  ]}
+                  dir="auto"
+                >
+                  {summary}
+                </div>
               </div>
             </div>
+          {/key}
+          <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+V')}</kbd>{t.sequenceNext}
+            <kbd class="kbd-keycap ml-2">Esc</kbd>{t.sequenceEnd}
           </div>
-        {/key}
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <kbd class="kbd-keycap">{shortcutLabel('CommandOrControl+V')}</kbd>{t.sequenceNext}
-          <kbd class="kbd-keycap ml-2">Esc</kbd>{t.sequenceEnd}
         </div>
       {:else}
         <span
+          in:fade={{ speed: 'fast' }}
           class="confirmation inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-xs font-medium"
         >
           <Check class="h-3.5 w-3.5 text-emerald-400" />
@@ -189,7 +193,6 @@
   }
   .stack {
     position: relative;
-    align-items: end;
   }
   .stack .panel {
     height: calc(100% - 16px);
@@ -208,6 +211,7 @@
     z-index: -1;
   }
   .panel.quickbar-panel {
+    align-self: end;
     background: var(--card);
     border-radius: 14px;
   }
@@ -228,6 +232,7 @@
     }
     .panel {
       animation: arrive var(--motion-fast) ease-out;
+      transition: height var(--motion-slow) var(--qb-ease-resize);
     }
 
     .item.advance {
@@ -252,9 +257,6 @@
     }
     .finished .track {
       transition: opacity var(--motion-fast) 100ms ease-in;
-    }
-    .confirmation {
-      animation: arrive var(--motion-fast) 60ms ease-out backwards;
     }
 
     @keyframes arrive {

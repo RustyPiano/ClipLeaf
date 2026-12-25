@@ -1,18 +1,25 @@
 import { expect, test, type Page } from '@playwright/test';
 import { record, expectMotion } from './motion';
-import { useQuickbarMock } from './quickbar-fixture';
+import { openFavorites, useQuickbarMock } from './quickbar-fixture';
 
 useQuickbarMock();
 test.use({ reducedMotion: 'no-preference' });
 
 async function waitForMotion(page: Page) {
-  await page.evaluate(() =>
-    Promise.all(
-      document
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  );
+  await page.waitForFunction(
+    () =>
+      !document
         .getAnimations()
-        .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
-        .map((a) => a.finished)
-    )
+        .some(
+          (a) =>
+            a.playState !== 'finished' && Number.isFinite(a.effect?.getComputedTiming().endTime)
+        )
   );
 }
 
@@ -126,7 +133,7 @@ for (const [from, to, input] of [
       const { x, y, width, height } = bodies[0];
       for (const body of bodies) expect(body).toMatchObject({ x, y, width, height, opacity: 1 });
       test.fail(
-        true,
+        page.context().browser()!.browserType().name() === 'chromium',
         'ImagePreview hides the new image until decode completes after the old preview unmounts'
       );
       expectMotion(film, { preview: 'instant' });
@@ -281,4 +288,222 @@ test('reset dialog opens and closes smoothly', async ({ page }) => {
     card: 'smooth',
   });
   await expect(page.locator(card)).toHaveCount(0);
+});
+
+test.describe('Motion continuity', () => {
+  test('generating another pairing code expands the dialog smoothly', async ({ page }) => {
+    await settings(page, 'Devices');
+    await page.getByRole('button', { name: 'Add computer' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await waitForMotion(page);
+    await page.evaluate(() =>
+      (window as any).emitTestEvent('pairing-finished', { error: 'pairing_rejected' })
+    );
+    await expect(dialog.getByRole('alert')).toContainText('Pairing failed');
+    await expect(dialog.getByText('ABCD 2345 EFGH')).toHaveCount(0);
+    await waitForMotion(page);
+    const film = await record(page, { card: 'dialog .settings-dialog' }, () =>
+      dialog.getByText('Generate new code').click()
+    );
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    expectMotion(film, { card: 'smooth' });
+  });
+
+  test('reordering a favorite moves its highlight with it', async ({ page }) => {
+    await openFavorites(page);
+    const film = await record(page, { row: '#clip-item-clip-1', highlight: '.row-indicator' }, () =>
+      page.getByRole('combobox').press('Control+Shift+ArrowDown')
+    );
+    expectMotion(film, { row: 'smooth', highlight: 'smooth' });
+    for (const { row, highlight } of film.frames) expect(highlight.y).toBeCloseTo(row.y, 1);
+  });
+
+  for (const chinese of [false, true]) {
+    test.describe(chinese ? 'Chinese' : 'English', () => {
+      test.use({ userAgent: 'Windows NT 10.0' });
+      test.beforeEach(async ({ page }) => {
+        if (chinese) {
+          await page.evaluate(() => {
+            const w = window as any;
+            w.locale = 'zh-CN';
+            w.emitTestEvent('settings-changed');
+          });
+          await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+        }
+      });
+      test('pinned paste feedback keeps all three buttons in place', async ({ page }) => {
+        await page
+          .getByRole('button', { name: chinese ? '保持窗口打开' : 'Keep open', exact: true })
+          .click();
+        await waitForMotion(page);
+        const paste = page.locator(footer.paste);
+        const film = await record(page, footer, async () => {
+          await page.locator('#clip-item-clip-0 .clip-hit').click();
+          await expect(paste).toContainText(chinese ? '已粘贴' : 'Pasted');
+          await expect(paste).not.toContainText(chinese ? '已粘贴' : 'Pasted');
+          await expect(paste).toContainText('PowerPoint');
+        });
+        expectMotion(film, { more: 'still', copy: 'still', paste: 'still' });
+      });
+
+      for (const width of [820, 510]) {
+        test('selection actions stay aligned at ' + width, async ({ page }) => {
+          if (width === 510) await page.setViewportSize({ width, height: 450 });
+          else await page.locator('.qb-header .qb-control:last-child').click();
+          await waitForMotion(page);
+          await page.locator('#clip-item-clip-0 .clip-glyph').click();
+          await expect(page.locator('.selection')).toBeVisible();
+          await waitForMotion(page);
+          const film = await record(
+            page,
+            {
+              more: '.selection [aria-haspopup=menu]',
+              favorite: '.selection .icon',
+              remove: '.selection .danger',
+            },
+            () => page.locator('#clip-item-clip-1 .clip-glyph').click()
+          );
+          await expect(page.locator('#clip-item-clip-1 .clip-check')).toHaveText('2');
+          expectMotion(film, { more: 'still', favorite: 'still', remove: 'still' });
+          await expect(page.locator('.selection .sequence')).toBeVisible();
+          expect(
+            await page.locator('.selection').evaluate((el) => el.scrollWidth <= el.clientWidth)
+          ).toBe(true);
+        });
+      }
+    });
+  }
+
+  test('deleting one item slides subsequent rows up', async ({ page }) => {
+    const film = await record(
+      page,
+      { second: '#clip-item-clip-1', third: '#clip-item-clip-2' },
+      () => page.keyboard.press('ControlOrMeta+Backspace')
+    );
+    expectMotion(film, { second: 'smooth', third: 'smooth' });
+    for (const key of ['second', 'third'])
+      expect(film.frames[0][key].y - film.frames.at(-1)![key].y).toBe(film.frames[0][key].height);
+  });
+
+  test('consecutive deletes place the new undo toast at its final position', async ({ page }) => {
+    await page.evaluate(() => {
+      for (const key of ['drag', 'favorite', 'reorder'])
+        localStorage.setItem('learned-' + key, '3');
+    });
+    await page.keyboard.press('ControlOrMeta+Backspace');
+    const toast = '.qb-toast-pill';
+    await expect(page.locator(toast)).toBeVisible();
+    await waitForMotion(page);
+    await page.locator(toast).evaluate((el) => el.setAttribute('data-old', ''));
+    const film = await record(
+      page,
+      { old: toast + '[data-old]', toast: toast + ':not([data-old])' },
+      () => page.keyboard.press('ControlOrMeta+Backspace')
+    );
+    expect(film.frames.at(-1)!.toast.y).toBe(film.frames[0].old.y);
+    expectMotion(film, { toast: 'smooth', old: 'smooth' });
+    for (const { old } of film.frames) if (old.opacity) expect(old.y).toBe(film.frames[0].old.y);
+  });
+
+  test('wide preview changes list width and height together', async ({ page }) => {
+    const toggle = page.getByRole('button', { name: 'Toggle preview' });
+    for (const open of [false, true]) {
+      const film = await record(page, { list: '#clipboard-results', pane: '.qb-preview' }, () =>
+        toggle.click()
+      );
+      await expect(toggle).toHaveAttribute('aria-pressed', String(open));
+      expectMotion(film, open ? { list: 'smooth', pane: 'smooth' } : { list: 'smooth' });
+      await expect(page.locator('.qb-body')).not.toHaveClass(/resizing/);
+      const start = film.frames[0].list;
+      const end = film.frames.at(-1)!.list;
+      for (const { list } of film.frames) {
+        const progress = (list.width - start.width) / (end.width - start.width);
+        expect(
+          Math.abs(list.height - start.height - progress * (end.height - start.height))
+        ).toBeLessThan(1);
+      }
+    }
+  });
+
+  test('narrow preview fades in and out over the list', async ({ page }) => {
+    await page.setViewportSize({ width: 510, height: 450 });
+    await expect(page.locator('.qb-preview')).toHaveCount(0);
+    await waitForMotion(page);
+    for (const open of [true, false]) {
+      const film = await record(page, { list: 'main', pane: '.qb-preview' }, () =>
+        open
+          ? page.getByRole('button', { name: 'Toggle preview' }).click()
+          : page.keyboard.press('Escape')
+      );
+      expectMotion(film, { list: 'smooth', pane: 'smooth' });
+      expect(film.frames.at(-1)!.pane.opacity).toBe(Number(open));
+    }
+  });
+
+  test('release notes error expands to its full line height', async ({ page }) => {
+    await page.evaluate(() => localStorage.setItem('last-run-version', '2.8.0'));
+    await page.reload();
+    await page.getByRole('button', { name: 'What’s new' }).click();
+    await waitForMotion(page);
+    await page.evaluate(() => {
+      const api = (window as any).__TAURI_INTERNALS__;
+      const invoke = api.invoke;
+      api.invoke = (cmd: string, args: unknown) =>
+        cmd === 'open_url' ? Promise.reject('Failed to open') : invoke(cmd, args);
+    });
+    const film = await record(page, { alert: 'dialog [role=alert]' }, () =>
+      page.getByRole('button', { name: 'All release notes' }).click()
+    );
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+    expectMotion(film, { alert: 'smooth' });
+  });
+
+  test('first tooltip fades in and its neighbor replaces it immediately', async ({ page }) => {
+    await page.mouse.move(1, 1);
+    const targets = { tip: '.tip' };
+    const first = await record(
+      page,
+      targets,
+      () => page.getByRole('button', { name: 'Settings', exact: true }).hover(),
+      { settle: 600 }
+    );
+    expectMotion(first, { tip: 'smooth' });
+    const next = await record(page, targets, () =>
+      page.getByRole('button', { name: 'Toggle preview' }).hover()
+    );
+    expectMotion(next, { tip: 'instant' });
+    await expect(page.locator('.tip span')).toHaveText('Toggle preview');
+  });
+
+  test('search count changes leave Clear in place', async ({ page }) => {
+    const input = page.getByRole('combobox');
+    await input.fill('m');
+    await expect(page.locator('.qb-count')).toHaveText('1 item');
+    await waitForMotion(page);
+    const film = await record(
+      page,
+      { clear: '.query button', input: '#quickbar-search' },
+      async () => {
+        await input.fill('many');
+        await expect(page.locator('.qb-count')).toContainText('1000');
+      }
+    );
+    expectMotion(film, { clear: 'still', input: 'still' });
+  });
+
+  test('closing the favorite form expands the list without overshoot', async ({ page }) => {
+    await openFavorites(page);
+    await page.getByRole('button', { name: 'New', exact: true }).click();
+    await expect(page.locator('[data-row-editor] textarea')).toBeFocused();
+    await waitForMotion(page);
+    const film = await record(
+      page,
+      { list: '#clipboard-results', hint: '.qb-hints' },
+      () => page.keyboard.press('Escape'),
+      { settle: 800 }
+    );
+    await expect(page.locator('.new-favorite')).toBeVisible();
+    expectMotion(film, { list: 'smooth', hint: 'smooth' });
+  });
 });

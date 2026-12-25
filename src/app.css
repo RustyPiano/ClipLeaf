@@ -412,7 +412,16 @@ html.quickbar-window body {
   grid-template-columns: var(--list-width) minmax(0, 1fr);
 }
 
-.qb-body.covered > main {
+.qb-hint-slot {
+  grid-template-rows: 1fr;
+}
+
+.qb-hint-slot.collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.qb-body.covered > :is(main, .qb-hint-slot) {
   opacity: 0;
 }
 
@@ -798,6 +807,18 @@ html.quickbar-window body {
 
   .qb-body.resizing {
     transition: grid-template-columns var(--motion-base) var(--qb-ease);
+  }
+
+  .qb-body.resizing .qb-hint-slot {
+    transition:
+      grid-template-rows var(--motion-base) var(--qb-ease),
+      opacity var(--motion-base) var(--qb-ease);
+  }
+
+  @media (width < 620px) {
+    .qb-body > :is(main, .qb-hint-slot) {
+      transition: opacity var(--motion-fast);
+    }
   }
 
   .qb-body.resizing.split .qb-preview {

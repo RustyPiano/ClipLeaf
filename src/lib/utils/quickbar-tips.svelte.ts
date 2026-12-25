@@ -3,6 +3,7 @@ export type Tip = PreviewTip | 'sequence' | 'favorite' | 'firstUse' | 'menu' | '
 
 interface TipContext {
   enabled: boolean;
+  newFavorite: boolean;
   drag: boolean;
   menu: boolean;
   reorder: boolean;
@@ -25,6 +26,8 @@ export function createQuickbarTips(context: () => TipContext) {
   let preview = $state<PreviewTip | null>(null);
   let active = $state<Tip | null>(null);
   let shown = false;
+  let wasCreating = false;
+  const creating = $derived(context().newFavorite);
 
   const suggested = $derived.by((): Tip | null => {
     const { enabled, multiCount, firstUse, favorite, drag, menu, reorder } = context();
@@ -40,6 +43,8 @@ export function createQuickbarTips(context: () => TipContext) {
   });
 
   $effect(() => {
+    const closingForm = wasCreating && !creating;
+    wasCreating = creating;
     const key = suggested;
     if (!key || shown || views(key) >= MAX_VIEWS) return;
     let count: ReturnType<typeof setTimeout>;
@@ -56,7 +61,7 @@ export function createQuickbarTips(context: () => TipContext) {
         }, 2000);
         hide = setTimeout(() => (active = null), 8000);
       },
-      key === 'firstUse' ? 100 : 650
+      closingForm ? 0 : key === 'firstUse' ? 100 : 650
     );
     return () => {
       clearTimeout(timer);

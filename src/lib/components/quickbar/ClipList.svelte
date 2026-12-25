@@ -70,6 +70,7 @@
   const multiCount = $derived(selectionStore.selectedIds.size);
 
   const highlight = createHighlight();
+  let indicatorMove: Animation | undefined;
 
   let resultsScroller: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
@@ -480,10 +481,18 @@
               transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`,
             }
           : { opacity: before ? 0.35 : 0 };
-        row.animate([from, {}], {
+        const timing = {
           duration: motionDuration(!deleting && moved ? 'slow' : 'base'),
           easing: motionEasing(),
-        });
+        };
+        row.animate([from, {}], timing);
+        if (!deleting && moved && row.matches('[data-active=true]')) {
+          const indicator = resultsScroller.querySelector('.row-indicator');
+          indicatorMove = indicator?.animate(
+            [{ translate: `0 ${before.top - after.top}px` }, {}],
+            timing
+          );
+        }
       }
     });
   });
@@ -645,7 +654,10 @@
       <div
         class="row-indicator"
         aria-hidden="true"
-        {@attach (node) => highlight(node, displayItems[selectedIndex].id, rowTop(selectedIndex))}
+        {@attach (node) => {
+          indicatorMove?.cancel();
+          highlight(node, displayItems[selectedIndex].id, rowTop(selectedIndex));
+        }}
       ></div>
     {/if}
     <div style:height={leadingSpace + 'px'} aria-hidden="true"></div>

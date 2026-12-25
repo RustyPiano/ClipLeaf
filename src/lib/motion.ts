@@ -60,18 +60,13 @@ function leadingSpace(node: HTMLElement) {
 export function expand(node: HTMLElement, { animate = true }: { animate?: boolean } = {}) {
   if (!animate || motionOff()) return { duration: 0 };
   const style = getComputedStyle(node);
-  const height = node.offsetHeight;
+  const height = parseFloat(style.height);
+  const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
   const lead = leadingSpace(node);
   const top = parseFloat(style.marginTop);
-  const sizes = (
-    [
-      'padding-top',
-      'padding-bottom',
-      'margin-bottom',
-      'border-top-width',
-      'border-bottom-width',
-    ] as const
-  ).map((name) => [name, parseFloat(style.getPropertyValue(name))] as const);
+  const sizes = (['padding-top', 'padding-bottom', 'margin-bottom'] as const).map(
+    (name) => [name, parseFloat(style.getPropertyValue(name))] as const
+  );
   const opacity = parseFloat(style.opacity);
   return {
     duration: resizeDuration(height),
@@ -80,8 +75,9 @@ export function expand(node: HTMLElement, { animate = true }: { animate?: boolea
       [
         'overflow:clip',
         'min-height:0',
-        `height:${t * height}px`,
-        `margin-top:${t * top - u * lead}px`,
+        'flex-shrink:0',
+        `height:${t * height + u * border}px`,
+        `margin-top:${t * top - u * (lead + border)}px`,
         ...sizes.map(([name, size]) => `${name}:${t * size}px`),
         `opacity:${t * opacity}`,
         `mask:linear-gradient(#000 calc(100% - ${EDGE}px),transparent) 0 0 / 100% calc(100% + ${t * EDGE}px) no-repeat`,
@@ -148,16 +144,21 @@ export function followHeight(node: HTMLElement, enabled = () => true) {
   const content = node.firstElementChild as HTMLElement;
   let height = content.offsetHeight;
   let animation: Animation | undefined;
+  function release() {
+    animation?.cancel();
+    animation = undefined;
+    node.style.removeProperty('overflow');
+  }
   const sizes = new ResizeObserver(() => {
     height = content.offsetHeight;
+    if (animation && isResizing(content)) release();
   });
   const changes = new MutationObserver(() => {
     const next = content.offsetHeight;
     if (next === height) return;
     const frame = node.offsetHeight - node.clientHeight;
     const from = animation?.playState === 'running' ? node.offsetHeight : height + frame;
-    animation?.cancel();
-    node.style.removeProperty('overflow');
+    release();
     height = next;
     const duration = resizeDuration(Math.abs(next + frame - from));
     if (!duration || !enabled() || isResizing(content)) return;
@@ -166,7 +167,7 @@ export function followHeight(node: HTMLElement, enabled = () => true) {
       duration,
       easing: motionEasing('--qb-ease-resize'),
     });
-    animation.onfinish = () => node.style.removeProperty('overflow');
+    animation.onfinish = release;
   });
   sizes.observe(content);
   changes.observe(content, {
