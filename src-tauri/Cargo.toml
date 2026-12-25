@@ -1,6 +1,6 @@
 [package]
 name = "clipleaf"
-version = "2.10.1"
+version = "3.0.0-beta.1"
 description = "Modern clipboard manager for Windows, macOS, and Linux"
 authors = ["ClipLeaf Team"]
 license = "MIT"
