@@ -13,7 +13,7 @@
 ## 发布 3.0 测试版
 
 1. 在 `3.0` 分支按下方路径 A 准备 `3.0.0-beta.1`，后续依次使用 `beta.2`、`beta.3` 等。要在 Actions 手动指定标签重跑，默认分支也需要包含 [`beta-channel.yml`](workflows/beta-channel.yml)。
-2. 每版发布说明开头都要写明「**3.0 会升级现有数据库，升级后无法再用 2.x 打开。请在安装前备份数据。**」列出测试重点和已知问题。
+2. 发布说明中文在前、英文在后，中间用单独一行 `---` 分隔，应用按界面语言显示其中一段。每段开头都要写明「**3.0 会升级现有数据库，升级后无法再用 2.x 打开。请在安装前备份数据。**」列出测试重点和已知问题。
 3. 按步骤 3–5 核对草稿、公开发布并检查 Beta channel。把对应标签的 Release 链接给测试者。Windows 安装 EXE，Linux 使用 AppImage。
 4. 达到转正条件后，将测试通过的代码合入 `main`，以 `3.0.0` 重新构建和发布。保留原测试版标签和预发布标记。
 
@@ -80,7 +80,7 @@ git push --atomic origin "HEAD:$BRANCH" "refs/tags/v${VERSION}"
 1. 进入 Releases: `https://github.com/RustyPiano/ClipLeaf/releases`
 2. 找到当前标签对应的 Draft release
 3. 点击 "Edit draft"
-4. 检查自动填入的 `.github/release-notes/<版本号>.md` 内容是否正确
+4. 检查自动生成的下载表和 `.github/release-notes/<版本号>.md` 的内容是否正确
 5. 可选: 添加截图或演示 GIF
 6. 核对工作流已按版本自动设置 “Set as a pre-release”。测试版勾选，正式版不勾选。
 7. 点击 “Publish release”。公开后，对应通道的已安装用户会收到更新。
@@ -199,6 +199,8 @@ A:
 | --------------------------------------- | ---------------------------------------------------------------------------------- |
 | `scripts/release.sh`                    | 一键升级四个清单 + README 文件名 + 生成 release notes 模板（纯 sed，无工具链依赖） |
 | `scripts/check-versions.sh`             | 断言四个清单版本一致；可选传入期望版本/标签再断言相等                              |
+| `scripts/release-body.sh`               | 生成 Release 正文：下载表和发布说明                                                |
+| `scripts/third-party-licenses.sh`       | 重新生成随安装包分发的第三方许可，依赖变化后运行并提交                             |
 | `scripts/version-utils.sh`             | 共享版本格式、顺序和已有标签检查                                                  |
 | `scripts/verify-release.py`            | 校验历史公钥、平台附件、更新清单及更新包签名                                      |
 | `.github/workflows/prepare-release.yml` | 检查输入、同步版本、原子推送提交与标签（需 `RELEASE_PAT`）                         |

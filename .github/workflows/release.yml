@@ -64,11 +64,13 @@ jobs:
             echo "ERROR: multiple draft releases exist for $GITHUB_REF_NAME" >&2
             exit 1
           fi
+          BODY="$RUNNER_TEMP/release.md"
+          bash scripts/release-body.sh "${GITHUB_REF_NAME#v}" > "$BODY"
           if [ "$COUNT" -eq 0 ]; then
             IDS=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$GITHUB_REF_NAME" -f name="$GITHUB_REF_NAME" \
               -F draft=true -F prerelease="$PRERELEASE" \
-              -F body=@".github/release-notes/${GITHUB_REF_NAME#v}.md" --jq .id)
+              -F body=@"$BODY" --jq .id)
           fi
           echo "id=$IDS" >> "$GITHUB_OUTPUT"
 
@@ -76,6 +78,8 @@ jobs:
     needs: [preflight, draft-release]
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -122,15 +126,6 @@ jobs:
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Extract release notes
-        id: release_notes
-        shell: bash
-        run: |
-          NOTES=$(cat ".github/release-notes/${GITHUB_REF_NAME#v}.md")
-          echo "notes<<EOF" >> $GITHUB_OUTPUT
-          echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-
       - name: Set up self-signed code signing (macOS)
         if: matrix.platform == 'macos-latest'
         env:
@@ -175,13 +170,19 @@ jobs:
           TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
         with:
           releaseId: ${{ needs.draft-release.outputs.release-id }}
-          tagName: ${{ github.ref_name }}
-          releaseName: '${{ github.ref_name }}'
-          releaseBody: ${{ steps.release_notes.outputs.notes }}
-          releaseDraft: true
           uploadUpdaterJson: false
-          prerelease: ${{ contains(github.ref_name, '-beta.') }}
           args: ${{ matrix.args }}
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            src-tauri/target/*-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/*-apple-darwin/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
 
   verify-release:
     needs: [publish-tauri, quality]

@@ -137,7 +137,7 @@ def build_manifest(config, release, assets, read_signature):
         platforms[platform] = platforms[choices[0]]
     return {
         "version": config["version"],
-        "notes": release["body"] or "",
+        "notes": (ROOT / ".github" / "release-notes" / f"{config['version']}.md").read_text(encoding="utf-8"),
         "pub_date": release["created_at"],
         "platforms": platforms,
     }

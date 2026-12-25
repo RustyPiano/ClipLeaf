@@ -57,8 +57,9 @@ def release_fixture(version="2.3.0"):
 class ReleaseVerificationTests(unittest.TestCase):
     def test_beta_artifacts_and_windows_default(self):
         config, expected, assets = release_fixture("3.0.0-beta.1")
-        release = {"draft": True, "created_at": "2026-12-12T01:00:00Z", "body": "notes"}
+        release = {"draft": True, "created_at": "2026-12-12T01:00:00Z", "body": "Download table"}
         manifest = VERIFY.build_manifest(config, release, assets, lambda asset: "c2ln")
+        self.assertEqual(manifest["notes"], (VERIFY.ROOT / ".github/release-notes/3.0.0-beta.1.md").read_text())
         platforms = manifest["platforms"]
         self.assertEqual(platforms.keys(), expected["platforms"].keys())
         self.assertEqual(platforms["windows-x86_64"], platforms["windows-x86_64-nsis"])
@@ -87,17 +88,18 @@ class ReleaseVerificationTests(unittest.TestCase):
                 VERIFY.version_key("v" + version)
 
     def test_build_manifest_from_all_signed_artifacts(self):
-        config, _, assets = release_fixture()
+        config, _, assets = release_fixture("3.0.0")
         assets = [asset for asset in assets if asset["name"] != "latest.json"]
         release = {"draft": True, "created_at": "2026-12-12T01:00:00Z", "body": "notes"}
         def signature(asset):
             return base64.b64encode(asset["name"].encode()).decode()
         manifest = VERIFY.build_manifest(config, release, assets, signature)
+        self.assertEqual(manifest["notes"], (VERIFY.ROOT / ".github/release-notes/3.0.0.md").read_text())
         self.assertEqual(len(manifest["platforms"]), 11)
         self.assertEqual(manifest["platforms"]["windows-x86_64"], manifest["platforms"]["windows-x86_64-msi"])
-        VERIFY.plan_assets(config, "v2.3.0", manifest, assets)
+        VERIFY.plan_assets(config, "v3.0.0", manifest, assets)
         with patch.object(VERIFY.subprocess, "run") as run:
-            VERIFY.check_public_urls("owner/repo", "v2.3.0", manifest, assets)
+            VERIFY.check_public_urls("owner/repo", "v3.0.0", manifest, assets)
             self.assertEqual(run.call_count, 7)
         with self.assertRaisesRegex(ValueError, "草稿"):
             VERIFY.build_manifest(config, {**release, "draft": False}, assets, signature)
