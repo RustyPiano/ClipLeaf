@@ -42,6 +42,8 @@ export async function record(
       const ready = new Promise<void>((resolve) => (begin = resolve));
       let complete: (error?: string) => void;
       const result = new Promise<string | undefined>((resolve) => (complete = resolve));
+      let stopped = false;
+      const mutations = new MutationObserver(() => setTimeout(() => !stopped && holdNew()));
       const timer = setTimeout(
         () =>
           stop(
@@ -52,9 +54,11 @@ export async function record(
       );
 
       function stop(error?: string) {
+        stopped = true;
         clearTimeout(timer);
         cancelAnimationFrame(raf);
         observer?.disconnect();
+        mutations.disconnect();
         for (const animation of held) animation.playbackRate = 1;
         held.clear();
         complete(error);
@@ -82,6 +86,11 @@ export async function record(
         seen.add(animation);
         animation.playbackRate = 0;
         animation.currentTime = time;
+      }
+
+      function holdNew() {
+        for (const animation of document.getAnimations().filter(finite))
+          if (!seen.has(animation)) hold(animation, 0);
       }
 
       function advance() {
@@ -162,10 +171,12 @@ export async function record(
         try {
           const frame: Frame = {};
           for (const [name, selector] of Object.entries(targets)) frame[name] = sample(selector);
-          for (const animation of document.getAnimations().filter(finite))
-            if (!seen.has(animation)) hold(animation, 0);
+          holdNew();
           frames.push(frame);
-          if (frames.length === 1) begin();
+          if (frames.length === 1) {
+            mutations.observe(document, { subtree: true, childList: true, attributes: true });
+            begin();
+          }
           const state = JSON.stringify(frame);
           stable = state === previous && !held.size ? stable + 1 : 0;
           previous = state;
