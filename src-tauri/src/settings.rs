@@ -422,6 +422,11 @@ impl SettingsManager {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn has_ignored_apps(&self) -> bool {
+        !self.settings.lock().unwrap().ignored_apps.is_empty()
+    }
+
     pub fn get(&self) -> Settings {
         self.settings.lock().unwrap().clone()
     }

@@ -3,17 +3,24 @@ use clipboard_master::{CallbackResult, ClipboardHandler, Master};
 use image::{DynamicImage, ImageBuffer, RgbaImage};
 use std::collections::HashSet;
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::storage::{encode_file_paths, ClipItem, ContentType, CopyMarker};
 use crate::{paste::CopyWrite, settings::Settings, AppState};
 
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+#[cfg(any(target_os = "macos", test))]
+const CONTENT_WAIT_LIMIT: Duration = Duration::from_secs(10);
+
 struct Handler {
     app_handle: AppHandle,
     last_copied_by_us: Arc<Mutex<Option<CopyWrite>>>,
     last_marker: Option<(CopyMarker, Option<u64>)>,
     generation: u64,
+    #[cfg(target_os = "macos")]
+    front: std::cell::Cell<Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>>,
 }
 
 struct ProcessedClipboardImage {
@@ -27,30 +34,150 @@ enum ClipboardSnapshot {
     Image(ImageData<'static>),
 }
 
-fn read_clipboard_snapshot(clipboard: &mut Clipboard) -> Option<ClipboardSnapshot> {
-    if let Ok(paths) = clipboard.get().file_list() {
+fn clipboard_error_kind(error: &arboard::Error) -> &'static str {
+    match error {
+        arboard::Error::ContentNotAvailable => "ContentNotAvailable",
+        arboard::Error::ClipboardOccupied => "ClipboardOccupied",
+        arboard::Error::ClipboardNotSupported => "ClipboardNotSupported",
+        arboard::Error::ConversionFailure => "ConversionFailure",
+        _ => "Unknown",
+    }
+}
+
+fn clipboard_format<T>(
+    result: Result<T, arboard::Error>,
+    failure: &mut Option<arboard::Error>,
+) -> Result<Option<T>, arboard::Error> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(arboard::Error::ClipboardOccupied) => Err(arboard::Error::ClipboardOccupied),
+        Err(error) => {
+            log::error!("Clipboard read: {}", clipboard_error_kind(&error));
+            *failure = Some(error);
+            Ok(None)
+        }
+    }
+}
+
+fn read_snapshot_once() -> Result<Option<ClipboardSnapshot>, arboard::Error> {
+    let mut clipboard = Clipboard::new().inspect_err(|error| {
+        if !matches!(
+            error,
+            arboard::Error::ClipboardOccupied | arboard::Error::ContentNotAvailable
+        ) {
+            log::error!("Clipboard creation: {}", clipboard_error_kind(error));
+        }
+    })?;
+    let mut failure = None;
+    if let Some(paths) = clipboard_format(clipboard.get().file_list(), &mut failure)? {
         let paths: Vec<String> = paths
             .into_iter()
             .map(|path| path.to_string_lossy().into_owned())
             .filter(|path| !path.is_empty())
             .collect();
         if !paths.is_empty() {
-            return Some(ClipboardSnapshot::Files(paths));
+            return Ok(Some(ClipboardSnapshot::Files(paths)));
         }
     }
 
-    if let Ok(text) = clipboard.get_text() {
+    if let Some(text) = clipboard_format(clipboard.get_text(), &mut failure)? {
         if !text.is_empty() {
-            let html = clipboard.get().html().ok().filter(|html| !html.is_empty());
-            return Some(ClipboardSnapshot::Text { text, html });
+            let html = clipboard_format(clipboard.get().html(), &mut failure)?
+                .filter(|html| !html.is_empty());
+            return Ok(Some(ClipboardSnapshot::Text { text, html }));
         }
     }
 
-    if let Ok(image) = clipboard.get_image() {
-        return Some(ClipboardSnapshot::Image(image));
+    if let Some(image) = clipboard_format(clipboard.get_image(), &mut failure)? {
+        return Ok(Some(ClipboardSnapshot::Image(image)));
     }
 
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
+}
+
+fn read_clipboard_snapshot(
+    mut unchanged: impl FnMut() -> bool,
+    mut allowed: impl FnMut() -> Result<bool, arboard::Error>,
+    mut read: impl FnMut() -> Result<Option<ClipboardSnapshot>, arboard::Error>,
+    elapsed: impl Fn() -> Duration,
+    mut wait: impl FnMut(Duration),
+) -> Result<Option<ClipboardSnapshot>, ()> {
+    let deadline = elapsed() + Duration::from_millis(200);
+    let interval = Duration::from_millis(10);
+    while unchanged() {
+        let result = match allowed() {
+            Ok(true) => read(),
+            Ok(false) => return Err(()),
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(snapshot) => return unchanged().then_some(snapshot).ok_or(()),
+            Err(arboard::Error::ClipboardOccupied) => {
+                if elapsed() + interval >= deadline {
+                    log::error!("Clipboard read: ClipboardOccupied");
+                    break;
+                }
+                wait(interval);
+            }
+            Err(_) => break,
+        }
+    }
+    Err(())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn wait_for_clipboard_content(
+    mut read: impl FnMut() -> Result<Option<ClipboardSnapshot>, ()>,
+    mut allowed: impl FnMut() -> bool,
+    unchanged: impl Fn() -> bool,
+    elapsed: impl Fn() -> Duration,
+    mut wait: impl FnMut(Duration),
+) -> Option<ClipboardSnapshot> {
+    while unchanged() && allowed() {
+        if let Some(snapshot) = read().ok()? {
+            return (allowed() && unchanged()).then_some(snapshot);
+        }
+        let remaining = CONTENT_WAIT_LIMIT.saturating_sub(elapsed());
+        if remaining.is_zero() || !unchanged() {
+            break;
+        }
+        wait(remaining.min(POLL_INTERVAL));
+    }
     None
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn settled(
+    mut shape: impl FnMut() -> Vec<usize>,
+    unchanged: impl Fn() -> bool,
+    mut wait: impl FnMut(Duration),
+) -> bool {
+    let mut before = shape();
+    let mut repeats = 0;
+    while !before.is_empty() && repeats < 5 {
+        wait(Duration::from_millis(10));
+        if !unchanged() {
+            return false;
+        }
+        let after = shape();
+        repeats = if after == before { repeats + 1 } else { 0 };
+        before = after;
+    }
+    !before.is_empty()
+}
+
+#[cfg(target_os = "macos")]
+fn pasteboard_shape() -> Vec<usize> {
+    objc2::rc::autoreleasepool(|_| {
+        objc2_app_kit::NSPasteboard::generalPasteboard()
+            .pasteboardItems()
+            .map(|items| items.iter().map(|item| item.types().len()).collect())
+            .unwrap_or_default()
+    })
 }
 
 fn snapshot_marker(snapshot: &ClipboardSnapshot) -> CopyMarker {
@@ -89,17 +216,42 @@ fn record_marker_and_decide_dispatch(
     true
 }
 
+#[cfg(target_os = "macos")]
+impl Handler {
+    fn remember_front_application(&self) {
+        if self
+            .app_handle
+            .state::<AppState>()
+            .settings
+            .has_ignored_apps()
+        {
+            self.front.set(front_application());
+        } else {
+            self.front.set(None);
+        }
+    }
+}
+
 impl ClipboardHandler for Handler {
-    fn sleep_interval(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(100)
+    fn sleep_interval(&self) -> Duration {
+        #[cfg(target_os = "macos")]
+        self.remember_front_application();
+        POLL_INTERVAL
     }
 
     fn on_clipboard_change(&mut self) -> CallbackResult {
+        let start = Instant::now();
         let app_handle = &self.app_handle;
         let state = app_handle.state::<AppState>();
         let generation = state
             .capture_generation
             .load(std::sync::atomic::Ordering::SeqCst);
+        #[cfg(target_os = "macos")]
+        let captured_at = crate::storage::current_timestamp();
+        #[cfg(target_os = "macos")]
+        let current = front_application();
+        #[cfg(target_os = "macos")]
+        let previous = self.front.replace(current.clone());
         if self.generation != generation {
             self.last_marker = None;
             self.generation = generation;
@@ -109,44 +261,99 @@ impl ClipboardHandler for Handler {
             return CallbackResult::Next;
         }
         let sequence = crate::paste::clipboard_sequence();
-        if settings.ignore_concealed {
-            if sequence.is_none() {
-                log::warn!(
-                    "Skipping clipboard change because clipboard changes cannot be tracked, so privacy markers cannot be tied to the content"
-                );
-                return CallbackResult::Next;
-            }
-            match clipboard_has_sensitive_marker() {
-                Ok(false) => {}
-                Ok(true) => {
-                    log::info!(
-                        "Skipping clipboard change marked as concealed/transient/autogenerated"
-                    );
-                    return CallbackResult::Next;
-                }
-                Err(e) => {
-                    log::warn!(
-                        "Skipping clipboard change because its privacy markers could not be checked: {e}"
-                    );
-                    return CallbackResult::Next;
-                }
-            }
-        }
-
-        let mut clipboard = match Clipboard::new() {
-            Ok(cb) => cb,
-            Err(e) => {
-                log::error!("Failed to create clipboard instance in handler: {}", e);
-                return CallbackResult::Next;
-            }
-        };
-
-        let Some(snapshot) = read_clipboard_snapshot(&mut clipboard) else {
-            return CallbackResult::Next;
-        };
-        if sequence != crate::paste::clipboard_sequence() {
+        if settings.ignore_concealed && sequence.is_none() {
+            log::warn!("Cannot verify clipboard sequence for privacy checks");
             return CallbackResult::Next;
         }
+        #[cfg(target_os = "macos")]
+        let [source_app, source_id] = application_identity(
+            current
+                .as_deref()
+                .filter(|app| app.processIdentifier() != std::process::id() as i32),
+        );
+        #[cfg(target_os = "macos")]
+        let previous_identity = application_identity(previous.as_deref());
+        #[cfg(target_os = "macos")]
+        let is_excluded = |settings: &Settings| {
+            excluded(
+                previous_identity.each_ref().map(Option::as_deref),
+                [source_id.as_deref(), source_app.as_deref()],
+                &settings.ignored_apps,
+            )
+        };
+        #[cfg(target_os = "macos")]
+        if is_excluded(&settings) {
+            return CallbackResult::Next;
+        }
+
+        let elapsed = || start.elapsed();
+        let unchanged = || {
+            #[cfg(target_os = "macos")]
+            if elapsed() > CONTENT_WAIT_LIMIT {
+                return false;
+            }
+            sequence == crate::paste::clipboard_sequence()
+                && generation
+                    == state
+                        .capture_generation
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                && !state.settings.get().capture_paused
+        };
+        let read = || {
+            read_clipboard_snapshot(
+                unchanged,
+                || {
+                    if !state.settings.get().ignore_concealed {
+                        return Ok(true);
+                    }
+                    if sequence.is_none() {
+                        return Ok(false);
+                    }
+                    #[cfg(windows)]
+                    {
+                        windows_capture_allowed()
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        Ok(privacy_allows_capture(clipboard_has_sensitive_marker()))
+                    }
+                },
+                read_snapshot_once,
+                elapsed,
+                std::thread::sleep,
+            )
+        };
+        #[cfg(target_os = "macos")]
+        let Some(snapshot) = wait_for_clipboard_content(
+            || {
+                if !settled(pasteboard_shape, unchanged, std::thread::sleep) {
+                    return Ok(None);
+                }
+                read()
+            },
+            || {
+                let settings = state.settings.get();
+                !is_excluded(&settings)
+                    && (!settings.ignore_concealed
+                        || privacy_allows_capture(clipboard_has_sensitive_marker()))
+            },
+            unchanged,
+            elapsed,
+            |delay| {
+                self.remember_front_application();
+                std::thread::sleep(delay);
+            },
+        ) else {
+            return CallbackResult::Next;
+        };
+        #[cfg(not(target_os = "macos"))]
+        let Ok(Some(snapshot)) = read() else {
+            return CallbackResult::Next;
+        };
+        #[cfg(not(target_os = "macos"))]
+        let captured_at = crate::storage::current_timestamp();
+        #[cfg(target_os = "macos")]
+        let settings = state.settings.get();
         let marker = snapshot_marker(&snapshot);
 
         let capture_rich_text = matches!(&snapshot, ClipboardSnapshot::Text { html: Some(_), .. })
@@ -167,30 +374,38 @@ impl ClipboardHandler for Handler {
             return CallbackResult::Next;
         }
 
-        let (source_app, source_id, app_icon) = frontmost_app();
-
-        if [source_id.as_deref(), source_app.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(|identity| app_name_matches_ignore_list(identity, &settings.ignored_apps))
-        {
-            log::debug!("Skipping clipboard change from an excluded application");
-            return CallbackResult::Next;
-        }
+        #[cfg(target_os = "macos")]
+        let app_icon = match (&source_app, current) {
+            (Some(name), Some(front)) if !SAVED_APP_ICONS.lock().unwrap().contains(name) => {
+                front.icon().map(|icon| render_app_icon(&icon))
+            }
+            _ => None,
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (source_app, app_icon) = (None::<String>, None);
         if let (Some(name), Some(icon)) = (&source_app, app_icon) {
             save_app_icon(app_handle, name, icon);
         }
 
         match snapshot {
-            ClipboardSnapshot::Files(paths) => {
-                process_files_change(app_handle, paths, source_app, &settings, generation)
-            }
+            ClipboardSnapshot::Files(paths) => process_files_change(
+                app_handle,
+                paths,
+                source_app,
+                captured_at,
+                &settings,
+                generation,
+            ),
             ClipboardSnapshot::Text { text, html } => {
-                if let Some(rewrite) =
-                    capture_text(&text, html, cleaned_text, source_app, &settings, |item| {
-                        save_to_storage(app_handle, item, generation)
-                    })
-                {
+                if let Some(rewrite) = capture_text(
+                    &text,
+                    html,
+                    cleaned_text,
+                    source_app,
+                    captured_at,
+                    &settings,
+                    |item| save_to_storage(app_handle, item, generation),
+                ) {
                     rewrite_live_text(app_handle, &text, rewrite, sequence);
                 }
             }
@@ -198,6 +413,7 @@ impl ClipboardHandler for Handler {
                 app_handle,
                 image,
                 source_app,
+                captured_at,
                 settings.max_image_dimension,
                 generation,
             ),
@@ -207,7 +423,7 @@ impl ClipboardHandler for Handler {
     }
 
     fn on_clipboard_error(&mut self, error: std::io::Error) -> CallbackResult {
-        log::error!("Clipboard error: {}", error);
+        log::error!("Clipboard error: {:?}", error.kind());
         CallbackResult::Next
     }
 }
@@ -224,6 +440,8 @@ pub fn start_monitor(
             last_copied_by_us,
             last_marker: None,
             generation: 0,
+            #[cfg(target_os = "macos")]
+            front: std::cell::Cell::new(None),
         };
         let mut master = match Master::new(handler) {
             Ok(master) => master,
@@ -316,6 +534,7 @@ fn process_files_change(
     app_handle: &AppHandle,
     paths: Vec<String>,
     source_app: Option<String>,
+    captured_at: f64,
     settings: &Settings,
     generation: u64,
 ) {
@@ -336,7 +555,7 @@ fn process_files_change(
         content,
         thumbnail: None,
         content_type: ContentType::Files,
-        timestamp: crate::storage::current_timestamp(),
+        timestamp: captured_at,
         is_pinned: false,
         pin_order: None,
         label: None,
@@ -351,10 +570,10 @@ fn process_image_change(
     app_handle: &AppHandle,
     image: ImageData<'static>,
     source_app: Option<String>,
+    captured_at: f64,
     max_image_dimension: u32,
     generation: u64,
 ) {
-    let captured_at = crate::storage::current_timestamp();
     let width = image.width;
     let height = image.height;
     let rgba_bytes = image.bytes.into_owned();
@@ -561,6 +780,7 @@ pub async fn copy_example(app: AppHandle, state: tauri::State<'_, AppState>) -> 
             None,
             None,
             Some("ClipLeaf".into()),
+            crate::storage::current_timestamp(),
             &settings,
             |item| {
                 saved = save_to_storage(&app, item, generation);
@@ -581,6 +801,7 @@ fn capture_text(
     html: Option<String>,
     cleaned_text: Option<String>,
     source_app: Option<String>,
+    captured_at: f64,
     settings: &Settings,
     save: impl FnOnce(ClipItem) -> bool,
 ) -> Option<LiveRewrite> {
@@ -619,7 +840,7 @@ fn capture_text(
         content: cleaned_text.as_deref().unwrap_or(text).as_bytes().to_vec(),
         thumbnail: None,
         content_type: ContentType::Text,
-        timestamp: crate::storage::current_timestamp(),
+        timestamp: captured_at,
         is_pinned: false,
         pin_order: None,
         label: None,
@@ -633,6 +854,15 @@ fn capture_text(
     } else {
         None
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn excluded(previous: [Option<&str>; 2], current: [Option<&str>; 2], ignored: &[String]) -> bool {
+    previous
+        .into_iter()
+        .chain(current)
+        .flatten()
+        .any(|id| app_name_matches_ignore_list(id, ignored))
 }
 
 fn app_name_matches_ignore_list(app_name: &str, ignored_apps: &[String]) -> bool {
@@ -652,58 +882,48 @@ fn clipboard_has_sensitive_marker() -> Result<bool, String> {
         "org.nspasteboard.AutoGeneratedType",
     ];
 
-    let marker = NSPasteboard::generalPasteboard().types().and_then(|types| {
-        types
+    objc2::rc::autoreleasepool(|_| {
+        let types = NSPasteboard::generalPasteboard()
+            .types()
+            .ok_or("Could not read pasteboard types")?;
+        Ok(types
             .iter()
-            .map(|pasteboard_type| pasteboard_type.to_string())
-            .find(|type_name| IGNORED_PASTEBOARD_TYPES.contains(&type_name.as_str()))
-    });
-    if let Some(type_name) = &marker {
-        log::info!("Skipping macOS pasteboard marker type: {}", type_name);
-    }
-    Ok(marker.is_some())
+            .any(|kind| IGNORED_PASTEBOARD_TYPES.contains(&kind.to_string().as_str())))
+    })
 }
 
-#[cfg(target_os = "windows")]
-fn clipboard_has_sensitive_marker() -> Result<bool, String> {
+fn privacy_allows_capture(marker: Result<bool, String>) -> bool {
+    match marker {
+        Ok(sensitive) => !sensitive,
+        Err(_) => {
+            log::warn!("Could not verify clipboard privacy markers");
+            false
+        }
+    }
+}
+
+#[cfg(windows)]
+fn windows_capture_allowed() -> Result<bool, arboard::Error> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
 
-    const OPEN_ATTEMPTS: u32 = 5;
-
     unsafe {
-        let mut attempt = 1;
-        while let Err(e) = OpenClipboard(HWND(std::ptr::null_mut())) {
-            if attempt == OPEN_ATTEMPTS {
-                return Err(format!("Failed to open the clipboard: {e}"));
-            }
-            attempt += 1;
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-
-        let should_ignore = if windows_clipboard_format_available(windows_clipboard_format(
-            "ExcludeClipboardContentFromMonitorProcessing",
-        )) {
-            log::info!("Skipping Windows clipboard history monitor opt-out marker");
-            true
+        OpenClipboard(HWND(std::ptr::null_mut())).map_err(|_| arboard::Error::ClipboardOccupied)?;
+        let exclude = windows_clipboard_format("ExcludeClipboardContentFromMonitorProcessing");
+        let include = windows_clipboard_format("CanIncludeInClipboardHistory");
+        let marker = if exclude == 0 || include == 0 {
+            Err("Failed to register clipboard privacy formats".into())
+        } else if windows_clipboard_format_available(exclude) {
+            Ok(true)
+        } else if windows_clipboard_format_available(include) {
+            windows_clipboard_dword(include)
+                .map(|value| value == 0)
+                .ok_or_else(|| "Could not read CanIncludeInClipboardHistory".to_string())
         } else {
-            let format = windows_clipboard_format("CanIncludeInClipboardHistory");
-            let excluded = windows_clipboard_format_available(format)
-                && windows_clipboard_dword(format) == Some(0);
-            if excluded {
-                log::info!("Skipping Windows clipboard history include marker set to 0");
-            }
-            excluded
+            Ok(false)
         };
-
-        if let Err(e) = CloseClipboard() {
-            log::warn!(
-                "Failed to close clipboard after privacy marker check: {}",
-                e
-            );
-        }
-
-        Ok(should_ignore)
+        let closed = CloseClipboard().map_err(|e| format!("Failed to close clipboard: {e}"));
+        Ok(privacy_allows_capture(closed.and(marker)))
     }
 }
 
@@ -936,7 +1156,6 @@ impl X11ClipboardProbe<'_> {
         target: u32,
         target_name: &str,
     ) -> Result<x11rb::protocol::xproto::GetPropertyReply, String> {
-        use std::time::{Duration, Instant};
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
         use x11rb::protocol::Event;
@@ -997,34 +1216,24 @@ impl X11ClipboardProbe<'_> {
 
 static SAVED_APP_ICONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
-type FrontApp = (
-    Option<String>,
-    Option<String>,
-    Option<Result<Vec<u8>, String>>,
-);
+#[cfg(target_os = "macos")]
+fn front_application() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
+    objc2::rc::autoreleasepool(|_| {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()
+    })
+}
 
 #[cfg(target_os = "macos")]
-fn frontmost_app() -> FrontApp {
-    use objc2_app_kit::NSWorkspace;
-
-    let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
-        return (None, None, None);
+fn application_identity(
+    front: Option<&objc2_app_kit::NSRunningApplication>,
+) -> [Option<String>; 2] {
+    let Some(front) = front else {
+        return [None, None];
     };
-    if front.processIdentifier() == std::process::id() as i32 {
-        return (None, None, None);
-    }
-    let name = front.localizedName().map(|name| name.to_string());
-    let icon = match &name {
-        Some(name) if !SAVED_APP_ICONS.lock().unwrap().contains(name) => {
-            front.icon().map(|icon| render_app_icon(&icon))
-        }
-        _ => None,
-    };
-    (
-        name,
+    [
+        front.localizedName().map(|name| name.to_string()),
         front.bundleIdentifier().map(|id| id.to_string()),
-        icon,
-    )
+    ]
 }
 
 #[cfg(target_os = "macos")]
@@ -1113,11 +1322,6 @@ fn render_app_icon(icon: &objc2_app_kit::NSImage) -> Result<Vec<u8>, String> {
     Ok(png.to_vec())
 }
 
-#[cfg(not(target_os = "macos"))]
-fn frontmost_app() -> FrontApp {
-    (None, None, None)
-}
-
 fn save_app_icon(app_handle: &AppHandle, name: &str, icon: Result<Vec<u8>, String>) {
     let saved = icon.and_then(|png| {
         let state = app_handle.state::<AppState>();
@@ -1136,6 +1340,251 @@ fn save_app_icon(app_handle: &AppHandle, name: &str, icon: Result<Vec<u8>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn windows_retries_privacy_past_five_attempts_and_stops_on_new_copy() {
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut attempts = 0;
+        let captured = read_clipboard_snapshot(
+            || true,
+            || {
+                attempts += 1;
+                if attempts <= 5 {
+                    return Err(arboard::Error::ClipboardOccupied);
+                }
+                Ok(true)
+            },
+            || {
+                Ok(Some(ClipboardSnapshot::Text {
+                    text: "ready".into(),
+                    html: None,
+                }))
+            },
+            || elapsed.get(),
+            |delay| elapsed.set(elapsed.get() + delay),
+        );
+        assert!(matches!(captured, Ok(Some(_))));
+        assert_eq!(elapsed.get(), Duration::from_millis(50));
+        let unchanged = Cell::new(true);
+        let skipped = read_clipboard_snapshot(
+            || unchanged.get(),
+            || {
+                assert!(unchanged.replace(false));
+                Err(arboard::Error::ClipboardOccupied)
+            },
+            || panic!("read the next copy"),
+            || elapsed.get(),
+            |delay| elapsed.set(elapsed.get() + delay),
+        );
+        assert!(skipped.is_err());
+    }
+
+    #[test]
+    fn windows_rechecks_sequence_and_privacy_after_either_read_is_busy() {
+        let elapsed = Cell::new(Duration::ZERO);
+        let checks = Cell::new(0);
+        let mut reads = 0;
+        let result = read_clipboard_snapshot(
+            || checks.get() < 3,
+            || {
+                checks.set(checks.get() + 1);
+                if checks.get() == 1 {
+                    return Err(arboard::Error::ClipboardOccupied);
+                }
+                Ok(true)
+            },
+            || {
+                reads += 1;
+                if reads == 1 {
+                    return Err(arboard::Error::ClipboardOccupied);
+                }
+                Ok(Some(ClipboardSnapshot::Files(vec!["file".into()])))
+            },
+            || elapsed.get(),
+            |delay| elapsed.set(elapsed.get() + delay),
+        );
+        assert!(result.is_err());
+        assert_eq!((checks.get(), reads), (3, 2));
+    }
+
+    #[test]
+    fn privacy_and_content_share_one_retry_deadline() {
+        let elapsed = Cell::new(Duration::ZERO);
+        let result = read_clipboard_snapshot(
+            || true,
+            || {
+                if elapsed.get() < Duration::from_millis(100) {
+                    Err(arboard::Error::ClipboardOccupied)
+                } else {
+                    Ok(true)
+                }
+            },
+            || Err(arboard::Error::ClipboardOccupied),
+            || elapsed.get(),
+            |delay| elapsed.set(elapsed.get() + delay),
+        );
+        assert!(result.is_err());
+        assert_eq!(elapsed.get(), Duration::from_millis(190));
+    }
+
+    #[test]
+    fn reading_waits_until_every_item_is_written() {
+        let mut shapes = [
+            vec![3],
+            vec![3],
+            vec![1, 1],
+            vec![1, 2],
+            vec![1, 2],
+            vec![1, 2],
+            vec![1, 2],
+            vec![1, 2],
+            vec![1, 2],
+        ]
+        .into_iter();
+        assert!(settled(
+            || shapes.next().unwrap(),
+            || true,
+            |delay| assert_eq!(delay, Duration::from_millis(10))
+        ));
+        assert_eq!(shapes.next(), None);
+        assert!(!settled(
+            Vec::new,
+            || true,
+            |_| panic!("empty clipboard waited")
+        ));
+        let active = Cell::new(true);
+        assert!(!settled(|| vec![1], || active.get(), |_| active.set(false)));
+    }
+
+    #[test]
+    fn delayed_content_rechecks_privacy_after_the_snapshot() {
+        let elapsed = Cell::new(Duration::ZERO);
+        let ready = Cell::new(false);
+        let mut rechecked = false;
+        let snapshot = wait_for_clipboard_content(
+            || {
+                if elapsed.get() < Duration::from_millis(700) {
+                    return Ok(None);
+                }
+                ready.set(true);
+                Ok(Some(ClipboardSnapshot::Text {
+                    text: "hello".into(),
+                    html: None,
+                }))
+            },
+            || {
+                rechecked |= ready.get();
+                true
+            },
+            || true,
+            || elapsed.get(),
+            |delay| elapsed.set(elapsed.get() + delay),
+        )
+        .unwrap();
+        assert_eq!(elapsed.get(), Duration::from_millis(700));
+        assert!(matches!(snapshot, ClipboardSnapshot::Text { text, .. } if text == "hello"));
+        assert!(rechecked);
+    }
+
+    #[test]
+    fn changed_sequence_stops_the_wait_before_reading_again() {
+        let sequence = Cell::new(1);
+        let result = wait_for_clipboard_content(
+            || {
+                assert_eq!(sequence.get(), 1);
+                Ok(None)
+            },
+            || true,
+            || sequence.get() == 1,
+            || Duration::ZERO,
+            |_| sequence.set(2),
+        );
+        assert!(result.is_none());
+        assert_eq!(sequence.get(), 2);
+    }
+
+    #[test]
+    fn empty_clipboard_stops_after_ten_seconds() {
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut reads = 0;
+        let result = wait_for_clipboard_content(
+            || {
+                reads += 1;
+                Ok(None)
+            },
+            || true,
+            || true,
+            || elapsed.get(),
+            |delay| {
+                assert_eq!(delay, Duration::from_millis(100));
+                elapsed.set(elapsed.get() + delay);
+            },
+        );
+        assert!(result.is_none());
+        assert_eq!(elapsed.get(), Duration::from_secs(10));
+        assert_eq!(reads, 101);
+    }
+
+    #[test]
+    fn first_read_checks_privacy_before_and_after_content() {
+        assert!(!privacy_allows_capture(Err("unavailable".into())));
+        for marked_at in [1, 2] {
+            let mut checks = 0;
+            let mut reads = 0;
+            let result = wait_for_clipboard_content(
+                || {
+                    reads += 1;
+                    Ok(Some(ClipboardSnapshot::Text {
+                        text: "private".into(),
+                        html: None,
+                    }))
+                },
+                || {
+                    checks += 1;
+                    privacy_allows_capture(Ok(checks == marked_at))
+                },
+                || true,
+                || Duration::ZERO,
+                |_| {},
+            );
+            assert!(result.is_none());
+            assert_eq!(checks, marked_at);
+            assert_eq!(reads, marked_at - 1);
+        }
+    }
+
+    #[test]
+    fn occupied_clipboard_stops_format_fallback() {
+        use arboard::Error::*;
+
+        let mut failure = None;
+        assert!(
+            clipboard_format::<()>(Err(ContentNotAvailable), &mut failure)
+                .unwrap()
+                .is_none()
+        );
+        assert!(failure.is_none());
+        assert!(matches!(
+            clipboard_format::<()>(Err(ClipboardOccupied), &mut failure),
+            Err(ClipboardOccupied)
+        ));
+        assert!(clipboard_format::<()>(Err(ConversionFailure), &mut failure)
+            .unwrap()
+            .is_none());
+        assert!(matches!(failure, Some(ConversionFailure)));
+    }
+
+    #[test]
+    fn exclusion_covers_both_ends_of_a_poll() {
+        let ignored = vec!["com.secret".into(), "Vault".into()];
+        let notes = [Some("Notes"), None];
+        for secret in [[Some("Vault"), None], [None, Some("com.secret")]] {
+            assert!(excluded(secret, notes, &ignored));
+            assert!(excluded(notes, secret, &ignored));
+        }
+        assert!(!excluded(notes, notes, &ignored));
+    }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
@@ -1281,6 +1730,7 @@ mod tests {
             Some(html),
             None,
             None,
+            1.0,
             &Settings::default(),
             |item| {
                 saved = Some(item);
@@ -1302,15 +1752,22 @@ mod tests {
                 ..Settings::default()
             };
             for persisted in [false, true] {
-                let rewrite =
-                    capture_text("hello", Some(html.into()), None, None, &settings, |item| {
+                let rewrite = capture_text(
+                    "hello",
+                    Some(html.into()),
+                    None,
+                    None,
+                    1.0,
+                    &settings,
+                    |item| {
                         assert_eq!(item.content, b"hello");
                         assert_eq!(
                             item.html.as_deref(),
                             (html.len() <= max_text_bytes).then_some(html)
                         );
                         persisted
-                    });
+                    },
+                );
                 assert_eq!(
                     rewrite,
                     persisted.then(|| LiveRewrite {
@@ -1332,6 +1789,7 @@ mod tests {
                 Some("<a>link</a>".into()),
                 Some("https://a.com/".into()),
                 None,
+                1.0,
                 &settings,
                 |item| {
                     assert_eq!(item.content, b"https://a.com/");
@@ -1348,7 +1806,7 @@ mod tests {
                 })
             );
         }
-        let untouched = capture_text(original, None, None, None, &settings, |item| {
+        let untouched = capture_text(original, None, None, None, 1.0, &settings, |item| {
             assert_eq!(item.original_text, None);
             true
         });
@@ -1371,6 +1829,7 @@ mod tests {
                     Some("<b>private</b>".into()),
                     None,
                     None,
+                    1.0,
                     &settings,
                     |_| { panic!("被过滤的内容不能进入存储") }
                 ),
