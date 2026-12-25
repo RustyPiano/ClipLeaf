@@ -2490,3 +2490,20 @@ test('arrow keys pressed before results arrive move the item that Enter takes', 
   await page.keyboard.press('ArrowDown');
   await expect.poll(pasted).toEqual(['clip-2', 'clip-0']);
 });
+
+test('a single selection names the item that Enter takes after it leaves the list', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 510, height: 480 });
+  const summary = page.locator('[data-selected-summary]');
+  await page.locator('#clip-item-clip-5 .clip-glyph').click();
+  await expect(summary).toHaveText('周会纪要：确认搜索体验、鼠标操作与发布验收。');
+  await page.keyboard.type('entry 800');
+  await expect(page.locator('#clip-item-clip-800')).toBeVisible();
+  await expect(page.locator('#clip-item-clip-5')).toHaveCount(0);
+  await expect(summary).toHaveText('周会纪要：确认搜索体验、鼠标操作与发布验收。');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await calls(page, 'paste_clip')).map((call) => call.args.id))
+    .toEqual(['clip-5']);
+});

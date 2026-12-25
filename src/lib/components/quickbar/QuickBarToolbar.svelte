@@ -8,6 +8,7 @@
   import { i18n } from '$lib/i18n';
   import { expand } from '$lib/motion';
   import { shortcutLabel } from '$lib/utils/shortcut';
+  import { clipSummary } from '$lib/utils/clip-summary';
   import { MoreHorizontal, Star, Trash2 } from 'lucide-svelte';
   import type { ClipFilter, ClipItem } from '$lib/types';
 
@@ -34,8 +35,9 @@
   const t = $derived(i18n.t);
   const pinned = $derived(selectionStore.panel === 'pinned');
   const multiCount = $derived(selectionStore.selectedIds.size);
+  const selectedItems = $derived(selectionStore.selectedItems(displayItems));
   const selectedAllPinned = $derived(
-    multiCount > 0 && selectionStore.selectedItems(displayItems).every((item) => item.isPinned)
+    multiCount > 0 && selectedItems.every((item) => item.isPinned)
   );
   const sequenceHint = $derived(
     i18n.format(t.sequenceHint, { key: shortcutLabel('CommandOrControl+V') })
@@ -91,9 +93,20 @@
   {#if multiCount}
     <div transition:expand class="qb-filter-bar flex h-[34px] flex-none items-center px-2.5">
       <div class="selection flex min-w-0 flex-1 items-center gap-1 text-xs whitespace-nowrap">
-        <span class="mr-1 font-medium tabular-nums">
+        <span class="mr-1 shrink-0 font-medium tabular-nums">
           {i18n.format(t.selectedCount, { n: multiCount })}
         </span>
+        {#if multiCount === 1 && selectedItems[0]}
+          {@const summary = clipSummary(selectedItems[0])}
+          <span
+            class="min-w-0 truncate text-muted-foreground"
+            data-selected-summary
+            data-tip={summary}
+            data-tip-clipped
+          >
+            {summary}
+          </span>
+        {/if}
         {#if multiCount >= 2}
           <button
             type="button"
