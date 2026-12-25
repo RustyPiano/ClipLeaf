@@ -16,7 +16,7 @@
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
-  import { decodeFilePaths, fileBasename } from '$lib/utils/clip-items';
+  import { clipSummary } from '$lib/utils/clip-summary';
   import { userError } from '$lib/utils/user-error';
   import type { ClipItem, PasteMode, RemoteFilesProgress } from '$lib/types';
   import { growButton } from './grow-button';
@@ -86,19 +86,6 @@
   const cardStep = 44;
   let offset = $state(0);
   let cards = $state<HTMLDivElement>()!;
-
-  function summary(item: ClipItem) {
-    if (item.label) return item.label;
-    if (item.contentType === 'image')
-      return item.imageWidth
-        ? t.image + ' · ' + item.imageWidth + ' × ' + item.imageHeight
-        : t.image;
-    if (item.contentType === 'files')
-      return decodeFilePaths(item)
-        .map(fileBasename)
-        .join(zh ? '、' : ', ');
-    return item.content || t.emptyContent;
-  }
 
   export async function take(mode: PasteMode = clipActions.selectionMode()) {
     if (busy || dragging || error) return;
@@ -264,7 +251,7 @@
                 }}
               >
                 <GripVertical size={14} /><b>{index + 1}</b>
-                <span class="min-w-0 flex-1 truncate text-left">{summary(item)}</span>
+                <span class="min-w-0 flex-1 truncate text-left">{clipSummary(item)}</span>
               </button>
               {#if clipDetails.fileMissing(item.id)}<small>{t.fileMissing}</small>
               {:else if clipDetails.needsDownload(item)}<small>
