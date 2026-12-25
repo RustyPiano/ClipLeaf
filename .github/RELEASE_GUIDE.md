@@ -6,14 +6,14 @@
 | 测试版 Beta | 标签 `vX.Y.Z-beta.N`，供用户手动安装试用 | 与正式版共用 | 更新到更高的测试版或正式版 |
 | 正式版 | 标签 `vX.Y.Z`，面向所有用户 | 与测试版共用 | 只更新到正式版 |
 
-每个版本打标签和公开发布都要取得维护者明确同意，包括每次测试版和转正。大版本先测试一到两周，最后一个测试版没有严重问题才发布正式版。小修复可以直接发正式版。
+大版本先测试一到两周，最后一个测试版没有严重问题才发布正式版。小修复可以直接发正式版。
 
 3.0 正式发布前，从 `3.0` 分支打测试版标签。正式发布后，日常开发、预览版构建和测试版发布都回到 `main`。只有修复旧版本时才临时开维护分支。
 
 ## 发布 3.0 测试版
 
 1. 在 `3.0` 分支按下方路径 A 准备 `3.0.0-beta.1`，后续依次使用 `beta.2`、`beta.3` 等。要在 Actions 手动指定标签重跑，默认分支也需要包含 [`beta-channel.yml`](workflows/beta-channel.yml)。
-2. 每版发布说明开头都要写明「**3.0 会升级现有数据库，升级后无法再用 2.x 打开。请在安装前备份数据。**」列出本轮重点和已知问题。
+2. 每版发布说明开头都要写明「**3.0 会升级现有数据库，升级后无法再用 2.x 打开。请在安装前备份数据。**」列出测试重点和已知问题。
 3. 按步骤 3–5 核对草稿、公开发布并检查 Beta channel。把对应标签的 Release 链接给测试者。Windows 安装 EXE，Linux 使用 AppImage。
 4. 达到转正条件后，将测试通过的代码合入 `main`，以 `3.0.0` 重新构建和发布。保留原测试版标签和预发布标记。
 
@@ -83,7 +83,7 @@ git push --atomic origin "HEAD:$BRANCH" "refs/tags/v${VERSION}"
 4. 检查自动填入的 `.github/release-notes/<版本号>.md` 内容是否正确
 5. 可选: 添加截图或演示 GIF
 6. 核对工作流已按版本自动设置 “Set as a pre-release”。测试版勾选，正式版不勾选。
-7. 确认维护者同意公开本版后，点击 “Publish release”。
+7. 点击 “Publish release”。公开后，对应通道的已安装用户会收到更新。
 8. **检查 Beta channel**。工作流用发布标签的代码校验公开直链和签名。若版本更高，核对 [测试版清单](https://github.com/RustyPiano/ClipLeaf/releases/download/beta-channel/latest.json) 的版本和下载地址。失败时重跑该作业，或在 Actions → Beta channel → Run workflow 填入完整标签。测试版跳过第 9、10 项，直接进入第 5 节。
 9. **检查官网下载版本**。在仓库 Actions secrets 中配置 `VERCEL_DEPLOY_HOOK`，值为 Vercel 项目 `clipleaf-page` 的 Deploy Hook。官网代码不在本仓库，`clipleaf-page` 从官网仓库的 `main` 构建。公开检查通过后 `website` 作业请求重建。未配置时工作流会发出警告，可用 `vercel redeploy <URL> --target production` 重建官网。部署完成后核对中英文下载区的版本和四个链接。
 10. **Homebrew tap 自动同步**：Release 公开后，`homebrew-tap.yml` 从 GitHub API 读取两个 DMG 的 sha256，更新 `RustyPiano/homebrew-tap` 的 `Casks/clipleaf.rb` 并推送。推送使用 secret `HOMEBREW_TAP_TOKEN`（只授权 `homebrew-tap` 仓库 Contents 读写的 fine-grained token）。预发布版本跳过；标签不是最新正式版时作业失败，避免降级。失败后在 Actions → **Homebrew tap** → Run workflow 填入标签重跑。

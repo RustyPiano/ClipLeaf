@@ -41,15 +41,15 @@ if [ ! -f "$NOTES" ]; then
   cat > "$NOTES" <<EOF
 ## ClipLeaf v${VERSION}
 
-### ✨ 新功能 / New
+### 新功能 / New
 
 -
 
-### 🐛 修复 / Fixes
+### 修复 / Fixes
 
 -
 
-### 🔧 其他 / Other
+### 其他 / Other
 
 -
 EOF
