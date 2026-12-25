@@ -102,17 +102,6 @@ jobs:
           retention-days: 14
           compression-level: 0
           if-no-files-found: error
-      - name: Drag items through Pocket with the packaged app
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: scripts/windows-qa/run.ps1 -App "$PWD/src-tauri/target/release/clipleaf.exe" -Out "$env:RUNNER_TEMP/pocket-qa"
-      - uses: actions/upload-artifact@v4
-        if: always() && runner.os == 'Windows'
-        with:
-          name: pocket-qa
-          path: ${{ runner.temp }}/pocket-qa
-          retention-days: 3
-          if-no-files-found: ignore
       - name: Paste across apps with the packaged app
         if: runner.os == 'macOS'
         run: |
@@ -129,5 +118,30 @@ jobs:
           path: |
             src-tauri/target/native-qa
             ~/Library/Logs/app.clipleaf.preview
+          retention-days: 3
+          if-no-files-found: ignore
+  pocket:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: clipleaf-preview-windows-x64
+          path: ${{ runner.temp }}/setup
+      - name: Drag items through Pocket with the installed app
+        shell: powershell
+        run: |
+          Start-Process (Get-ChildItem "$env:RUNNER_TEMP/setup/*-setup.exe").FullName '/S' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA/ClipLeaf Preview/*.exe" | Where-Object Name -NotLike 'uninstall*' | Select-Object -First 1
+          scripts/windows-qa/run.ps1 -App $app.FullName -Out "$env:RUNNER_TEMP/pocket-qa"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pocket-qa
+          path: ${{ runner.temp }}/pocket-qa
           retention-days: 3
           if-no-files-found: ignore
