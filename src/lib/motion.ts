@@ -140,9 +140,13 @@ function isResizing(content: HTMLElement) {
     );
 }
 
+function boxHeight(node: HTMLElement) {
+  return parseFloat(getComputedStyle(node).height);
+}
+
 export function followHeight(node: HTMLElement, enabled = () => true) {
   const content = node.firstElementChild as HTMLElement;
-  let height = content.offsetHeight;
+  let height = boxHeight(content);
   let animation: Animation | undefined;
   function release() {
     animation?.cancel();
@@ -155,13 +159,14 @@ export function followHeight(node: HTMLElement, enabled = () => true) {
     else requestAnimationFrame(yieldToContent);
   }
   const sizes = new ResizeObserver(() => {
-    height = content.offsetHeight;
+    height = boxHeight(content);
   });
   const changes = new MutationObserver(() => {
-    const next = content.offsetHeight;
+    const next = boxHeight(content);
     if (next === height) return;
-    const frame = node.offsetHeight - node.clientHeight;
-    const from = animation?.playState === 'running' ? node.offsetHeight : height + frame;
+    const style = getComputedStyle(node);
+    const frame = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    const from = animation?.playState === 'running' ? parseFloat(style.height) : height + frame;
     release();
     height = next;
     const duration = resizeDuration(Math.abs(next + frame - from));
