@@ -7,15 +7,16 @@
 - 复制、单条粘贴和合并粘贴共用 `paste::use_clips`；独立纯文本复制（如色值 HEX/RGB/HSL）走 `copy_plain_text`，共用同一把 `clipboard_use_lock` 与 `last_copied_by_us` 自身复制标记。写入剪贴板成功后才更新使用记录；写入之后的步骤失败时不报告为可以重试的粘贴失败，避免用户重复粘贴。
 - 菜单中的二维码复制复用取用请求序号。切换选择、修改查询、关闭窗口、执行其他复制或收到新的复制事件时，先前的识别结果不能再写入剪贴板。文件实际取用前，macOS 检查路径，Windows 和 Linux 用路径规范化的返回结果判断是否缺失。
 - “合并换行并复制”按记录 ID 读取完整文本，写入系统剪贴板时才合并段内换行。空行、段落分隔符和下一行以列表标记（`-`、`*`、`•`、`1.`、`2)`、`一、`、`（3）` 等）开头的换行保留，历史原文与富文本格式继续用于普通复制。单个文件的“复制路径”从详情数组取完整路径，使用 `copy_plain_text`。
-- macOS 自动粘贴前先检查 `AXIsProcessTrusted()`。缺少辅助功能权限时，`enigo` 发送 Cmd+V 用的 `CGEventPost` 会静默失败并照常返回 Ok。权限缺失时发出 `accessibility-permission-required` 事件并引导用户重新授权；内容已写入剪贴板，用户可手动粘贴。系统按代码签名保存授权，应用更新后若签名变化会失效。
-- 模拟粘贴在 blocking 线程池运行：先经主线程把打开 QuickBar 前记录的原前台应用调回前台，再每 10 ms 轮询 `NSWorkspace.frontmostApplication` 确认其进程 PID 已成为前台（上限 500 ms，再留 20 ms 稳定），超时则降级返回 `copiedOnly` 而非盲发 Cmd+V；若发送前 QuickBar 重新打开也放弃发送。
-- 复制模式隐藏（关闭自动粘贴按回车、或开启时按 `⌘↵`）以及已授权但粘贴失败时，同样经主线程调用 `hide_quickbar_and_restore` 恢复原前台应用，避免 ClipLeaf 停留在前台导致用户手动按 `⌘V` 无效。
+- macOS 普通粘贴在全部授权时用 enigo 发送系统级 ⌘V。macOS 27.3 起，部分授权时系统会丢弃系统级按键。此时按目标 PID 取得 bundle ID，确认该应用获准后用 `CGEventPostToPid` 定向发送。缺少权限或部分授权下无法确认目标时，保留剪贴板内容，返回 `copiedOnly`，发出 `accessibility-permission-required` 事件并显示[授权引导](0024-onboarding-updates-and-diagnostics.md)。
+- macOS 通过主线程恢复打开 QuickBar 前的前台应用。后台线程每 10 ms 核对一次前台 PID，最多等 500 ms。目标到达前台后再等 20 ms，发送 ⌘V 前复查 QuickBar 已隐藏且前台 PID 仍与目标一致。超时或复查失败只返回 `copiedOnly`。
+- Windows 恢复原窗口后，每 10 ms 检查前台窗口是否属于目标进程，最多等 500 ms。允许同一进程的其他窗口接收粘贴。超时、QuickBar 重新显示或发送前目标进程失去前台时，不发送 Ctrl+V，返回 `copiedOnly`。
+- macOS 在仅复制后调用 `hide_quickbar_and_restore` 恢复原前台应用，便于手动粘贴。已授权但粘贴失败时，只有 QuickBar 仍隐藏才尝试恢复。
 - macOS 上用 V 键的虚拟键码 `kVK_ANSI_V = 9`，不用 `Key::Unicode('v')`：`enigo` 解析字符时会调用要求主队列执行的 `TSMGetInputSourceProperty`，在后台线程调用会触发 `EXC_BREAKPOINT`。
 - Linux 上写入剪贴板复用进程内一个长期存在的 arboard `Clipboard`。X11 下最后一个实例释放时，arboard 会把内容交给剪贴板管理器并停止提供数据；没有剪贴板管理器时，目标应用随后粘贴会读不到内容。
 - 外部链接打开与文件定位统一通过 `tauri-plugin-opener` 执行，不直接调用 `cmd /C start` 或未回收子进程的 `Command::spawn()`。
 - 编辑时选择“粘贴一次”或“复制一次”，只把草稿作为纯文本写入系统剪贴板，沿用粘贴锁、自身复制标记和焦点恢复。原记录及其使用时间保持不变。
 - 连续粘贴按多选顺序逐条读取 ID，支持文本、图片和文件。临时注册 `CommandOrControl+V` 和 `Escape`，每次松开 V 排入一次取用请求。macOS 和 Windows 在按键时记录目标，执行前核对目标是否仍在前台。按 Esc、重新打开 QuickBar、打开设置、两分钟无操作、粘贴失败或完成后释放临时快捷键，丢弃未执行的请求。快捷键冲突时保留原有注册并报告错误。
-- macOS 将带 Command 标志的 V 键事件直接发送给目标进程。Windows 和 Linux X11 在模拟粘贴前注销临时粘贴键，还有下一条时重新注册，避免程序触发自己的快捷键。用户按住 Ctrl 时只发送 V。
+- 连续粘贴时，macOS 每一步都检查目标权限，将带 Command 标志的 V 键事件直接发送给目标进程。目标未获准时停止，当前项不计入进度。Windows 和 Linux X11 在模拟粘贴前注销临时粘贴键，还有下一条时重新注册，避免程序触发自己的快捷键。用户按住 Ctrl 时只发送 V。
 - 连续粘贴时按需创建不可聚焦、鼠标可穿透的浮窗。浮窗只预览下一条，与历史列表共用内容类型判断和图标，有标签时同时显示摘要或缩略图。关闭 QuickBar 预览时只显示内容类型。计数表示已发出的粘贴请求，目标应用没有返回插入结果。
 - 连续粘贴逐条更新使用时间和托盘菜单。只要写过剪贴板，结束或中断时就发送一次 `clips-used`，避免隐藏的 QuickBar 每一步都重新读取最近记录和全部收藏。
 - 完成后立即释放快捷键。浮窗用 180 毫秒收拢为完成提示，停留 900 毫秒后用 150 毫秒淡出。按 Esc 直接关闭，开启系统减弱动态效果时不播放过渡动画。

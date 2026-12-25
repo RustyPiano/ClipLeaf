@@ -1,4 +1,6 @@
 #[cfg(target_os = "macos")]
+use crate::accessibility::PasteRoute;
+#[cfg(any(target_os = "macos", windows))]
 use std::thread;
 use std::{
     borrow::Cow,
@@ -286,6 +288,8 @@ async fn finish_copy(
     hide: bool,
     foreground: Option<isize>,
 ) -> UseOutcome {
+    #[cfg(target_os = "macos")]
+    let route = simulate.then(|| crate::accessibility::paste_route(foreground));
     let foreground_store = state.quickbar_foreground_window.clone();
     let action = async {
         if hide && !simulate {
@@ -305,6 +309,10 @@ async fn finish_copy(
             .map_err(|e| format!("Failed to hide QuickBar before paste: {e}"))?;
         }
         if simulate {
+            #[cfg(target_os = "macos")]
+            if route == Some(PasteRoute::Denied) {
+                return Err("Accessibility permission missing for paste target".into());
+            }
             if !hide {
                 if !state.sequence.active()
                     || crate::window::active_paste_target(app)? != foreground
@@ -313,8 +321,14 @@ async fn finish_copy(
                 }
                 return paste_sequence_step(app, foreground);
             }
+            #[cfg(target_os = "macos")]
+            let result = simulate_paste(app, foreground, route == Some(PasteRoute::Target)).await;
+            #[cfg(not(target_os = "macos"))]
             let result = simulate_paste(app, foreground).await;
-            if result.is_err() && hide && crate::accessibility::is_trusted() {
+            if result.is_err()
+                && crate::accessibility::is_trusted()
+                && crate::window::ensure_quickbar_hidden(app).is_ok()
+            {
                 let app_for_restore = app.clone();
                 let store_for_restore = foreground_store.clone();
                 if let Err(restore_error) = crate::window::run_action_on_main_thread(
@@ -339,6 +353,11 @@ async fn finish_copy(
     }
     .await;
     let outcome = use_outcome(simulate, action);
+    #[cfg(target_os = "macos")]
+    if outcome == UseOutcome::CopiedOnly && route == Some(PasteRoute::Denied) {
+        crate::accessibility::guide_reauthorization(app);
+        return outcome;
+    }
     if outcome == UseOutcome::CopiedOnly && crate::accessibility::is_trusted() {
         use tauri_plugin_notification::NotificationExt;
         let chinese = state.settings.get().locale == "zh-CN";
@@ -746,20 +765,20 @@ fn write_with_marker(
 }
 
 #[cfg(target_os = "macos")]
-fn paste_sequence_step(_app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+fn paste_sequence_step(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
     use core_graphics::event::{CGEvent, CGEventFlags, KeyCode};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     let pid = foreground.ok_or("No external paste target")? as i32;
-    if !crate::accessibility::is_trusted() {
-        return Err("Accessibility permission missing".into());
-    }
     let source = CGEventSource::new(CGEventSourceStateID::Private)
         .map_err(|_| "Could not create paste event source")?;
     let down = CGEvent::new_keyboard_event(source.clone(), KeyCode::ANSI_V, true)
         .map_err(|_| "Could not create paste key press")?;
     let up = CGEvent::new_keyboard_event(source, KeyCode::ANSI_V, false)
         .map_err(|_| "Could not create paste key release")?;
+    if crate::window::active_paste_target(app)? != foreground {
+        return Err("Paste target changed".into());
+    }
     for event in [down, up] {
         event.set_flags(CGEventFlags::CGEventFlagCommand);
         event.post_to_pid(pid);
@@ -769,8 +788,7 @@ fn paste_sequence_step(_app: &AppHandle, foreground: Option<isize>) -> Result<()
 
 #[cfg(not(target_os = "macos"))]
 fn paste_sequence_step(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
-    let mut keyboard = Enigo::new(&EnigoSettings::default())
-        .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
+    let mut keyboard = paste_keyboard()?;
     crate::sequence::forward_paste(app, || {
         if !app.state::<AppState>().sequence.active()
             || crate::window::active_paste_target(app)? != foreground
@@ -805,61 +823,82 @@ fn control_held() -> Result<bool, String> {
     Ok(pointer.mask.contains(KeyButMask::CONTROL))
 }
 
-#[cfg(target_os = "macos")]
-async fn simulate_paste(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
+#[cfg(any(target_os = "macos", windows, test))]
+fn wait_for_paste_target(
+    mut ready: impl FnMut() -> Result<bool, String>,
+    elapsed: impl Fn() -> Duration,
+    mut wait: impl FnMut(Duration),
+) -> Result<(), String> {
+    let limit = Duration::from_millis(500);
+    while elapsed() < limit {
+        if ready()? {
+            return Ok(());
+        }
+        wait(
+            limit
+                .saturating_sub(elapsed())
+                .min(Duration::from_millis(10)),
+        );
+    }
+    Err("Timed out waiting for paste target".into())
+}
+
+#[cfg(any(target_os = "macos", windows))]
+async fn simulate_paste(
+    app: &AppHandle,
+    foreground: Option<isize>,
+    #[cfg(target_os = "macos")] target_only: bool,
+) -> Result<(), String> {
     let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || simulate_paste_blocking(&app, foreground))
-        .await
-        .map_err(|e| format!("Paste simulation task failed: {e}"))?
-}
-
-#[cfg(target_os = "macos")]
-fn simulate_paste_blocking(app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
-    use tauri::Manager;
-
-    if !crate::accessibility::is_trusted() {
-        if let Err(e) = app.emit("accessibility-permission-required", ()) {
-            log::error!("Failed to emit accessibility-permission-required event: {e}");
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            let pid = foreground.ok_or("Missing paste target")? as i32;
+            crate::window::run_action_on_main_thread(&app, "foreground restore", move || {
+                crate::window::restore_recorded_foreground_window(foreground)
+            })
+            .map_err(|e| format!("Could not reactivate previous app before paste: {e}"))?;
+            let start = Instant::now();
+            wait_for_paste_target(
+                || Ok(crate::window::frontmost_app_pid() == Some(pid)),
+                || start.elapsed(),
+                thread::sleep,
+            )?;
+            thread::sleep(Duration::from_millis(20));
+            if target_only {
+                return paste_sequence_step(&app, foreground);
+            }
+            let mut keyboard = paste_keyboard()?;
+            if crate::window::active_paste_target(&app)? != foreground {
+                return Err("Paste target changed".into());
+            }
+            press_paste(&mut keyboard, Key::Meta).map_err(|e| {
+                format!("accessibility_permission_required_or_input_simulation_failed: {e}")
+            })
         }
-        crate::accessibility::guide_reauthorization(app);
-        return Err("Accessibility permission missing; cannot auto-paste".into());
-    }
+        #[cfg(windows)]
+        {
+            use crate::window::{external_foreground, window_process_id};
 
-    crate::window::run_action_on_main_thread(app, "foreground restore", move || {
-        crate::window::restore_recorded_foreground_window(foreground)
+            let pid = foreground
+                .and_then(window_process_id)
+                .ok_or("Missing paste target process")?;
+            crate::window::restore_recorded_foreground_window(foreground)?;
+            let ready = || {
+                crate::window::ensure_quickbar_hidden(&app)?;
+                Ok(external_foreground().is_some_and(|(_, current_pid)| current_pid == pid))
+            };
+            let start = Instant::now();
+            wait_for_paste_target(ready, || start.elapsed(), thread::sleep)?;
+            let mut keyboard = paste_keyboard()?;
+            if !ready()? {
+                return Err("Paste target changed".into());
+            }
+            press_paste(&mut keyboard, Key::Control)
+        }
     })
-    .map_err(|e| format!("Could not reactivate previous app before paste: {e}"))?;
-
-    if let Some(expected_pid) = foreground.map(|pid| pid as i32) {
-        let deadline = Instant::now() + Duration::from_millis(500);
-        loop {
-            if crate::window::frontmost_app_pid() == Some(expected_pid) {
-                break;
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "Timed out waiting for previous app (pid {expected_pid}) to become frontmost"
-                ));
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-    thread::sleep(Duration::from_millis(20));
-
-    if app
-        .get_webview_window(crate::window::QUICKBAR_WINDOW_LABEL)
-        .is_some_and(|window| window.is_visible().unwrap_or(true))
-    {
-        return Err("QuickBar reopened before the paste was sent".into());
-    }
-    send_paste_shortcut(Key::Meta)
-        .map_err(|e| format!("accessibility_permission_required_or_input_simulation_failed: {e}"))
-}
-
-#[cfg(target_os = "windows")]
-async fn simulate_paste(_app: &AppHandle, foreground: Option<isize>) -> Result<(), String> {
-    crate::window::restore_recorded_foreground_window(foreground)?;
-    send_paste_shortcut(Key::Control)
+    .await
+    .map_err(|e| format!("Paste simulation task failed: {e}"))?
 }
 
 #[cfg(target_os = "linux")]
@@ -867,13 +906,12 @@ async fn simulate_paste(_app: &AppHandle, _foreground: Option<isize>) -> Result<
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         return Err("Wayland does not support simulated paste; copied only".into());
     }
-    send_paste_shortcut(Key::Control)
+    press_paste(&mut paste_keyboard()?, Key::Control)
 }
 
-fn send_paste_shortcut(modifier: Key) -> Result<(), String> {
-    let mut enigo = Enigo::new(&EnigoSettings::default())
-        .map_err(|e| format!("Failed to initialize input simulation: {e}"))?;
-    press_paste(&mut enigo, modifier)
+fn paste_keyboard() -> Result<Enigo, String> {
+    Enigo::new(&EnigoSettings::default())
+        .map_err(|e| format!("Failed to initialize input simulation: {e}"))
 }
 
 fn press_paste(enigo: &mut Enigo, modifier: Key) -> Result<(), String> {
@@ -925,6 +963,21 @@ pub async fn copy_clip_to_clipboard_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_wait_stops_on_focus_timeout_or_reopened_quickbar() {
+        use std::cell::Cell;
+        let elapsed = Cell::new(Duration::ZERO);
+        let clock = || elapsed.get();
+        let sleep = |delay: Duration| elapsed.set(elapsed.get() + delay);
+        wait_for_paste_target(|| Ok(clock() >= Duration::from_millis(30)), clock, sleep).unwrap();
+        assert_eq!(clock(), Duration::from_millis(30));
+        assert!(wait_for_paste_target(|| Err("QuickBar is open".into()), clock, sleep).is_err());
+        assert_eq!(clock(), Duration::from_millis(30));
+        elapsed.set(Duration::ZERO);
+        assert!(wait_for_paste_target(|| Ok(false), clock, sleep).is_err());
+        assert_eq!(clock(), Duration::from_millis(500));
+    }
 
     #[test]
     fn copy_marker_is_valid_while_writing_and_expires_after_ttl() {

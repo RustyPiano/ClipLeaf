@@ -11,7 +11,8 @@
 - `settings.onboarding_completed` 记录是否看过欢迎页。`settings.json` 不存在或为空、默认数据目录里也没有历史数据库（`clipleaf.db` 或 `clipman.db`）时才是首次启动，取值为 `false`，并立即写入 `settings.json`，用户没点“开始使用”就退出时下次仍显示欢迎页。旧版本一直使用默认设置时不会写 `settings.json`，所以要同时看数据库；旧版本保存的设置缺少这个字段时也按已完成处理，升级用户不会看到欢迎页。`Settings::default()` 取 `true`，恢复默认设置不会重新触发引导。这个字段只由 `complete_onboarding` 修改，`update_settings` 和重置都保留现值。
 - 欢迎页叠在 QuickBar 上（`Onboarding.svelte`），页面加载后自己调用 `show_quickbar`。不在 `setup()` 里显示：应用启动激活的过程中窗口会失去焦点，被失焦隐藏的逻辑立即收起。用户点击“开始使用”或选择“仅使用复制”后完成引导。按 Esc 只隐藏窗口，下次打开仍显示欢迎页。欢迎页显示期间 QuickBar 的键盘处理只响应 Esc，欢迎页背后的控件设为 `inert`，Tab 不会把焦点移到看不见的控件上。
 - 点击“开启自动粘贴”会切到系统设置，QuickBar 因失焦隐藏。欢迎页未完成时，后端在 180 秒内每 500 ms 检查一次辅助功能权限，授权后重新显示 QuickBar（`show_onboarding_when_trusted`）。
-- macOS 上申请辅助功能权限时调用 `AXIsProcessTrustedWithOptions`（带 prompt），再打开系统设置的辅助功能页。只打开设置页时，ClipLeaf 不在列表里，用户要手动添加。仅复制模式不显示常驻授权提示。实际自动粘贴因缺少权限而失败时，原生弹窗补充更新后重新授权的步骤。
+- macOS 通过 `dlsym` 读取目标应用和全部应用两个授权常量。两者都可用时，若 `AXIsProcessTrusted()` 为真，但 `AXIsProcessTrustedWithOptions` 检查全部应用未通过，就按[部分授权](0012-copy-and-paste.md)处理。常量缺失时沿用 `AXIsProcessTrusted()` 的结果。欢迎页和设置页仍使用原有布尔值。
+- 粘贴缺少权限时，原生弹窗按应用语言显示中英文引导。macOS 26 及以前提示在“辅助功能”中打开 ClipLeaf，27.0 至 27.2 提示在“设备控制和数据访问”中打开，27.3 起提示在“系统与 App 保护覆盖”中添加 ClipLeaf 并选择“覆盖系统保护”。已添加仍无效时，先移除再添加。点击“打开系统设置”时，ClipLeaf 调用带提示选项的 `AXIsProcessTrustedWithOptions` 并打开权限页，部分授权也可申请全部应用权限。仅复制模式不显示常驻授权提示。
 - 首次使用可主动复制一条示例。示例沿用剪贴板写锁、自身写入标记和采集流程。每次打开 QuickBar 最多展示一项提示。连续显示两秒才计一次，每项最多三次，使用该功能或点“知道了”后停止。旧版的提示标记无法区分看过和用过，按一次展示计。
 - QuickBar 在本机保存上次运行版本和升级起点。升级后按 `src/lib/utils/feature-history.ts` 的版本表展示起点之后、当前版本及之前的功能。未读入口跨重启保留，可从“关于”重看。首次安装和区间内没有新功能时不提示。只有旧标记 `quickbar-polish` 时从 2.10.0 算起，无法确定旧版本时只介绍最近一次功能更新。
 - 更新检查在 Rust 端完成（`updates.rs`）：启动 30 秒后检查一次，之后每 24 小时检查一次，可在“关于”页关闭（`auto_check_updates`）。已经发现新版本也继续检查，用户暂缓安装期间又发布修复版时提示会换成最新版本；只在安装中和安装完成等待重启时停止检查。找到的 `Update` 保存在 `UpdateState` 里，安装时复用，界面显示的版本就是实际安装的版本。有新版本时托盘菜单增加“安装新版本”，QuickBar 底栏显示提示，二者都打开设置窗口的“关于”页（`settings-open-tab` 事件）。

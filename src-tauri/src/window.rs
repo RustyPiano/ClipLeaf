@@ -513,13 +513,18 @@ fn setup_quickbar_windows(_window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
+pub(crate) fn ensure_quickbar_hidden(app: &AppHandle) -> Result<(), String> {
     if get_window(app, QUICKBAR_WINDOW_LABEL)?
         .is_visible()
         .map_err(to_string)?
     {
         return Err("QuickBar is open".into());
     }
+    Ok(())
+}
+
+pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
+    ensure_quickbar_hidden(app)?;
     #[cfg(target_os = "macos")]
     {
         let pid = frontmost_app_pid()
@@ -530,7 +535,7 @@ pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
     #[cfg(windows)]
     {
         external_foreground()
-            .map(Some)
+            .map(|(window, _)| Some(window))
             .ok_or_else(|| "No external paste target".into())
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -540,19 +545,29 @@ pub fn active_paste_target(app: &AppHandle) -> Result<Option<isize>, String> {
 }
 
 #[cfg(windows)]
-fn external_foreground() -> Option<isize> {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+pub(crate) fn window_process_id(window: isize) -> Option<u32> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(window as *mut _), Some(&mut pid)) };
+    (pid != 0).then_some(pid)
+}
+
+#[cfg(windows)]
+pub(crate) fn external_foreground() -> Option<(isize, u32)> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
     let foreground = unsafe { GetForegroundWindow() };
-    let mut process_id = 0;
-    unsafe { GetWindowThreadProcessId(foreground, Some(&mut process_id)) };
+    let process_id = window_process_id(foreground.0 as isize)?;
     (!foreground.is_invalid() && process_id != std::process::id() && !is_taskbar_window(foreground))
-        .then_some(foreground.0 as isize)
+        .then_some((foreground.0 as isize, process_id))
 }
 
 #[cfg(windows)]
 fn remember_foreground_window(store: &ForegroundWindowStore) {
     let target = external_foreground()
+        .map(|(window, _)| window)
         .unwrap_or_else(|| LAST_EXTERNAL_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed));
 
     if target == 0 {
