@@ -1,0 +1,39 @@
+name: 反馈问题
+description: 功能不正常或结果不对
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 遇到了什么问题
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 操作步骤
+      description: 从哪一步开始，做了什么，看到了什么。可以附截图或录屏。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ClipLeaf 版本
+      description: 在「设置 → 关于」里查看。
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 系统版本
+      description: 例如 macOS 27.3、Windows 11。
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息
+      description: 在「设置 → 关于」里点「复制诊断信息」。不含剪贴板内容。
+      render: text
+    validations:
+      required: false

@@ -31,7 +31,7 @@ Share between computers and your phone · Copy and search text in images · Past
 - **Paste multiple clips** — Select clips to merge them, or choose “Paste in order” and press `⌘V` or `Ctrl+V` in each field. Split a table or several lines of text to paste one cell or line at a time.
 - **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links or shows them as QR codes, reads QR codes in images, reveals files in Finder/Explorer, and displays source-app icons on macOS and Windows—click one to see only what that app copied.
 - **Three crafted themes & tray access** — Paper (light), Ink (dark), and Petal themes that follow your system, compact single-column or split preview layouts, plus a menu bar / tray menu for quick copy-only access. You can also set a click on the icon to open QuickBar.
-- **No account, history on your own computer** — Once a day, ClipLeaf sends its version, system type, and whether it’s a first use to count users; you can turn this off in Settings. Clips leave your computer only when you set up sync or connect a phone, and transfers are encrypted. ClipLeaf skips clips marked as sensitive and filters common private keys and API tokens. Photos can be copied without their location, and copied links can have tracking parameters removed.
+- **No account, history on your own computer** — Clips leave your computer only when you set up sync or connect a phone, and transfers are encrypted. ClipLeaf skips clips marked as sensitive and filters common private keys and API tokens. Photos can be copied without their location, and copied links can have tracking parameters removed. See the [privacy policy](https://clipleaf.app/en/privacy/) for updates and usage statistics.
 
 <details>
 <summary>More built-in conveniences</summary>
@@ -133,9 +133,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and conventions, and [docs/adr
 
 ## Contributing & License
 
-Send feedback or report a bug in [Issues](https://github.com/RustyPiano/ClipLeaf/issues). Pull requests are welcome.
+Send feedback or report a bug in [Issues](https://github.com/RustyPiano/ClipLeaf/issues). Pull requests are welcome. For security issues, follow the [security policy](SECURITY.md).
 
-Released under the [MIT License](LICENSE). Built with [Tauri](https://tauri.app/), [Svelte](https://svelte.dev/), [rusqlite](https://github.com/rusqlite/rusqlite), and [arboard](https://github.com/1Password/arboard).
+The code is released under the [MIT License](LICENSE). If you publish a modified version, please use your own name and icon.
+
+Built with [Tauri](https://tauri.app/), [Svelte](https://svelte.dev/), [rusqlite](https://github.com/rusqlite/rusqlite), and [arboard](https://github.com/1Password/arboard).
 
 <div align="center">
 

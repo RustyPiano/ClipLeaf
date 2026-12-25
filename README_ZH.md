@@ -31,7 +31,7 @@
 - **合并、拆分或连续粘贴** — 多选后可批量收藏、删除或合并粘贴。填写表单时选「连续粘贴」，在每个输入框按一次 `⌘V` 或 `Ctrl+V`。表格和多行文字可以拆开，按格或按行依次粘贴。
 - **色值、图片、文件，预览即所得** — 复制色号自动识别并提供 `HEX` / `RGB` / `HSL` 一键复制；透明 PNG 棋盘格清晰预览；链接一键打开或显示成二维码，图片里的二维码直接识别成文字；本地文件直达访达/文件夹；macOS 和 Windows 上显示来源应用图标，点一下只看这个应用复制的内容。
 - **三套冷暖主题与托盘速取** — 内置「素纸」「墨夜」「落樱」三套主题，支持跟随系统，单栏紧凑与双栏预览随时切换；菜单栏/系统托盘点开即可快速复制最近记录与常用收藏，也可以设置成点击图标直接打开 QuickBar。
-- **免登录，历史存在自己的电脑上** — 每天只发送一次应用版本、系统类型和是否首次使用，用于统计用户数，可在设置中关闭。只有设置了同步或连接手机时才会传输内容，传输全程加密。默认跳过标记为敏感的内容，自动过滤常见私钥和 API 令牌。复制照片时可以去掉位置信息，开启后复制的链接会自动去掉跟踪参数。
+- **免登录，历史存在自己的电脑上** — 只有设置了同步或连接手机时才会传输内容，传输全程加密。默认跳过标记为敏感的内容，自动过滤常见私钥和 API 令牌。复制照片时可以去掉位置信息，开启后复制的链接会自动去掉跟踪参数。更新和统计的说明见[隐私政策](https://clipleaf.app/privacy/)。
 
 <details>
 <summary>更多贴心细节（自动更新、备份管理、首次引导、多语言）</summary>
@@ -133,9 +133,11 @@ bun tauri build --config src-tauri/tauri.preview.conf.json
 
 ## 反馈与开源协议
 
-欢迎通过 [Issues](https://github.com/RustyPiano/ClipLeaf/issues) 反馈 Bug 或提建议，也欢迎提交 Pull Request。
+欢迎通过 [Issues](https://github.com/RustyPiano/ClipLeaf/issues) 反馈 Bug 或提建议，也欢迎提交 Pull Request。安全问题请按[安全说明](SECURITY.md)私下反馈。
 
-本项目基于 [MIT License](LICENSE) 开源，感谢 [Tauri](https://tauri.app/)、[Svelte](https://svelte.dev/)、[rusqlite](https://github.com/rusqlite/rusqlite) 与 [arboard](https://github.com/1Password/arboard)。
+代码基于 [MIT License](LICENSE) 开源。发布修改版时，请换用自己的名称和图标。
+
+感谢 [Tauri](https://tauri.app/)、[Svelte](https://svelte.dev/)、[rusqlite](https://github.com/rusqlite/rusqlite) 与 [arboard](https://github.com/1Password/arboard)。
 
 <div align="center">
 
