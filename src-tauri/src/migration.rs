@@ -22,11 +22,10 @@ pub fn upgrade_clip_database_to_current(
     conn: &rusqlite::Transaction<'_>,
     version: i64,
     encrypted: bool,
-) -> Result<(), String> {
+) -> rusqlite::Result<()> {
     if encrypted {
         log::warn!("Legacy encrypted database detected; resetting clipboard history for v1 plaintext storage");
-        conn.execute("DELETE FROM clips", [])
-            .map_err(|e| format!("Failed to reset clipboard history: {e}"))?;
+        conn.execute("DELETE FROM clips", [])?;
     }
     if version < 2 {
         backfill_content_hashes(conn)?;
@@ -38,23 +37,18 @@ pub fn upgrade_clip_database_to_current(
     Ok(())
 }
 
-fn convert_legacy_file_lists(conn: &rusqlite::Connection) -> Result<(), String> {
+fn convert_legacy_file_lists(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     loop {
         let rows = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, content FROM clips
-                     WHERE content_type = 'files' AND NOT json_valid(CAST(content AS TEXT))
-                     LIMIT ?1",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map([BACKFILL_BATCH_SIZE], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-                })
-                .map_err(|e| e.to_string())?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?
+            let mut stmt = conn.prepare(
+                "SELECT id, content FROM clips
+                 WHERE content_type = 'files' AND NOT json_valid(CAST(content AS TEXT))
+                 LIMIT ?1",
+            )?;
+            let rows = stmt.query_map([BACKFILL_BATCH_SIZE], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
         };
         if rows.is_empty() {
             break;
@@ -73,32 +67,26 @@ fn convert_legacy_file_lists(conn: &rusqlite::Connection) -> Result<(), String> 
                     crate::storage::hash_bytes(encoded.as_bytes()),
                     id
                 ],
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
         }
     }
     Ok(())
 }
 
-fn backfill_content_hashes(conn: &rusqlite::Connection) -> Result<(), String> {
+fn backfill_content_hashes(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     loop {
         let rows = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, content
-                     FROM clips
-                     WHERE content_hash IS NULL OR content_hash = ''
-                     ORDER BY rowid ASC
-                     LIMIT ?1",
-                )
-                .map_err(|e| format!("Failed to prepare content hash backfill: {}", e))?;
-            let rows = stmt
-                .query_map([BACKFILL_BATCH_SIZE], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-                })
-                .map_err(|e| format!("Failed to read rows for content hash backfill: {}", e))?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("Failed to collect rows for content hash backfill: {}", e))?
+            let mut stmt = conn.prepare(
+                "SELECT id, content
+                 FROM clips
+                 WHERE content_hash IS NULL OR content_hash = ''
+                 ORDER BY rowid ASC
+                 LIMIT ?1",
+            )?;
+            let rows = stmt.query_map([BACKFILL_BATCH_SIZE], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
         };
 
         if rows.is_empty() {
@@ -109,33 +97,27 @@ fn backfill_content_hashes(conn: &rusqlite::Connection) -> Result<(), String> {
             conn.execute(
                 "UPDATE clips SET content_hash = ?1 WHERE id = ?2",
                 rusqlite::params![crate::storage::hash_bytes(&content), &id],
-            )
-            .map_err(|e| format!("Failed to backfill content hash: {}", e))?;
+            )?;
         }
     }
 
     Ok(())
 }
 
-fn backfill_image_thumbnails(conn: &rusqlite::Connection) -> Result<(), String> {
+fn backfill_image_thumbnails(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     loop {
         let rows = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, content
-                     FROM clips
-                     WHERE content_type = 'image' AND thumbnail IS NULL
-                     ORDER BY rowid ASC
-                     LIMIT ?1",
-                )
-                .map_err(|e| format!("Failed to prepare thumbnail backfill: {}", e))?;
-            let rows = stmt
-                .query_map([BACKFILL_BATCH_SIZE], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-                })
-                .map_err(|e| format!("Failed to read rows for thumbnail backfill: {}", e))?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("Failed to collect rows for thumbnail backfill: {}", e))?
+            let mut stmt = conn.prepare(
+                "SELECT id, content
+                 FROM clips
+                 WHERE content_type = 'image' AND thumbnail IS NULL
+                 ORDER BY rowid ASC
+                 LIMIT ?1",
+            )?;
+            let rows = stmt.query_map([BACKFILL_BATCH_SIZE], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
         };
 
         if rows.is_empty() {
@@ -150,8 +132,7 @@ fn backfill_image_thumbnails(conn: &rusqlite::Connection) -> Result<(), String> 
             conn.execute(
                 "UPDATE clips SET thumbnail = ?1 WHERE id = ?2",
                 rusqlite::params![thumbnail, &id],
-            )
-            .map_err(|e| format!("Failed to backfill image thumbnail: {}", e))?;
+            )?;
         }
     }
 

@@ -6,6 +6,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context, Result};
+use image::{metadata::Orientation, ImageDecoder};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tempfile::NamedTempFile;
@@ -177,9 +178,19 @@ pub(super) fn remove_download(path: &str, created: fs::File) -> io::Result<()> {
 fn photo(path: &Path) -> Result<Option<ClipItem>> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
     let format = reader.format();
-    match reader.decode() {
-        Ok(decoded) => {
-            let png = if format == Some(image::ImageFormat::Png) {
+    let decoded = reader.into_decoder().and_then(|mut decoder| {
+        let mut limits = image::Limits::default();
+        limits.reserve(decoder.total_bytes())?;
+        decoder.set_limits(limits)?;
+        let orientation = decoder.orientation()?;
+        Ok((image::DynamicImage::from_decoder(decoder)?, orientation))
+    });
+    match decoded {
+        Ok((mut decoded, orientation)) => {
+            decoded.apply_orientation(orientation);
+            let png = if format == Some(image::ImageFormat::Png)
+                && orientation == Orientation::NoTransforms
+            {
                 fs::read(path)?
             } else {
                 encode_png(&decoded).map_err(anyhow::Error::msg)?

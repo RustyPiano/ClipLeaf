@@ -3,7 +3,9 @@ use std::fs;
 use std::path::Path;
 
 use super::maintenance::backup_connection;
-use super::{io_to_rusqlite_error, string_to_rusqlite_error, ClipStorage};
+use super::{
+    io_to_rusqlite_error, is_corrupt_database_error, string_to_rusqlite_error, ClipStorage,
+};
 
 pub(super) fn create_output_view(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -81,7 +83,7 @@ impl ClipStorage {
         storage
             .initialize(version, existing, encrypted)
             .map_err(|error| {
-                if upgrading && existing {
+                if upgrading && existing && !is_corrupt_database_error(&error) {
                     string_to_rusqlite_error(format!(
                         "Failed to upgrade database from v{version}: {error}"
                     ))
@@ -104,8 +106,7 @@ impl ClipStorage {
         let tx = self.conn.unchecked_transaction()?;
         Self::initialize_schema(&tx)?;
         if existing && upgrading {
-            crate::migration::upgrade_clip_database_to_current(&tx, version, encrypted)
-                .map_err(string_to_rusqlite_error)?;
+            crate::migration::upgrade_clip_database_to_current(&tx, version, encrypted)?;
             tx.execute("DROP TABLE IF EXISTS clips_fts", [])?;
         }
         Self::initialize_fts(&tx)?;
@@ -304,6 +305,24 @@ mod tests {
         assert!(conn.prepare("SELECT rowid FROM clips_fts").is_err());
         drop(conn);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn v3_file_list_upgrade_preserves_database_corruption() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("clipleaf.db");
+        legacy_database(&path, 3);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE VIRTUAL TABLE clips_fts USING fts5(content, content='clips');
+                 CREATE TRIGGER check_fts AFTER UPDATE OF content ON clips BEGIN
+                     INSERT INTO clips_fts(clips_fts, rank) VALUES('integrity-check', 1);
+                 END;",
+            )
+            .unwrap();
+        let error = ClipStorage::new(&path).err().unwrap();
+        assert!(is_corrupt_database_error(&error));
     }
 
     #[test]

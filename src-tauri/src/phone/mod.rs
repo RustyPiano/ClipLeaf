@@ -451,7 +451,7 @@ impl Service {
         }
         let db = app.state::<AppState>().storage.clone();
         let storage = db.clone();
-        let (computer, relay) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let computer = tokio::task::spawn_blocking(move || -> Result<_> {
             let db = storage.lock().unwrap();
             if let Some(group) = db.sync_group()? {
                 let (_, me) = db.saved_identity()?;
@@ -460,25 +460,14 @@ impl Service {
                     .iter()
                     .find(|m| m.device == me)
                     .context("Missing device")?;
-                let relay = group
-                    .members
-                    .iter()
-                    .any(|m| m.device != me && !m.removed)
-                    .then_some(group.relay);
-                return Ok((own.name.clone(), relay));
+                return Ok(own.name.clone());
             }
-            Ok((
-                crate::sync::machine::name().map_err(anyhow::Error::msg)?,
-                None,
-            ))
+            crate::sync::machine::name().map_err(anyhow::Error::msg)
         })
         .await??;
-        let relay = match relay {
-            Some(address) => address.parse()?,
-            None => crate::sync::phone_relay()
-                .await
-                .map_err(anyhow::Error::msg)?,
-        };
+        let relay = crate::sync::phone_relay()
+            .await
+            .map_err(anyhow::Error::msg)?;
         let history = History {
             app: Some(app),
             db,
