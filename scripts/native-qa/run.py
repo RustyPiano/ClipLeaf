@@ -16,6 +16,7 @@ import time
 
 CI = os.environ.get('CI') == 'true'
 TARGET = 'com.apple.TextEdit'
+SETTINGS = 'com.apple.systempreferences'
 
 def main():
     if sys.platform != 'darwin': raise RuntimeError('This test requires macOS')
@@ -46,20 +47,20 @@ def main():
     def front(app):
         return 'front=' + app + '\n' in ctl('state')
 
-    def open_quickbar(click=False):
-        ctl('key', TARGET, 9, 'cmd', 'shift')
+    def open_quickbar(target=TARGET, click=False):
+        ctl('key', target, 9, 'cmd', 'shift')
         wait(lambda: ctl('panel', QA).strip() == 'true', 'Global shortcut did not open QuickBar')
-        if not front(TARGET):
+        if not front(target):
             raise AssertionError('Opening QuickBar activated another app')
         if click:
             ctl('click-panel', QA)
-            if not front(TARGET):
+            if not front(target):
                 raise AssertionError('Clicking QuickBar activated another app')
 
-    def check_dismissed():
+    def check_dismissed(target=TARGET):
         wait(lambda: ctl('panel', QA).strip() == 'false', 'QuickBar did not close')
-        if not front(TARGET):
-            raise AssertionError('TextEdit lost foreground when QuickBar closed')
+        if not front(target):
+            raise AssertionError(f'{target} lost foreground when QuickBar closed')
 
     state = ctl('state')
     if 'AX=true' not in state: raise RuntimeError('Grant the terminal Accessibility permission first')
@@ -120,6 +121,32 @@ def main():
             wait(lambda: ctl('panel', QA).strip() == 'false', 'Esc did not close the reopened QuickBar')
             wait(lambda: front(TARGET), 'TextEdit did not regain foreground after Esc')
             results.append({'reopen': True})
+
+            def settings_running():
+                return ctl('running', SETTINGS).strip() == 'true'
+
+            was_running = settings_running()
+            original_position = None
+            try:
+                subprocess.run(['open', '-b', SETTINGS], check=True)
+                wait(lambda: front(SETTINGS) and ctl('settings-ready', SETTINGS).strip() == 'true',
+                     'System Settings window did not appear in foreground')
+                for region, side in (('content', 'right'), ('sidebar', 'left')):
+                    position = ctl('move-settings', SETTINGS, side).split()
+                    original_position = original_position or position
+                    open_quickbar(SETTINGS)
+                    ctl('click-settings', SETTINGS, QA, region)
+                    check_dismissed(SETTINGS)
+            finally:
+                if settings_running():
+                    if not was_running:
+                        ctl('quit', SETTINGS)
+                        wait(lambda: not settings_running(), 'System Settings did not quit')
+                    elif original_position:
+                        ctl('move-settings', SETTINGS, *original_position)
+                ctl('focus', TARGET)
+                wait(lambda: front(TARGET), 'TextEdit did not regain foreground after System Settings')
+            results.append({'systemSettingsOutsideClick': True})
 
         def captured(value):
             with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as conn:

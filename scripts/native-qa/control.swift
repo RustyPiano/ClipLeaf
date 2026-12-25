@@ -52,6 +52,19 @@ func mouse(_ point: CGPoint, _ button: CGMouseButton) {
   }
   CGWarpMouseCursorPosition(original)
 }
+func visibleWindows(_ id: String) -> [(number: Int, frame: CGRect)] {
+  let pid = app(id).processIdentifier
+  guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+    as? [[String: Any]] else { fatalError("Could not list visible windows") }
+  return windows.compactMap { w in
+    guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid,
+      let number = w[kCGWindowNumber as String] as? Int,
+      let bounds = w[kCGWindowBounds as String] as? NSDictionary,
+      let frame = CGRect(dictionaryRepresentation: bounds), frame.height > 200
+    else { return nil }
+    return (number, frame)
+  }
+}
 func trayMenu(_ id: String) -> [AXUIElement] {
   let target = AXUIElementCreateApplication(app(id).processIdentifier)
   guard let extras = attr(target, "AXExtrasMenuBar"),
@@ -86,6 +99,7 @@ case "press-tray":
     if !items.isEmpty { key(53, []) }
     print(false)
   }
+case "running": print(!NSRunningApplication.runningApplications(withBundleIdentifier: args[2]).isEmpty)
 case "quit": print(app(args[2]).terminate())
 case "state":
   print(
@@ -102,32 +116,55 @@ case "tree":
   tree(target)
   if let extras = attr(target, "AXExtrasMenuBar") { tree(extras as! AXUIElement) }
 case "focus": print(app(args[2]).activate(options: [.activateAllWindows]))
-case "panel":
-  let pid = app(args[2]).processIdentifier
-  let windows =
-    CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-  print(
-    windows.contains { w in
-      (w[kCGWindowOwnerPID as String] as? pid_t) == pid
-        && ((w[kCGWindowBounds as String] as? NSDictionary).flatMap {
-          CGRect(dictionaryRepresentation: $0 as CFDictionary)
-        }?.height ?? 0) > 200
-    })
-case "click-panel":
-  let pid = app(args[2]).processIdentifier
-  let windows =
-    CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-  let panels = windows.compactMap { w -> CGRect? in
-    guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid,
-      let bounds = w[kCGWindowBounds as String] as? NSDictionary,
-      let frame = CGRect(dictionaryRepresentation: bounds), frame.height > 200
-    else { return nil }
-    return frame
+case "panel": print(!visibleWindows(args[2]).isEmpty)
+case "settings-ready":
+  let target = AXUIElementCreateApplication(app(args[2]).processIdentifier)
+  print(attr(target, "AXMainWindow") != nil && !visibleWindows(args[2]).isEmpty)
+case "move-settings":
+  let target = AXUIElementCreateApplication(app(args[2]).processIdentifier)
+  guard let window = attr(target, "AXMainWindow"), let screen = NSScreen.screens.first,
+    let position = attr(window as! AXUIElement, "AXPosition")
+  else { fatalError("Missing System Settings window") }
+  var original = CGPoint.zero
+  var point = CGPoint(x: screen.visibleFrame.minX, y: screen.frame.maxY - screen.visibleFrame.maxY)
+  if args[3] == "right" {
+    guard let settings = visibleWindows(args[2]).first(where: { $0.frame.width >= 500 && $0.frame.height >= 300 })
+    else { fatalError("Missing System Settings frame") }
+    point.x = screen.visibleFrame.maxX - settings.frame.width
+  } else if args[3] != "left" {
+    point = CGPoint(x: Double(args[3])!, y: Double(args[4])!)
   }
+  guard AXValueGetValue(position as! AXValue, .cgPoint, &original),
+    let value = AXValueCreate(.cgPoint, &point),
+    AXUIElementSetAttributeValue(window as! AXUIElement, kAXPositionAttribute as CFString, value) == .success
+  else { fatalError("Could not position System Settings") }
+  print(original.x, original.y)
+case "click-settings":
+  let panels = visibleWindows(args[3])
+  guard panels.count == 1, let screen = NSScreen.screens.first,
+    let settings = visibleWindows(args[2]).first(where: { $0.frame.width >= 500 && $0.frame.height >= 300 }),
+    NSWorkspace.shared.frontmostApplication?.bundleIdentifier == args[2]
+  else { fatalError("Expected QuickBar over System Settings") }
+  let frame = settings.frame
+  let columns = args[4] == "sidebar" ? [frame.minX + 16] : [frame.maxX - 16, frame.midX]
+  for x in columns {
+    for offset: CGFloat in [100, 80, 68, 60, 140, frame.height / 2, frame.height - 40] {
+      let point = CGPoint(x: x, y: frame.minY + offset)
+      guard !panels[0].frame.contains(point) else { continue }
+      let hit = NSPoint(x: point.x, y: screen.frame.maxY - point.y)
+      if NSWindow.windowNumber(at: hit, belowWindowWithWindowNumber: 0) == settings.number {
+        mouse(point, .left)
+        exit(0)
+      }
+    }
+  }
+  fatalError("No exposed System Settings click point in \(args[4]): settings \(frame), QuickBar \(panels[0].frame)")
+case "click-panel":
+  let panels = visibleWindows(args[2])
   guard panels.count == 1 else { fatalError("Expected one visible QA panel") }
   let originalPosition = CGEvent(source: nil)!.location
   defer { CGWarpMouseCursorPosition(originalPosition) }
-  let position = CGPoint(x: panels[0].midX, y: panels[0].minY + 12)
+  let position = CGPoint(x: panels[0].frame.midX, y: panels[0].frame.minY + 12)
   for type in [CGEventType.leftMouseDown, .leftMouseUp] {
     CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: position,
             mouseButton: .left)!.post(tap: .cghidEventTap)

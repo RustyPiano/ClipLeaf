@@ -10,7 +10,7 @@
 python3 -B scripts/native-qa/run.py "$PWD/src-tauri/target/release/bundle/macos/ClipLeaf QA.app"
 ```
 
-脚本检查运行中的实例、目标文档和 QA 数据目录，备份并恢复系统剪贴板。完整测试覆盖打开和点击 QuickBar 后 TextEdit 仍在前台、搜索粘贴、⌘V 按顺序粘贴、连续四次取回两份文件、图片缩略图、托盘读取失败和退出。结果写入 `src-tauri/target/native-qa/`。`preview-package.yml` 每次构建 macOS 预览包后也运行这套测试，失败时上传日志、截图和逐项结果。参数 `--storage-only` 跳过 TextEdit 和键盘操作。
+脚本检查运行中的实例、目标文档和 QA 数据目录，备份并恢复系统剪贴板。完整测试覆盖打开和点击 QuickBar 后 TextEdit 仍在前台、点击系统设置内容区或侧栏后 QuickBar 收起且系统设置仍在前台、搜索粘贴、⌘V 按顺序粘贴、连续四次取回两份文件、图片缩略图、托盘读取失败和退出。结果写入 `src-tauri/target/native-qa/`。`preview-package.yml` 每次构建 macOS 预览包后也运行这套测试，失败时上传日志、截图和逐项结果。参数 `--storage-only` 跳过 TextEdit 和键盘操作。
 
 ## 实机交互
 

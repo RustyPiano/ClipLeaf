@@ -17,6 +17,8 @@ pub(crate) mod guide;
 mod input;
 #[cfg(target_os = "macos")]
 mod panel;
+#[cfg(target_os = "macos")]
+mod pinch;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod target;
 #[cfg(windows)]
@@ -555,6 +557,8 @@ enum HideReason {
     Blur,
     #[cfg(any(target_os = "macos", test))]
     AppSwitch,
+    #[cfg(any(target_os = "macos", test))]
+    OutsideClick,
     Use,
 }
 
@@ -565,7 +569,7 @@ impl HideReason {
 
     #[cfg(any(target_os = "macos", test))]
     fn current_focus_loss(self, visible: bool, key: bool) -> bool {
-        visible && (self == Self::AppSwitch || !key)
+        visible && (matches!(self, Self::AppSwitch | Self::OutsideClick) || !key)
     }
 }
 
@@ -832,6 +836,7 @@ fn show_floating_panel(window: &WebviewWindow) -> Result<(), String> {
 fn show_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
     use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSWorkspace};
 
+    pinch::listen();
     let panel = ns_window(window)?;
     if panel.isVisible() || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
     {
@@ -1243,7 +1248,12 @@ mod tests {
 
     #[test]
     fn held_or_pinned_window_survives_blur_and_use_until_dismissed() {
-        for reason in [HideReason::Blur, HideReason::AppSwitch, HideReason::Use] {
+        for reason in [
+            HideReason::Blur,
+            HideReason::AppSwitch,
+            HideReason::OutsideClick,
+            HideReason::Use,
+        ] {
             assert!(!reason.should_hide(true));
             assert!(reason.should_hide(false));
         }
@@ -1253,11 +1263,13 @@ mod tests {
 
     #[test]
     fn app_switch_can_precede_resign_key_but_late_blur_cannot_close_a_refocused_panel() {
-        assert!(HideReason::AppSwitch.current_focus_loss(true, true));
-        assert!(HideReason::AppSwitch.current_focus_loss(true, false));
+        for reason in [HideReason::AppSwitch, HideReason::OutsideClick] {
+            assert!(reason.current_focus_loss(true, true));
+            assert!(reason.current_focus_loss(true, false));
+            assert!(!reason.current_focus_loss(false, false));
+        }
         assert!(HideReason::Blur.current_focus_loss(true, false));
         assert!(!HideReason::Blur.current_focus_loss(true, true));
         assert!(!HideReason::Blur.current_focus_loss(false, false));
-        assert!(!HideReason::AppSwitch.current_focus_loss(false, false));
     }
 }

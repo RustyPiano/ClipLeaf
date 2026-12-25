@@ -1,3 +1,9 @@
+#[cfg(target_os = "macos")]
+use core_graphics::window::{CGWindowID, CGWindowListCopyWindowInfo, CGWindowListOption};
+#[cfg(target_os = "macos")]
+use objc2::rc::Retained;
+#[cfg(target_os = "macos")]
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 use tauri::{AppHandle, Emitter, Manager};
 
 fn record(app: &AppHandle, id: isize) {
@@ -28,9 +34,48 @@ fn dismiss_on_app_switch(app: &AppHandle, pid: i32) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
+pub(super) fn window_list(
+    options: CGWindowListOption,
+    id: CGWindowID,
+) -> Option<Retained<NSArray<NSDictionary<NSString>>>> {
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(options, id);
+        Retained::from_raw(list.cast_mut().cast())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn window_integer(window: &NSDictionary<NSString>, key: &NSString) -> Option<i32> {
+    Some(
+        window
+            .objectForKey(key)?
+            .downcast_ref::<NSNumber>()?
+            .intValue(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn clicked_window_pid(event: &objc2_app_kit::NSEvent) -> Option<i32> {
+    use core_graphics::window::kCGWindowListOptionIncludingWindow;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSWindow;
+    use objc2_foundation::ns_string;
+
+    let mtm = MainThreadMarker::new().expect("Expected mouse event on main thread");
+    let number =
+        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(event.locationInWindow(), 0, mtm);
+    if number <= 0 {
+        return None;
+    }
+    let window =
+        window_list(kCGWindowListOptionIncludingWindow, number as CGWindowID)?.firstObject()?;
+    window_integer(&window, ns_string!("kCGWindowOwnerPID"))
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn watch(app: &AppHandle) {
     use objc2_app_kit::{
-        NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
+        NSEvent, NSEventMask, NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
         NSWorkspaceDidActivateApplicationNotification,
     };
     use objc2_foundation::{NSNotification, NSOperationQueue};
@@ -72,6 +117,35 @@ pub(super) fn watch(app: &AppHandle) {
                 Some(&NSOperationQueue::mainQueue()),
                 &callback,
             );
+    }
+
+    let handle = app.clone();
+    let mouse_down = block2::RcBlock::new(move |event: NonNull<NSEvent>| {
+        if !super::QuickBarSession::current().open
+            || super::keep_window_open()
+            || super::TEMPORARY_HOLD.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        let Some(pid) = clicked_window_pid(unsafe { event.as_ref() }) else {
+            return;
+        };
+        if pid <= 0 || pid == own_pid || super::frontmost_app_pid() != Some(pid) {
+            return;
+        }
+        if let Err(error) =
+            super::get_window(&handle, super::QUICKBAR_WINDOW_LABEL).and_then(|window| {
+                super::hide_quickbar_window(&window, super::HideReason::OutsideClick)
+            })
+        {
+            log::error!("Failed to dismiss QuickBar on outside click: {error}");
+        }
+    });
+    let mask =
+        NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+    match NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &mouse_down) {
+        Some(monitor) => std::mem::forget(monitor),
+        None => log::error!("Failed to monitor outside clicks for QuickBar"),
     }
 }
 
