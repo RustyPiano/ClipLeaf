@@ -170,8 +170,10 @@ public static class Desktop
         var until = DateTime.UtcNow.AddMilliseconds(timeout);
         while (DateTime.UtcNow < until)
         {
-            var found = AutomationElement.RootElement.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name));
-            if (found != null && !found.Current.BoundingRectangle.IsEmpty) return found.Current.BoundingRectangle;
+            var found = AutomationElement.RootElement.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name))
+                .Cast<AutomationElement>().Select(element => element.Current.BoundingRectangle).Where(rect => !rect.IsEmpty)
+                .OrderBy(rect => rect.X).ToList();
+            if (found.Count > 0) return found[0];
             Thread.Sleep(500);
         }
         throw new Exception("Not on screen: " + name);
