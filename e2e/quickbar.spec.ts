@@ -11,6 +11,45 @@ import {
 
 useQuickbarMock();
 
+test('the system context menu opens only in text fields or on selected text', async ({ page }) => {
+  const result = await page.locator('aside pre').evaluate((preview) => {
+    function prevented(target: Element, clientX = 0, clientY = 0) {
+      const event = new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+      });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    const text = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 4);
+    const rect = range.getClientRects()[0];
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const header = prevented(document.querySelector('.qb-header')!);
+    const search = prevented(document.querySelector('[role="combobox"]')!);
+    const unselected = prevented(preview, x, y);
+    selection.addRange(range);
+    const inside = prevented(preview, x, y);
+    const outside = prevented(preview, rect.right + 5, y);
+    return { header, search, unselected, inside, outside };
+  });
+  expect(result).toEqual({
+    header: true,
+    search: false,
+    unselected: true,
+    inside: false,
+    outside: true,
+  });
+});
+
 test('row drag starts beyond five pixels and cancellation preserves focus and selection', async ({
   page,
 }) => {
