@@ -29,6 +29,51 @@ cat <<TABLE
 | Linux (x64) | $linux |
 
 TABLE
+if [[ $version != *-beta.* ]]; then
+  cat <<'BREW'
+Mac 也可以用 Homebrew 安装。 / On Mac, you can also install with Homebrew.
+
+```bash
+brew install --cask rustypiano/tap/clipleaf
+```
+
+BREW
+fi
+
 echo '`.sig` 和 `latest.json` 供自动更新使用，无需下载。 / Skip `.sig` and `latest.json`. They are for automatic updates.'
 echo
-cat ".github/release-notes/$version.md"
+
+images=""
+if [[ $version == *.0.0 ]]; then
+  images="https://raw.githubusercontent.com/RustyPiano/ClipLeaf/v$version/docs/images"
+fi
+
+awk -v images="$images" '
+  function image(locale, site, alt) {
+    if (images != "") printf "<a href=\"%s#demo\"><img src=\"%s/quickbar-%s.png\" alt=\"%s\" width=\"820\"></a>\n\n", site, images, locale, alt
+  }
+  function close_details() {
+    if (folded) print "\n</details>\n"
+    folded = 0
+  }
+  $0 == "---" {
+    close_details()
+    print
+    english = 1
+    intro = listed = 0
+    next
+  }
+  /^### / && !listed {
+    listed = 1
+    if (intro) {
+      if (english) image("en", "https://clipleaf.app/en/", "ClipLeaf QuickBar")
+      else image("zh", "https://clipleaf.app/", "ClipLeaf QuickBar")
+      print "<details>"
+      print "<summary>" (english ? "Full release notes" : "完整更新说明") "</summary>\n"
+      folded = 1
+    }
+  }
+  !listed && NF && !/^#/ { intro = 1 }
+  { print }
+  END { close_details() }
+' ".github/release-notes/$version.md"
