@@ -1,0 +1,25 @@
+name: Pocket on Windows
+on:
+  push:
+    branches: ['3.1']
+    paths:
+      - 'scripts/native-qa/windows/**'
+      - '.github/workflows/pocket-windows.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: scripts/native-qa/windows/probe.ps1 -Out "$env:RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 3
