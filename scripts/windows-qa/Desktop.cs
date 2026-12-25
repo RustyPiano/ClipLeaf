@@ -12,75 +12,119 @@ using System.Windows.Forms;
 public static class Desktop
 {
     [StructLayout(LayoutKind.Sequential)]
-    struct Point32 { public int X, Y; }
-
-    [StructLayout(LayoutKind.Sequential)]
     struct Rect32 { public int Left, Top, Right, Bottom; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct GuiThreadInfo
-    {
-        public int Size, Flags;
-        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
-        public Rect32 CaretRect;
-    }
 
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
-    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point32 point);
-    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect32 rect);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    delegate bool EnumProc(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
 
-    public static readonly List<string> Seen = new List<string>();
-
-    delegate void EventProc(IntPtr hook, uint kind, IntPtr window, int target, int child, uint thread, uint time);
-    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, EventProc proc, uint process, uint thread, uint flags);
-    static EventProc listener;
+    const int PocketWidth = 428, PocketHeight = 736;
 
     static Desktop() { SetProcessDPIAware(); }
 
-    public static void Listen()
+    static List<IntPtr> Windows()
     {
-        listener = (hook, kind, window, target, child, thread, time) =>
-        {
-            var line = "event " + kind + " " + ClassOf(window) + " thread " + thread;
-            lock (Seen) Seen.Add(line);
-        };
-        var pump = new Thread(() =>
-        {
-            SetWinEventHook(8, 15, IntPtr.Zero, listener, 0, 0, 0);
-            Application.Run();
-        });
-        pump.IsBackground = true;
-        pump.SetApartmentState(ApartmentState.STA);
-        pump.Start();
-        Thread.Sleep(300);
+        var found = new List<IntPtr>();
+        EnumWindows((window, data) => { if (IsWindowVisible(window)) found.Add(window); return true; }, IntPtr.Zero);
+        return found;
     }
 
-    static void Drain(string label)
+    static string Title(IntPtr window)
     {
-        lock (Seen)
+        var text = new StringBuilder(256);
+        GetWindowText(window, text, 256);
+        return text.ToString();
+    }
+
+    public static string Foreground() { return Title(GetForegroundWindow()); }
+
+    static IntPtr Pocket(int process)
+    {
+        return Windows().FirstOrDefault(window =>
         {
-            foreach (var line in Seen) Console.WriteLine(label + " " + line);
-            Seen.Clear();
+            uint owner;
+            Rect32 rect;
+            GetWindowThreadProcessId(window, out owner);
+            GetWindowRect(window, out rect);
+            return owner == process && rect.Right - rect.Left == PocketWidth && rect.Bottom - rect.Top == PocketHeight;
+        });
+    }
+
+    public static bool PocketVisible(int process) { return Pocket(process) != IntPtr.Zero; }
+
+    public static void HideOthers(int process)
+    {
+        foreach (var window in Windows())
+        {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == process) ShowWindow(window, 0);
         }
     }
 
-    static string ClassOf(IntPtr window)
+    public static void Place(string title, int x, int y, int width, int height)
     {
-        if (window == IntPtr.Zero) return "none";
-        var name = new StringBuilder(128);
-        GetClassName(window, name, 128);
-        return name.ToString();
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < until)
+        {
+            var window = Windows().FirstOrDefault(candidate => Title(candidate).Contains(title));
+            if (window != IntPtr.Zero)
+            {
+                ShowWindow(window, 9);
+                SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x40);
+                return;
+            }
+            Thread.Sleep(300);
+        }
+        throw new Exception("No window named " + title);
     }
 
-    static string Capture(uint thread)
+    static AutomationElement Named(AutomationElement root, Func<string, bool> matches)
     {
-        var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
-        return GetGUIThreadInfo(thread, ref info) ? ClassOf(info.Capture) : "error " + Marshal.GetLastWin32Error();
+        foreach (AutomationElement element in root.FindAll(TreeScope.Descendants, Condition.TrueCondition))
+        {
+            try { if (matches(element.Current.Name) && !element.Current.BoundingRectangle.IsEmpty) return element; }
+            catch (ElementNotAvailableException) { }
+        }
+        return null;
+    }
+
+    public static System.Windows.Rect InPocket(int process, string name, int timeout)
+    {
+        var until = DateTime.UtcNow.AddMilliseconds(timeout);
+        var last = "Pocket is not open";
+        while (DateTime.UtcNow < until)
+        {
+            var window = Pocket(process);
+            if (window != IntPtr.Zero)
+            {
+                var root = AutomationElement.FromHandle(window);
+                var found = Named(root, text => text == name);
+                if (found != null) return found.Current.BoundingRectangle;
+                var card = Named(root, text => text.StartsWith("Pocket"));
+                last = card == null ? "Pocket has no accessible content" : card.Current.Name;
+            }
+            Thread.Sleep(200);
+        }
+        throw new Exception("Expected " + name + " but found: " + last);
+    }
+
+    public static void Shake(int x, int y)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            Glide(x, y, x + 110, y, 5);
+            Glide(x + 110, y, x, y, 5);
+        }
     }
 
     public static void Move(int x, int y)
@@ -97,26 +141,6 @@ public static class Desktop
 
     public static void Press() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(80); }
     public static void Release() { mouse_event(4, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(80); }
-
-    public static void Probe(string label, int x, int y)
-    {
-        Move(x, y);
-        var window = WindowFromPoint(new Point32 { X = x, Y = y });
-        uint process;
-        var under = GetWindowThreadProcessId(window, out process);
-        var root = GetWindowThreadProcessId(GetAncestor(window, 2), out process);
-        Press();
-        for (var i = 1; i <= 12; i++)
-        {
-            Move(x + i * 8, y + i * 5);
-            if (i % 4 != 0) continue;
-            Console.WriteLine(label + " step " + i + " under=" + ClassOf(window) + " | under-thread " + Capture(under)
-                + " | root-thread " + Capture(root) + " | foreground " + Capture(0));
-        }
-        Release();
-        Thread.Sleep(400);
-        Drain(label);
-    }
 
     public static System.Windows.Rect Find(string name, int timeout)
     {

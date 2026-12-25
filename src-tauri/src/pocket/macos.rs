@@ -1,10 +1,10 @@
-use crate::{phone, tray, AppState};
+use super::Config;
+use crate::AppState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
     ffi::{c_char, CStr, CString},
-    sync::atomic::{AtomicUsize, Ordering},
 };
 use tauri::{AppHandle, Manager};
 
@@ -23,33 +23,20 @@ extern "C" {
 thread_local! {
     static APP: RefCell<Option<AppHandle>> = const { RefCell::new(None) };
     static THEME: RefCell<String> = RefCell::new("system".into());
-    static PHONE: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
-}
-
-static RECOVERABLE: AtomicUsize = AtomicUsize::new(0);
-
-pub fn recoverable() -> usize {
-    RECOVERABLE.load(Ordering::Relaxed)
 }
 
 fn encode(value: Value) -> CString {
     CString::new(value.to_string()).unwrap()
 }
 
-fn config(app: &AppHandle) -> tauri::Result<CString> {
-    let settings = app.state::<AppState>().settings.get();
-    let phone = PHONE.with_borrow(|value| value.as_ref().map(|(_, name)| name.clone()));
-    Ok(encode(json!({
-        "enabled": settings.pocket,
-        "locale": settings.locale,
-        "theme": THEME.with_borrow(Clone::clone),
-        "phone": phone,
-        "cacheDir": app.path().app_cache_dir()?,
-    })))
+fn encode_config(config: &Config) -> tauri::Result<CString> {
+    let mut value = serde_json::to_value(config)?;
+    value["theme"] = THEME.with_borrow(Clone::clone).into();
+    Ok(encode(value))
 }
 
-pub fn start(app: &AppHandle) -> tauri::Result<()> {
-    let config = config(app)?;
+pub(super) fn start(app: &AppHandle, config: Config) -> tauri::Result<()> {
+    let config = encode_config(&config)?;
     APP.set(Some(app.clone()));
     unsafe { pocket_start(config.as_ptr(), event) }
     Ok(())
@@ -66,25 +53,15 @@ fn on_main(app: &AppHandle, action: impl FnOnce() + Send + 'static) {
     }
 }
 
-fn update() {
-    APP.with_borrow(|app| {
-        if let Some(app) = app {
-            match config(app) {
+pub(super) fn update(app: &AppHandle) {
+    on_main(app, || {
+        APP.with_borrow(|app| {
+            let Some(app) = app else { return };
+            match super::config(app).and_then(|config| encode_config(&config)) {
                 Ok(json) => unsafe { pocket_update(json.as_ptr()) },
                 Err(e) => log::error!("Pocket configuration: {e}"),
             }
-        }
-    });
-}
-
-pub fn settings_changed(app: &AppHandle) {
-    on_main(app, update);
-}
-
-pub fn phone_changed(app: &AppHandle, connected: Option<(String, String)>) {
-    on_main(app, move || {
-        PHONE.set(connected);
-        update();
+        });
     });
 }
 
@@ -93,9 +70,10 @@ pub fn set_pocket_theme(app: AppHandle, theme: String) -> Result<(), String> {
     if !matches!(theme.as_str(), "light" | "dark" | "light-pink" | "system") {
         return Err("Invalid Pocket theme".into());
     }
+    let handle = app.clone();
     app.run_on_main_thread(move || {
         THEME.set(theme);
-        update();
+        update(&handle);
     })
     .map_err(|e| e.to_string())
 }
@@ -114,7 +92,7 @@ pub fn progress(app: &AppHandle, id: &str, percent: u8) {
     on_main(app, move || unsafe { pocket_send_progress(json.as_ptr()) });
 }
 
-pub(crate) fn finished(app: &AppHandle, id: &str, success: bool) {
+pub fn finished(app: &AppHandle, id: &str, success: bool) {
     let error = (!success).then_some("failed");
     let json = encode(json!({"id": id, "error": error}));
     on_main(app, move || unsafe { pocket_send_finished(json.as_ptr()) });
@@ -148,11 +126,7 @@ extern "C" fn event(raw: *const c_char) {
     };
     match event {
         Event::Log { status } => log::debug!("Pocket: {status}"),
-        Event::Recoverable { count } => {
-            if RECOVERABLE.swap(count, Ordering::Relaxed) != count {
-                tray::update_tray_menu(&app);
-            }
-        }
+        Event::Recoverable { count } => super::set_recoverable(&app, count),
         Event::Copy => {
             tauri::async_runtime::spawn_blocking(move || {
                 let state = app.state::<AppState>();
@@ -173,18 +147,6 @@ extern "C" fn event(raw: *const c_char) {
                 let _ = rx.recv();
             });
         }
-        Event::Send { id, paths, texts } => {
-            let Some((session, _)) = PHONE.with_borrow(Clone::clone) else {
-                finished(&app, &id, false);
-                return;
-            };
-            let service = app.state::<phone::Service>();
-            if service
-                .send_pocket(app.clone(), &session, id.clone(), paths, texts)
-                .is_err()
-            {
-                finished(&app, &id, false);
-            }
-        }
+        Event::Send { id, paths, texts } => super::send(&app, id, paths, texts),
     }
 }

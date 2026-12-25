@@ -305,7 +305,7 @@ async fn phone_test_host() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn pocket_send_filters_directories_and_checks_limits() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -325,7 +325,7 @@ fn pocket_send_filters_directories_and_checks_limits() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn pocket_exports_duplicate_images_under_the_received_name() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -347,7 +347,7 @@ fn pocket_exports_duplicate_images_under_the_received_name() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn disconnect_stops_only_pocket_sends() -> Result<()> {
     let dir = tempfile::tempdir()?;

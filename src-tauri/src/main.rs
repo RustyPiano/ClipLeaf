@@ -14,7 +14,7 @@ mod output;
 mod paste;
 mod phone;
 mod photos;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod pocket;
 mod preview;
 mod qr;
@@ -463,7 +463,7 @@ fn main() {
                 return Ok(());
             }
             log::info!("Clipboard monitoring started");
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             pocket::start(app.handle())?;
 
             if let Err(e) = shortcuts::enable_shortcuts(
@@ -530,7 +530,15 @@ fn main() {
             check_accessibility_permission,
             open_accessibility_settings,
             #[cfg(target_os = "macos")]
-            pocket::set_pocket_theme,
+            pocket::macos::set_pocket_theme,
+            #[cfg(windows)]
+            pocket::windows::pocket_state,
+            #[cfg(windows)]
+            pocket::windows::pocket_layout,
+            #[cfg(windows)]
+            pocket::windows::pocket_picture,
+            #[cfg(windows)]
+            pocket::windows::pocket_action,
             #[cfg(target_os = "macos")]
             drag_out::accessibility_guide_info,
             #[cfg(target_os = "macos")]
@@ -618,7 +626,7 @@ fn main() {
                 window::reopen_quickbar(app);
             }
             if matches!(event, tauri::RunEvent::Exit) {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 pocket::stop();
                 app.state::<phone::Service>().shutdown();
                 if let Some(state) = app.try_state::<AppState>() {

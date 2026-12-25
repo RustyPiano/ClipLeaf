@@ -1,5 +1,5 @@
 #[cfg(windows)]
-mod watchdog;
+pub(crate) mod watchdog;
 
 use std::{
     collections::HashSet,

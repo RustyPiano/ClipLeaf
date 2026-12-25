@@ -83,6 +83,9 @@ windows = { version = "0.58", features = [
     "Media_Ocr",
     "Security_Cryptography",
     "Storage_Streams",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
     "Win32_System_WinRT",
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
@@ -98,8 +101,13 @@ windows = { version = "0.58", features = [
     "Win32_System_LibraryLoader",
     "Win32_Security",
     "Win32_Graphics_Gdi",
-    "Win32_UI_Shell"
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "implement"
 ] }
+windows-core = "0.58"
+image = { version = "0.25", default-features = false, features = ["bmp"] }
 
 [target.'cfg(not(any(target_os = "macos", target_os = "windows")))'.dependencies]
 x11rb = { version = "0.13", features = ["xfixes"] }

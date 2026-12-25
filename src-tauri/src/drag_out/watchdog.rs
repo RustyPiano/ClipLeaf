@@ -21,7 +21,7 @@ fn held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
 }
 
-pub(super) fn left_pressed() -> bool {
+pub(crate) fn left_pressed() -> bool {
     held(VK_LBUTTON)
 }
 
@@ -74,7 +74,7 @@ fn watch(thread: u32, done: Receiver<()>) -> windows::core::Result<()> {
     Ok(())
 }
 
-pub(super) fn start() -> Result<Sender<()>, String> {
+pub(crate) fn start() -> Result<Sender<()>, String> {
     let thread = unsafe { GetCurrentThreadId() };
     let (stop, done) = mpsc::channel();
     std::thread::Builder::new()

@@ -220,7 +220,7 @@ pub fn build_tray_menu(
 
     let mut menu_builder = MenuBuilder::new(app)
         .item(&MenuItemBuilder::with_id("open_quickbar", i18n.open_quickbar).build(app)?);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if settings.pocket {
         let count = crate::pocket::recoverable();
         if count > 0 {
@@ -303,7 +303,7 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
     log::debug!("Menu event: {}", event_id);
 
     match event_id {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         "recover_pocket" => crate::pocket::recover(app),
         "open_quickbar" | "clear_non_pinned" | "settings" | "install_update" => {
             let state = app.state::<AppState>();

@@ -207,7 +207,7 @@ impl Server {
     fn emit(&self, access: &Access) {
         if let Some(app) = &self.transfers.history.app {
             let status = self.snapshot(access);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             {
                 let connected = if status.state == PhoneState::Connected {
                     status.session_id.clone().zip(status.phone.clone())
@@ -455,7 +455,7 @@ impl Service {
             .ok_or_else(|| "Phone disconnected".into())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn send_pocket(
         &self,
         app: AppHandle,

@@ -126,7 +126,7 @@ pub fn update_settings_blocking(
     state.settings.set(settings.clone());
     let _ = app.emit("settings-changed", ());
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if old.pocket != settings.pocket || old.locale != settings.locale {
         crate::pocket::settings_changed(app);
     }

@@ -46,7 +46,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Slider from '$lib/components/ui/Slider.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
-  import { isLinux, isMac } from '$lib/utils/platform';
+  import { isLinux } from '$lib/utils/platform';
   import type { SettingsControls } from '$lib/types';
 
   let {
@@ -176,7 +176,7 @@
   />
 </label>
 
-{#if isMac}
+{#if !isLinux}
   <label {@attach highlight(t.pocket)} class="setting cursor-pointer">
     <div class="min-w-0 space-y-0.5">
       <span class="block text-sm font-medium leading-snug text-foreground">{t.pocket}</span>

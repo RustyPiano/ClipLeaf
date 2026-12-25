@@ -670,7 +670,7 @@ fn quickbar_monitor(window: &WebviewWindow) -> Option<tauri::Monitor> {
         .or_else(|| window.primary_monitor().ok().flatten())
 }
 
-fn floating_window(
+pub(crate) fn floating_window(
     app: &AppHandle,
     label: &str,
     width: f64,

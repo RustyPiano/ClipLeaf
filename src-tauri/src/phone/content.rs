@@ -123,7 +123,7 @@ fn files(paths: Vec<String>) -> Result<Vec<Outgoing>> {
     Ok(result)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(super) fn pocket_outgoing(paths: Vec<String>, texts: Vec<String>) -> Result<Vec<Outgoing>> {
     let mut items = files(paths)?;
     for text in texts {
@@ -280,7 +280,7 @@ impl History {
                 if header.kind == Kind::Image {
                     if let Some(image) = photo(file.path())? {
                         let id = self.save(image, phone)?;
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", windows))]
                         self.notify_pocket(phone, &id, &header.name, None);
                         return Ok(id);
                     }
@@ -293,7 +293,7 @@ impl History {
                         format!("History write failed ({error}), download cleanup failed")
                     })?;
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 if let Ok(id) = &result {
                     self.notify_pocket(phone, id, &header.name, Some(path));
                 }
@@ -302,7 +302,7 @@ impl History {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn notify_pocket(&self, phone: &str, id: &str, name: &str, path: Option<String>) {
         let Some(app) = self.app.clone() else { return };
         if !app.state::<AppState>().settings.get().pocket {
@@ -353,7 +353,7 @@ impl History {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(super) fn pocket_image(
     db: &Mutex<ClipStorage>,
     id: &str,

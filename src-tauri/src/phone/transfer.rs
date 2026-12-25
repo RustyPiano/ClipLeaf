@@ -108,7 +108,7 @@ impl Transfers {
         Ok(cancelled)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub fn stop_pocket(&self) {
         for (id, stop) in self.sending.lock().unwrap().iter() {
             if id.starts_with("pocket:") {
@@ -401,7 +401,7 @@ impl Pipe {
             if percent != last {
                 last = percent;
                 if let Some(app) = &transfers.history.app {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", windows))]
                     if download.clip_id.starts_with("pocket:") {
                         crate::pocket::progress(app, &download.clip_id, percent);
                         continue;

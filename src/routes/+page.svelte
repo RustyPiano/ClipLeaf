@@ -3,6 +3,7 @@
   import { themeStore } from '$lib/stores/theme.svelte';
   import { i18n } from '$lib/i18n';
   import { isWindows, isLinux } from '$lib/utils/platform';
+  import Pocket from '$lib/components/Pocket.svelte';
   import QuickBar from '$lib/components/QuickBar.svelte';
   import SequencePanel from '$lib/components/SequencePanel.svelte';
   import AccessibilityGuide from '$lib/components/AccessibilityGuide.svelte';
@@ -41,6 +42,8 @@
 
 {#if windowLabel === 'sequence'}
   <SequencePanel />
+{:else if windowLabel === 'pocket'}
+  <Pocket />
 {:else if windowLabel === 'accessibility'}
   <AccessibilityGuide />
 {:else}

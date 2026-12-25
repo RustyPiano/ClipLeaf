@@ -102,6 +102,19 @@ jobs:
           retention-days: 14
           compression-level: 0
           if-no-files-found: error
+      - name: Drag items through Pocket with the packaged app
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: scripts/windows-qa/run.ps1 -App "$PWD/src-tauri/target/release/clipleaf.exe" -Out "$env:RUNNER_TEMP/pocket-qa"
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: pocket-qa
+          path: |
+            ${{ runner.temp }}/pocket-qa
+            ~/AppData/Local/app.clipleaf.preview/logs
+          retention-days: 3
+          if-no-files-found: ignore
       - name: Paste across apps with the packaged app
         if: runner.os == 'macOS'
         run: |

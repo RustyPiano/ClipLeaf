@@ -2445,17 +2445,17 @@ for (const [platform, visible] of [
     }, platform);
     await openSettings(page);
     const toggle = page.locator('#pocket');
-    if (platform !== 'Mac') {
+    if (platform === 'Linux') {
       await expect(toggle).toHaveCount(0);
       expect(await calls(page, 'set_pocket_theme')).toHaveLength(0);
       return;
     }
     await expect(toggle).toBeChecked();
-    expect((await calls(page, 'set_pocket_theme')).at(-1)?.args.theme).toBe('system');
+    const sent = async () =>
+      (await calls(page, 'set_pocket_theme')).map(({ args }) => args.theme).at(-1);
+    expect(await sent()).toBe(platform === 'Mac' ? 'system' : undefined);
     await page.getByText('Dark', { exact: true }).click();
-    await expect
-      .poll(async () => (await calls(page, 'set_pocket_theme')).at(-1)?.args.theme)
-      .toBe('dark');
+    await expect.poll(sent).toBe(platform === 'Mac' ? 'dark' : undefined);
     await page.getByPlaceholder('Search settings').fill('Pocket');
     await expect(
       page.getByText('Shake while dragging to open Pocket', { exact: true })
