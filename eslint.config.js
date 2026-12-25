@@ -65,7 +65,7 @@ export default [
       'src-tauri/target/',
       'src-tauri/gen/',
       'src/lib/bindings/',
-      '.svelte-kit/',
+      '**/.*/',
       'test-results/',
       'playwright-report/',
       'phone/dist/',

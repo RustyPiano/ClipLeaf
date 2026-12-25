@@ -121,7 +121,7 @@ bun tauri build --config src-tauri/tauri.preview.conf.json
 
 Use the preview configuration on `3.0` to keep development data separate from your installed version. Opening a 2.x database with 3.0 upgrades it permanently.
 
-See [docs/adr/](docs/adr/) for design decisions.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and conventions, and [docs/adr/](docs/adr/) for design decisions.
 
 </details>
 

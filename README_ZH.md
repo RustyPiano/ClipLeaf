@@ -121,7 +121,7 @@ bun tauri build --config src-tauri/tauri.preview.conf.json
 
 `3.0` 分支使用预览配置，开发版与正式版分开保存数据。用 3.0 打开 2.x 数据库会自动升级，升级后无法用 2.x 打开。
 
-设计决策见 [docs/adr/](docs/adr/)。
+检查命令和开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，设计决策见 [docs/adr/](docs/adr/)。
 
 </details>
 
