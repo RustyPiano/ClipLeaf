@@ -157,23 +157,27 @@ fn read_snapshot_once(
 fn read_clipboard_snapshot(
     clipboard: &mut Clipboard,
 ) -> Result<Option<ClipboardSnapshot>, &'static str> {
-    retry_occupied(|| read_snapshot_once(clipboard))
+    let started = std::time::Instant::now();
+    retry_occupied(
+        || started.elapsed(),
+        std::thread::sleep,
+        || read_snapshot_once(clipboard),
+    )
 }
 
 fn retry_occupied<T>(
+    elapsed: impl Fn() -> Duration,
+    mut wait: impl FnMut(Duration),
     mut read: impl FnMut() -> Result<T, arboard::Error>,
 ) -> Result<T, &'static str> {
-    use std::time::Instant;
-
-    let deadline = Instant::now() + Duration::from_millis(200);
     loop {
         match read() {
             Err(arboard::Error::ClipboardOccupied) => {
-                if Instant::now() + Duration::from_millis(10) >= deadline {
+                if elapsed() + Duration::from_millis(10) >= Duration::from_millis(200) {
                     log::error!("Clipboard read: ClipboardOccupied");
                     return Err("ClipboardOccupied");
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                wait(Duration::from_millis(10));
             }
             Err(error) => return Err(clipboard_error_kind(&error)),
             Ok(snapshot) => return Ok(snapshot),
@@ -183,11 +187,13 @@ fn retry_occupied<T>(
 
 #[cfg(any(windows, test))]
 fn read_windows_capture(
+    elapsed: impl Fn() -> Duration,
+    wait: impl FnMut(Duration),
     mut unchanged: impl FnMut() -> bool,
     mut metadata: impl FnMut() -> Result<Option<CaptureSource>, arboard::Error>,
     mut read: impl FnMut() -> Result<Option<ClipboardSnapshot>, arboard::Error>,
 ) -> Option<(ClipboardSnapshot, CaptureSource)> {
-    retry_occupied(|| {
+    retry_occupied(elapsed, wait, || {
         if !unchanged() {
             return Ok(None);
         }
@@ -480,7 +486,11 @@ impl ClipboardHandler for Handler {
             source.detected_at = Some(detected_at);
         }
         #[cfg(windows)]
+        let started = std::time::Instant::now();
+        #[cfg(windows)]
         let Some((snapshot, mut source)) = read_windows_capture(
+            || started.elapsed(),
+            std::thread::sleep,
             || sequence == crate::paste::clipboard_sequence(),
             || read_windows_source(sequence, &settings),
             || read_snapshot_once(&mut clipboard),
@@ -2008,8 +2018,11 @@ mod tests {
 
     #[test]
     fn windows_retries_privacy_past_five_attempts_and_stops_on_new_copy() {
+        let clock = Cell::new(Duration::ZERO);
         let mut attempts = 0;
         let captured = read_windows_capture(
+            || clock.get(),
+            |step| clock.set(clock.get() + step),
             || true,
             || {
                 attempts += 1;
@@ -2028,6 +2041,8 @@ mod tests {
         assert!(captured.is_some());
         let unchanged = Cell::new(true);
         let skipped = read_windows_capture(
+            || clock.get(),
+            |step| clock.set(clock.get() + step),
             || unchanged.get(),
             || {
                 assert!(unchanged.replace(false));
@@ -2040,9 +2055,12 @@ mod tests {
 
     #[test]
     fn windows_rechecks_sequence_and_privacy_after_either_read_is_busy() {
+        let clock = Cell::new(Duration::ZERO);
         let checks = Cell::new(0);
         let mut reads = 0;
         let result = read_windows_capture(
+            || clock.get(),
+            |step| clock.set(clock.get() + step),
             || checks.get() < 3,
             || {
                 checks.set(checks.get() + 1);
