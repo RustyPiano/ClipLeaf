@@ -36,6 +36,7 @@
     shortcutFailed,
     focusSearch,
     openNewPinned,
+    cancelNewPinned,
     onShowRecent,
     menuId,
     onMenu,
@@ -53,6 +54,7 @@
     shortcutFailed: boolean;
     focusSearch: () => void;
     openNewPinned: () => void;
+    cancelNewPinned: () => void;
     onShowRecent: () => void;
     menuId?: string;
     suggestMenu: boolean;
@@ -540,7 +542,7 @@
         selectionStore.selectedId = id;
         focusSearch();
       }}
-      onCancel={focusSearch}
+      onCancel={cancelNewPinned}
     />
   {:else if favoriteStep === 'button'}
     <button

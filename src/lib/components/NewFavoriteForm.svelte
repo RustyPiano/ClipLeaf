@@ -16,16 +16,11 @@
   const t = $derived(i18n.t);
   const saving = $derived(clipboardStore.newFavoriteSaving);
 
-  function cancel() {
-    clipboardStore.resetNewFavoriteDraft();
-    onCancel();
-  }
-
   function handleKeydown(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      cancel();
+      onCancel();
     } else if (quickbarAction(event) === 'oppositeAction') {
       event.preventDefault();
       void submit();
@@ -53,7 +48,7 @@
       class="pressable rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
       aria-label={t.cancel}
       disabled={saving}
-      onclick={cancel}
+      onclick={onCancel}
     >
       <X class="h-3.5 w-3.5" />
     </button>
@@ -75,7 +70,7 @@
     {@attach (el) => el.focus()}
     onkeydown={handleKeydown}></textarea>
   <div class="flex justify-end gap-1.5">
-    <Button variant="ghost" size="sm" disabled={saving} onclick={cancel}>{t.cancel}</Button>
+    <Button variant="ghost" size="sm" disabled={saving} onclick={onCancel}>{t.cancel}</Button>
     <Button type="submit" size="sm" disabled={saving || !clipboardStore.newFavoriteContent.trim()}>
       <Check class="mr-1 h-3.5 w-3.5" />{t.save}
     </Button>

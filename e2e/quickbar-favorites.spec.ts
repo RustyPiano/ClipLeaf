@@ -26,6 +26,39 @@ test('switching to history puts the new favorite draft away until returning', as
   expect(await calls(page, 'create_pinned_clip')).toEqual([]);
 });
 
+test('undo restores a discarded favorite and focuses its text', async ({ page }) => {
+  await openFavorites(page);
+  const create = page.getByRole('button', { name: 'New', exact: true });
+  const label = page.getByPlaceholder('Label (optional)');
+  const draft = page.getByPlaceholder('Type reusable text, snippet, or prompt...');
+  const undo = page
+    .locator('.qb-toast-pill')
+    .filter({ hasText: 'Favorite draft discarded' })
+    .getByRole('button', { name: 'Undo', exact: true });
+  await create.click();
+  await draft.press('Escape');
+  await expect(draft).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
+  await create.click();
+  await label.fill('Meeting');
+  await draft.fill('First line\nSecond line');
+  const cancel = page.locator('form').getByRole('button', { name: 'Cancel' });
+  for (const close of [
+    () => draft.press('Escape'),
+    () => cancel.last().click(),
+    () => cancel.first().click(),
+    () => page.getByRole('combobox').press('Escape'),
+  ]) {
+    await close();
+    await expect(draft).toHaveCount(0);
+    await undo.click();
+    await expect(label).toHaveValue('Meeting');
+    await expect(draft).toHaveValue('First line\nSecond line');
+    await expect(draft).toBeFocused();
+  }
+  expect(await calls(page, 'create_pinned_clip')).toEqual([]);
+});
+
 test('hiding QuickBar cancels a reorder without animation frames', async ({ page }) => {
   await openFavorites(page);
   await dragFavorite(page, 1, 3);

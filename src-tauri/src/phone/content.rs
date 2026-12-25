@@ -315,3 +315,27 @@ impl History {
         Ok(id)
     }
 }
+
+#[test]
+fn photo_rotates_jpeg_and_thumbnail_with_exif_orientation_6() {
+    use image::{codecs::jpeg::JpegEncoder, GenericImageView, ImageEncoder};
+
+    let file = NamedTempFile::new().unwrap();
+    let mut encoder = JpegEncoder::new(file.as_file());
+    let mut exif = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+    exif.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]);
+    encoder.set_exif_metadata(exif).unwrap();
+    let source = image::RgbImage::from_fn(512, 256, |x, _| {
+        image::Rgb([if x < 256 { 0 } else { 255 }; 3])
+    });
+    encoder.encode_image(&source).unwrap();
+
+    let clip = photo(file.path()).unwrap().unwrap();
+    let full = image::load_from_memory(&clip.content).unwrap();
+    let thumbnail = image::load_from_memory(&clip.thumbnail.unwrap()).unwrap();
+    assert_eq!(full.dimensions(), (256, 512));
+    assert_eq!(thumbnail.dimensions(), (128, 256));
+    for image in [full, thumbnail] {
+        assert!(image.get_pixel(0, 0)[0] < image.get_pixel(0, image.height() - 1)[0]);
+    }
+}

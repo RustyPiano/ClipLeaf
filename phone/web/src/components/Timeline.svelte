@@ -14,7 +14,7 @@
   }: {
     entries: Entry[];
     linked: boolean;
-    onretry: (id: string) => void;
+    onretry?: (id: string) => void;
   } = $props();
 
   let scroller: HTMLElement;

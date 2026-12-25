@@ -5,7 +5,7 @@
   import { formatBytes } from '../../../../src/lib/utils/format-bytes';
   import FileGlyph from './FileGlyph.svelte';
 
-  let { entry, onretry }: { entry: Entry; onretry: (id: string) => void } = $props();
+  let { entry, onretry }: { entry: Entry; onretry?: (id: string) => void } = $props();
 
   let copyResult = $state<'copied' | 'failed' | null>(null);
   let shareable = $state<File | null>(null);
@@ -124,13 +124,15 @@
     {:else if entry.status === 'failed'}
       <div class="flex h-11 items-center justify-between gap-3 pr-1 pl-2">
         <span class="text-sm text-danger">{t.receiveFailed}</span>
-        <button
-          type="button"
-          class="h-8 rounded-full bg-secondary px-3.5 text-sm font-medium active:bg-secondary-pressed"
-          onclick={() => onretry(entry.id)}
-        >
-          {t.retry}
-        </button>
+        {#if onretry}
+          <button
+            type="button"
+            class="h-8 rounded-full bg-secondary px-3.5 text-sm font-medium active:bg-secondary-pressed"
+            onclick={() => onretry(entry.id)}
+          >
+            {t.retry}
+          </button>
+        {/if}
       </div>
     {:else}
       <div class="flex h-11 flex-col justify-center gap-2 px-2">

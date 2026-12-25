@@ -12,11 +12,13 @@
   const viewport = window.visualViewport!;
 
   let snapshot = $state.raw<Snapshot>({ state: { kind: 'connecting' }, entries: [] });
+  let draft = $state('');
   let announcement = $state('');
   let visible = $state({ height: viewport.height, top: viewport.offsetTop });
   let started = false;
 
   const keyboard = $derived(window.innerHeight - visible.height > 120);
+  const closed = $derived(snapshot.state.kind === 'closed' ? snapshot.state : undefined);
 
   function describe(before: Entry[], after: Entry[]) {
     const previous = new Map(before.map((entry) => [entry.id, entry.status]));
@@ -62,20 +64,22 @@
 />
 
 <div
-  class="fixed inset-x-0 top-0 flex flex-col overflow-hidden bg-background"
+  class="fixed inset-x-0 top-0 flex flex-col overflow-hidden bg-background [container-type:size]"
   style:height="{visible.height}px"
   style:transform="translateY({visible.top}px)"
 >
-  {#if snapshot.state.kind === 'closed'}
-    <ClosedScreen reason={snapshot.state.reason} computer={snapshot.state.computer} />
+  {#if closed && !snapshot.entries.length && !draft}
+    <ClosedScreen reason={closed.reason} computer={closed.computer} />
   {:else}
     <Header link={snapshot.state} ondisconnect={() => session.disconnect()} />
     <Timeline
       entries={snapshot.entries}
       linked={snapshot.state.kind === 'connected'}
-      onretry={(id) => session.retry(id)}
+      onretry={closed ? undefined : (id) => session.retry(id)}
     />
     <Composer
+      bind:value={draft}
+      reason={closed?.reason}
       {keyboard}
       onsendtext={(text) => session.sendText(text)}
       onsendfiles={(files) => session.sendFiles(files)}

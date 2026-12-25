@@ -796,11 +796,33 @@
     else void useSelection('copy');
   }
 
+  let dismissFavoriteDiscard: (() => void) | undefined;
+
   function openNewPinned() {
+    dismissFavoriteDiscard?.();
+    dismissFavoriteDiscard = undefined;
     requestQuickbarFocus();
     if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
     resetPanel('pinned');
     clipboardStore.newFavoriteOpen = true;
+  }
+
+  function cancelNewPinned() {
+    if (clipboardStore.newFavoriteSaving) return;
+    const { newFavoriteLabel: label, newFavoriteContent: content } = clipboardStore;
+    clipboardStore.resetNewFavoriteDraft();
+    focusSearch();
+    if (!label && !content) return;
+    dismissFavoriteDiscard = toastStore.add(
+      i18n.locale === 'zh-CN' ? '已放弃新建收藏' : 'Favorite draft discarded',
+      'info',
+      () => {
+        clipboardStore.newFavoriteLabel = label;
+        clipboardStore.newFavoriteContent = content;
+        openNewPinned();
+      },
+      () => (dismissFavoriteDiscard = undefined)
+    );
   }
 
   function handleWindowPointerDown(event: PointerEvent) {
@@ -858,11 +880,8 @@
     if ((!previewVisible && selectionStore.pendingSelection) || (narrow && narrowOpen))
       return togglePreview();
     selectionStore.cancelUse();
-    if (clipboardStore.newFavoriteVisible) {
-      if (clipboardStore.newFavoriteSaving) return;
-      clipboardStore.resetNewFavoriteDraft();
-      focusSearch();
-    } else if (multiCount) selectionStore.clearSelection();
+    if (clipboardStore.newFavoriteVisible) return cancelNewPinned();
+    if (multiCount) selectionStore.clearSelection();
     else if (history) clipboardStore.leaveCopyHistory();
     else if (clipboardStore.searchQuery.trim()) {
       void clipboardStore.clearSearch();
@@ -1551,6 +1570,7 @@
         {shortcutFailed}
         {focusSearch}
         {openNewPinned}
+        {cancelNewPinned}
         onShowRecent={() => resetPanel('recent')}
         {showPreview}
         featured={rowFeatured}

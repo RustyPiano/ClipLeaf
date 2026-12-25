@@ -230,9 +230,15 @@ export function open(hash: string): Session {
         close('expired');
         return;
       }
-      if (retry >= 5 && !activeDirect.size) {
+      if (!computer && retry >= 5) {
         close('unreachable');
         return;
+      }
+      if (document.hidden) {
+        await new Promise<void>((resolve) => {
+          cancel = resolve;
+        });
+        continue;
       }
       const cancelled = new Promise<void>((resolve) => {
         cancel = resolve;
@@ -264,11 +270,7 @@ export function open(hash: string): Session {
         }
         publish();
       }
-      if (document.hidden) {
-        await new Promise<void>((resolve) => {
-          cancel = resolve;
-        });
-      } else {
+      if (!document.hidden) {
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, Math.min(5000, 400 * 2 ** retry++));
           cancel = () => {
@@ -296,10 +298,11 @@ export function open(hash: string): Session {
           publish();
         }
       });
-      if (stopped || !jobs.has(entry.id)) {
+      if (!jobs.has(entry.id)) {
         if (entry.from === 'computer' && entry.url) URL.revokeObjectURL(entry.url);
         return;
       }
+      if (stopped) return;
       entry.status = 'done';
       if (pipe && entry.from === 'computer')
         sendSignal({ type: 'receipt', id: entry.id, ok: true });

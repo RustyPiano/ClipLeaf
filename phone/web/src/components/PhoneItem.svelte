@@ -11,7 +11,7 @@
   }: {
     entry: Entry;
     linked: boolean;
-    onretry: (id: string) => void;
+    onretry?: (id: string) => void;
   } = $props();
 
   const percent = $derived(entry.size > 0 ? Math.floor((entry.transferred / entry.size) * 100) : 0);
@@ -47,7 +47,7 @@
     >
       {status}
     </span>
-    {#if entry.status === 'failed'}
+    {#if entry.status === 'failed' && onretry}
       <button
         type="button"
         class="-my-1 ml-auto h-7 rounded-full bg-bubble-foreground/15 px-3 text-[13px] font-medium text-bubble-foreground active:bg-bubble-foreground/25"

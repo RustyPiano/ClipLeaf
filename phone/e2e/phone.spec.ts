@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
+import { expectMotion, record } from '../../e2e/motion';
 
 type TestWindow = Window & {
   copied: string[];
@@ -153,11 +154,67 @@ test('retries a file that failed to send', async ({ page }) => {
 });
 
 test('disconnects and explains how to connect again', async ({ page }) => {
-  await page.goto('/#mock=connected');
+  await page.goto('/#mock=empty');
   await page.getByRole('button', { name: '断开' }).click();
   await expect(page.getByRole('heading', { name: '已与 MacBook Pro 断开' })).toBeVisible();
   await expect(page.locator('textarea')).toHaveCount(0);
 });
+
+test('keeps shared items and read-only drafts accessible after closing', async ({
+  page,
+  context,
+}, info) => {
+  if (info.project.name.startsWith('chromium')) {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  }
+  await shareFiles(page, false);
+  await page.goto('/#mock=connected');
+  await page.getByRole('button', { name: '断开' }).click();
+  await expect(page.getByRole('status')).toContainText('已断开');
+  await expect(page.locator('header')).not.toContainText('已连接');
+  await expect(page.getByRole('button', { name: '重试' })).toHaveCount(0);
+  await item(page, meeting).getByRole('button', { name: '复制' }).click();
+  await expect(item(page, meeting)).toContainText('已复制');
+  for (const [action, name] of [
+    ['存储', 'IMG_2048.jpg'],
+    ['下载', '报名表.pdf'],
+  ]) {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: action }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe(name);
+  }
+
+  await page.goto('/#mock=empty');
+  await expect(page.getByRole('status')).toHaveText('已连接');
+  await field(page).fill('未发送的草稿');
+  await emit(page, 'mock:link', 'expired');
+  await expect(page.getByRole('status')).toContainText('连接已超时');
+  await expect(field(page)).not.toBeEditable();
+  await expect(page.getByRole('button', { name: '添加照片或文件' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toHaveCount(0);
+  await field(page).press('Control+Enter');
+  await expect(field(page)).toHaveValue('未发送的草稿');
+  await expect(page.locator('li')).toHaveCount(0);
+});
+
+for (const draft of ['', '未发送的草稿']) {
+  test(`closing with ${draft ? 'a draft' : 'shared items'} moves smoothly`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/#mock=connected');
+    await expect(page.getByRole('status')).toHaveText('已连接');
+    await expect(page.locator('li').last()).toBeInViewport();
+    if (draft) await field(page).fill(draft);
+    const film = await record(
+      page,
+      { title: 'header h1', footer: 'footer', last: 'li:last-child' },
+      () => emit(page, 'mock:link', 'ended')
+    );
+    expectMotion(film, { title: 'smooth', footer: 'smooth' });
+    expect(film.frames.every(({ last }) => last.content)).toBe(true);
+  });
+}
 
 test('refreshes the page when asked to', async ({ page }) => {
   await page.goto('/#mock=closed-reload');
@@ -243,6 +300,15 @@ test('keeps the input bar above the keyboard', async ({ page }) => {
     .last()
     .evaluate((node) => node.getBoundingClientRect().bottom);
   expect(lastBottom).toBeLessThanOrEqual(limit);
+
+  await field(page).fill('未发送的草稿');
+  await emit(page, 'mock:link', 'ended');
+  await expect(page.getByRole('status')).toContainText('已断开');
+  await expect(field(page)).toHaveValue('未发送的草稿');
+  await expect(page.locator('li').last()).toBeInViewport();
+  expect(await footer.evaluate((node) => node.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    limit + 1
+  );
 });
 
 test('keeps the input bar visible in a short viewport', async ({ page }) => {

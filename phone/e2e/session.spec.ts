@@ -83,6 +83,21 @@ test('disconnect during reconnect only retries the end notification', async ({ p
   expect(await page.evaluate(() => sessionStorage.getItem('clipleaf.phone.Office'))).toBeNull();
 });
 
+test('keeps reconnecting after five failures and resumes the session', async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    sessionStorage.setItem('offline', 'true');
+    window.dispatchEvent(new Event('drop-link'));
+  });
+  await page.clock.runFor(31000);
+  await expect(page.getByRole('status')).toHaveText('正在重新连接');
+  expect(Number(await page.evaluate(() => sessionStorage.getItem('attempts')))).toBeGreaterThan(5);
+  await page.evaluate(() => sessionStorage.removeItem('offline'));
+  await page.clock.runFor(5000);
+  await expect(page.getByRole('status')).toHaveText('已连接');
+  expect(await page.evaluate(() => sessionStorage.getItem('resumed'))).toBe('Office');
+});
+
 test('end notifications stop after three attempts while offline', async ({ page }) => {
   await page.clock.install();
   await page.evaluate(() => {
