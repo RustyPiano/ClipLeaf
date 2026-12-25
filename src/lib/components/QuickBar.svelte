@@ -60,6 +60,7 @@
   import ClipList from './quickbar/ClipList.svelte';
   import SearchBar from '$lib/components/SearchBar.svelte';
   import ClipPreview from '$lib/components/ClipPreview.svelte';
+  import { HeldView } from './preview/hold-view';
   import PermissionCheck, {
     accessibility,
     permissionText,
@@ -633,6 +634,24 @@
     if (selectedItem?.id !== id || !preview) return;
     if (action === 'edit') await preview.startEditContent();
   }
+
+  let pane = $state<HTMLDivElement>();
+  const heldPreview = new HeldView();
+  let placePreview: ((parent: HTMLElement) => void) | undefined;
+  let hadResult = false;
+  $effect.pre(() => {
+    const opening = !!result && !hadResult;
+    hadResult = !!result;
+    placePreview = undefined;
+    const current = untrack(() => pane?.firstElementChild);
+    if (opening && current instanceof HTMLElement) placePreview = heldPreview.keep(current);
+    else heldPreview.release();
+  });
+  $effect(() => {
+    if (!result || !pane || !placePreview) return;
+    placePreview(pane);
+    void heldPreview.releaseAfter(pane.lastElementChild!);
+  });
 
   function previewFade(node: HTMLElement) {
     return narrow && quickbarOpen ? fade(node, { speed: 'fast' }) : { duration: 0 };
@@ -1542,46 +1561,48 @@
             ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-3'
             : 'col-start-2 row-span-2'}"
         >
-          {#if form}
-            <TemplateEditor {form} close={closeContent} />
-          {:else if result}
-            {#key result}<ActionResult
-                bind:this={resultView}
-                current={result.action}
-                original={result.original}
-                query={result.query}
+          <div bind:this={pane} class="relative h-full">
+            {#if form}
+              <TemplateEditor {form} close={closeContent} />
+            {:else if result}
+              {#key result}<ActionResult
+                  bind:this={resultView}
+                  current={result.action}
+                  original={result.original}
+                  query={result.query}
+                  {narrow}
+                  close={closeContent}
+                />{/key}
+            {:else if multiCount > 0 && selectedClips.length === multiCount}
+              <SelectionPreview
+                bind:this={selectionView}
+                items={selectedClips}
+                menuOpen={!!menu}
+                {mergeAction}
+                {previewTransfer}
                 {narrow}
-                close={closeContent}
-              />{/key}
-          {:else if multiCount > 0 && selectedClips.length === multiCount}
-            <SelectionPreview
-              bind:this={selectionView}
-              items={selectedClips}
-              menuOpen={!!menu}
-              {mergeAction}
-              {previewTransfer}
-              {narrow}
-              onBack={togglePreview}
-              onMenu={() => openMenu(selectedIndex, 'preview')}
-            />
-          {:else}
-            <ClipPreview
-              onOpenImage={() => void showDetail('view')}
-              {cyclingLabel}
-              {pasteTarget}
-              bind:this={preview}
-              {narrow}
-              {activeTip}
-              {previewTransfer}
-              onLearn={tips.learn}
-              onTip={tips.suggestPreview}
-              onBack={togglePreview}
-              item={selectedItem}
-              {host}
-              menuOpen={menu?.anchor === 'preview'}
-              onMenu={() => openMenu(selectedIndex, 'preview')}
-            />
-          {/if}
+                onBack={togglePreview}
+                onMenu={() => openMenu(selectedIndex, 'preview')}
+              />
+            {:else}
+              <ClipPreview
+                onOpenImage={() => void showDetail('view')}
+                {cyclingLabel}
+                {pasteTarget}
+                bind:this={preview}
+                {narrow}
+                {activeTip}
+                {previewTransfer}
+                onLearn={tips.learn}
+                onTip={tips.suggestPreview}
+                onBack={togglePreview}
+                item={selectedItem}
+                {host}
+                menuOpen={menu?.anchor === 'preview'}
+                onMenu={() => openMenu(selectedIndex, 'preview')}
+              />
+            {/if}
+          </div>
         </aside>
       {/if}
     {/key}

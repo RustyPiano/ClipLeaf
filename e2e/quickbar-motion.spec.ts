@@ -132,10 +132,6 @@ for (const [from, to, input] of [
       expect(bodies.filter((body, i) => i && body.id !== bodies[i - 1].id)).toHaveLength(1);
       const { x, y, width, height } = bodies[0];
       for (const body of bodies) expect(body).toMatchObject({ x, y, width, height, opacity: 1 });
-      test.fail(
-        page.context().browser()!.browserType().name() === 'chromium',
-        'ImagePreview hides the new image until decode completes after the old preview unmounts'
-      );
       expectMotion(film, { preview: 'instant' });
     }
   );

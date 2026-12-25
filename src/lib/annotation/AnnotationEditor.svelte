@@ -1,12 +1,13 @@
 <script lang="ts">
   import { fade, motionDuration } from '$lib/motion';
-  import { Maximize, Minus, Plus } from 'lucide-svelte';
   import { quickbarAction } from '$lib/utils/quickbar-shortcuts';
   import { onMount, tick, untrack } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { cubicOut } from 'svelte/easing';
   import { clipDetails } from '$lib/stores/clip-details.svelte';
   import ImageTextLayer from '../components/preview/ImageTextLayer.svelte';
+  import ZoomControls from '../components/preview/ZoomControls.svelte';
+  import { Viewport } from '../components/preview/viewport.svelte';
   import type { imageSelection } from '$lib/utils/image-text';
   import { selectionLabel } from '../components/preview/parts';
   import { i18n } from '$lib/i18n';
@@ -46,11 +47,8 @@
     replace,
     undo,
     redo,
-    fit,
     toImage,
     toScreen,
-    zoom,
-    limitPan,
     type Point,
     type Tool,
     type View,
@@ -98,15 +96,15 @@
   let error = $state('');
   let canvas = $state<HTMLCanvasElement>();
   let overlay: HTMLCanvasElement;
-  let width = $state(0),
-    height = $state(0);
   const full = $derived(image ? imageArea(image) : { x: 0, y: 0, width: 1, height: 1 });
   const area = $derived(tool === 'crop' ? full : (doc.crop ?? full));
-  const minimum = $derived(fit(area, width, height));
-  let custom = $state.raw<View>();
-  const view = $derived(
-    custom && custom.scale > minimum.scale ? limitPan(custom, area, width, height) : minimum
+  const viewport: Viewport = new Viewport(
+    () => ({ area }),
+    () => !!drag
   );
+  const view = $derived(viewport.view);
+  const width = $derived(viewport.width);
+  const height = $derived(viewport.height);
   const lines = $derived.by(() => {
     if (!changed) return recognized;
     const source = saved.crop ?? full;
@@ -169,25 +167,32 @@
     chosen = next;
   }
   function imageFly(node: HTMLElement) {
-    const frame = document.querySelector<HTMLElement>('[data-preview-image]');
-    if (
-      !frame ||
-      frame.dataset.previewImage !== sourceId ||
-      prefersReducedMotion.current ||
-      !clipboardStore.quickbarOpen
-    )
+    const frame = document.querySelector<HTMLElement>(
+      `[data-preview-image="${CSS.escape(sourceId)}"]`
+    );
+    if (!frame || prefersReducedMotion.current || !clipboardStore.quickbarOpen)
       return { duration: 0 };
     const start = frame.getBoundingClientRect();
+    const stage = frame.closest('[data-image-stage]')!.getBoundingClientRect();
     const rect = node.getBoundingClientRect();
-    const origin = toScreen(area, view);
-    const ratio = start.width / (area.width * view.scale);
-    const x = start.left - rect.left - origin.x * ratio;
-    const y = start.top - rect.top - origin.y * ratio;
+    const scale = start.width / area.width;
+    const top = stage.top - rect.top;
+    const right = rect.right - stage.right;
+    const bottom = rect.bottom - stage.bottom;
+    const left = stage.left - rect.left;
+    viewport.arrive(
+      {
+        scale,
+        x: start.left - rect.left - area.x * scale,
+        y: start.top - rect.top - area.y * scale,
+      },
+      { x: left, y: top }
+    );
     return {
       duration: motionDuration('slow'),
       easing: cubicOut,
       css: (_t: number, u: number) =>
-        `transform-origin:0 0;transform:translate(${x * u}px,${y * u}px) scale(${1 + (ratio - 1) * u})`,
+        `clip-path:inset(${top * u}px ${right * u}px ${bottom * u}px ${left * u}px)`,
     };
   }
   const { line, font } = $derived(metrics(full));
@@ -205,7 +210,7 @@
   let pointer = $state.raw<Point>();
   const cursor = $derived.by(() => {
     if (space) return 'grab';
-    if (tool === 'select') return view.scale > minimum.scale ? 'grab' : 'default';
+    if (tool === 'select') return viewport.pannable ? 'grab' : 'default';
     const fallback = tool === 'text' ? 'text' : 'crosshair';
     if (!pointer) return fallback;
     const p = toImage(pointer, view);
@@ -234,20 +239,7 @@
   });
 
   onMount(() => {
-    const surface = overlay;
-
     let disposed = false;
-    let pinchScale = 1;
-    function pinch(event: Event) {
-      event.preventDefault();
-      if (drag) return;
-      const gesture = event as MouseEvent & { scale: number };
-      if (event.type === 'gesturestart') pinchScale = 1;
-      custom = zoom(view, position(gesture), gesture.scale / pinchScale, minimum);
-      pinchScale = gesture.scale;
-    }
-    surface.addEventListener('gesturestart', pinch);
-    surface.addEventListener('gesturechange', pinch);
     void loadAnnotation(item.id)
       .then((result) => {
         if (disposed) return;
@@ -263,8 +255,6 @@
       });
     return () => {
       disposed = true;
-      surface.removeEventListener('gesturestart', pinch);
-      surface.removeEventListener('gesturechange', pinch);
     };
   });
 
@@ -328,10 +318,7 @@
 
   $effect(() => {
     const original = image;
-    if (!original || !width || !height) return;
-    void [view, doc, box, grips, editing, area];
-    const frame = requestAnimationFrame(() => render(original));
-    return () => cancelAnimationFrame(frame);
+    if (original && width && height) render(original);
   });
 
   function change(next: AnnotationDocument) {
@@ -360,7 +347,7 @@
   function choose(next: Tool) {
     finishText();
     clearText();
-    if ((tool === 'crop') !== (next === 'crop')) custom = undefined;
+    if ((tool === 'crop') !== (next === 'crop')) viewport.reset(false);
     tool = next;
     selected = -1;
   }
@@ -381,17 +368,9 @@
     finishText();
     clearText();
     const next = forward ? redo(timeline) : undo(timeline);
-    if (next.current.crop !== timeline.current.crop) custom = undefined;
+    if (next.current.crop !== timeline.current.crop) viewport.reset(false);
     timeline = next;
     selected = -1;
-  }
-
-  function position(event: MouseEvent) {
-    const rect = overlay.getBoundingClientRect();
-    return {
-      x: ((event.clientX - rect.left) * width) / rect.width,
-      y: ((event.clientY - rect.top) * height) / rect.height,
-    };
   }
 
   function handleAt(point: Point) {
@@ -416,7 +395,8 @@
     event.preventDefault();
     finishText();
     overlay.focus({ preventScroll: true });
-    const screen = position(event);
+    if (!space && tool !== 'select') viewport.stop();
+    const screen = viewport.point(event);
     const point = toImage(screen, view);
     if (space || tool === 'select') {
       if (!space && tool === 'select') clearText();
@@ -442,14 +422,14 @@
 
   function move(event: PointerEvent) {
     if (!drag) {
-      pointer = position(event);
+      pointer = viewport.point(event);
       return;
     }
     if (drag.pointer !== event.pointerId) return;
     const { start, handle, pan, points } = drag;
-    const screen = position(event);
+    const screen = viewport.point(event);
     if (pan) {
-      custom = { ...pan, x: pan.x + screen.x - start.x, y: pan.y + screen.y - start.y };
+      viewport.pan(pan, screen.x - start.x, screen.y - start.y);
       return;
     }
     let end = bounded(toImage(screen, view), area);
@@ -514,43 +494,16 @@
   }
 
   function doubleClick(event: MouseEvent) {
-    if (tool === 'select') {
-      custom = undefined;
-      return;
-    }
-    const p = toImage(position(event), view);
+    const at = viewport.point(event);
+    if (tool === 'select') return viewport.toggle(at);
+    const p = toImage(at, view);
     const index = inside(p, area) ? hit(p) : -1;
     const target = doc.shapes[index];
-    if (index < 0) custom = undefined;
+    if (index < 0) viewport.toggle(at);
     else if (tool !== 'crop' && target.type === 'text') {
       selected = index;
       beginText(target);
     }
-  }
-
-  function wheel(event: WheelEvent) {
-    event.preventDefault();
-    if (drag) return;
-    const m = event.deltaMode ? 16 : 1;
-    if (event.ctrlKey || event.metaKey)
-      custom = zoom(
-        view,
-        position(event),
-        Math.exp(-Math.max(-60, Math.min(60, event.deltaY * m)) * 0.012),
-        minimum
-      );
-    else if (view.scale > minimum.scale) {
-      const horizontal = event.shiftKey && !event.deltaX;
-      custom = {
-        ...view,
-        x: view.x - (horizontal ? event.deltaY : event.deltaX) * m,
-        y: view.y - (horizontal ? 0 : event.deltaY) * m,
-      };
-    }
-  }
-
-  function zoomCenter(factor: number) {
-    custom = zoom(view, { x: width / 2, y: height / 2 }, factor, minimum);
   }
 
   function key(event: KeyboardEvent) {
@@ -567,15 +520,14 @@
     else if (drag) {
       event.preventDefault();
       return;
-    } else if (action === 'resetZoom') custom = undefined;
-    else if (mod && ['=', '+', '-'].includes(name)) zoomCenter(name === '-' ? 1 / 1.5 : 1.5);
+    } else if (viewport.key(event)) return;
     else if (action === 'undo') step(false);
     else if (action === 'redo') step(true);
     else if (!mod && /^[1-6]$/.test(name)) choose(tools[Number(name) - 1]);
     else if (action === 'copy') {
       if (!event.repeat) void finish('copy');
     } else if (name === ' ' && !(event.target instanceof HTMLButtonElement)) {
-      if (!event.repeat && view.scale === minimum.scale && !canSave) void cancel();
+      if (!event.repeat && !viewport.zoomed && !canSave) void cancel();
       else space = true;
     } else if (name === 'delete' || name === 'backspace') {
       if (shape) change(replace(doc, selected, null));
@@ -652,7 +604,7 @@
   onkeyup={(e) => {
     if (e.key === ' ') space = false;
   }}
-  onresize={() => (custom = undefined)}
+  onresize={() => viewport.reset(false)}
   onblur={() => {
     space = false;
     if (!clipboardStore.keepOpen) hide();
@@ -674,9 +626,9 @@
     <div
       class="relative min-h-0 flex-1 overflow-hidden"
       role="presentation"
-      onwheel={wheel}
-      bind:clientWidth={width}
-      bind:clientHeight={height}
+      bind:clientWidth={viewport.width}
+      bind:clientHeight={viewport.height}
+      {@attach viewport.attach}
     >
       {#if image && width && height}
         {@const origin = toScreen(area, view)}
@@ -702,7 +654,7 @@
         onpointerleave={() => (pointer = undefined)}
         onpointerup={(e) => {
           if (e.pointerId === drag?.pointer) endDrag();
-          pointer = position(e);
+          pointer = viewport.point(e);
         }}
         onpointercancel={(e) => {
           if (e.pointerId === drag?.pointer) endDrag(true);
@@ -752,41 +704,7 @@
             Math.min(width - point.x, measure(editing).width * view.scale + 16)
           ) + 'px'}></textarea>
       {/if}
-      {#if image && !editing}
-        {@const zh = i18n.locale === 'zh-CN'}
-        <div
-          class="absolute right-3 bottom-3 grid gap-px rounded-[11px] bg-card p-[3px] text-[10px] tabular-nums shadow-md"
-        >
-          <button
-            type="button"
-            aria-label={zh ? '放大' : 'Zoom in'}
-            class="pressable zoom"
-            disabled={view.scale >= minimum.scale * 8}
-            onclick={() => zoomCenter(1.5)}
-          >
-            <Plus size={16} />
-          </button>
-          <button
-            type="button"
-            aria-label={i18n.t.resetZoom}
-            class="pressable zoom"
-            onclick={() => (custom = undefined)}
-          >
-            {#if view.scale === minimum.scale}<Maximize size={15} />{:else}{Math.round(
-                (view.scale / minimum.scale) * 100
-              )}%{/if}
-          </button>
-          <button
-            type="button"
-            aria-label={zh ? '缩小' : 'Zoom out'}
-            class="pressable zoom"
-            disabled={view.scale === minimum.scale}
-            onclick={() => zoomCenter(1 / 1.5)}
-          >
-            <Minus size={16} />
-          </button>
-        </div>
-      {/if}
+      {#if image && !editing}<ZoomControls {viewport} />{/if}
       {#if tool === 'mask' && synced}
         <p
           transition:fade
@@ -806,7 +724,7 @@
       uncrop={doc.crop
         ? () => {
             change({ ...doc, crop: null });
-            custom = undefined;
+            viewport.reset(false);
           }
         : undefined}
       color={activeColor}
@@ -818,19 +736,3 @@
     />
   {/snippet}
 </EditorShell>
-
-<style>
-  .zoom {
-    display: grid;
-    place-items: center;
-    width: 34px;
-    height: 30px;
-    border-radius: 8px;
-  }
-  .zoom:enabled:hover {
-    background: var(--qb-hover);
-  }
-  .zoom:disabled {
-    opacity: 0.35;
-  }
-</style>

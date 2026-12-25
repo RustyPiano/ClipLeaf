@@ -10,13 +10,13 @@ use std::{
     },
 };
 
-use image::{DynamicImage, RgbaImage};
+use image::RgbaImage;
 use tauri::{AppHandle, State};
 
 use crate::{
     clipboard::encode_png,
     paste::{self, PreparedClip, UseOutcome},
-    storage::{png_data_url, ClipItem, ClipStorage, ContentType},
+    storage::{ClipItem, ClipStorage, ContentType},
     AppState,
 };
 
@@ -228,50 +228,44 @@ pub fn begin_image(ids: Vec<String>) -> Result<u32, String> {
 pub async fn prepare_image(
     state: State<'_, AppState>,
     token: u32,
-    horizontal: bool,
 ) -> Result<Option<ImagePreview>, String> {
     let storage = state.storage.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = PROCESSING.lock().unwrap();
-        let ids = with_preview(token, |p| p.ids.clone())?;
-        if let [id] = ids.as_slice() {
-            let (item, version) = storage.lock().unwrap().processing_source(id)?;
-            with_preview(token, |p| p.version = Some(version))?;
-            let mut source = images::Compression::new(image_bytes(&item))?;
-            drop(item);
-            let first = compress_next(&mut source, token)?;
-            if source.remaining() {
-                with_preview(token, |p| p.source = Some(source))?;
-            }
-            return Ok(first);
+        let id = with_preview(token, |p| p.ids[0].clone())?;
+        let (item, version) = storage.lock().unwrap().processing_source(&id)?;
+        with_preview(token, |p| p.version = Some(version))?;
+        let mut source = images::Compression::new(image_bytes(&item))?;
+        drop(item);
+        let first = compress_next(&mut source, token)?;
+        if source.remaining() {
+            with_preview(token, |p| p.source = Some(source))?;
         }
+        Ok(first)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn prepare_stitch(
+    state: State<'_, AppState>,
+    token: u32,
+    horizontal: bool,
+    align: bool,
+) -> Result<(), String> {
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = PROCESSING.lock().unwrap();
+        let ids = with_preview(token, |p| p.ids.clone())?;
         let load = |id: &str| {
             with_preview(token, |_| ())?;
             let (item, _) = storage.lock().unwrap().processing_source(id)?;
             images::dimensions(image_bytes(&item))?;
             Ok(item)
         };
-        let image = images::stitch(&ids, horizontal, load)?;
-        let (width, height) = image.dimensions();
-        let image = DynamicImage::ImageRgba8(image);
-        let thumbnail = if width.max(height) > 1024 {
-            encode_png(&image.thumbnail(1024, 1024))?
-        } else {
-            encode_png(&image)?
-        };
-        with_preview(token, |p| p.stitched = Some(image.into_rgba8()))?;
-        Ok(Some(ImagePreview {
-            token,
-            url: png_data_url(&thumbnail),
-            bytes: 0,
-            width,
-            height,
-            original_bytes: 0,
-            original_width: width,
-            original_height: height,
-            tier: None,
-            has_transparency: false,
-        }))
+        let image = images::stitch(&ids, horizontal, align, load)?;
+        with_preview(token, |p| p.stitched = Some(image))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -348,11 +342,12 @@ mod tests {
 
     use crate::storage::{
         annotations::Annotation,
+        png_data_url,
         test_support::{annotation_body, image_text_counts, memory, seed_image_text, test_item},
         FrontendClipItem,
     };
     use data_encoding::BASE64;
-    use image::Rgba;
+    use image::{DynamicImage, Rgba};
     use std::fs;
 
     const PRIVATE: [u8; 4] = [239, 17, 83, 255];
@@ -392,7 +387,7 @@ mod tests {
         let source = images::Compression::new(image_bytes(&input)).unwrap();
         assert_eq!(source.pixels.get_pixel(288, 96).0 == PRIVATE[..3], visible);
         for horizontal in [false, true] {
-            let stitched = images::stitch(&[id.into(), id.into()], horizontal, |key| {
+            let stitched = images::stitch(&[id.into(), id.into()], horizontal, true, |key| {
                 db.processing_source(key).map(|(item, _)| item)
             })
             .unwrap();

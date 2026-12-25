@@ -15,14 +15,12 @@
     selection = $bindable(null),
     selected,
     onSelect,
-    onOpen,
   }: {
     lines: ImageTextLine[];
     imageRanges?: [number, number][];
     selection?: ReturnType<typeof imageSelection> | null;
     selected: ReadonlySet<number>;
     onSelect: (row: number | null) => void;
-    onOpen?: () => void;
   } = $props();
   const layout = $derived(imageTextLayout(lines, imageRanges));
   let frame: HTMLDivElement;
@@ -81,28 +79,13 @@
     if (drag.focus === undefined) onSelect(layout.segments[drag.anchor].row);
     drag = null;
   }
-
-  let backdrop: { x: number; y: number } | undefined;
 </script>
 
 <div
   bind:this={frame}
   aria-hidden="true"
-  class:overlay={!onOpen}
-  class="absolute inset-0"
-  onpointerdown={(event) => {
-    backdrop = undefined;
-    if (event.target !== event.currentTarget || event.button !== 0) return;
-    backdrop = { x: event.clientX, y: event.clientY };
-  }}
-  onpointerup={(event) => {
-    finish(event);
-    if (backdrop) {
-      if (Math.hypot(event.clientX - backdrop.x, event.clientY - backdrop.y) < 3) onOpen?.();
-      else clearSelection();
-    }
-    backdrop = undefined;
-  }}
+  class="pointer-events-none absolute inset-0"
+  onpointerup={finish}
   onpointermove={move}
   onlostpointercapture={() => (drag = null)}
   onpointercancel={clearSelection}
@@ -119,7 +102,7 @@
   {#each layout.segments as segment, index (segment)}
     <span
       role="presentation"
-      class="absolute cursor-text"
+      class="pointer-events-auto absolute cursor-text"
       data-line={segment.row}
       style:left={segment.x * 100 + '%'}
       style:top={segment.y * 100 + '%'}
@@ -136,12 +119,6 @@
 </div>
 
 <style>
-  .overlay {
-    pointer-events: none;
-  }
-  .overlay [data-line] {
-    pointer-events: auto;
-  }
   [data-line]:hover {
     background: rgb(242 150 50 / 22%);
   }

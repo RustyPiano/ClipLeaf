@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { motionDuration } from '$lib/motion';
-  import { getAbortSignal } from 'svelte';
-  import { decodeResult, showResult, type ResultImage } from './result-image';
+  import { expand, followHeight, motionDuration } from '$lib/motion';
   import { flip } from 'svelte/animate';
+  import StitchPreview from './StitchPreview.svelte';
   import TemplateFields from './TemplateFields.svelte';
   import TransferProgress from '../TransferProgress.svelte';
   import { selectionKind, selectionOutput } from '$lib/stores/selection-output.svelte';
@@ -18,7 +17,7 @@
   import { quickbarLabel } from '$lib/utils/quickbar-shortcuts';
   import { decodeFilePaths, fileBasename } from '$lib/utils/clip-items';
   import { userError } from '$lib/utils/user-error';
-  import type { ClipItem, ImagePreview, PasteMode, RemoteFilesProgress } from '$lib/types';
+  import type { ClipItem, PasteMode, RemoteFilesProgress } from '$lib/types';
   import { growButton } from './grow-button';
   import { slidingIndicator } from './sliding-indicator';
 
@@ -44,7 +43,9 @@
   const zh = $derived(i18n.locale === 'zh-CN');
   const ids = $derived(items.map((item) => item.id));
   const kind = $derived(selectionKind(items));
-  const stitch = $derived(kind === 'stitch');
+  const images = $derived(items.every((item) => item.contentType === 'image'));
+  let stitchView = $state<StitchPreview>();
+  let stitchError = $state('');
   const pendingTake = $derived(selectionStore.pendingSelection);
   const sequential = $derived(
     pendingTake ? pendingTake.intent === 'start_paste_sequence' : kind === 'sequence'
@@ -58,41 +59,32 @@
   const sequence = $derived(sequenceAction());
   const paste = $derived(clipActions.selectionMode() === 'paste');
   const template = $derived(selectionOutput.template);
-  const option = $derived(stitch ? Number(selectionOutput.horizontal) : selectionOutput.option);
   const text = $derived(sequential ? '' : selectionOutput.text);
   const options = $derived(
-    stitch
-      ? mergeAction?.options
-      : kind !== 'merge' || sequential || pendingTake?.options?.layout
-        ? undefined
-        : zh
-          ? ['换行', '空行', '逗号', '不分隔']
-          : ['New line', 'Blank line', 'Comma', 'None']
+    kind !== 'merge' || sequential || pendingTake?.options?.layout
+      ? undefined
+      : zh
+        ? ['换行', '空行', '逗号', '不分隔']
+        : ['New line', 'Blank line', 'Comma', 'None']
   );
   const primary = $derived.by(() => {
     if (sequential) return sequence.label;
     if (!pendingTake && mergeAction) return mergeAction.label;
     return paste ? t.paste : t.copy;
   });
-  let imageError = $state('');
   const error = $derived(
-    stitch ? imageError : !menuOpen && selectionOutput.error ? userError(selectionOutput.error) : ''
+    images
+      ? stitchError
+      : !menuOpen && selectionOutput.error
+        ? userError(selectionOutput.error)
+        : ''
   );
   let dragging = $state('');
-  const imageKey = $derived(
-    stitch && !menuOpen && !clipboardStore.interactionPending && !dragging
-      ? JSON.stringify(items.map(({ id, imageVersion }) => [id, imageVersion]))
-      : ''
-  );
-  let image = $state.raw<ResultImage>();
-  let loadingImage = $state(false);
-  const pending = $derived(loadingImage || selectionOutput.pending);
-  let retry = $state(0);
   let grabOffset = 0;
   let pointerY: number | undefined;
   const cardStep = 44;
   let offset = $state(0);
-  let cards: HTMLDivElement;
+  let cards = $state<HTMLDivElement>()!;
 
   function summary(item: ClipItem) {
     if (item.label) return item.label;
@@ -107,65 +99,23 @@
     return item.content || t.emptyContent;
   }
 
-  let prepare: (() => Promise<ImagePreview | undefined>) | undefined;
-  $effect.pre(() => {
-    void imageKey;
-    image = undefined;
-  });
-
-  $effect.pre(() => {
-    imageError = '';
-    loadingImage = false;
-    if (!imageKey) return;
-    const signal = getAbortSignal();
-    const order = ids;
-    const side = selectionOutput.horizontal;
-    void retry;
-    loadingImage = true;
-    async function generate() {
-      try {
-        const result = await clipActions.prepareImage(signal, order, side);
-        if (!result || signal.aborted) return;
-        const decoded = await decodeResult(result, mergeAction!.label);
-        if (signal.aborted) return;
-        image = decoded;
-        return result;
-      } catch (reason) {
-        if (!signal.aborted) imageError = userError(reason);
-      } finally {
-        if (!signal.aborted) loadingImage = false;
-      }
-    }
-    let request: Promise<ImagePreview | undefined> | undefined;
-    prepare = () => (request ??= generate());
-    const timer = setTimeout(prepare, 90);
-    return () => {
-      clearTimeout(timer);
-      prepare = undefined;
-    };
-  });
-
   export async function take(mode: PasteMode = clipActions.selectionMode()) {
     if (busy || dragging || error) return;
     if (sequential && pendingTake && mode !== 'paste') return;
-    if (stitch) {
-      const revision = selectionStore.beginUse();
-      const result = await prepare?.();
-      if (!result || !selectionStore.isCurrentUse(revision)) return;
-      const used = await clipActions.useImage(result, mode);
-      if (!used || clipboardStore.keepOpen) retry++;
-    } else await clipActions.submitSelection(mode);
+    if (kind === 'stitch') await stitchView!.take(mode);
+    else await clipActions.submitSelection(mode);
   }
 
   function choose(index: number) {
     selectionStore.beginUse();
-    if (stitch) selectionOutput.horizontal = index === 1;
-    else selectionOutput.option = index;
+    selectionOutput.option = index;
   }
 
   export function cycle(delta: number) {
+    if (images) return stitchView!.cycle(delta);
     if (!options) return false;
-    if (option + delta >= 0 && option + delta < options.length) choose(option + delta);
+    const next = selectionOutput.option + delta;
+    if (next >= 0 && next < options.length) choose(next);
     return true;
   }
 
@@ -265,122 +215,133 @@
       <Trash2 size={16} />
     </button>
   </header>
-  <div class="flex min-h-0 flex-1 flex-col gap-3.5 px-[22px] pt-0.5 pb-3">
-    <div
-      role="group"
-      aria-label={i18n.format(t.selectedCount, { n: items.length })}
-      bind:this={cards}
-      class="cards"
-      onpointermove={drag}
-      onlostpointercapture={() => (dragging = '')}
-    >
-      {#each items as item, index (item.id)}
+  {#if images}
+    <StitchPreview
+      bind:this={stitchView}
+      bind:error={stitchError}
+      {items}
+      options={mergeAction?.options ?? []}
+      horizontal={selectionOutput.horizontal}
+      active={!menuOpen}
+      onDirection={(horizontal) => (selectionOutput.horizontal = horizontal)}
+      onReorder={(order) => selectionStore.reorder(order)}
+      onRemove={(id) => selectionStore.toggleSelected(id)}
+    />
+  {:else}
+    <div class="flex min-h-0 flex-1 flex-col gap-3.5 px-[22px] pt-0.5 pb-3 [container-type:size]">
+      <div {@attach (node) => followHeight(node)} class="shrink-0">
         <div
-          class="card"
-          class:lift={dragging === item.id}
-          style:translate={dragging === item.id ? '0 ' + offset + 'px' : undefined}
-          animate:flip={{
-            duration: dragging === item.id ? 0 : motionDuration('base'),
-          }}
+          role="group"
+          aria-label={i18n.format(t.selectedCount, { n: items.length })}
+          bind:this={cards}
+          class="cards"
+          onpointermove={drag}
+          onlostpointercapture={() => (dragging = '')}
         >
-          <button
-            type="button"
-            class="grip"
-            aria-label={zh ? '拖动调整顺序' : 'Drag to reorder'}
-            disabled={busy}
-            onpointerdown={(event) => begin(event, item.id, index)}
-            onkeydown={(event) => {
-              if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-              event.preventDefault();
-              move(item.id, index + (event.key === 'ArrowUp' ? -1 : 1));
-            }}
-          >
-            <GripVertical size={14} /><b>{index + 1}</b>
-            <span class="min-w-0 flex-1 truncate text-left">{summary(item)}</span>
-          </button>
-          {#if clipDetails.fileMissing(item.id)}<small>{t.fileMissing}</small>
-          {:else if clipDetails.needsDownload(item)}<small>
-              {zh ? '还没接收' : 'Not received'}
-            </small>
-          {:else if item.contentType !== 'text' && kind === 'merge'}<small>
-              {zh ? '不参与合并' : 'Skipped in merge'}
-            </small>{/if}
-          <button
-            type="button"
-            class="pressable remove"
-            disabled={busy}
-            aria-label={zh ? '移出' : 'Remove'}
-            onclick={() => selectionStore.toggleSelected(item.id)}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      {/each}
-    </div>
-    {#if options}
-      <div
-        {@attach slidingIndicator}
-        class="qb-tabs flex max-w-full shrink-0 self-start rounded-[9px] p-0.5 text-[13px]"
-        role="group"
-        aria-label={stitch ? mergeAction?.label : zh ? '分隔方式' : 'Separator'}
-      >
-        {#each options as label, index (label)}
-          <button
-            type="button"
-            class="truncate rounded-[7px] px-3 py-[5px]"
-            aria-pressed={index === option}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => choose(index)}
-          >
-            {label}
-          </button>
-        {/each}
-      </div>
-    {/if}
-    <div class="min-h-0 flex-1 [container-type:inline-size]">
-      <div
-        class="-mr-[22px] h-full overflow-auto text-[14.5px] leading-[1.75] whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
-        aria-busy={pending}
-      >
-        <div class="h-full w-[100cqw]">
-          {#if error}
-            <p role="alert">
-              {error}
-              {#if !stitch && selectionOutput.canRetry}<button
-                  type="button"
-                  class="qb-action"
-                  onclick={() => selectionOutput.read()}
-                >
-                  {zh ? '重试' : 'Retry'}
-                </button>{/if}
-            </p>
-          {/if}
-          {#if image}<figure class="flex h-full flex-col items-center justify-center gap-1">
-              <div
-                class="flex min-h-0 max-w-full justify-center overflow-hidden rounded-lg"
-                {@attach showResult(image)}
-              ></div>
-              <figcaption class="text-xs tabular-nums text-muted-foreground">
-                {image.width} × {image.height}
-              </figcaption>
-            </figure>
-          {:else if pending && !selectionOutput.hasPreview}<p class="qb-wait">{t.loading}</p>
-          {:else if template}
-            <TemplateFields
-              missing={pendingTake?.missing}
-              onEdit={() => selectionStore.editFields()}
-              {template}
-              initialValues={selectionOutput.initialValues}
-              bind:values={selectionOutput.values}
-              onSubmit={(opposite) => take(clipActions.selectionMode(opposite))}
-            />
-          {:else}{text.slice(0, 1048576)}{#if text.length > 1048576}<p>
-                {t.previewTruncated}
-              </p>{/if}{/if}
+          {#each items as item, index (item.id)}
+            <div
+              class="card"
+              class:lift={dragging === item.id}
+              style:translate={dragging === item.id ? '0 ' + offset + 'px' : undefined}
+              animate:flip={{
+                duration: dragging === item.id ? 0 : motionDuration('base'),
+              }}
+            >
+              <button
+                type="button"
+                class="grip"
+                aria-label={zh ? '拖动调整顺序' : 'Drag to reorder'}
+                disabled={busy}
+                onpointerdown={(event) => begin(event, item.id, index)}
+                onkeydown={(event) => {
+                  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                  event.preventDefault();
+                  move(item.id, index + (event.key === 'ArrowUp' ? -1 : 1));
+                }}
+              >
+                <GripVertical size={14} /><b>{index + 1}</b>
+                <span class="min-w-0 flex-1 truncate text-left">{summary(item)}</span>
+              </button>
+              {#if clipDetails.fileMissing(item.id)}<small>{t.fileMissing}</small>
+              {:else if clipDetails.needsDownload(item)}<small>
+                  {zh ? '还没接收' : 'Not received'}
+                </small>
+              {:else if item.contentType !== 'text' && kind === 'merge'}<small>
+                  {zh ? '不参与合并' : 'Skipped in merge'}
+                </small>{/if}
+              <button
+                type="button"
+                class="pressable remove"
+                disabled={busy}
+                aria-label={zh ? '移出' : 'Remove'}
+                onclick={() => selectionStore.toggleSelected(item.id)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          {/each}
         </div>
       </div>
+      {#if options}
+        <div transition:expand class="shrink-0">
+          <div
+            {@attach slidingIndicator}
+            class="qb-tabs inline-flex max-w-full rounded-[9px] p-0.5 text-[13px]"
+            role="group"
+            aria-label={zh ? '分隔方式' : 'Separator'}
+          >
+            {#each options as label, index (label)}
+              <button
+                type="button"
+                class="truncate rounded-[7px] px-3 py-[5px]"
+                aria-pressed={index === selectionOutput.option}
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => choose(index)}
+              >
+                {label}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+      <div class="min-h-0 flex-1 [container-type:inline-size]">
+        <div
+          class="-mr-[22px] h-full overflow-auto text-[14.5px] leading-[1.75] whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+          aria-busy={selectionOutput.pending}
+        >
+          <div class="h-full w-[100cqw]">
+            {#if error}
+              <p role="alert">
+                {error}
+                {#if selectionOutput.canRetry}<button
+                    type="button"
+                    class="qb-action"
+                    onclick={() => selectionOutput.read()}
+                  >
+                    {zh ? '重试' : 'Retry'}
+                  </button>{/if}
+              </p>
+            {/if}
+            {#if selectionOutput.pending && !selectionOutput.hasPreview}<p class="qb-wait">
+                {t.loading}
+              </p>
+            {:else if template}
+              <TemplateFields
+                missing={pendingTake?.missing}
+                onEdit={() => selectionStore.editFields()}
+                {template}
+                initialValues={selectionOutput.initialValues}
+                bind:values={selectionOutput.values}
+                onSubmit={(opposite) => take(clipActions.selectionMode(opposite))}
+              />
+            {:else}{text.slice(0, 1048576)}{#if text.length > 1048576}<p>
+                  {t.previewTruncated}
+                </p>{/if}{/if}
+          </div>
+        </div>
+      </div>
     </div>
-  </div>
+  {/if}
   <footer class="qb-takebar">
     {#if previewTransfer}
       <div class="qb-fade-enter flex min-w-0 flex-1 items-center gap-2 pl-1">
@@ -455,10 +416,9 @@
     container-type: inline-size;
   }
   .cards {
-    flex: none;
     overflow-anchor: none;
     overscroll-behavior: contain;
-    max-height: min(220px, 48%);
+    max-height: min(220px, 48cqh);
     overflow: auto;
     display: grid;
     grid-template-columns: minmax(0, 1fr);

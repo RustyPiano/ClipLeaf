@@ -548,6 +548,7 @@ fn main() {
             output::use_clip_file,
             output::begin_image,
             output::prepare_image,
+            output::prepare_stitch,
             output::finish_compression,
             output::discard_image,
             output::use_image_result,

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { calls } from './tauri-mock';
+import { expectMotion, record } from './motion';
 import { useQuickbarMock, expectMenu, take, save, organize } from './quickbar-fixture';
 
 useQuickbarMock();
@@ -1048,9 +1049,9 @@ test('stitch query chooses horizontal and the user can override it', async ({ pa
   const query = page.getByPlaceholder('Search actions');
   await query.fill('horizontal');
   const result = page.locator('[data-result=stitch]');
-  await expect(result.locator('figcaption')).toHaveText('160 × 40');
+  await expect(result.locator('[data-stitch-size]')).toHaveText('1840 × 520');
   await result.getByRole('button', { name: 'Vertical' }).click();
-  await expect(result.locator('figcaption')).toHaveText('80 × 80');
+  await expect(result.locator('[data-stitch-size]')).toHaveText('800 × 920');
 });
 
 test('narrow merge result returns to the missing template field before submitting', async ({
@@ -1104,7 +1105,7 @@ test('narrow text merge skips remote downloads while file bundles show cancellab
 test('Enter reuses a pending stitch preview for the current image order', async ({ page }) => {
   await page.evaluate(() => ((window as any).holdStitch = true));
   for (const id of [2, 9]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
-  await expect.poll(() => calls(page, 'prepare_image')).toHaveLength(1);
+  await expect.poll(() => calls(page, 'prepare_stitch')).toHaveLength(1);
   await page.getByRole('combobox').press('Enter');
   await page.evaluate(() => {
     const w = window as any;
@@ -1116,7 +1117,7 @@ test('Enter reuses a pending stitch preview for the current image order', async 
   await expect
     .poll(async () => (await calls(page, 'use_image_result'))[0]?.args.mode)
     .toBe('paste');
-  expect(await calls(page, 'prepare_image')).toHaveLength(1);
+  expect(await calls(page, 'prepare_stitch')).toHaveLength(1);
 });
 
 test('closing the selection releases a stitch result that arrives after unmount', async ({
@@ -1228,11 +1229,51 @@ test('menu copy of selected images shares the preview request', async ({ page })
   await query.fill('Paste in order');
   await expect(page.locator('#action-sequence')).toBeVisible();
   await page.evaluate(() => ((window as any).holdStitch = true));
-  const before = (await calls(page, 'prepare_image')).length;
+  const before = (await calls(page, 'prepare_stitch')).length;
   await query.press('Control+c');
   await page.waitForFunction(() => !!(window as any).finishStitch);
   await page.waitForTimeout(180);
-  expect(await calls(page, 'prepare_image')).toHaveLength(before + 1);
+  expect(await calls(page, 'prepare_stitch')).toHaveLength(before + 1);
   await page.evaluate(() => (window as any).finishStitch());
   await expect.poll(async () => (await calls(page, 'use_image_result'))[0]?.args.mode).toBe('copy');
+});
+
+test.describe('preview motion', () => {
+  test.use({ reducedMotion: 'no-preference' });
+
+  for (const size of [
+    { width: 510, height: 450 },
+    { width: 820, height: 600 },
+  ]) {
+    test(
+      'removing a selected item moves the text below smoothly at ' + size.width,
+      async ({ page }) => {
+        for (const id of [0, 1, 3])
+          await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+        await page.setViewportSize(size);
+        if (size.width === 510) await page.keyboard.press('Control+Shift+I');
+        const text = '[data-selection] .select-text';
+        await expect(page.locator(text)).toBeVisible();
+        const remove = page
+          .locator('[data-selection]')
+          .getByRole('button', { name: 'Remove' })
+          .first();
+        await remove.hover();
+        await page.waitForFunction(
+          () => !document.getAnimations().some(({ playState }) => playState === 'running')
+        );
+        const film = await record(page, { text }, () => remove.click());
+        expectMotion(film, { text: 'smooth' });
+      }
+    );
+  }
+
+  test('opening a QR code never empties the preview', async ({ page }) => {
+    await page.locator('#clip-item-clip-1 .clip-hit').hover();
+    const button = page.locator('aside footer').getByRole('button', { name: 'Show QR code' });
+    await expect(button).toBeVisible();
+    const film = await record(page, { preview: 'aside' }, () => button.click());
+    expectMotion(film, { preview: 'still' });
+    await expect(page.locator('aside svg[role=img]')).toBeVisible();
+  });
 });

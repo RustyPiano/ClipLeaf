@@ -419,7 +419,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
     await expect(button).toHaveText('');
     await expect(button.locator('svg')).toHaveCSS('width', '16px');
   }
-  await expect(bar.locator('img:visible')).toBeVisible();
+  await expect(bar.locator('img:visible')).toHaveCount(2);
   await page.screenshot({
     path: info.outputPath('quickbar-multi-wide.png'),
     animations: 'disabled',
@@ -429,6 +429,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
   await expect(stitch).toBeVisible();
   await expect(cancel).toBeInViewport({ ratio: 1 });
   expect((await stitch.boundingBox())!.y).toEqual((await cancel.boundingBox())!.y);
+  await expect(page.locator('[data-selection]')).toHaveCount(0);
   expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({
     path: info.outputPath('quickbar-multi-narrow.png'),
@@ -443,7 +444,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
   const tabs = result.locator('.qb-tabs');
   await expect(tabs.locator('button')).toHaveText(['Vertical', 'Horizontal']);
   await tabs.getByText('Horizontal').click();
-  await expect(result.locator('figcaption')).toHaveText('160 × 40');
+  await expect(result.locator('[data-stitch-size]')).toHaveText('1840 × 520');
   await expect(tabs).toHaveAttribute('data-sliding', '');
   await expect(tabs.locator('[aria-pressed=true]')).toHaveText('Horizontal');
   await page.screenshot({
@@ -454,7 +455,7 @@ test('screenshots cover multi-selection widths and stitch tabs', async ({ page }
   await expect(tabs.locator('[aria-pressed=true]')).toHaveText('Horizontal');
   await page.keyboard.press('ArrowLeft');
   await expect(tabs.locator('[aria-pressed=true]')).toHaveText('Vertical');
-  await expect(result.locator('figcaption')).toHaveText('80 × 80');
+  await expect(result.locator('[data-stitch-size]')).toHaveText('800 × 920');
 });
 
 for (const layout of ['split', 'hidden', 'narrow']) {
@@ -1074,12 +1075,12 @@ for (const key of ['Enter', 'Control+Enter']) {
     const input = page.getByRole('combobox');
     await input.press('Control+k');
     await page.locator('#action-stitch').click();
-    await expect(page.locator('aside figcaption')).toHaveText('80 × 80');
+    await expect(page.locator('[data-result] [data-stitch-size]')).toHaveText('800 × 920');
     await page.keyboard.press('ArrowRight');
-    await expect(page.locator('aside header .qb-tabs [aria-pressed=true]')).toHaveText(
+    await expect(page.locator('[data-result] .qb-tabs [aria-pressed=true]')).toHaveText(
       'Horizontal'
     );
-    await expect(page.locator('aside figcaption')).toHaveText('160 × 40');
+    await expect(page.locator('[data-result] [data-stitch-size]')).toHaveText('1840 × 520');
     await page.screenshot({ path: testInfo.outputPath('stitch.png') });
     await input.press('Escape');
     await expect(page.locator('[data-selection] .qb-tabs [aria-pressed=true]')).toHaveText(
@@ -1090,7 +1091,10 @@ for (const key of ['Enter', 'Control+Enter']) {
       .poll(async () => (await calls(page, 'use_image_result')).at(-1)?.args.mode)
       .toBe(key === 'Enter' ? 'paste' : 'copy');
     expect((await calls(page, 'begin_image')).at(-1)?.args.ids).toEqual(['clip-9', 'clip-2']);
-    expect((await calls(page, 'prepare_image')).at(-1)?.args.horizontal).toBe(true);
+    expect((await calls(page, 'prepare_stitch')).at(-1)?.args).toMatchObject({
+      horizontal: true,
+      align: true,
+    });
     expect(await calls(page, 'paste_clips')).toEqual([]);
   });
 }

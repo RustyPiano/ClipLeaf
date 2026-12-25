@@ -620,8 +620,9 @@ test.describe('image annotation', () => {
     await page.keyboard.press('Control+e');
     await ready(page);
     const button = (name: string) => editor(page).getByRole('button', { name, exact: true });
+    await expect(button('Reset zoom')).toHaveText('123%');
     await button('Zoom in').click();
-    await expect(button('Reset zoom')).toHaveText('150%');
+    await expect(button('Reset zoom')).toHaveText('185%');
     await button('Reset zoom').click();
     await expect(button('Zoom out')).toBeDisabled();
     await drag(page, 260, 190, 430, 375);

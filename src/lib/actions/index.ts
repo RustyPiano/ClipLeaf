@@ -38,7 +38,8 @@ export interface Action {
   tablePreview?: () => Promise<string[]>;
   optionPinyin?: string[];
   outputFile?: string;
-  imagePreview?: (option: number, signal: AbortSignal) => Promise<ImagePreview | undefined>;
+  imagePreview?: (signal: AbortSignal) => Promise<ImagePreview | undefined>;
+  stitch?: ClipItem[];
   preview?: (option?: number) => string | Promise<string>;
   compareOriginal?: boolean;
   options?: string[];
@@ -527,7 +528,7 @@ export function contentActions(
         pinyin: 'ya suo tu pian',
         take: 'default',
         options: [name('清晰', 'Clear'), name('较小', 'Smaller'), name('最小', 'Smallest')],
-        imagePreview: (_, signal) => clipActions.prepareImage(signal, [item.id], false),
+        imagePreview: (signal) => clipActions.prepareImage(signal, item.id),
         run: (mode, _, image) =>
           clipActions.useImage(image!, mode, outputName(item, i18n.locale === 'zh-CN', true)),
       });
@@ -686,7 +687,7 @@ export async function runQuickAction(
   query?: string
 ) {
   if (store.interactionPending || clipActions.isUsing || action.disabled) return;
-  if (action.preview || action.imagePreview || action.tablePreview)
+  if (action.preview || action.imagePreview || action.tablePreview || action.stitch)
     return host.preview(action, original, query);
   try {
     await action.run(mode, '');
@@ -803,7 +804,6 @@ export function primarySelectionAction(items: ClipItem[]): Action {
   const t = i18n.t;
   const kind = selectionKind(items);
   if (kind === 'stitch') {
-    const ids = items.map((item) => item.id);
     return {
       id: 'stitch',
       label: store.autoPaste
@@ -812,8 +812,8 @@ export function primarySelectionAction(items: ClipItem[]): Action {
       pinyin: 'pin jie tu pian',
       take: 'default',
       options: [name('竖排', 'Vertical'), name('横排', 'Horizontal')],
-      imagePreview: (option, signal) => clipActions.prepareImage(signal, ids, option === 1),
-      run: (mode, _, image) => clipActions.useImage(image!, mode),
+      stitch: items,
+      run: (mode) => clipActions.useSelectedClips(mode),
     };
   }
   if (kind === 'bundle' || kind === 'merge') {

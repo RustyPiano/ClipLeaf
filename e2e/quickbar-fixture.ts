@@ -8,7 +8,6 @@ export function useQuickbarMock() {
     const w = window as any;
     let initialHistory = true;
     let imageToken = 0;
-    let compress = false;
     let keepOpen = false;
     w.pasteTarget = 'PowerPoint';
     const clips = Array.from({ length: 1001 }, (_, index) => ({
@@ -333,6 +332,24 @@ export function useQuickbarMock() {
       }
       originals.set('clip-2', source.toDataURL());
       imageSizes.set('clip-2', { width, height });
+    };
+    w.captureImage = (id: string, source: HTMLCanvasElement) => {
+      const { width, height } = source;
+      const scale = Math.min(1, 256 / Math.max(width, height));
+      const thumbnail = document.createElement('canvas');
+      thumbnail.width = Math.max(1, Math.round(width * scale));
+      thumbnail.height = Math.max(1, Math.round(height * scale));
+      thumbnail.getContext('2d')!.drawImage(source, 0, 0, thumbnail.width, thumbnail.height);
+      originals.set(id, source.toDataURL());
+      thumbnails.set(id, thumbnail.toDataURL());
+      imageSizes.set(id, { width, height });
+      w.capture({
+        ...clips.find((entry) => entry.id === 'clip-9')!,
+        id,
+        timestamp: Date.now() / 1000,
+        imageWidth: width,
+        imageHeight: height,
+      });
     };
     const defaults: Settings = {
       globalShortcut: 'CommandOrControl+Shift+V',
@@ -705,11 +722,8 @@ export function useQuickbarMock() {
         return false;
       }
       if (cmd === 'discard_image') return null;
-      if (cmd === 'begin_image') {
-        compress = args.ids.length === 1;
-        return ++imageToken;
-      }
-      if (cmd === 'finish_compression' || (cmd === 'prepare_image' && compress)) {
+      if (cmd === 'begin_image') return ++imageToken;
+      if (cmd === 'finish_compression' || cmd === 'prepare_image') {
         const tiers: number[] = w.tiers ?? [0, 1, 2];
         const results = tiers.map((tier) => ({
           token: args.token,
@@ -727,21 +741,10 @@ export function useQuickbarMock() {
         if (w.deferImage) await new Promise<void>((resolve) => (w.finishImage = resolve));
         return results.slice(1);
       }
-      if (cmd === 'prepare_image') {
-        const result = {
-          token: args.token,
-          url: canvas.toDataURL(),
-          bytes: 0,
-          originalBytes: 0,
-          hasTransparency: false,
-          originalWidth: 80,
-          originalHeight: 40,
-          width: args.horizontal ? 160 : 80,
-          height: args.horizontal ? 40 : 80,
-          tier: null,
-        };
-        if (w.holdStitch) return new Promise((resolve) => (w.finishStitch = () => resolve(result)));
-        return result;
+      if (cmd === 'prepare_stitch') {
+        if (w.stitchFails) throw 'Image exceeds pixel limit';
+        if (w.holdStitch) await new Promise<void>((resolve) => (w.finishStitch = resolve));
+        return null;
       }
       if (cmd === 'get_clip_html') return args.id === 'split-example' ? w.splitHtml : null;
       if (cmd === 'preview_table_cells') {
@@ -846,7 +849,7 @@ export function useQuickbarMock() {
           qrPending: false,
         };
       }
-      if (cmd === 'get_clip' && (args.id === 'clip-2' || args.id === 'clip-9'))
+      if (cmd === 'get_clip' && imageSizes.has(args.id))
         return {
           id: args.id,
           contentType: 'image',

@@ -752,7 +752,6 @@ describe('clipboard store races', () => {
       installTauriInvoke((cmd, args) => {
         calls.push([cmd, args]);
         if (cmd === 'begin_image') return 7;
-        if (cmd === 'prepare_image') return { token: 7, tier: null };
         return 'copied';
       });
       const pending = clipActions.useSelectedClips();
@@ -760,7 +759,7 @@ describe('clipboard store races', () => {
       await pending;
       expect(calls).toEqual([
         ['begin_image', { ids: ['b', 'a'] }],
-        ['prepare_image', { horizontal: true, token: 7 }],
+        ['prepare_stitch', { token: 7, horizontal: true, align: true }],
         ['discard_image', { token: 7 }],
       ]);
       expect([...selectionStore.selectedIds]).toEqual(['a']);
@@ -768,7 +767,7 @@ describe('clipboard store races', () => {
       await clipActions.useSelectedClips('copy');
       expect(calls.slice(3)).toEqual([
         ['begin_image', { ids: ['a', 'b'] }],
-        ['prepare_image', { horizontal: true, token: 7 }],
+        ['prepare_stitch', { token: 7, horizontal: true, align: true }],
         ['use_image_result', { token: 7, tier: null, mode: 'copy', name: undefined }],
       ]);
       expect(selectionStore.selectedIds.size).toBe(0);

@@ -38,6 +38,14 @@ class SelectionOutput {
     this.direction = value;
     localStorage.setItem('action-option-stitch', value ? '1' : '0');
   }
+  private sameSize = $state<boolean>();
+  get align() {
+    return this.sameSize ?? localStorage.getItem('stitch-align') !== '0';
+  }
+  set align(value: boolean) {
+    this.sameSize = value;
+    localStorage.setItem('stitch-align', value ? '1' : '0');
+  }
   pending = $state(false);
   private loadError = $state.raw<unknown>();
   get error() {

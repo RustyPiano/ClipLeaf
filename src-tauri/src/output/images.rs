@@ -188,44 +188,80 @@ impl Compression {
     }
 }
 
-fn canvas(size: (u32, u32), next: (u32, u32), horizontal: bool) -> Result<(u32, u32), String> {
-    let (w, h) = size;
-    let (width, height) = next;
-    let bounds = if horizontal {
-        (w.checked_add(width).ok_or(TOO_LARGE)?, h.max(height))
-    } else {
-        (w.max(width), h.checked_add(height).ok_or(TOO_LARGE)?)
+type Size = (u32, u32);
+
+fn layout(sizes: &[Size], horizontal: bool, align: bool) -> Result<(Size, Vec<Size>), String> {
+    let mut items: Vec<(u64, u64)> = sizes
+        .iter()
+        .map(|&(width, height)| {
+            if horizontal {
+                (height.into(), width.into())
+            } else {
+                (width.into(), height.into())
+            }
+        })
+        .collect();
+    let full = items.iter().map(|item| item.0).max().unwrap_or(0);
+    if align {
+        for (side, length) in &mut items {
+            *length = ((*length * full * 2 + *side) / (*side * 2)).max(1);
+            *side = full;
+        }
+    }
+    let total: u64 = items.iter().map(|item| item.1).sum();
+    let mut limit = full;
+    if u128::from(full) * u128::from(total) > u128::from(MAX_PIXELS) {
+        limit = (((MAX_PIXELS * full) as f64 / total as f64).sqrt() as u64).max(1);
+        for (side, length) in &mut items {
+            *side = (*side * limit / full).max(1);
+            *length = (*length * limit / full).max(1);
+        }
+    }
+    let total: u64 = items.iter().map(|item| item.1).sum();
+    let size = |side: u64, length: u64| -> Result<Size, String> {
+        let side = u32::try_from(side).map_err(|_| TOO_LARGE)?;
+        let length = u32::try_from(length).map_err(|_| TOO_LARGE)?;
+        Ok(if horizontal {
+            (length, side)
+        } else {
+            (side, length)
+        })
     };
+    let bounds = size(limit, total)?;
     check_size(bounds)?;
-    Ok(bounds)
+    let sizes = items
+        .into_iter()
+        .map(|(side, length)| size(side, length))
+        .collect::<Result<_, _>>()?;
+    Ok((bounds, sizes))
 }
 
 pub(super) fn stitch(
     ids: &[String],
     horizontal: bool,
+    align: bool,
     load: impl Fn(&str) -> Result<ClipItem, String>,
 ) -> Result<RgbaImage, String> {
-    let mut bounds = (0, 0);
-    let mut sizes = Vec::with_capacity(ids.len());
+    let mut sources = Vec::with_capacity(ids.len());
     for id in ids {
         let item = load(id)?;
-        let size = dimensions(&super::png(&item)?)?;
-        bounds = canvas(bounds, size, horizontal)?;
-        sizes.push(size);
+        sources.push(dimensions(&super::png(&item)?)?);
     }
-    let (width, height) = bounds;
+    let ((width, height), sizes) = layout(&sources, horizontal, align)?;
     let mut output = RgbaImage::from_pixel(width, height, Rgba([255; 4]));
     let mut offset = 0;
-    for (id, size) in ids.iter().zip(sizes) {
+    for ((id, source), (w, h)) in ids.iter().zip(sources).zip(sizes) {
         let item = load(id)?;
         let bytes = super::png(&item)?;
-        if dimensions(&bytes)? != size {
+        if dimensions(&bytes)? != source {
             return Err("Image dimensions changed".into());
         }
-        let image = image::load_from_memory(&bytes)
+        let mut image = image::load_from_memory(&bytes)
             .map_err(|e| e.to_string())?
             .into_rgba8();
-        let (w, h) = size;
+        if source != (w, h) {
+            image = imageops::resize(&image, w, h, imageops::FilterType::CatmullRom);
+        }
         let (x, y) = if horizontal {
             (offset, (height - h) / 2)
         } else {
@@ -315,7 +351,33 @@ mod tests {
     }
 
     #[test]
-    fn stitching_centers_in_selection_order_and_checks_the_whole_canvas() {
+    fn stitch_layout_matches_the_frontend_formula() {
+        let mixed = [(1290, 2796), (1920, 1080), (80, 40)];
+        assert_eq!(
+            layout(&mixed, false, true).unwrap(),
+            ((1920, 6201), vec![(1920, 4161), (1920, 1080), (1920, 960)])
+        );
+        assert_eq!(
+            layout(&mixed, false, false).unwrap(),
+            ((1920, 3916), mixed.to_vec())
+        );
+        assert_eq!(
+            layout(&mixed, true, true).unwrap(),
+            (
+                (11644, 2747),
+                vec![(1267, 2747), (4883, 2747), (5494, 2747)]
+            )
+        );
+        let phones = [(1290, 2796); 12];
+        assert_eq!(
+            layout(&phones, false, true).unwrap(),
+            ((1109, 28836), vec![(1109, 2403); 12])
+        );
+        assert!(layout(&[(1, 32_000_000); 2], false, true).is_err());
+    }
+
+    #[test]
+    fn stitching_scales_to_the_largest_side_and_centers_original_sizes() {
         let red = Rgba([255, 0, 0, 255]);
         let blue = Rgba([0, 0, 255, 255]);
         let load = |id: &str| {
@@ -330,20 +392,19 @@ mod tests {
             })
         };
         let ids = ["b".into(), "a".into()];
-        let vertical = stitch(&ids, false, load).unwrap();
+        let vertical = stitch(&ids, false, false, load).unwrap();
         assert_eq!(vertical.dimensions(), (3, 4));
         assert_eq!(*vertical.get_pixel(1, 0), blue);
         assert_eq!(*vertical.get_pixel(0, 0), Rgba([255; 4]));
         assert_eq!(*vertical.get_pixel(2, 3), red);
-        let horizontal = stitch(&ids, true, load).unwrap();
+        let horizontal = stitch(&ids, true, false, load).unwrap();
         assert_eq!(horizontal.dimensions(), (4, 3));
         assert_eq!(*horizontal.get_pixel(0, 2), blue);
         assert_eq!(*horizontal.get_pixel(3, 1), red);
         assert_eq!(*horizontal.get_pixel(3, 2), Rgba([255; 4]));
-        assert_eq!(
-            canvas((10000, 1), (1, 10000), false).unwrap_err(),
-            TOO_LARGE
-        );
-        assert!(canvas((u32::MAX, 1), (1, 1), true).is_err());
+        let aligned = stitch(&ids, false, true, load).unwrap();
+        assert_eq!(aligned.dimensions(), (3, 10));
+        assert_eq!(*aligned.get_pixel(0, 8), blue);
+        assert_eq!(*aligned.get_pixel(2, 9), red);
     }
 }

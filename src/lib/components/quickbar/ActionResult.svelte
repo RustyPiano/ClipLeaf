@@ -3,7 +3,7 @@
   import { slidingIndicator } from '$lib/components/quickbar/sliding-indicator';
   import CellGrid from '$lib/split/CellGrid.svelte';
   import { tableContent, type Content } from '$lib/split/model';
-  import { getAbortSignal, untrack } from 'svelte';
+  import { getAbortSignal, onDestroy, untrack } from 'svelte';
   import { ChevronLeft, FileText } from 'lucide-svelte';
   import { fade } from '$lib/motion';
   import { decodeResult, showResult, type ResultImage } from './result-image';
@@ -23,6 +23,7 @@
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { userError } from '$lib/utils/user-error';
   import QrCodePreview from '../preview/QrCodePreview.svelte';
+  import StitchPreview from './StitchPreview.svelte';
 
   let {
     current,
@@ -41,7 +42,6 @@
   } = $props();
   const t = $derived(i18n.t);
   const labels = $derived(quickbarLabels[i18n.locale]);
-  const imageAction = $derived(!!current.imagePreview);
   const compress = $derived(current.id === 'compress');
   let ready = $state(false);
   let choices = $state.raw<ImagePreview[]>([]);
@@ -50,7 +50,9 @@
       ? ready
         ? choices.map((choice) => current.options![choice.tier!])
         : []
-      : current.options
+      : current.stitch
+        ? undefined
+        : current.options
   );
   const available = $derived(options?.length ?? 0);
   const tabs = $derived(available > 1 && available <= 3 ? options : undefined);
@@ -59,7 +61,7 @@
     if (action.id === 'compress') return 0;
     const match = matchingOption(action, query ?? '');
     if (match >= 0) return action.optionIds?.[match] ?? match;
-    if (action.id === 'stitch') return Number(selectionOutput.horizontal);
+    if (action.stitch) return Number(selectionOutput.horizontal);
     return action.options ? Number(localStorage.getItem('action-option-' + action.id)) : 0;
   });
   const option = $derived.by(() => {
@@ -70,7 +72,6 @@
   const optionId = $derived(current.optionIds?.[option] ?? option);
   let table = $state.raw<Content>();
   let image = $state.raw<ResultImage>();
-  let retry = $state(0);
   const decoded = new Map<ImagePreview, ResultImage>();
 
   function fileSize(bytes: number) {
@@ -80,7 +81,6 @@
   const imageInfo = $derived.by(() => {
     if (!image) return '';
     const size = image.width + ' × ' + image.height;
-    if (!compress) return size;
     const changed = image.width !== image.originalWidth || image.height !== image.originalHeight;
     const saved = Math.round(100 * (1 - image.bytes / image.originalBytes)) + '%';
     const zh = i18n.locale === 'zh-CN';
@@ -93,11 +93,24 @@
       (image.hasTransparency ? ' · ' + t.filledWhite : '')
     );
   });
+  const source = untrack(() => current.stitch ?? []);
+  let stitchItems = $state.raw(source);
+  let stitchView = $state<StitchPreview>();
+  let stitchError = $state('');
+  onDestroy(() => {
+    const selected = [...selectionStore.selectedIds];
+    if (
+      stitchItems !== source &&
+      selected.length === source.length &&
+      selected.every((id, index) => id === source[index].id)
+    )
+      selectionStore.reorder(stitchItems.map((item) => item.id));
+  });
   let result = $state('');
   let errorMessage = $state('');
   let pending = $state(false);
   const empty = $derived(compress && ready && !image && !errorMessage);
-  const disabled = $derived(!ready || !!errorMessage || clipActions.isUsing);
+  const disabled = $derived(!ready || !!errorMessage || !!stitchError || clipActions.isUsing);
   let request: Promise<void>;
   let previewSignal: AbortSignal;
   const previewLimit = $derived(current.id === 'imageText' ? result.length : 1048576);
@@ -119,7 +132,7 @@
   async function display(preview: ImagePreview, signal: AbortSignal, index: number) {
     const next = decoded.get(preview) ?? (await decodeResult(preview, current.label));
     if (signal.aborted || index !== option) return;
-    if (compress) decoded.set(preview, next);
+    decoded.set(preview, next);
     image = next;
   }
 
@@ -140,7 +153,7 @@
   }
 
   $effect.pre(() => {
-    const action = imageAction ? untrack(() => current) : current;
+    const action = compress ? untrack(() => current) : current;
     const signal = getAbortSignal();
     previewSignal = signal;
     const selectedOption = compress ? 0 : optionId;
@@ -148,17 +161,17 @@
       image = undefined;
       ready = false;
     }
-    void retry;
     async function loadPreview() {
+      if (action.stitch) return;
       if (action.tablePreview) {
         const cells = await action.tablePreview();
         if (!signal.aborted) table = tableContent(cells, selectedOption === 1 ? cells.length : 1);
         return;
       }
       if (action.imagePreview) {
-        const preview = await action.imagePreview(selectedOption, signal);
+        const preview = await action.imagePreview(signal);
         if (!preview || signal.aborted) return;
-        if (action.id === 'compress') void loadChoices(preview, signal);
+        void loadChoices(preview, signal);
         await display(preview, signal, selectedOption);
         return;
       }
@@ -197,14 +210,15 @@
       if (action.imagePreview && !image) return;
       if (compress && choices.length && image?.tier !== choices[option].tier) return;
       const before = clipActions.useCount;
-      const used = await action.run(mode, result, image ?? undefined, chosen);
+      if (action.stitch) {
+        if (!(await stitchView!.take(mode))) return;
+      } else await action.run(mode, result, image ?? undefined, chosen);
       if (signal.aborted) return;
       if (
         !action.take ||
         (query !== undefined && store.keepOpen && clipActions.useCount !== before)
       )
         return close();
-      if (action.id === 'stitch' && (used === false || store.keepOpen)) retry++;
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
@@ -218,10 +232,6 @@
       waitFor(display(choices[index], previewSignal, index), previewSignal);
       return;
     }
-    if (current.id === 'stitch') {
-      selectionOutput.horizontal = index === 1;
-      return;
-    }
     localStorage.setItem('action-option-' + current.id, String(preferred));
   }
 
@@ -231,15 +241,19 @@
 
   export function handleKey(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    const sideways = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+    if (sideways && (event.target as HTMLElement).closest('[data-image]')) return;
     if (quickbarAction(event) === 'copy' && current.take && !window.getSelection()?.toString()) {
       event.preventDefault();
       if (!event.repeat) void take(paste);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
-    } else if (available > 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    } else if (sideways && (stitchView || available > 1)) {
       event.preventDefault();
-      changeOption(event.key === 'ArrowLeft' ? -1 : 1);
+      const delta = event.key === 'ArrowLeft' ? -1 : 1;
+      if (stitchView) stitchView.cycle(delta);
+      else changeOption(delta);
     } else if (event.key === 'Enter' && !(event.target as HTMLElement).closest('button')) {
       event.preventDefault();
       if (!event.repeat) void take(quickbarAction(event) === 'oppositeAction');
@@ -248,7 +262,7 @@
 </script>
 
 <div
-  class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground"
+  class="qb-fade-enter relative flex h-full min-w-0 flex-col bg-[var(--qb-preview-surface)] text-foreground"
   data-result={current.id}
   class:compression={compress}
 >
@@ -321,50 +335,68 @@
       </span>
     {/if}
   </header>
-  <div
-    class="min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] pt-1 pb-5 text-[14px] leading-relaxed [overflow-wrap:anywhere] select-text"
-    aria-busy={pending}
-  >
-    {#if errorMessage}<p role="status">{errorMessage}</p>
-    {:else if empty}<p role="status">{t.alreadySmall}</p>
-    {:else if !ready}<p class="qb-wait">{t.loading}</p>
-    {:else if table}<CellGrid content={table} />
-    {:else if image}
-      <figure class="flex h-full flex-col items-center justify-center gap-3">
-        <div
-          class="flex min-h-0 w-full flex-1 items-center justify-center"
-          {@attach showResult(image)}
-        ></div>
-        <figcaption class="shrink-0 text-center text-xs tabular-nums text-muted-foreground">
-          {imageInfo}
-        </figcaption>
-      </figure>
-    {:else if current.outputFile}
-      <div class="flex h-full flex-col items-center justify-center gap-3">
-        <FileText size={54} /><b>{current.outputFile}</b><span
-          class="text-sm text-muted-foreground"
-        >
-          {formatBytes(new TextEncoder().encode(result).length)}
-        </span>
-      </div>
-    {:else if current.id === 'qr'}<QrCodePreview text={result} />
-    {:else}
-      <pre
-        class="m-0 whitespace-pre-wrap {code
-          ? CODE_PREVIEW_CLASS
-          : 'font-sans text-base leading-[1.8]'}">{result.slice(0, previewLimit)}</pre>
-      {#if result.length > previewLimit}<p class="mt-2 text-xs text-muted-foreground">
-          {t.previewTruncated}
-        </p>{/if}
-      {#if current.compareOriginal && original && result && original !== result}
-        <p class="mt-6 mb-1 text-[11px] text-muted-foreground">{t.original}</p>
+  {#if current.stitch}
+    <StitchPreview
+      bind:this={stitchView}
+      bind:error={stitchError}
+      items={stitchItems}
+      options={current.options!}
+      horizontal={option === 1}
+      minimum={2}
+      onDirection={(horizontal) => {
+        preferred = Number(horizontal);
+        selectionOutput.horizontal = horizontal;
+      }}
+      onReorder={(ids) =>
+        (stitchItems = ids.map((id) => stitchItems.find((item) => item.id === id)!))}
+      onRemove={(id) => (stitchItems = stitchItems.filter((item) => item.id !== id))}
+    />
+  {:else}
+    <div
+      class="min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] pt-1 pb-5 text-[14px] leading-relaxed [overflow-wrap:anywhere] select-text"
+      aria-busy={pending}
+    >
+      {#if errorMessage}<p role="status">{errorMessage}</p>
+      {:else if empty}<p role="status">{t.alreadySmall}</p>
+      {:else if !ready}<p class="qb-wait">{t.loading}</p>
+      {:else if table}<CellGrid content={table} />
+      {:else if image}
+        <figure class="flex h-full flex-col items-center justify-center gap-3">
+          <div
+            class="flex min-h-0 w-full flex-1 items-center justify-center"
+            {@attach showResult(image)}
+          ></div>
+          <figcaption class="shrink-0 text-center text-xs tabular-nums text-muted-foreground">
+            {imageInfo}
+          </figcaption>
+        </figure>
+      {:else if current.outputFile}
+        <div class="flex h-full flex-col items-center justify-center gap-3">
+          <FileText size={54} /><b>{current.outputFile}</b><span
+            class="text-sm text-muted-foreground"
+          >
+            {formatBytes(new TextEncoder().encode(result).length)}
+          </span>
+        </div>
+      {:else if current.id === 'qr'}<QrCodePreview text={result} />
+      {:else}
         <pre
-          class="m-0 whitespace-pre-wrap text-muted-foreground {looksLikeCode(original)
+          class="m-0 whitespace-pre-wrap {code
             ? CODE_PREVIEW_CLASS
-            : 'font-sans'}">{original.slice(0, 1048576)}</pre>
+            : 'font-sans text-base leading-[1.8]'}">{result.slice(0, previewLimit)}</pre>
+        {#if result.length > previewLimit}<p class="mt-2 text-xs text-muted-foreground">
+            {t.previewTruncated}
+          </p>{/if}
+        {#if current.compareOriginal && original && result && original !== result}
+          <p class="mt-6 mb-1 text-[11px] text-muted-foreground">{t.original}</p>
+          <pre
+            class="m-0 whitespace-pre-wrap text-muted-foreground {looksLikeCode(original)
+              ? CODE_PREVIEW_CLASS
+              : 'font-sans'}">{original.slice(0, 1048576)}</pre>
+        {/if}
       {/if}
-    {/if}
-  </div>
+    </div>
+  {/if}
   <footer class="qb-takebar">
     {#if current.take}
       <button

@@ -5,6 +5,7 @@ import {
   bounds,
   commit,
   constrain,
+  defaultView,
   fit,
   history,
   hitTest,
@@ -33,9 +34,26 @@ test('cropped coordinates round trip and zoom keeps the pointer fixed', () => {
   expect(toScreen(image, zoom(view, pointer, 2, view))).toEqual(pointer);
   expect(zoom(view, pointer, 0.1, view)).toEqual(view);
   const enlarged = zoom(view, pointer, 20, view);
-  expect(enlarged.scale).toBe(8 * view.scale);
+  expect(enlarged.scale).toBe(2 * view.scale);
   const pan = limitPan({ ...enlarged, x: 100000, y: -100000 }, box, 532, 432);
-  expect(toScreen({ x: box.x, y: box.y + box.height }, pan)).toEqual({ x: 24, y: 408 });
+  expect(toScreen({ x: box.x, y: box.y + box.height }, pan)).toEqual({ x: 16, y: 416 });
+});
+
+test('long images fill the short side from their start and can still shrink to fit', () => {
+  const insets = { left: 22, right: 22, top: 4, bottom: 20 };
+  const phone = { x: 0, y: 0, width: 1290, height: 8000 };
+  const tall = defaultView(phone, 468, 424, insets, 1);
+  expect(tall.scale).toBeCloseTo(424 / 1290);
+  expect({ x: tall.x, y: tall.y }).toEqual({ x: 22, y: 4 });
+  const whole = fit(phone, 468, 424, insets, 1);
+  expect(whole.scale).toBeCloseTo(400 / 8000);
+  expect(zoom(tall, { x: 200, y: 200 }, 0.01, whole)).toEqual(whole);
+  expect(zoom(whole, { x: 200, y: 200 }, 1000, whole).scale).toBe(8);
+  const wide = defaultView({ x: 0, y: 0, width: 9000, height: 600 }, 468, 424, insets, 1);
+  expect(wide.scale).toBeCloseTo(400 / 600);
+  expect({ x: wide.x, y: wide.y }).toEqual({ x: 22, y: 4 });
+  const photo = { x: 0, y: 0, width: 1920, height: 1080 };
+  expect(defaultView(photo, 468, 424, insets, 1)).toEqual(fit(photo, 468, 424, insets, 1));
 });
 
 test('hollow strokes, solid text and masks, topmost shape and arrowhead', () => {

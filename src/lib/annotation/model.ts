@@ -10,6 +10,7 @@ export type Shape =
 export type AnnotationDocument = { shapes: Shape[]; crop: Rect | null };
 export type Tool = Shape['type'] | 'crop' | 'select';
 export type View = Point & { scale: number };
+export type Insets = { left: number; top: number; right: number; bottom: number };
 
 export function history(current: AnnotationDocument) {
   return { past: [] as AnnotationDocument[], current, future: [] as AnnotationDocument[] };
@@ -48,16 +49,40 @@ export function metrics({ width, height }: Rect) {
   return { line: Math.max(2, Math.round(side / 180)), font: Math.max(8, Math.round(side / 40)) };
 }
 
-export function fit(area: Rect, width: number, height: number): View {
+const margin = { left: 16, top: 16, right: 16, bottom: 16 };
+
+export function fit(
+  area: Rect,
+  width: number,
+  height: number,
+  insets: Insets = margin,
+  limit = Infinity
+): View {
   const scale = Math.min(
-    Math.max(1, width - 32) / area.width,
-    Math.max(1, height - 32) / area.height
+    limit,
+    Math.max(1, width - insets.left - insets.right) / area.width,
+    Math.max(1, height - insets.top - insets.bottom) / area.height
   );
-  return {
-    scale,
-    x: (width - area.width * scale) / 2 - area.x * scale,
-    y: (height - area.height * scale) / 2 - area.y * scale,
-  };
+  return limitPan({ scale, x: 0, y: 0 }, area, width, height, insets);
+}
+
+export function defaultView(
+  area: Rect,
+  width: number,
+  height: number,
+  insets: Insets = margin,
+  limit = Infinity,
+  fillLimit = Infinity
+): View {
+  const whole = fit(area, width, height, insets, limit);
+  const innerWidth = Math.max(1, width - insets.left - insets.right);
+  const innerHeight = Math.max(1, height - insets.top - insets.bottom);
+  const long =
+    area.width * whole.scale < innerWidth / 3 || area.height * whole.scale < innerHeight / 3;
+  if (!long) return whole;
+  const fill = Math.max(innerWidth / area.width, innerHeight / area.height);
+  const scale = Math.max(whole.scale, Math.min(Math.max(1, whole.scale), fill, fillLimit));
+  return limitPan({ scale, x: Infinity, y: Infinity }, area, width, height, insets);
 }
 
 export function toImage(point: Point, view: View) {
@@ -69,20 +94,35 @@ export function toScreen(point: Point, view: View) {
 }
 
 export function zoom(view: View, center: Point, factor: number, minimum: View) {
-  const scale = Math.min(view.scale * factor, minimum.scale * 8);
+  const scale = Math.min(view.scale * factor, maximumScale(minimum));
   if (scale < minimum.scale * 1.02) return minimum;
   const origin = toImage(center, view);
   return { scale, x: center.x - origin.x * scale, y: center.y - origin.y * scale };
 }
 
-export function limitPan(view: View, area: Rect, width: number, height: number): View {
-  const w = area.width * view.scale,
-    h = area.height * view.scale;
-  const x = (width - w) / 2 - area.x * view.scale;
-  const y = (height - h) / 2 - area.y * view.scale;
-  const dx = Math.max(0, (w - width) / 2 + 24);
-  const dy = Math.max(0, (h - height) / 2 + 24);
-  return { scale: view.scale, x: clamp(view.x, x - dx, x + dx), y: clamp(view.y, y - dy, y + dy) };
+export function maximumScale(minimum: View) {
+  return Math.max(8, minimum.scale * 2);
+}
+
+export function limitPan(
+  view: View,
+  area: Rect,
+  width: number,
+  height: number,
+  insets: Insets = margin
+): View {
+  const { scale } = view;
+  const w = area.width * scale;
+  const h = area.height * scale;
+  const spaceX = width - insets.left - insets.right - w;
+  const spaceY = height - insets.top - insets.bottom - h;
+  const left = insets.left - area.x * scale;
+  const top = insets.top - area.y * scale;
+  return {
+    scale,
+    x: spaceX >= 0 ? left + spaceX / 2 : clamp(view.x, left + spaceX, left),
+    y: spaceY >= 0 ? top + spaceY / 2 : clamp(view.y, top + spaceY, top),
+  };
 }
 
 export function constrain(start: Point, end: Point, type: 'rect' | 'arrow'): Point {

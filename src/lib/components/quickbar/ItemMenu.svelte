@@ -143,7 +143,7 @@
   const result = $derived(
     active &&
       !('children' in active) &&
-      (active.preview || active.tablePreview || active.imagePreview) &&
+      (active.preview || active.tablePreview || active.imagePreview || active.stitch) &&
       !(
         (active.id === 'paths' || active.tablePreview) &&
         selected.some((clip) => clipDetails.needsDownload(clip))
@@ -274,7 +274,7 @@
     if (entry.disabled || clipActions.isUsing) return;
     if (
       !narrow &&
-      (entry.preview || entry.imagePreview || entry.tablePreview) &&
+      (entry.preview || entry.imagePreview || entry.tablePreview || entry.stitch) &&
       !(
         selected.some((clip) => clipDetails.needsDownload(clip)) &&
         (entry.id === 'paths' || entry.tablePreview)

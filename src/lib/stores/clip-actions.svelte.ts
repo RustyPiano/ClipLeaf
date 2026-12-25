@@ -348,7 +348,7 @@ class ClipActions {
     }
   }
 
-  async prepareImage(signal: AbortSignal, ids: string[], horizontal: boolean) {
+  private async beginImage(signal: AbortSignal, ids: string[]) {
     const token = await invoke<number>('begin_image', { ids });
     const release = () => {
       void invoke('discard_image', { token }).catch((error) =>
@@ -360,16 +360,33 @@ class ClipActions {
       return;
     }
     signal.addEventListener('abort', release, { once: true });
-    const image = await invoke<ImagePreview | null>('prepare_image', { horizontal, token });
+    return token;
+  }
+
+  async prepareImage(signal: AbortSignal, id: string) {
+    const token = await this.beginImage(signal, [id]);
+    if (token === undefined) return;
+    const image = await invoke<ImagePreview | null>('prepare_image', { token });
     if (signal.aborted) return;
     return image ?? undefined;
+  }
+
+  async prepareStitch(signal: AbortSignal, ids: string[], horizontal: boolean, align: boolean) {
+    const token = await this.beginImage(signal, ids);
+    if (token === undefined) return;
+    await invoke('prepare_stitch', { token, horizontal, align });
+    if (!signal.aborted) return token;
   }
 
   finishCompression(token: number) {
     return invoke<ImagePreview[]>('finish_compression', { token });
   }
 
-  async useImage({ token, tier }: ImagePreview, mode: PasteMode, name?: string) {
+  async useImage(
+    { token, tier }: Pick<ImagePreview, 'token' | 'tier'>,
+    mode: PasteMode,
+    name?: string
+  ) {
     const clear = selectionStore.selectionCleanup();
     const used = await this.performUse('use_image_result', { token, tier, mode, name }, mode);
     if (used && !name && !clipboardStore.keepOpen) clear();
@@ -440,9 +457,10 @@ class ClipActions {
     if (!sequence && kind === 'stitch') {
       const controller = new AbortController();
       this.isUsing = true;
-      let image;
+      let token;
       try {
-        image = await this.prepareImage(controller.signal, ids, selectionOutput.horizontal);
+        const { horizontal, align } = selectionOutput;
+        token = await this.prepareStitch(controller.signal, ids, horizontal, align);
       } catch (error) {
         if (selectionStore.isCurrentUse(revision)) toastStore.add(userError(error), 'error');
         return false;
@@ -450,10 +468,10 @@ class ClipActions {
         this.isUsing = false;
       }
       if (
-        image &&
+        token !== undefined &&
         selectionStore.isCurrentUse(revision) &&
         !clipboardStore.interactionPending &&
-        (await this.useImage(image, mode))
+        (await this.useImage({ token, tier: null }, mode))
       )
         return true;
       controller.abort();

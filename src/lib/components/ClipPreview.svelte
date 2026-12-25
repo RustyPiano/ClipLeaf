@@ -59,6 +59,7 @@
   import ColorPreview from './preview/ColorPreview.svelte';
   import FilePreview from './preview/FilePreview.svelte';
   import ImagePreview from './preview/ImagePreview.svelte';
+  import { HeldView } from './preview/hold-view';
   import ClipMetadata from './preview/ClipMetadata.svelte';
   import ClipEditor from './preview/ClipEditor.svelte';
   import {
@@ -162,6 +163,32 @@
   const fileMissing = $derived(itemId !== null && clipDetails.fileMissing(itemId));
 
   const transferCompleted = trackTransfer(() => itemId);
+  const held = new HeldView();
+  let holding = $state(false);
+  let viewport: HTMLDivElement | undefined = $state();
+  let placeHeld: ((parent: HTMLElement) => void) | undefined;
+  let heldId: string | null = null;
+  function showNew() {
+    held.release();
+    holding = false;
+  }
+  $effect.pre(() => {
+    const previous = heldId;
+    heldId = itemId;
+    untrack(() => {
+      if (previous === itemId) return;
+      placeHeld = undefined;
+      holding = !!body && itemType === 'image' && !!imageVersion;
+      if (holding) placeHeld = held.keep(body!);
+      else held.release();
+    });
+  });
+  $effect(() => {
+    void itemId;
+    if (viewport) placeHeld?.(viewport);
+    placeHeld = undefined;
+  });
+
   $effect.pre(() => {
     void itemId;
     void source;
@@ -634,8 +661,9 @@
     selected = selectionRange(anchor, cursor, columns);
     grid?.reveal(cursor);
     await tick();
+    if (itemType === 'image') return imagePreview?.revealLine(cursor);
     body
-      ?.querySelector(`[data-part="${cursor}"],[data-line="${cursor}"]`)
+      ?.querySelector(`[data-part="${cursor}"]`)
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
@@ -701,6 +729,7 @@
       return false;
     const target = event.target as HTMLElement;
     const search = target.id === SEARCH_INPUT_ID ? (target as HTMLInputElement) : null;
+    if (imagePreview?.zoomKey(event)) return true;
     if (!search && target.closest('button,a,input,textarea,select,[contenteditable]')) return false;
     const action = quickbarAction(event);
     const plainKey = !event.ctrlKey && !event.metaKey && !event.altKey;
@@ -846,14 +875,15 @@
     {#if editingContent}
       <ClipEditor {item} original={full?.text} {onLearn} />
     {:else}
-      {#key item.id}
-        <div
-          bind:this={body}
-          class="preview-body min-h-0 flex-1 overflow-auto overscroll-contain pl-[22px] pt-1 pb-5"
-          aria-busy={actionsPending}
-        >
-          {#if item.contentType === 'image'}
-            {#key item.imageVersion}
+      <div bind:this={viewport} class="relative min-h-0 flex-1">
+        {#key item.id}
+          <div
+            bind:this={body}
+            class="preview-body h-full overflow-auto overscroll-contain pl-[22px] pt-1 pb-5"
+            class:invisible={holding}
+            aria-busy={actionsPending}
+          >
+            {#if item.contentType === 'image'}
               <ImagePreview
                 bind:this={imagePreview}
                 loadTextOnly={itemBytes > AUTO_LOAD_IMAGE_BYTES}
@@ -863,78 +893,79 @@
                 {loading}
                 {selected}
                 onSelect={togglePart}
+                onReady={showNew}
                 onOpen={onOpenImage}
                 copied={copied === 'qr'}
                 onCopy={(value) => void copyText(value, 'qr')}
               />
-            {/key}
-          {:else if color}
-            <ColorPreview {color} {selected} {copied} onCopy={copyText} />
-          {:else if item.contentType === 'files'}
-            <FilePreview
-              {item}
-              {full}
-              {selected}
-              {copied}
-              {withoutLocation}
-              onCopy={copyFilePath}
-            />
-          {:else if table}
-            {@const data = table}
-            <CellGrid bind:this={grid} content={table} scroller={body}>
-              {#snippet render(index: number)}
-                {@const cell = data.cells[index]}
-                <button
-                  type="button"
-                  data-part={index}
-                  class="cell-value"
-                  class:first={index % data.columns === 0}
-                  class:heading={index < data.columns}
-                  aria-pressed={selected.has(index)}
-                  data-tip={data.text.slice(cell.start, cell.end)}
-                  data-tip-clipped
-                  onmousedown={(event) => event.preventDefault()}
-                  onclick={(event) => {
-                    if (event.detail === 0) togglePart(index);
-                  }}
-                >
-                  {#each highlightSegments( data.text.slice(cell.start, cell.end), matches, { offset: cell.start } ) as segment (segment)}{#if segment.match}<mark
-                        class="qb-mark"
-                      >
-                        {segment.text}
-                      </mark>{:else}{segment.text}{/if}{/each}
-                </button>
-              {/snippet}
-            </CellGrid>
-          {:else if !layoutPending}
-            <TextPreview
-              {text}
-              {parts}
-              {selected}
-              {matches}
-              {template}
-              code={isCode}
-              blocks={split ? split.blocks : undefined}
-              rich={!!item.hasHtml && !plain && !isCode && !isUrl && !template}
-              link={isUrl}
-              onFill={(start) => void clipActions.useClip(item, clipActions.mode(), { start })}
-            />
-          {/if}
+            {:else if color}
+              <ColorPreview {color} {selected} {copied} onCopy={copyText} />
+            {:else if item.contentType === 'files'}
+              <FilePreview
+                {item}
+                {full}
+                {selected}
+                {copied}
+                {withoutLocation}
+                onCopy={copyFilePath}
+              />
+            {:else if table}
+              {@const data = table}
+              <CellGrid bind:this={grid} content={table} scroller={body}>
+                {#snippet render(index: number)}
+                  {@const cell = data.cells[index]}
+                  <button
+                    type="button"
+                    data-part={index}
+                    class="cell-value"
+                    class:first={index % data.columns === 0}
+                    class:heading={index < data.columns}
+                    aria-pressed={selected.has(index)}
+                    data-tip={data.text.slice(cell.start, cell.end)}
+                    data-tip-clipped
+                    onmousedown={(event) => event.preventDefault()}
+                    onclick={(event) => {
+                      if (event.detail === 0) togglePart(index);
+                    }}
+                  >
+                    {#each highlightSegments( data.text.slice(cell.start, cell.end), matches, { offset: cell.start } ) as segment (segment)}{#if segment.match}<mark
+                          class="qb-mark"
+                        >
+                          {segment.text}
+                        </mark>{:else}{segment.text}{/if}{/each}
+                  </button>
+                {/snippet}
+              </CellGrid>
+            {:else if !layoutPending}
+              <TextPreview
+                {text}
+                {parts}
+                {selected}
+                {matches}
+                {template}
+                code={isCode}
+                blocks={split ? split.blocks : undefined}
+                rich={!!item.hasHtml && !plain && !isCode && !isUrl && !template}
+                link={isUrl}
+                onFill={(start) => void clipActions.useClip(item, clipActions.mode(), { start })}
+              />
+            {/if}
 
-          {#if !loading && (!full || full.truncated)}
-            <div class="mt-3 flex flex-col gap-2 text-[11px] text-muted-foreground">
-              {#if !full}
-                <Button variant="outline" size="sm" onclick={expand}>
-                  {t.fullPreview}
-                </Button>
-                <span>{t.previewTruncated}</span>
-              {:else}
-                <span>{t.previewLimited}</span>
-              {/if}
-            </div>
-          {/if}
-        </div>
-      {/key}
+            {#if !loading && (!full || full.truncated)}
+              <div class="mt-3 flex flex-col gap-2 text-[11px] text-muted-foreground">
+                {#if !full}
+                  <Button variant="outline" size="sm" onclick={expand}>
+                    {t.fullPreview}
+                  </Button>
+                  <span>{t.previewTruncated}</span>
+                {:else}
+                  <span>{t.previewLimited}</span>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/key}
+      </div>
       {#if remoteNotice || showRemoteChanged}
         {@const stripTone =
           !remoteNotice || interrupted
