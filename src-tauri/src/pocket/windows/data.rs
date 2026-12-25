@@ -483,8 +483,13 @@ mod tests {
         }
         let data = files_object(&paths).unwrap();
         let kept = read(&data, "Image.png", |_| false, || Err("unused".into())).unwrap();
-        let expected: Vec<_> = paths.iter().cloned().map(Incoming::File).collect();
-        assert_eq!(kept, expected);
+        assert_eq!(kept.len(), paths.len());
+        for (item, path) in kept.iter().zip(&paths) {
+            let Incoming::File(kept) = item else {
+                panic!("{item:?}")
+            };
+            assert!(same_file::is_same_file(kept, path).unwrap());
+        }
         let read = read(&data, "Image.png", |_| true, || Ok(copies.path().into())).unwrap();
         let names: Vec<_> = read
             .iter()

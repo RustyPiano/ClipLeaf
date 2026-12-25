@@ -18,6 +18,7 @@ public static class Desktop
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect32 rect);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
@@ -57,6 +58,28 @@ public static class Desktop
             GetWindowRect(window, out rect);
             return owner == process && rect.Right - rect.Left == PocketWidth && rect.Bottom - rect.Top == PocketHeight;
         });
+    }
+
+    public static void List(int process)
+    {
+        EnumWindows((window, data) =>
+        {
+            uint owner;
+            Rect32 rect;
+            GetWindowThreadProcessId(window, out owner);
+            GetWindowRect(window, out rect);
+            if (owner == process)
+                Console.WriteLine("window " + ClassOf(window) + " \"" + Title(window) + "\" visible=" + IsWindowVisible(window)
+                    + " " + rect.Left + "," + rect.Top + " " + (rect.Right - rect.Left) + "x" + (rect.Bottom - rect.Top));
+            return true;
+        }, IntPtr.Zero);
+    }
+
+    static string ClassOf(IntPtr window)
+    {
+        var name = new StringBuilder(128);
+        GetClassName(window, name, 128);
+        return name.ToString();
     }
 
     public static bool PocketVisible(int process) { return Pocket(process) != IntPtr.Zero; }

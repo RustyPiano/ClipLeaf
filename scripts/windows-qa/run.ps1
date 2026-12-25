@@ -119,5 +119,7 @@ try {
   Shot 'failed'
   throw
 } finally {
+  [Desktop]::List($id)
   Stop-Process -Id $id -ErrorAction SilentlyContinue
+  Copy-Item "$env:LOCALAPPDATA/app.clipleaf.preview/logs/*" $Out -ErrorAction SilentlyContinue
 }

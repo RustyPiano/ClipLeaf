@@ -110,9 +110,7 @@ jobs:
         if: always() && runner.os == 'Windows'
         with:
           name: pocket-qa
-          path: |
-            ${{ runner.temp }}/pocket-qa
-            ~/AppData/Local/app.clipleaf.preview/logs
+          path: ${{ runner.temp }}/pocket-qa
           retention-days: 3
           if-no-files-found: ignore
       - name: Paste across apps with the packaged app
