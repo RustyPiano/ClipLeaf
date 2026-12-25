@@ -121,6 +121,7 @@ objc2-app-kit = { version = "0.3.2", features = [
 ] }
 objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSDictionary", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSValue"] }
 objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFNumber", "CFString", "CFURL"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventTypes"] }
 objc2-image-io = { version = "0.3.2", default-features = false, features = ["std", "CGImageDestination", "CGImageMetadata", "CGImageSource", "objc2-core-graphics"] }
 
 [dev-dependencies]

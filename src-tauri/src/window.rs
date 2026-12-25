@@ -17,6 +17,8 @@ pub(crate) mod guide;
 mod input;
 #[cfg(target_os = "macos")]
 mod panel;
+#[cfg(target_os = "macos")]
+mod pinch;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod target;
 #[cfg(windows)]
@@ -834,6 +836,7 @@ fn show_floating_panel(window: &WebviewWindow) -> Result<(), String> {
 fn show_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
     use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSWorkspace};
 
+    pinch::listen();
     let panel = ns_window(window)?;
     if panel.isVisible() || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
     {
