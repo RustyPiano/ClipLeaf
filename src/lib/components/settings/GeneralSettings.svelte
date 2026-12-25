@@ -46,7 +46,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Slider from '$lib/components/ui/Slider.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
-  import { isLinux } from '$lib/utils/platform';
+  import { isLinux, isMac } from '$lib/utils/platform';
   import type { SettingsControls } from '$lib/types';
 
   let {
@@ -175,6 +175,16 @@
     bind:checked={() => settings.enableAutostart, (value) => save({ enableAutostart: value })}
   />
 </label>
+
+{#if isMac}
+  <label {@attach highlight(t.pocket)} class="setting cursor-pointer">
+    <div class="min-w-0 space-y-0.5">
+      <span class="block text-sm font-medium leading-snug text-foreground">{t.pocket}</span>
+      <p class="text-xs leading-snug text-muted-foreground">{t.pocketDesc}</p>
+    </div>
+    <Switch id="pocket" bind:checked={() => settings.pocket, (value) => save({ pocket: value })} />
+  </label>
+{/if}
 
 <Disclosure
   label={t.settingsTray}

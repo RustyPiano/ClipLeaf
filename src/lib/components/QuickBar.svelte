@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { themeStore } from '$lib/stores/theme.svelte';
   import { practice } from '$lib/stores/practice.svelte';
   import { trackSelectionOutput } from '$lib/stores/selection-output.svelte';
   import Toast from './Toast.svelte';
@@ -202,6 +203,10 @@
     const target = layer === 'onboarding' ? ONBOARDING_START_ID : SEARCH_INPUT_ID;
     document.getElementById(target)?.focus({ preventScroll: true });
   }
+
+  $effect(() => {
+    if (isMac) void invoke('set_pocket_theme', { theme: themeStore.current }).catch(reportError);
+  });
 
   function reportError(error: unknown) {
     if (error === 'use_cancelled') return;

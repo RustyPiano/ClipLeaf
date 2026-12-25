@@ -304,3 +304,58 @@ async fn phone_test_host() -> Result<()> {
     server.stop(ENDED, false);
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pocket_send_filters_directories_and_checks_limits() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("note.txt");
+    fs::write(&path, "note")?;
+    let folder = dir.path().to_str().unwrap().to_owned();
+    let file = path.to_str().unwrap().to_owned();
+    let batch = content::pocket_outgoing(vec![folder.clone(), file.clone()], vec!["内容".into()])?;
+    assert_eq!(batch.len(), 2);
+    assert!(matches!(&batch[0].source, Source::File(p, _) if p == &path));
+    assert_eq!(batch[1].header.kind, Kind::Text);
+    assert_eq!(batch[1].header.size, 6);
+    assert!(content::pocket_outgoing(vec![folder], vec![]).is_err());
+    assert!(content::pocket_outgoing(vec![], vec!["a".repeat(MAX_TEXT as usize + 1)]).is_err());
+    fs::remove_file(path)?;
+    assert!(content::pocket_outgoing(vec![file], vec![]).is_err());
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pocket_exports_duplicate_images_under_the_received_name() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = history(dir.path());
+    store
+        .db
+        .lock()
+        .unwrap()
+        .attach_outputs(dir.path().into())
+        .map_err(anyhow::Error::msg)?;
+    let png = crate::clipboard::encode_png(&image::RgbaImage::new(2, 2).into()).unwrap();
+    let first = receive(&store, Kind::Image, "first.png", &png)?;
+    let second = receive(&store, Kind::Image, "second.jpg", &png)?;
+    assert_eq!(first, second);
+    let path =
+        content::pocket_image(&store.db, &second, "second.jpg").map_err(anyhow::Error::msg)?;
+    assert!(Path::new(&path).ends_with("second.png"));
+    assert_eq!(fs::read(path)?, png);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn disconnect_stops_only_pocket_sends() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let transfers = Transfers::new(history(dir.path()));
+    let clip = transfers.begin("clip")?;
+    let pocket = transfers.begin("pocket:batch")?;
+    transfers.stop_pocket();
+    assert!(*pocket.borrow());
+    assert!(!*clip.borrow());
+    Ok(())
+}

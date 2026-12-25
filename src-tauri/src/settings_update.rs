@@ -126,7 +126,13 @@ pub fn update_settings_blocking(
     state.settings.set(settings.clone());
     let _ = app.emit("settings-changed", ());
 
-    if old.tray_labels_only != settings.tray_labels_only
+    #[cfg(target_os = "macos")]
+    if old.pocket != settings.pocket || old.locale != settings.locale {
+        crate::pocket::settings_changed(app);
+    }
+
+    if old.pocket != settings.pocket
+        || old.tray_labels_only != settings.tray_labels_only
         || old.hide_tray_recent != settings.hide_tray_recent
         || old.tray_text_length != settings.tray_text_length
         || old.max_pinned_in_tray != settings.max_pinned_in_tray

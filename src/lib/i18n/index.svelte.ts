@@ -69,6 +69,8 @@ const zh = {
   settingsAbout: '关于',
 
   autostart: '开机自启动',
+  pocket: '拖动时晃一晃，打开口袋',
+  pocketDesc: '先放进口袋，再一起拖到别处',
   openClipLeaf: '打开 ClipLeaf',
   winVOpensQuickbar: '用 Win+V 打开',
   winVOpensQuickbarDesc: '代替系统剪贴板历史，关闭后恢复',
@@ -428,6 +430,8 @@ const en: Translations = {
   settingsAbout: 'About',
 
   autostart: 'Launch at startup',
+  pocket: 'Shake while dragging to open Pocket',
+  pocketDesc: 'Collect items, then drag them out together',
   openClipLeaf: 'Open ClipLeaf',
   winVOpensQuickbar: 'Open with Win+V',
   winVOpensQuickbarDesc: 'Replaces Windows clipboard history. Turn off to restore it.',

@@ -108,6 +108,15 @@ impl Transfers {
         Ok(cancelled)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn stop_pocket(&self) {
+        for (id, stop) in self.sending.lock().unwrap().iter() {
+            if id.starts_with("pocket:") {
+                stop.send_replace(true);
+            }
+        }
+    }
+
     pub fn stop(&self, id: &str) {
         if let Some(stop) = self.sending.lock().unwrap().get(id) {
             stop.send_replace(true);
@@ -392,6 +401,11 @@ impl Pipe {
             if percent != last {
                 last = percent;
                 if let Some(app) = &transfers.history.app {
+                    #[cfg(target_os = "macos")]
+                    if download.clip_id.starts_with("pocket:") {
+                        crate::pocket::progress(app, &download.clip_id, percent);
+                        continue;
+                    }
                     if let Err(error) = app.emit(
                         "phone-send-progress",
                         (&server.session_id, &download.clip_id, percent),

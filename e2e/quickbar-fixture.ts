@@ -376,6 +376,7 @@ export function useQuickbarMock() {
       capturePaused: false,
       onboardingCompleted: true,
       autoCheckUpdates: true,
+      pocket: true,
       trayClickOpensQuickbar: false,
       winVOpensQuickbar: false,
       cleanTrackingLinks: false,

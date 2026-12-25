@@ -206,7 +206,18 @@ impl Server {
 
     fn emit(&self, access: &Access) {
         if let Some(app) = &self.transfers.history.app {
-            if let Err(e) = app.emit("phone-status", self.snapshot(access)) {
+            let status = self.snapshot(access);
+            #[cfg(target_os = "macos")]
+            {
+                let connected = if status.state == PhoneState::Connected {
+                    status.session_id.clone().zip(status.phone.clone())
+                } else {
+                    self.transfers.stop_pocket();
+                    None
+                };
+                crate::pocket::phone_changed(app, connected);
+            }
+            if let Err(e) = app.emit("phone-status", status) {
                 log::error!("Phone status: {e}");
             }
         }
@@ -390,13 +401,23 @@ impl Server {
             matches!(self.access.lock().unwrap().gate, Gate::Connected { .. }),
             "Phone disconnected"
         );
-        let mut cancelled = self.transfers.begin(&id)?;
+        let cancelled = self.transfers.begin(&id)?;
         let db = self.transfers.history.db.clone();
         let clip_id = id.clone();
-        let load = tokio::task::spawn_blocking(move || {
+        self.send_batch(&id, cancelled, move || {
             let clip = crate::output::source(&db, &clip_id).map_err(anyhow::Error::msg)?;
             content::outgoing(clip, &output)
-        });
+        })
+        .await
+    }
+
+    async fn send_batch(
+        &self,
+        id: &str,
+        mut cancelled: watch::Receiver<bool>,
+        prepare: impl FnOnce() -> Result<Vec<content::Outgoing>> + Send + 'static,
+    ) -> Result<usize> {
+        let load = tokio::task::spawn_blocking(prepare);
         let transfer = async {
             let items = tokio::select! {
                 biased;
@@ -404,7 +425,7 @@ impl Server {
                 result = load => result??,
             };
             let count = items.len();
-            self.transfers.send(&id, items, cancelled).await?;
+            self.transfers.send(id, items, cancelled).await?;
             Ok(count)
         };
         let result = tokio::select! {
@@ -412,7 +433,7 @@ impl Server {
             _ = self.until_stopped() => Err(anyhow!("Phone disconnected")),
             result = transfer => result,
         };
-        self.transfers.end(&id);
+        self.transfers.end(id);
         result
     }
 }
@@ -432,6 +453,39 @@ impl Service {
         self.current()
             .filter(|server| server.session_id == id)
             .ok_or_else(|| "Phone disconnected".into())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn send_pocket(
+        &self,
+        app: AppHandle,
+        session: &str,
+        id: String,
+        paths: Vec<String>,
+        texts: Vec<String>,
+    ) -> Result<()> {
+        let server = self.session(session).map_err(anyhow::Error::msg)?;
+        if paths.is_empty() && texts.is_empty() {
+            server.transfers.stop(&id);
+            return Ok(());
+        }
+        let cancelled = {
+            let access = server.access.lock().unwrap();
+            ensure!(
+                server.snapshot(&access).state == PhoneState::Connected,
+                "Phone disconnected"
+            );
+            server.transfers.begin(&id)?
+        };
+        tauri::async_runtime::spawn(async move {
+            let result = server
+                .send_batch(&id, cancelled, move || {
+                    content::pocket_outgoing(paths, texts)
+                })
+                .await;
+            crate::pocket::finished(&app, &id, result.is_ok());
+        });
+        Ok(())
     }
 
     pub fn shutdown(&self) {

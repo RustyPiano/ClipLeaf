@@ -30,6 +30,7 @@ useTauriMock('main', () => {
     capturePaused: true,
     onboardingCompleted: true,
     autoCheckUpdates: true,
+    pocket: true,
     trayClickOpensQuickbar: false,
     winVOpensQuickbar: false,
     cleanTrackingLinks: false,
@@ -2438,6 +2439,34 @@ for (const [platform, visible] of [
   ['Mac', false],
   ['Linux', false],
 ] as const) {
+  test(`Pocket switch and theme on ${platform}`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => value });
+    }, platform);
+    await openSettings(page);
+    const toggle = page.locator('#pocket');
+    if (platform !== 'Mac') {
+      await expect(toggle).toHaveCount(0);
+      expect(await calls(page, 'set_pocket_theme')).toHaveLength(0);
+      return;
+    }
+    await expect(toggle).toBeChecked();
+    expect((await calls(page, 'set_pocket_theme')).at(-1)?.args.theme).toBe('system');
+    await page.getByText('Dark', { exact: true }).click();
+    await expect
+      .poll(async () => (await calls(page, 'set_pocket_theme')).at(-1)?.args.theme)
+      .toBe('dark');
+    await page.getByPlaceholder('Search settings').fill('Pocket');
+    await expect(
+      page.getByText('Shake while dragging to open Pocket', { exact: true })
+    ).toBeVisible();
+    await toggle.uncheck();
+    await expect
+      .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings)
+      .toEqual({ pocket: false });
+    await expect(toggle).not.toBeChecked();
+  });
+
   test(`Win+V switch visibility on ${platform}`, async ({ page }) => {
     await page.addInitScript((value) => {
       Object.defineProperty(navigator, 'userAgent', { get: () => value });

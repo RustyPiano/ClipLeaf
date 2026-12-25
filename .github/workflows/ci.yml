@@ -118,6 +118,9 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Pocket tests
+        run: scripts/pocket-test.sh
+
       - name: cargo fmt --check
         working-directory: src-tauri
         run: cargo fmt --check

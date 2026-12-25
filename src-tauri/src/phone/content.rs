@@ -73,9 +73,8 @@ pub struct Outgoing {
     pub source: Source,
 }
 
-pub fn outgoing(item: ClipItem, output: &crate::photos::FileOutput) -> Result<Vec<Outgoing>> {
-    let mut result = vec![];
-    let mut add = |kind, name: String, mime: &str, size, source| -> Result<()> {
+impl Outgoing {
+    fn new(kind: Kind, name: String, mime: &str, size: u64, source: Source) -> Result<Self> {
         let header = Header {
             id: Uuid::new_v4().to_string(),
             kind,
@@ -84,59 +83,79 @@ pub fn outgoing(item: ClipItem, output: &crate::photos::FileOutput) -> Result<Ve
             size,
         };
         header.validate()?;
-        result.push(Outgoing { header, source });
-        Ok(())
-    };
-    match item.content_type {
-        ContentType::Text => {
-            std::str::from_utf8(&item.content)?;
-            add(
-                Kind::Text,
-                String::new(),
-                "text/plain",
-                item.content.len() as u64,
-                Source::Bytes(item.content),
-            )?;
+        Ok(Self { header, source })
+    }
+
+    fn text(bytes: Vec<u8>) -> Result<Self> {
+        std::str::from_utf8(&bytes)?;
+        Self::new(
+            Kind::Text,
+            String::new(),
+            "text/plain",
+            bytes.len() as u64,
+            Source::Bytes(bytes),
+        )
+    }
+}
+
+fn files(paths: Vec<String>) -> Result<Vec<Outgoing>> {
+    let mut result = Vec::new();
+    for path in paths {
+        let path = PathBuf::from(path);
+        let info = path.metadata()?;
+        if info.is_dir() {
+            continue;
         }
+        ensure!(info.is_file(), "Unsupported file");
+        let name = path
+            .file_name()
+            .context("Missing filename")?
+            .to_string_lossy()
+            .into_owned();
+        result.push(Outgoing::new(
+            Kind::File,
+            name,
+            "application/octet-stream",
+            info.len(),
+            Source::File(path, info.modified()?),
+        )?);
+    }
+    Ok(result)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn pocket_outgoing(paths: Vec<String>, texts: Vec<String>) -> Result<Vec<Outgoing>> {
+    let mut items = files(paths)?;
+    for text in texts {
+        items.push(Outgoing::text(text.into_bytes())?);
+    }
+    ensure!(!items.is_empty(), "No files");
+    Ok(items)
+}
+
+pub fn outgoing(item: ClipItem, output: &crate::photos::FileOutput) -> Result<Vec<Outgoing>> {
+    match item.content_type {
+        ContentType::Text => Ok(vec![Outgoing::text(item.content)?]),
         ContentType::Image => {
             let png = crate::output::png(&item)
                 .map_err(anyhow::Error::msg)?
                 .into_owned();
-            add(
+            Ok(vec![Outgoing::new(
                 Kind::Image,
                 "ClipLeaf.png".into(),
                 "image/png",
                 png.len() as u64,
                 Source::Bytes(png),
-            )?;
+            )?])
         }
         ContentType::Files => {
             let paths =
                 crate::paste::selected_files(output, &[item], None).map_err(anyhow::Error::msg)?;
-            for path in paths {
-                let path = PathBuf::from(path);
-                let info = path.metadata()?;
-                if info.is_dir() {
-                    continue;
-                }
-                ensure!(info.is_file(), "Unsupported file");
-                let name = path
-                    .file_name()
-                    .context("Missing filename")?
-                    .to_string_lossy()
-                    .into_owned();
-                add(
-                    Kind::File,
-                    name,
-                    "application/octet-stream",
-                    info.len(),
-                    Source::File(path, info.modified()?),
-                )?;
-            }
+            let items = files(paths)?;
+            ensure!(!items.is_empty(), "No files");
+            Ok(items)
         }
     }
-    ensure!(!result.is_empty(), "No files");
-    Ok(result)
 }
 
 fn download(mut file: NamedTempFile, name: &str) -> Result<(String, fs::File)> {
@@ -260,7 +279,10 @@ impl History {
             Incoming::Binary(file) => {
                 if header.kind == Kind::Image {
                     if let Some(image) = photo(file.path())? {
-                        return self.save(image, phone);
+                        let id = self.save(image, phone)?;
+                        #[cfg(target_os = "macos")]
+                        self.notify_pocket(phone, &id, &header.name, None);
+                        return Ok(id);
                     }
                 }
                 let (path, created) = download(file, &header.name)?;
@@ -271,9 +293,35 @@ impl History {
                         format!("History write failed ({error}), download cleanup failed")
                     })?;
                 }
+                #[cfg(target_os = "macos")]
+                if let Ok(id) = &result {
+                    self.notify_pocket(phone, id, &header.name, Some(path));
+                }
                 result
             }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn notify_pocket(&self, phone: &str, id: &str, name: &str, path: Option<String>) {
+        let Some(app) = self.app.clone() else { return };
+        if !app.state::<AppState>().settings.get().pocket {
+            return;
+        }
+        let db = self.db.clone();
+        let phone = phone.to_owned();
+        let id = id.to_owned();
+        let name = name.to_owned();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Some(path) = path {
+                crate::pocket::receive(&app, &phone, &path, false);
+            } else {
+                match pocket_image(&db, &id, &name) {
+                    Ok(path) => crate::pocket::receive(&app, &phone, &path, true),
+                    Err(_) => log::warn!("Pocket image export failed"),
+                }
+            }
+        });
     }
 
     fn save(&self, received: ClipItem, phone: &str) -> Result<String> {
@@ -303,4 +351,19 @@ impl History {
         }
         Ok(id)
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn pocket_image(
+    db: &Mutex<ClipStorage>,
+    id: &str,
+    name: &str,
+) -> Result<String, String> {
+    let image = crate::output::source(db, id)?;
+    let name = Path::new(name).with_extension("png");
+    let path =
+        crate::output::generate_file(db, &image, name.to_str().ok_or("Invalid image name")?)?;
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "Invalid cache path".into())
 }

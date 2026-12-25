@@ -1,7 +1,7 @@
 name: Preview package
 on:
   push:
-    branches: ['3.0']
+    branches: ['3.0', '3.1']
     paths:
       - 'src/**'
       - 'src-tauri/**'
@@ -19,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: preview-package
+  group: preview-package-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   package:

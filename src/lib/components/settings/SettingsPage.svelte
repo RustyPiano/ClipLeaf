@@ -148,6 +148,7 @@
       ],
       [t.language, '简体中文 English language'],
       [t.autostart, '启动 登录 startup'],
+      ...(isMac ? [[t.pocket, t.pocketDesc, '口袋 拖放 Pocket shake']] : []),
       [t.settingsTray, '菜单栏图标 托盘菜单 menu bar icon tray menu'],
       ...(!isLinux ? [[t.trayClickOpensQuickbar, t.trayClickOpensQuickbarDesc]] : []),
       [labels.trayLabelsOnly],

@@ -220,6 +220,19 @@ pub fn build_tray_menu(
 
     let mut menu_builder = MenuBuilder::new(app)
         .item(&MenuItemBuilder::with_id("open_quickbar", i18n.open_quickbar).build(app)?);
+    #[cfg(target_os = "macos")]
+    if settings.pocket {
+        let count = crate::pocket::recoverable();
+        if count > 0 {
+            let title = match (settings.locale.as_str(), count) {
+                ("zh-CN", _) => format!("找回口袋里的 {count} 项"),
+                (_, 1) => "Reopen Pocket (1 item)".into(),
+                _ => format!("Reopen Pocket ({count} items)"),
+            };
+            menu_builder =
+                menu_builder.item(&MenuItemBuilder::with_id("recover_pocket", title).build(app)?);
+        }
+    }
     if crate::updates::is_ready_to_restart(app) {
         menu_builder = menu_builder.item(
             &MenuItemBuilder::with_id("restart_to_update", i18n.restart_to_update).build(app)?,
@@ -290,6 +303,8 @@ pub fn handle_tray_menu_event(app: &AppHandle, event: MenuEvent) {
     log::debug!("Menu event: {}", event_id);
 
     match event_id {
+        #[cfg(target_os = "macos")]
+        "recover_pocket" => crate::pocket::recover(app),
         "open_quickbar" | "clear_non_pinned" | "settings" | "install_update" => {
             let state = app.state::<AppState>();
             let tab = match event_id {
