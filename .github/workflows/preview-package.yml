@@ -15,6 +15,7 @@ on:
       - 'rust-toolchain.toml'
       - '.cargo/**'
       - 'scripts/native-qa/**'
+      - 'scripts/windows-qa/**'
       - '.github/workflows/preview-package.yml'
 permissions:
   contents: read
