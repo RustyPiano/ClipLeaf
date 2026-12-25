@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 
+_ = NSApplication.shared
 let args = CommandLine.arguments
 func app(_ id: String) -> NSRunningApplication {
   NSRunningApplication.runningApplications(withBundleIdentifier: id).first!
