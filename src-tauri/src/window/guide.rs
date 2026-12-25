@@ -24,35 +24,22 @@ fn position(area: Bounds, settings: Bounds, width: f64, height: f64) -> (f64, f6
 
 #[cfg(target_os = "macos")]
 pub(crate) fn settings_window() -> Option<Bounds> {
-    use core_graphics::window::{
-        kCGNullWindowID, kCGWindowListOptionOnScreenOnly, CGWindowListCopyWindowInfo,
-    };
-    use objc2::rc::Retained;
+    use super::target::{window_integer, window_list};
+    use core_graphics::window::{kCGNullWindowID, kCGWindowListOptionOnScreenOnly};
     use objc2_app_kit::NSRunningApplication;
-    use objc2_foundation::{ns_string, NSArray, NSDictionary, NSNumber, NSString};
+    use objc2_foundation::{ns_string, NSDictionary, NSNumber, NSString};
 
     let pid = NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!(
         "com.apple.systempreferences"
     ))
     .firstObject()?
     .processIdentifier();
-    let windows = unsafe {
-        let list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
-        Retained::<NSArray<NSDictionary<NSString>>>::from_raw(list.cast_mut().cast())?
-    };
+    let windows = window_list(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)?;
     windows
         .iter()
         .filter_map(|window| {
-            let number = |key: &NSString| {
-                Some(
-                    window
-                        .objectForKey(key)?
-                        .downcast_ref::<NSNumber>()?
-                        .intValue(),
-                )
-            };
-            if number(ns_string!("kCGWindowOwnerPID"))? != pid
-                || number(ns_string!("kCGWindowLayer"))? != 0
+            if window_integer(&window, ns_string!("kCGWindowOwnerPID"))? != pid
+                || window_integer(&window, ns_string!("kCGWindowLayer"))? != 0
             {
                 return None;
             }
