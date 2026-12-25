@@ -23,6 +23,12 @@ test('sequence shows the next item, progress and paste key without focusable con
   await page.goto('/');
   const panel = page.getByRole('status');
   await expect(panel).toContainText('Pasted 0 / 3');
+  const prevented = await panel.evaluate((element) => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(prevented).toBe(true);
   await expect(panel).toContainText('Paste next');
   await expect(panel).toContainText('First field');
   await expect(panel).toContainText(/Ctrl\+V|⌘V/);
