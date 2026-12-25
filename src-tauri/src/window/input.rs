@@ -17,9 +17,9 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_0, VK_1, VK_9, VK_A, VK_BACK,
-    VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LMENU,
-    VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_OEM_102, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT,
-    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_V, VK_Z,
+    VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_OEM_102, VK_PRIOR, VK_RCONTROL, VK_RETURN,
+    VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_V, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -191,7 +191,7 @@ impl KeyState {
     }
 
     fn is_typeable(key: u16) -> bool {
-        [VK_SPACE.0, VK_BACK.0, VK_TAB.0, VK_OEM_102.0].contains(&key)
+        [VK_SPACE.0, VK_OEM_102.0].contains(&key)
             || (VK_0.0..=VK_9.0).contains(&key)
             || (VK_A.0..=VK_Z.0).contains(&key)
             || (0x60..=0x6f).contains(&key)
@@ -262,7 +262,7 @@ impl KeyState {
         if repeated && !swallowed_before {
             return Outcome::pass();
         }
-        if repeated && ![VK_UP.0, VK_DOWN.0, VK_BACK.0].contains(&key) {
+        if repeated && ![VK_UP.0, VK_DOWN.0, VK_BACK.0, VK_DELETE.0].contains(&key) {
             if context.window_focused {
                 self.swallowed[index] = false;
                 return Outcome::pass();
@@ -377,6 +377,14 @@ impl KeyState {
             }
         }
         if modifiers.alt {
+            if self.down[VK_RMENU.0 as usize]
+                && self.down[VK_LCONTROL.0 as usize]
+                && Self::is_typeable(key)
+            {
+                return Outcome::swallow(RouteAction::Queue(
+                    self.stroke(key, scan, extended, modifiers, true, true),
+                ));
+            }
             return Outcome::pass();
         }
         if modifiers.ctrl {
@@ -384,7 +392,7 @@ impl KeyState {
                 self.stroke(key, scan, extended, modifiers, true, false),
             ));
         }
-        if Self::is_typeable(key) {
+        if Self::is_typeable(key) || [VK_BACK.0, VK_DELETE.0, VK_TAB.0].contains(&key) {
             return Outcome::swallow(RouteAction::Queue(
                 self.stroke(key, scan, extended, modifiers, false, false),
             ));
@@ -1044,7 +1052,8 @@ fn replay(
         let ready = |bit, wanted: fn(&Stroke) -> bool| {
             modifiers & bit == 0 || batch.iter().all(|queued| wanted(&queued.stroke))
         };
-        if modifiers & (MOD_ALT | MOD_WIN) == 0
+        if modifiers & MOD_WIN == 0
+            && ready(MOD_ALT, |stroke| stroke.alt)
             && ready(MOD_SHIFT, |stroke| stroke.shift)
             && ready(MOD_CTRL, |stroke| stroke.ctrl)
         {
@@ -1068,8 +1077,8 @@ fn replay(
             modifiers_down.push(down);
             modifiers_up.push(up);
         }
-        if stroke.alt {
-            let [down, up] = pair(VK_LMENU, 0x38, false, tag);
+        if stroke.alt && held & MOD_ALT == 0 {
+            let [down, up] = pair(VK_RMENU, 0x38, true, tag);
             modifiers_down.push(down);
             modifiers_up.push(up);
         }
@@ -1189,7 +1198,7 @@ fn handle_signals(app: AppHandle, receiver: mpsc::Receiver<(u32, Signal)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DELETE, VK_OEM_1};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_1;
 
     fn base_context() -> RouteContext {
         RouteContext {
@@ -1343,6 +1352,7 @@ mod tests {
             VK_SPACE.0,
             VK_TAB.0,
             VK_BACK.0,
+            VK_DELETE.0,
             VK_OEM_102.0,
             VK_OEM_1.0,
             0x6f,
@@ -1379,17 +1389,63 @@ mod tests {
     }
 
     #[test]
-    fn function_keys_alt_combinations_and_delete_pass_through() {
+    fn shift_delete_queues_with_extended_flag_and_repeats() {
         let context = base_context();
         let mut state = KeyState::new(false);
-        let delete = press(&mut state, VK_DELETE.0, &context);
-        assert!(!delete.swallow);
-        assert_eq!(delete.action, RouteAction::None);
+        press(&mut state, VK_LSHIFT.0, &context);
+        let delete = state.handle(VK_DELETE.0, 0x53, true, true, &context);
+        assert_eq!(
+            delete,
+            Outcome::swallow(RouteAction::Queue(Stroke {
+                key: VK_DELETE.0,
+                scan: 0x53,
+                extended: true,
+                shift: true,
+                ctrl: false,
+                alt: false,
+                caps: false,
+            }))
+        );
+        assert_eq!(
+            state.handle(VK_DELETE.0, 0x53, true, true, &context),
+            delete
+        );
+        assert!(release(&mut state, VK_DELETE.0, &context).swallow);
+    }
+
+    #[test]
+    fn altgr_queues_characters_only() {
+        let context = base_context();
+        let mut state = KeyState::new(false);
+        press(&mut state, VK_LCONTROL.0, &context);
+        press(&mut state, VK_RMENU.0, &context);
+        for key in [VK_A.0, VK_1.0, VK_OEM_1.0] {
+            let expected = stroke(key, state.modifiers(), true, true);
+            assert_eq!(
+                press(&mut state, key, &context),
+                Outcome::swallow(RouteAction::Queue(expected))
+            );
+            assert!(release(&mut state, key, &context).swallow);
+        }
+        assert_eq!(press(&mut state, 0x70, &context), Outcome::pass());
+        assert!(!release(&mut state, VK_RMENU.0, &context).swallow);
+        assert!(!release(&mut state, VK_LCONTROL.0, &context).swallow);
+        assert_eq!(state.modifier_bits(), 0);
+    }
+
+    #[test]
+    fn function_keys_and_ordinary_alt_combinations_pass_through() {
+        let context = base_context();
         let mut state = KeyState::new(false);
         press(&mut state, VK_LMENU.0, &context);
         let alt_a = press(&mut state, VK_A.0, &context);
         assert!(!alt_a.swallow);
         assert_eq!(alt_a.action, RouteAction::None);
+        press(&mut state, VK_LCONTROL.0, &context);
+        assert_eq!(press(&mut state, VK_Z.0, &context), Outcome::pass());
+        let mut state = KeyState::new(false);
+        press(&mut state, VK_RMENU.0, &context);
+        assert_eq!(press(&mut state, VK_A.0, &context), Outcome::pass());
         let mut state = KeyState::new(false);
         let f1 = press(&mut state, 0x70, &context);
         assert!(!f1.swallow);

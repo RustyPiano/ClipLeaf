@@ -3,10 +3,13 @@ use tauri_plugin_autostart::ManagerExt;
 
 const LEGACY_NAME: &str = "ClipMan";
 
-pub fn migrate_legacy_autostart(app: &AppHandle, reregister: bool) -> Result<(), String> {
+pub fn initialize_autostart(app: &AppHandle, _identity_migrated: bool) -> Result<(), String> {
     let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    restore_missing_autostart(&app.package_info().name, &current_exe).map_err(|e| e.to_string())?;
     let legacy_enabled = legacy_autostart_enabled()?;
-    if legacy_enabled || reregister {
+    #[cfg(not(windows))]
+    if legacy_enabled || _identity_migrated {
         let autolaunch = app.autolaunch();
         autolaunch.enable().map_err(|e| e.to_string())?;
         if !autolaunch.is_enabled().map_err(|e| e.to_string())? {
@@ -50,6 +53,23 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
 const STARTUP_APPROVED_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+#[cfg(windows)]
+fn restore_missing_autostart(name: &str, exe: &std::path::Path) -> std::io::Result<()> {
+    use winreg::{enums::KEY_SET_VALUE, HKCU};
+
+    match HKCU
+        .open_subkey(RUN_KEY)
+        .and_then(|key| key.get_raw_value(name))
+    {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let (key, _) = HKCU.create_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)?;
+            key.set_value(name, &format!(r#""{}" --minimized"#, exe.display()))
+        }
+        Err(e) => Err(e),
+    }
+}
 
 #[cfg(windows)]
 fn legacy_autostart_enabled() -> Result<bool, String> {

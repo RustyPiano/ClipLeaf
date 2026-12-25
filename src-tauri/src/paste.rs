@@ -373,7 +373,9 @@ enum PasteSource {
 
 impl PasteSource {
     fn needs_paste_key(self, simulate: bool) -> bool {
-        simulate && (self == Self::Previous || (cfg!(windows) && self == Self::Regular))
+        simulate
+            && (self == Self::Previous
+                || (cfg!(any(windows, target_os = "linux")) && self == Self::Regular))
     }
 }
 
@@ -1610,7 +1612,12 @@ fn paste_key() -> Key {
     Key::Other(9)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn paste_key() -> Key {
+    Key::V
+}
+
+#[cfg(target_os = "linux")]
 fn paste_key() -> Key {
     Key::Unicode('v')
 }
@@ -1675,8 +1682,11 @@ mod tests {
     }
 
     #[test]
-    fn regular_windows_paste_and_previous_share_shortcut_handling() {
-        assert_eq!(PasteSource::Regular.needs_paste_key(true), cfg!(windows));
+    fn regular_windows_and_linux_paste_share_shortcut_handling_with_previous() {
+        assert_eq!(
+            PasteSource::Regular.needs_paste_key(true),
+            cfg!(any(windows, target_os = "linux"))
+        );
         assert!(PasteSource::Previous.needs_paste_key(true));
         assert!(!PasteSource::Regular.needs_paste_key(false));
         assert!(!PasteSource::Sequence.needs_paste_key(true));

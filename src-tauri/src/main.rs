@@ -420,8 +420,8 @@ fn main() {
             }
 
             if settings.enable_autostart {
-                if let Err(e) = autostart::migrate_legacy_autostart(app.handle(), identity_migrated) {
-                    log::error!("Failed to migrate the legacy autostart entry: {e}");
+                if let Err(e) = autostart::initialize_autostart(app.handle(), identity_migrated) {
+                    log::error!("Failed to initialize autostart: {e}");
                 }
             }
 
