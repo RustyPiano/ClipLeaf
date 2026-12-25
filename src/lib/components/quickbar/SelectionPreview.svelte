@@ -325,8 +325,7 @@
                     {zh ? '重试' : 'Retry'}
                   </button>{/if}
               </p>
-            {/if}
-            {#if selectionOutput.pending && !selectionOutput.hasPreview}<p class="qb-wait">
+            {/if}{#if selectionOutput.pending && !selectionOutput.hasPreview}<p class="qb-wait">
                 {t.loading}
               </p>
             {:else if template}

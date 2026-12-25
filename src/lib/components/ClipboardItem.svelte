@@ -397,6 +397,10 @@
             element.focus({ preventScroll: true });
             if (untrack(() => clipboardStore.labelDrafts[item.id] === (item.label ?? '')))
               element.select();
+            return () => {
+              if (document.activeElement === document.body)
+                document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
+            };
           }}
           onkeydown={(event) => {
             if (event.isComposing || event.keyCode === 229) return;

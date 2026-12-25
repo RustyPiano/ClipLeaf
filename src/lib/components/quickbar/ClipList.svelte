@@ -642,6 +642,9 @@
     class:gallery
     style:--list-inset={listInset + 'px'}
     style:--row-height={rowHeight + 'px'}
+    onfocusin={(event) => {
+      if (!(event.target as Element).closest('button, input')) focusSearch();
+    }}
     onpointermove={moveReorder}
     onpointerup={dropReorder}
     onpointercancel={cancelReorder}

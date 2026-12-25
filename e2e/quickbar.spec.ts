@@ -2399,3 +2399,94 @@ test('blank areas keep the search focused so input methods receive the first key
     await expect(search).toBeFocused();
   }
 });
+
+test('selection buttons, busy rows and removed editors leave the search focused', async ({
+  page,
+}) => {
+  const search = page.locator('#quickbar-search');
+  const selection = page.locator('[data-selection]');
+  await search.press('Shift+ArrowDown');
+  await expect(selection).toContainText('2 selected');
+  await selection.getByRole('button', { name: 'Remove', exact: true }).first().click();
+  await expect(selection).toContainText('1 selected');
+  await expect(search).toBeFocused();
+  await selection.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(selection).toHaveCount(0);
+  await expect(search).toBeFocused();
+
+  const row = page.locator('#clip-item-clip-3');
+  await row.locator('.clip-hit').evaluate((button: HTMLButtonElement) => (button.disabled = true));
+  await row.locator('.clip-hit').click({ force: true });
+  await expect(search).toBeFocused();
+
+  await search.press('ControlOrMeta+e');
+  const editor = page.getByRole('textbox', { name: 'Edit content' });
+  await expect(editor).toBeFocused();
+  const edited = await page.locator('.clip-row[data-active=true]').getAttribute('id');
+  await page.evaluate((id) => (window as any).trim(id), edited!.replace('clip-item-', ''));
+  await expect(editor).toHaveCount(0);
+  await expect(search).toBeFocused();
+
+  await page.setViewportSize({ width: 510, height: 480 });
+  await page.keyboard.type('entry 800');
+  await expect(page.locator('#clip-item-clip-800')).toBeVisible();
+  await page.getByRole('button', { name: 'Toggle preview' }).click();
+  await expect(search).not.toBeFocused();
+  await page.evaluate(() => (window as any).trim('clip-800'));
+  await expect(page.locator('aside')).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
+test('merged text starts at the first character', async ({ page }) => {
+  await page.locator('#quickbar-search').press('Shift+ArrowDown');
+  const text = page.locator('[data-selection] .select-text');
+  await expect(text).toContainText('Keep common actions');
+  expect(await text.evaluate((element) => element.textContent)).toMatch(/^Keep common actions/);
+});
+
+test('moving through a menu while it opens or closes keeps the window in place', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 510, height: 480 });
+  const panel = page.locator('.quickbar-panel');
+  await page.evaluate(() => {
+    const element = document.querySelector('.quickbar-panel')!;
+    (window as any).shift = 0;
+    element.addEventListener('scroll', () => {
+      (window as any).shift = Math.max((window as any).shift, element.scrollLeft);
+    });
+  });
+  await page.keyboard.press('ControlOrMeta+k');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-actions-menu] [data-active=true]')).toBeInViewport();
+  expect(await page.evaluate(() => (window as any).shift)).toBe(0);
+  expect(await panel.evaluate((element) => element.scrollLeft)).toBe(0);
+
+  const entry = (await page.locator('#action-copy').boundingBox())!;
+  await page.mouse.move(entry.x + 40, entry.y + 10);
+  await page.mouse.move(entry.x + 60, entry.y + 12);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+  await expect(page.locator('[data-actions-menu]')).toHaveCount(0);
+  await page.waitForTimeout(200);
+});
+
+test('arrow keys pressed before results arrive move the item that Enter takes', async ({
+  page,
+}) => {
+  const search = page.locator('#quickbar-search');
+  const pasted = async () => (await calls(page, 'paste_clip')).map((call) => call.args.id);
+  await page.keyboard.type('many');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect.poll(pasted).toEqual(['clip-2']);
+
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  await expect(search).toBeFocused();
+  await expect(page.locator('#clipboard-results')).toHaveAttribute('aria-busy', 'false');
+  await search.fill('');
+  await page.keyboard.type('many');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(pasted).toEqual(['clip-2', 'clip-0']);
+});

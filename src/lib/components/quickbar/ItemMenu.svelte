@@ -208,7 +208,10 @@
     indicator.style.height = row.offsetHeight + 'px';
   });
 
-  onMount(() => input.focus({ preventScroll: true }));
+  onMount(() => {
+    input.focus({ preventScroll: true });
+    return () => clearTimeout(hoverTimer);
+  });
 
   function side(node: HTMLElement) {
     return {
@@ -226,7 +229,11 @@
 
   function reveal() {
     void tick().then(() => {
-      menu?.querySelector('[data-active=true]')?.scrollIntoView({ block: 'nearest' });
+      const row = menu?.querySelector<HTMLElement>('[data-active=true]');
+      if (!row) return;
+      const top = row.offsetTop - 4;
+      const bottom = row.offsetTop + row.offsetHeight + 4 - menu.clientHeight;
+      menu.scrollTop = Math.min(top, Math.max(bottom, menu.scrollTop));
     });
   }
 

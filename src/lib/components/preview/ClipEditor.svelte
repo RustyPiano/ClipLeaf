@@ -109,7 +109,13 @@
     oninput={(event) => {
       clipboardStore.setContentDraft(itemId, event.currentTarget.value);
     }}
-    {@attach (el) => el.focus()}
+    {@attach (el) => {
+      el.focus();
+      return () => {
+        if (document.activeElement === document.body)
+          document.getElementById(SEARCH_INPUT_ID)?.focus({ preventScroll: true });
+      };
+    }}
     onkeydown={(event) => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {

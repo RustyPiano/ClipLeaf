@@ -129,6 +129,12 @@
     !!form || !!result || !!selectionStore.pendingSelection || previewVisible
   );
   const listInert = $derived(layer === 'template' || (narrow && showPreview));
+  $effect(() => {
+    if (listInert) return;
+    void tick().then(() => {
+      if (!listInert && document.activeElement === document.body) focusSearch();
+    });
+  });
   $effect.pre(() => {
     if (!onboardingOpen || view.kind === 'list' || view.kind === 'settings') return;
     if (view.kind === 'annotate' && untrack(() => !quickbarOpen || editor?.hasDraft())) {
@@ -717,6 +723,27 @@
     return !clipboardStore.interactionPending || clipboardStore.waitForFilter();
   }
 
+  let queuedMoves: { delta: number; extend: boolean }[] = [];
+  let waitingUse = 0;
+
+  function runQueuedMoves() {
+    for (const { delta, extend } of queuedMoves.splice(0)) list?.move(delta, extend);
+  }
+
+  $effect(() => {
+    void clipboardStore.searchQuery;
+    void clipboardStore.filter;
+    void clipboardStore.sourceApp;
+    void selectionStore.panel;
+    void quickbarOpen;
+    queuedMoves = [];
+  });
+  $effect(() => {
+    if (clipboardStore.interactionPending || waitingUse) return;
+    if (clipboardStore.searchError) queuedMoves = [];
+    untrack(runQueuedMoves);
+  });
+
   async function useSelection(
     mode: PasteMode = clipActions.selectionMode(),
     alternate = false,
@@ -725,16 +752,24 @@
     if (clipActions.isUsing) return;
     if (clipboardStore.interactionPending) {
       const revision = selectionStore.beginUse();
+      waitingUse = revision;
       let timer: ReturnType<typeof setTimeout>;
       const ready = await Promise.race([
         waitForResults(),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), 1500);
         }),
-      ]).finally(() => clearTimeout(timer));
-      if (!selectionStore.isCurrentUse(revision)) return;
-      if (ready === null) toastStore.add(t.searchPendingHint, 'info');
-      if (!ready) return;
+      ]).finally(() => {
+        clearTimeout(timer);
+        if (waitingUse === revision) waitingUse = 0;
+      });
+      const current = selectionStore.isCurrentUse(revision);
+      if (current && ready === null) toastStore.add(t.searchPendingHint, 'info');
+      if (!current || !ready) {
+        if (!clipboardStore.interactionPending) queuedMoves = [];
+        return;
+      }
+      runQueuedMoves();
     }
     if (slot === undefined && multiCount && (!alternate || multiCount > 1)) {
       if (selectionView) return selectionView.take(mode);
@@ -784,12 +819,15 @@
 
   function keepSearchFocus(event: MouseEvent) {
     const target = event.target as Element;
-    if (
-      document.activeElement?.id === SEARCH_INPUT_ID &&
-      !target.closest('button, a, input, textarea, select') &&
-      getComputedStyle(target).getPropertyValue('-webkit-user-select') === 'none'
-    )
+    if (target.closest('a, input, textarea, select')) return;
+    const button = target.closest('button');
+    if (!button && getComputedStyle(target).getPropertyValue('-webkit-user-select') !== 'none')
+      return;
+    if (document.activeElement?.id === SEARCH_INPUT_ID) event.preventDefault();
+    else if (!button && listActive && document.activeElement === document.body) {
       event.preventDefault();
+      focusSearch();
+    }
   }
 
   let closing = $state.raw<Animation>();
@@ -998,7 +1036,16 @@
       return;
     }
     if (!input && target.closest('button, a, input, textarea, select')) return;
-    if (clipboardStore.interactionPending && key !== 'Enter' && action !== 'slot') return;
+    if (clipboardStore.interactionPending && key !== 'Enter' && action !== 'slot') {
+      if (!vertical || action === 'reorder') return;
+      event.preventDefault();
+      if (!waitingUse)
+        queuedMoves.push({
+          delta: key === 'ArrowDown' ? 1 : -1,
+          extend: action === 'multiSelectHint',
+        });
+      return;
+    }
     if (
       plain &&
       !shiftKey &&
