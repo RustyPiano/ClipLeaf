@@ -11,6 +11,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [tailwindcss(), svelte({ configFile: false })],
   resolve: {
     alias: {
+      $lib: local('../src/lib'),
       $session: local(
         mode === 'mock' ? './web/src/lib/mock-session.ts' : './web/src/lib/session.ts'
       ),

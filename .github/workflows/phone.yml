@@ -5,6 +5,11 @@ on:
     branches: ['3.0', main]
     paths: &phone_paths
       - 'phone/**'
+      - 'src/lib/components/FileBadge.svelte'
+      - 'src/lib/motion.ts'
+      - 'src/lib/utils/clip-items.ts'
+      - 'src/lib/utils/file-type.ts'
+      - 'src/lib/utils/format-bytes.ts'
       - 'src-tauri/src/phone/**'
       - 'src-tauri/src/sync/**'
       - 'src-tauri/src/storage/**'

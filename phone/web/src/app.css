@@ -50,6 +50,19 @@
   --success: #059669;
   --warning: #d97706;
   --danger: #dc2626;
+  --qb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --qb-ease-resize: cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-fast: 100ms;
+  --motion-base: 140ms;
+  --motion-slow: 200ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+    --motion-slow: 0ms;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -105,5 +118,27 @@
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .press {
+    transition:
+      scale var(--motion-fast) ease-out,
+      background-color var(--motion-fast) ease-out;
+  }
+
+  .press:active {
+    scale: 0.94;
+  }
+
+  .hit {
+    position: relative;
+  }
+
+  .hit::after {
+    position: absolute;
+    inset: -6px;
+    content: '';
   }
 }

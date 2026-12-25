@@ -6,6 +6,8 @@ const scenarios = [
   'connecting',
   'reconnecting',
   'long',
+  'long-text',
+  'photos',
   'closed-invalid',
   'closed-used',
   'closed-expired',
@@ -26,18 +28,30 @@ for (const locale of ['zh-CN', 'en-US']) {
             await context.grantPermissions(['clipboard-read', 'clipboard-write']);
           }
           const folder = `${info.project.outputDir}/screens/${info.project.name}`;
-          const shoot = (name: string) =>
-            page.screenshot({
+          const shoot = async (name: string) => {
+            await page.waitForFunction(() =>
+              document
+                .getAnimations()
+                .every(
+                  ({ playState, effect }) =>
+                    playState !== 'running' || effect!.getTiming().iterations === Infinity
+                )
+            );
+            await page.screenshot({
               path: `${folder}/${locale}-${colorScheme}-${name}.png`,
               animations: 'disabled',
             });
+          };
           await page.goto(`/#mock=${scenario}`);
           await expect(
             page.locator(scenario.startsWith('closed-') ? 'h1' : 'textarea')
           ).toBeVisible();
+          await expect(page.locator('[data-photo]:not(:has(img))')).toHaveCount(
+            scenario === 'photos' ? 1 : 0
+          );
           await page.waitForFunction(() => [...document.images].every((image) => image.complete));
           await shoot(scenario);
-          if (scenario === 'connected' || scenario === 'long') {
+          if (['connected', 'long', 'photos'].includes(scenario)) {
             await page.locator('ol').evaluate((list) => list.parentElement!.scrollTo(0, 0));
             await shoot(`${scenario}-top`);
           }
@@ -49,7 +63,25 @@ for (const locale of ['zh-CN', 'en-US']) {
               .click();
             await shoot('connected-copied');
           }
+          if (scenario === 'photos') {
+            await page.getByRole('button', { name: 'IMG_4002.jpg' }).click();
+            await expect(page.getByRole('dialog')).toBeVisible();
+            await shoot('photos-viewer');
+          }
+          if (scenario === 'connected') {
+            await page.evaluate(() =>
+              window.dispatchEvent(new CustomEvent('mock:link', { detail: 'ended' }))
+            );
+            await expect(page.getByRole('link')).toBeVisible();
+            await expect(page.locator('header').getByRole('status')).toHaveCount(0);
+            await shoot('connected-ended');
+          }
           if (scenario === 'empty') {
+            const size = page.viewportSize()!;
+            await page.setViewportSize({ width: size.width, height: 380 });
+            await expect(page.locator('footer')).toBeInViewport({ ratio: 1 });
+            await shoot('empty-short');
+            await page.setViewportSize(size);
             await page
               .locator('textarea')
               .fill(

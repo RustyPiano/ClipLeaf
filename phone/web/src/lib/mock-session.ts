@@ -34,7 +34,7 @@ const copy = chinese
 
 let serial = 0;
 
-function photo(width: number, height: number, hue: number): string {
+function photo(width: number, height: number, hue: number) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -65,7 +65,8 @@ function photo(width: number, height: number, hue: number): string {
     pen.lineTo(width, height);
     pen.fill();
   }
-  return canvas.toDataURL('image/jpeg', 0.86);
+  const bytes = atob(canvas.toDataURL('image/jpeg', 0.86).split(',')[1]);
+  return new Blob([Uint8Array.from(bytes, (byte) => byte.charCodeAt(0))], { type: 'image/jpeg' });
 }
 
 function pdf(title: string): string {
@@ -118,11 +119,15 @@ function image(
   name: string,
   hue: number,
   extra: Extra = {},
-  progress?: number
+  progress?: number,
+  [width, height] = [960, 720]
 ) {
-  const url = photo(960, 720, hue);
-  const size = Math.round((url.length * 3) / 4);
-  return entry({ from, kind: 'image', name, mime: 'image/jpeg', size, url, ...extra }, progress);
+  const blob = name.endsWith('.HEIF')
+    ? new Blob([name], { type: 'image/heif' })
+    : photo(width, height, hue);
+  const url = URL.createObjectURL(blob);
+  const { size, type: mime } = blob;
+  return entry({ from, kind: 'image', name, mime, size, url, blob, ...extra }, progress);
 }
 
 function attachment(
@@ -208,6 +213,26 @@ function longEntries(): Entry[] {
   return items;
 }
 
+function photoEntries(): Entry[] {
+  const portrait: [number, number] = [900, 1200];
+  const landscape: [number, number] = [1200, 900];
+  return [
+    text('computer', copy.meeting),
+    ...[205, 150, 20, 280, 330].map((hue, index) =>
+      image('computer', `IMG_${4001 + index}.jpg`, hue, {}, 1, index % 2 ? portrait : landscape)
+    ),
+    image('phone', 'IMG_5001.jpg', 100, {}, 1, portrait),
+    image('phone', 'IMG_5002.jpg', 60, {}, 1, landscape),
+    text('phone', copy.reply),
+    image('computer', 'Screenshot.png', 230, {}, 1, [720, 5200]),
+    text('phone', copy.wifi),
+    image('phone', 'IMG_5003.jpg', 180, {}, 1, portrait),
+    image('phone', 'IMG_5004.jpg', 250, { status: 'transferring' }, 0.46, portrait),
+    image('phone', 'IMG_5005.jpg', 310, { status: 'failed' }, 0.2, landscape),
+    image('computer', 'IMG_4010.HEIF', 0),
+  ];
+}
+
 function initial(scenario: string): { state: LinkState; entries: Entry[] } {
   if (scenario.startsWith('closed-')) {
     const reason = scenario.slice('closed-'.length) as ClosedReason;
@@ -224,6 +249,16 @@ function initial(scenario: string): { state: LinkState; entries: Entry[] } {
       return { state: { kind: 'reconnecting', computer }, entries: reconnectingEntries() };
     case 'long':
       return { state: { kind: 'connected', computer }, entries: longEntries() };
+    case 'photos':
+      return { state: { kind: 'connected', computer }, entries: photoEntries() };
+    case 'long-text': {
+      const paragraphs = Array.from(
+        { length: 400 },
+        (_, index) => `${index + 1}. ${copy.paragraph}`
+      );
+      const entries = [text('computer', paragraphs.join('\n')), text('phone', copy.reply)];
+      return { state: { kind: 'connected', computer }, entries };
+    }
     default:
       throw new Error(`Unknown mock scenario: ${scenario}`);
   }
@@ -238,6 +273,7 @@ export function open(hash: string): Session {
       ? entries.filter((item) => item.status !== 'done').map((item) => item.id)
       : []
   );
+  const arriving = new Map<string, Pick<Entry, 'url' | 'blob'>>();
   let timer = 0;
 
   const publish = () => {
@@ -258,7 +294,7 @@ export function open(hash: string): Session {
       const item = entries.find((candidate) => candidate.id === id)!;
       const transferred = Math.min(item.size, item.transferred + Math.max(item.size / 12, 1));
       if (transferred >= item.size) {
-        patch(id, { status: 'done', transferred: item.size });
+        patch(id, { status: 'done', transferred: item.size, ...arriving.get(id) });
         moving.delete(id);
       } else {
         patch(id, { status: 'transferring', transferred });
@@ -274,6 +310,11 @@ export function open(hash: string): Session {
   };
 
   const add = (item: Entry) => {
+    if (item.from === 'computer' && item.status !== 'done') {
+      const { url, blob } = item;
+      arriving.set(item.id, { url, blob });
+      item = { ...item, url: undefined, blob: undefined };
+    }
     entries = [...entries, item];
     if (item.status !== 'done') moving.add(item.id);
     run();
@@ -288,6 +329,11 @@ export function open(hash: string): Session {
         : { kind: 'closed', reason: kind as ClosedReason, computer };
     if (state.kind === 'connected') {
       run();
+    } else if (state.kind === 'closed') {
+      stop();
+      entries = entries.map((item) =>
+        item.status === 'done' ? item : { ...item, status: 'failed' as const }
+      );
     } else {
       stop();
       for (const id of moving) {
@@ -336,6 +382,7 @@ export function open(hash: string): Session {
             size: item.size,
             status: 'pending',
             url: kind === 'image' ? URL.createObjectURL(item) : undefined,
+            blob: kind === 'image' ? item : undefined,
           })
         );
       }

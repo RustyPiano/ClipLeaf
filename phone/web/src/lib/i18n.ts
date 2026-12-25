@@ -7,10 +7,15 @@ const zh = {
   reconnecting: '正在重新连接',
   disconnect: '断开',
   history: '往来内容',
+  empty: '在电脑上选“发到手机”，内容会出现在这里',
+  choose: '选择照片或文件',
   copy: '复制',
   copied: '已复制',
   copyFailed: '无法复制',
+  showAll: '显示全部',
+  close: '关闭',
   save: '存储',
+  saveAll: '全部存储',
   download: '下载',
   receiving: '正在接收',
   sending: '正在发送',
@@ -64,6 +69,8 @@ const zh = {
   endedWith: (computer: string) => `已与 ${computer} 断开`,
   tryAgain: '重试',
   refresh: '刷新',
+  product: 'ClipLeaf：免费的电脑剪贴板工具',
+  website: 'https://clipleaf.app/',
 };
 
 const en: typeof zh = {
@@ -73,10 +80,15 @@ const en: typeof zh = {
   reconnecting: 'Reconnecting',
   disconnect: 'Disconnect',
   history: 'Shared items',
+  empty: 'Choose Send to phone on your computer, and items will appear here',
+  choose: 'Choose photos or files',
   copy: 'Copy',
   copied: 'Copied',
   copyFailed: "Couldn't copy",
+  showAll: 'Show all',
+  close: 'Close',
   save: 'Save',
+  saveAll: 'Save all',
   download: 'Download',
   receiving: 'Receiving',
   sending: 'Sending',
@@ -129,6 +141,8 @@ const en: typeof zh = {
   endedWith: (computer) => `Disconnected from ${computer}`,
   tryAgain: 'Try again',
   refresh: 'Refresh',
+  product: 'ClipLeaf: a free clipboard manager for your computer',
+  website: 'https://clipleaf.app/en/',
 };
 
 export const t = navigator.language.toLowerCase().startsWith('zh') ? zh : en;

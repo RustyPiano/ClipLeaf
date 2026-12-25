@@ -361,7 +361,10 @@ export function open(hash: string): Session {
       transferred: 0,
       status: over ? 'unavailable' : 'pending',
     };
-    if (blob && !over && header.kind === 'image') entry.url = URL.createObjectURL(blob);
+    if (blob && !over && header.kind === 'image') {
+      entry.url = URL.createObjectURL(blob);
+      entry.blob = blob;
+    }
     jobs.set(header.id, { entry, blob, parts: [], attempts: 0 });
     if (!over) touch();
     publish();

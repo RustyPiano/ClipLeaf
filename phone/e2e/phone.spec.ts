@@ -6,6 +6,7 @@ type TestWindow = Window & {
   copied: string[];
   shared: string[];
   keyboard(inset: number): void;
+  pinch(scale: number): void;
 };
 
 const meeting = '周四下午三点改到 402 会议室，投影已经调好了。';
@@ -20,7 +21,7 @@ const emit = (page: Page, type: 'mock:link' | 'mock:receive', detail: string) =>
 
 const item = (page: Page, text: string) => page.locator('li').filter({ hasText: text });
 const photo = (page: Page, name: string) =>
-  page.locator('li').filter({ has: page.getByAltText(name) });
+  page.locator('li').filter({ has: page.getByRole('button', { name, exact: true }) });
 const field = (page: Page) => page.getByRole('textbox', { name: '粘贴或输入文字', exact: true });
 
 async function shareFiles(page: Page, accept: boolean) {
@@ -64,9 +65,10 @@ test('sends text with line breaks and several files', async ({ page }) => {
     .setInputFiles([fixture('photo.png'), fixture('notes.txt')]);
   await expect(page.locator('li')).toHaveCount(3);
   const sent = photo(page, 'photo.png');
-  await expect(sent).toContainText(/正在发送|已存到电脑/);
-  await expect(sent).toContainText('已存到电脑');
+  await expect(sent).toContainText('正在发送');
+  await expect(sent).not.toContainText('正在发送');
   await expect(item(page, 'notes.txt')).toContainText('已存到电脑');
+  await expect(page.getByText('已存到电脑', { exact: true })).toHaveCount(2);
 });
 
 test('copies text from the computer', async ({ page, context }, info) => {
@@ -141,7 +143,7 @@ test('queues text while reconnecting and sends it once connected', async ({ page
   await emit(page, 'mock:link', 'connected');
   await expect(page.getByRole('status')).toHaveText('已连接');
   await expect(item(page, '稍后发送')).toContainText('已存到电脑');
-  await expect(item(page, '现场照片.zip')).toContainText('已存到电脑');
+  await expect(item(page, '现场照片.zip')).toContainText('11.8 MB');
 });
 
 test('retries a file that failed to send', async ({ page }) => {
@@ -170,7 +172,7 @@ test('keeps shared items and read-only drafts accessible after closing', async (
   await shareFiles(page, false);
   await page.goto('/#mock=connected');
   await page.getByRole('button', { name: '断开' }).click();
-  await expect(page.getByRole('status')).toContainText('已断开');
+  await expect(page.locator('footer').getByRole('status')).toContainText('已断开');
   await expect(page.locator('header')).not.toContainText('已连接');
   await expect(page.getByRole('button', { name: '重试' })).toHaveCount(0);
   await item(page, meeting).getByRole('button', { name: '复制' }).click();
@@ -190,7 +192,7 @@ test('keeps shared items and read-only drafts accessible after closing', async (
   await expect(page.getByRole('status')).toHaveText('已连接');
   await field(page).fill('未发送的草稿');
   await emit(page, 'mock:link', 'expired');
-  await expect(page.getByRole('status')).toContainText('连接已超时');
+  await expect(page.locator('footer').getByRole('status')).toContainText('连接已超时');
   await expect(field(page)).not.toBeEditable();
   await expect(page.getByRole('button', { name: '添加照片或文件' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '发送', exact: true })).toHaveCount(0);
@@ -215,6 +217,148 @@ for (const draft of ['', '未发送的草稿']) {
     expect(film.frames.every(({ last }) => last.content)).toBe(true);
   });
 }
+
+test('the first item takes the place of the empty page', async ({ page }) => {
+  await page.goto('/#mock=empty');
+  const welcome = page.locator('[data-welcome]');
+  await expect(welcome).toContainText('内容会出现在这里');
+  const film = await record(page, { welcome: '[data-welcome]', first: 'li' }, () =>
+    emit(page, 'mock:receive', 'text')
+  );
+  expectMotion(film, { welcome: 'smooth', first: 'smooth' });
+  await expect(welcome).toHaveCount(0);
+});
+
+test('connecting keeps the empty page in place', async ({ page }) => {
+  await page.goto('/#mock=connecting');
+  const film = await record(
+    page,
+    { choose: '[data-welcome] button', input: 'textarea', title: 'header h1' },
+    () => emit(page, 'mock:link', 'connected')
+  );
+  expectMotion(film, { choose: 'still', input: 'still' });
+  expect(film.frames.every(({ title }) => title.content)).toBe(true);
+});
+
+test('chooses files from the empty page', async ({ page }) => {
+  await page.goto('/#mock=empty');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: '选择照片或文件' }).click(),
+  ]);
+  await chooser.setFiles(fixture('notes.txt'));
+  await expect(item(page, 'notes.txt')).toContainText('已存到电脑');
+});
+
+test('the saved label moves to the latest item', async ({ page }) => {
+  await page.goto('/#mock=long');
+  await expect(page.locator('[data-caption]')).toHaveText('已存到电脑');
+  await field(page).fill('再发一条');
+  const film = await record(
+    page,
+    { before: 'li:nth-child(41) article', added: 'li:nth-child(42)', footer: 'footer' },
+    () => page.getByRole('button', { name: '发送', exact: true }).click()
+  );
+  expectMotion(film, { before: 'smooth', added: 'smooth', footer: 'still' });
+  await expect(page.locator('[data-caption]')).toHaveCount(1);
+  await expect(item(page, '再发一条').locator('[data-caption]')).toHaveText('已存到电脑');
+});
+
+test('progress turns into a download button in place', async ({ page }) => {
+  await page.goto('/#mock=connected');
+  await emit(page, 'mock:receive', 'file');
+  const incoming = page.locator('li').last();
+  await page.waitForFunction(() =>
+    /[4-6]\d%/.test(document.querySelector('li:last-child')!.textContent!)
+  );
+  const film = await record(
+    page,
+    { card: 'li:last-child article', button: 'li:last-child [data-slot] button' },
+    () => expect(incoming.getByRole('button', { name: '下载' })).toBeVisible()
+  );
+  expectMotion(film, { card: 'still', button: 'smooth' });
+});
+
+test('progress leaves finished items untouched', async ({ page }) => {
+  await page.goto('/#mock=photos');
+  await expect(page.locator('[data-photo] img')).toHaveCount(11);
+  await emit(page, 'mock:receive', 'file');
+  await expect(page.locator('li').last()).toContainText('8%');
+  await page.evaluate(() => {
+    const work: string[] = [];
+    Object.assign(window, { work });
+    const { fetch } = window;
+    window.fetch = (...request) => {
+      work.push(`fetch ${request[0]}`);
+      return fetch(...request);
+    };
+    const observer = new MutationObserver((records) => {
+      for (const { target } of records) {
+        const row = (target instanceof Element ? target : target.parentElement)?.closest('li');
+        if (row?.nextElementSibling) work.push(row.textContent!);
+      }
+    });
+    observer.observe(document.querySelector('ol')!, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+  });
+  await expect(page.locator('li').last().getByRole('button', { name: '下载' })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { work: string[] }).work)).toEqual([]);
+});
+
+test('long text opens on request and copies in full', async ({ page, context }, info) => {
+  if (info.project.name.startsWith('chromium')) {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  }
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = async (text) => {
+      Object.assign(window, { copied: [text] });
+    };
+  });
+  await page.goto('/#mock=long-text');
+  const card = page.locator('li').first();
+  await expect(card).not.toContainText('400. ');
+  await card.getByRole('button', { name: '复制', exact: true }).click();
+  const copied = await page.evaluate(() => (window as unknown as TestWindow).copied[0]);
+  expect(copied).toContain('\n400. ');
+  const top = await card.evaluate((node) => node.getBoundingClientRect().top);
+  await card.getByRole('button', { name: '显示全部' }).click();
+  await expect(card).toContainText('400. ');
+  await expect(card.getByRole('button', { name: '显示全部' })).toHaveCount(0);
+  expect(await card.evaluate((node) => node.getBoundingClientRect().top)).toBeCloseTo(top, 0);
+});
+
+test('links to the website only after the connection ends', async ({ page }) => {
+  const link = page.getByRole('link', { name: 'ClipLeaf：免费的电脑剪贴板工具' });
+  await page.goto('/#mock=connected');
+  await expect(link).toHaveCount(0);
+  await page.getByRole('button', { name: '断开' }).click();
+  await expect(link).toHaveAttribute('href', 'https://clipleaf.app/');
+  await expect(link).toHaveAttribute('target', '_blank');
+  await page.goto('/#mock=closed-used');
+  await expect(link).toBeVisible();
+});
+
+test('touch targets are at least 44 pixels', async ({ page }) => {
+  await page.goto('/#mock=photos');
+  await emit(page, 'mock:receive', 'file');
+  await expect(page.locator('li').last().getByRole('button', { name: '下载' })).toBeVisible();
+  const small = await page.locator('button').evaluateAll((buttons) =>
+    buttons.flatMap((button) => {
+      const { width, height } = button.getBoundingClientRect();
+      const extra = getComputedStyle(button, '::after');
+      const grow = (side: 'top' | 'left') =>
+        extra.content === 'none' ? 0 : -2 * parseFloat(extra[side]);
+      return width + grow('left') < 44 || height + grow('top') < 44
+        ? [button.ariaLabel ?? button.textContent]
+        : [];
+    })
+  );
+  expect(small).toEqual([]);
+});
 
 test('refreshes the page when asked to', async ({ page }) => {
   await page.goto('/#mock=closed-reload');
@@ -259,18 +403,19 @@ test('follows new items when already at the bottom', async ({ page }) => {
   await expect(page.getByRole('button', { name: '查看新内容' })).toHaveCount(0);
 });
 
-test('keeps the input bar above the keyboard', async ({ page }) => {
+async function fakeViewport(page: Page) {
   await page.addInitScript(() => {
     const viewport = new EventTarget();
     let inset = 0;
+    let scale = 1;
     Object.defineProperties(viewport, {
-      width: { get: () => window.innerWidth },
-      height: { get: () => window.innerHeight - inset },
+      width: { get: () => window.innerWidth / scale },
+      height: { get: () => (window.innerHeight - inset) / scale },
       offsetTop: { get: () => 0 },
       offsetLeft: { get: () => 0 },
       pageTop: { get: () => 0 },
       pageLeft: { get: () => 0 },
-      scale: { get: () => 1 },
+      scale: { get: () => scale },
     });
     Object.defineProperty(window, 'visualViewport', { get: () => viewport });
     Object.assign(window, {
@@ -278,8 +423,25 @@ test('keeps the input bar above the keyboard', async ({ page }) => {
         inset = next;
         viewport.dispatchEvent(new Event('resize'));
       },
+      pinch(next: number) {
+        scale = next;
+        viewport.dispatchEvent(new Event('resize'));
+      },
     });
   });
+}
+
+test('pinching the page keeps its layout', async ({ page }) => {
+  await fakeViewport(page);
+  await page.goto('/#mock=connected');
+  const box = await page.locator('footer').boundingBox();
+  await page.evaluate(() => (window as unknown as TestWindow).pinch(2));
+  await page.waitForTimeout(50);
+  expect(await page.locator('footer').boundingBox()).toEqual(box);
+});
+
+test('keeps the input bar above the keyboard', async ({ page }) => {
+  await fakeViewport(page);
   await page.goto('/#mock=connected');
   await field(page).click();
   await page.evaluate(() => (window as unknown as TestWindow).keyboard(330));
@@ -295,6 +457,9 @@ test('keeps the input bar above the keyboard', async ({ page }) => {
   expect(bottom).toBeLessThanOrEqual(limit + 1);
   expect(bottom).toBeGreaterThan(limit - 2);
   await expect(page.locator('li').last()).toBeInViewport();
+  await page.waitForFunction(() =>
+    document.getAnimations().every((animation) => animation.playState !== 'running')
+  );
   const lastBottom = await page
     .locator('li')
     .last()
@@ -303,7 +468,7 @@ test('keeps the input bar above the keyboard', async ({ page }) => {
 
   await field(page).fill('未发送的草稿');
   await emit(page, 'mock:link', 'ended');
-  await expect(page.getByRole('status')).toContainText('已断开');
+  await expect(page.locator('footer').getByRole('status')).toContainText('已断开');
   await expect(field(page)).toHaveValue('未发送的草稿');
   await expect(page.locator('li').last()).toBeInViewport();
   expect(await footer.evaluate((node) => node.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
