@@ -127,7 +127,13 @@ case "move-settings":
   else { fatalError("Missing System Settings window") }
   var original = CGPoint.zero
   var point = CGPoint(x: screen.visibleFrame.minX, y: screen.frame.maxY - screen.visibleFrame.maxY)
-  if args.count == 5 { point = CGPoint(x: Double(args[3])!, y: Double(args[4])!) }
+  if args[3] == "right" {
+    guard let settings = visibleWindows(args[2]).first(where: { $0.frame.width >= 500 && $0.frame.height >= 300 })
+    else { fatalError("Missing System Settings frame") }
+    point.x = screen.visibleFrame.maxX - settings.frame.width
+  } else if args[3] != "left" {
+    point = CGPoint(x: Double(args[3])!, y: Double(args[4])!)
+  }
   guard AXValueGetValue(position as! AXValue, .cgPoint, &original),
     let value = AXValueCreate(.cgPoint, &point),
     AXUIElementSetAttributeValue(window as! AXUIElement, kAXPositionAttribute as CFString, value) == .success
@@ -152,7 +158,7 @@ case "click-settings":
       }
     }
   }
-  fatalError("No exposed System Settings click point in \(args[4])")
+  fatalError("No exposed System Settings click point in \(args[4]): settings \(frame), QuickBar \(panels[0].frame)")
 case "click-panel":
   let panels = visibleWindows(args[2])
   guard panels.count == 1 else { fatalError("Expected one visible QA panel") }

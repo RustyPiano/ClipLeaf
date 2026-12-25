@@ -131,8 +131,9 @@ def main():
                 subprocess.run(['open', '-b', SETTINGS], check=True)
                 wait(lambda: front(SETTINGS) and ctl('settings-ready', SETTINGS).strip() == 'true',
                      'System Settings window did not appear in foreground')
-                original_position = ctl('move-settings', SETTINGS).split()
-                for region in ('content', 'sidebar'):
+                for region, side in (('content', 'right'), ('sidebar', 'left')):
+                    position = ctl('move-settings', SETTINGS, side).split()
+                    original_position = original_position or position
                     open_quickbar(SETTINGS)
                     ctl('click-settings', SETTINGS, QA, region)
                     check_dismissed(SETTINGS)
