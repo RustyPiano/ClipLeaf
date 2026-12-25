@@ -9,8 +9,7 @@ const zh = {
   shortcutFailed: '无法使用当前快捷键',
   changeShortcut: '更改快捷键',
   whatsNew: '新功能',
-  usageStats:
-    'ClipLeaf 现在每天发送一次应用版本、系统类型和是否首次使用，用于统计用户数。可在「关于」里关闭「发送使用统计」。',
+  usageStats: 'ClipLeaf 会匿名统计用户数，可在「关于」里关闭。',
   whatsNewTitle: 'ClipLeaf 3.0 新功能',
   features: [
     {
@@ -58,8 +57,7 @@ const en: typeof zh = {
   shortcutFailed: 'Shortcut unavailable',
   changeShortcut: 'Change shortcut',
   whatsNew: 'What’s new',
-  usageStats:
-    'ClipLeaf now sends the app version, system type, and whether it’s a first use once a day to count users. You can turn off “Share usage statistics” in About.',
+  usageStats: 'ClipLeaf counts users anonymously. You can turn this off in About.',
   whatsNewTitle: 'What’s new in ClipLeaf 3.0',
   features: [
     {

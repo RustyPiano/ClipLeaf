@@ -1,0 +1,9 @@
+[
+{{#each licenses}}
+  [{{json id}}, {{json text}}, [
+    {{#each used_by}}
+    [{{json crate.name}}, {{json crate.version}}, {{json crate.manifest_path}}, {{json crate.repository}}]{{#unless @last}},{{/unless}}
+    {{/each}}
+  ]]{{#unless @last}},{{/unless}}
+{{/each}}
+]

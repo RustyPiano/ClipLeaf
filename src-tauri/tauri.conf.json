@@ -41,6 +41,12 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "ClipLeaf",
+    "copyright": "Copyright © 2025–2026 RustyPiano",
+    "homepage": "https://clipleaf.app/",
+    "category": "Utility",
+    "shortDescription": "ClipLeaf lets you search, organize, and reuse your clipboard history.",
+    "resources": ["licenses/third-party.html"],
     "targets": "all",
     "createUpdaterArtifacts": true,
     "icon": [
@@ -59,6 +65,8 @@
         "upgradeCode": "37b0ab03-ac3b-5161-9116-4ffd3268dc29"
       },
       "nsis": {
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": false,
         "installerHooks": "./windows/hooks.nsh"
       }
     },

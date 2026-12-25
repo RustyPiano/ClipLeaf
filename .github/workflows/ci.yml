@@ -35,6 +35,18 @@ jobs:
       - name: release verification tests
         run: python3 -B -m unittest discover -s scripts -p 'test_verify_release.py' -v
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: verify bundled licenses
+        run: |
+          bun install --frozen-lockfile
+          bash scripts/third-party-licenses.sh
+          git show HEAD:src-tauri/licenses/third-party.html | cmp - src-tauri/licenses/third-party.html
+
   frontend:
     runs-on: ubuntu-latest
     steps:

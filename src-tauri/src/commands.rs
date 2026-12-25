@@ -1179,6 +1179,22 @@ pub async fn get_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Resu
 }
 
 #[tauri::command]
+pub async fn open_licenses(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let path = app
+        .path()
+        .resolve(
+            "licenses/third-party.html",
+            tauri::path::BaseDirectory::Resource,
+        )
+        .map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| format!("Failed to open third-party licenses: {e}"))
+}
+
+#[tauri::command]
 pub async fn open_log_folder(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
 

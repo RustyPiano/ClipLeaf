@@ -299,8 +299,7 @@ const zh = {
   emptyHistoryHint: '复制任意文字、图片或文件，它会出现在这里。',
   newVersionBadge: '新版本 {version}',
   shareUsageStats: '发送使用统计',
-  shareUsageStatsDesc:
-    '每天发送一次应用版本、系统类型和是否首次使用，用于统计用户数。不含剪贴板内容和设备标识。',
+  shareUsageStatsDesc: '匿名统计用户数，不含剪贴板内容。',
   autoCheckUpdates: '自动检查更新',
   autoCheckUpdatesDesc: '每天检查应用更新及链接清理规则。',
   downloadProgress: '正在下载 {percent}%',
@@ -670,8 +669,7 @@ const en: Translations = {
   emptyHistoryHint: 'Copy any text, image, or file and it shows up here.',
   newVersionBadge: 'Version {version} available',
   shareUsageStats: 'Share usage statistics',
-  shareUsageStatsDesc:
-    'Once a day, sends the app version, system type, and whether it’s a first use, to count users. No clipboard content or device identifiers.',
+  shareUsageStatsDesc: 'Counts users anonymously. No clipboard content is included.',
   autoCheckUpdates: 'Check for updates automatically',
   autoCheckUpdatesDesc: 'Check daily for app updates and link cleaning rules.',
   downloadProgress: 'Downloading {percent}%',

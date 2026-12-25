@@ -13,6 +13,7 @@
     ExternalLink,
   } from 'lucide-svelte';
   import WhatsNew from '$lib/components/WhatsNew.svelte';
+  import ReleaseNotes from './ReleaseNotes.svelte';
   import { settingsText } from '$lib/i18n/settings';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -32,6 +33,11 @@
   }: SettingsControls & { onOpenFeature: (feature: FeatureId) => void } = $props();
 
   const t = $derived(i18n.t);
+  const labels = $derived(settingsText[i18n.locale]);
+  const github = 'https://github.com/RustyPiano/ClipLeaf';
+  const privacyUrl = $derived(
+    i18n.locale === 'zh-CN' ? 'https://clipleaf.app/privacy/' : 'https://clipleaf.app/en/privacy/'
+  );
 
   let status = $state<UpdateInfo | null>(null);
   let checking = $state(false);
@@ -120,29 +126,38 @@
     }
   }
 
-  async function copyDiagnostics(feedback = false) {
+  async function copyDiagnostics() {
     try {
       const text = await invoke<string>('get_diagnostics');
       await invoke('copy_plain_text', { text });
       toastStore.add(t.diagnosticsCopied, 'success');
-      if (feedback) openGitHub('/issues/new');
     } catch (err) {
       toastStore.add(userError(err, 'operationFailed'), 'error');
     }
   }
 
-  async function openLogs() {
+  async function reportIssue() {
     try {
-      await invoke('open_log_folder');
+      const diagnostics = await invoke<string>('get_diagnostics');
+      const [version, system] = diagnostics.split('\n', 2);
+      const params = new URLSearchParams({
+        template: i18n.locale === 'zh-CN' ? 'bug-zh.yml' : 'bug-en.yml',
+        version: version.replace(/^ClipLeaf /, ''),
+        system: system.replace(/^OS: /, '').trim(),
+        diagnostics,
+      });
+      openUrl(`${github}/issues/new?${params}`);
     } catch (err) {
       toastStore.add(userError(err, 'operationFailed'), 'error');
     }
   }
 
-  function openGitHub(path = '') {
-    invoke('open_url', { url: 'https://github.com/RustyPiano/ClipLeaf' + path }).catch((error) =>
-      toastStore.add(userError(error), 'error')
-    );
+  function openUrl(url: string) {
+    invoke('open_url', { url }).catch((error) => toastStore.add(userError(error), 'error'));
+  }
+
+  function openLocal(command: 'open_log_folder' | 'open_licenses') {
+    invoke(command).catch((error) => toastStore.add(userError(error, 'operationFailed'), 'error'));
   }
 </script>
 
@@ -161,14 +176,33 @@
             </span>
           {/if}
         </div>
-        <p class="text-xs leading-snug text-muted-foreground">
-          {t.appTagline} ·
+        <p class="text-xs leading-snug text-muted-foreground">{t.appTagline}</p>
+        <p
+          class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs leading-snug text-muted-foreground"
+        >
           <button
             type="button"
             class="inline-flex items-center gap-0.5 hover:text-foreground hover:underline"
-            onclick={() => openGitHub()}
+            onclick={() => openUrl(github)}
           >
             GitHub <ExternalLink class="size-3" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            {@attach highlight(labels.privacyPolicy)}
+            class="inline-flex items-center gap-0.5 hover:text-foreground hover:underline"
+            onclick={() => openUrl(privacyUrl)}
+          >
+            {labels.privacyPolicy}
+            <ExternalLink class="size-3" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            {@attach highlight(labels.licenses)}
+            class="hover:text-foreground hover:underline"
+            onclick={() => openLocal('open_licenses')}
+          >
+            {labels.licenses}
           </button>
         </p>
       </div>
@@ -263,14 +297,13 @@
       </div>
     </div>
     {#if status?.available && status.body && !status.readyToRestart}
-      <div
-        transition:expand={{ animate: requested }}
-        class="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40"
-      >
-        <p class="mb-1 text-xs font-medium text-muted-foreground">{t.releaseNotes}</p>
-        <p class="whitespace-pre-wrap text-xs leading-relaxed text-foreground">
-          {status.body}
-        </p>
+      <div transition:expand={{ animate: requested }}>
+        <div
+          class="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40 px-3 py-2.5"
+        >
+          <p class="mb-1 text-xs font-medium text-muted-foreground">{t.releaseNotes}</p>
+          <ReleaseNotes body={status.body} {openUrl} />
+        </div>
       </div>
     {/if}
 
@@ -319,7 +352,7 @@
           size="sm"
           class="gap-1.5 rounded-lg"
           {@attach highlight(t.copyDiagnostics)}
-          onclick={() => copyDiagnostics()}
+          onclick={copyDiagnostics}
         >
           <ClipboardCopy class="h-3.5 w-3.5" aria-hidden="true" />{t.copyDiagnostics}
         </Button>
@@ -328,7 +361,7 @@
           size="sm"
           class="gap-1.5 rounded-lg"
           {@attach highlight(t.openLogs)}
-          onclick={openLogs}
+          onclick={() => openLocal('open_log_folder')}
         >
           <FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />{t.openLogs}
         </Button>
@@ -336,11 +369,11 @@
           variant="outline"
           size="sm"
           class="gap-1.5 rounded-lg"
-          {@attach highlight(settingsText[i18n.locale].feedback)}
-          onclick={() => copyDiagnostics(true)}
-          data-tip={settingsText[i18n.locale].feedbackHint}
+          {@attach highlight(labels.feedback)}
+          onclick={reportIssue}
+          data-tip={labels.feedbackHint}
         >
-          <ExternalLink class="size-3.5" aria-hidden="true" />{settingsText[i18n.locale].feedback}
+          <ExternalLink class="size-3.5" aria-hidden="true" />{labels.feedback}
         </Button>
       </div>
     </div>

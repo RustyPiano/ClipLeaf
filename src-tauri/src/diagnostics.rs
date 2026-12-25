@@ -67,7 +67,12 @@ pub fn report(
     settings: &crate::settings::Settings,
     usage: &crate::storage::StorageUsage,
 ) -> Result<String, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
     let log_dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    let log_dir = log_dir.strip_prefix(&home).map_or_else(
+        |_| log_dir.clone(),
+        |path| std::path::Path::new("~").join(path),
+    );
     Ok([
         format!("ClipLeaf {}", app.package_info().version),
         format!(

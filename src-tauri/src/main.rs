@@ -38,8 +38,8 @@ use commands::{
     get_diagnostics, get_image_qr, get_image_text, get_pinned_clips, get_recent_clips,
     get_settings, get_storage_usage, get_update_status, hide_quickbar, import_favorites,
     install_update, list_old_backups, migrate_data_location, move_pinned,
-    open_accessibility_settings, open_folder, open_log_folder, open_url, paste_clip, paste_clips,
-    reorder_pinned, restart_app, reveal_in_folder, search_clips, set_clip_label,
+    open_accessibility_settings, open_folder, open_licenses, open_log_folder, open_url, paste_clip,
+    paste_clips, reorder_pinned, restart_app, reveal_in_folder, search_clips, set_clip_label,
     set_quickbar_panel, show_quickbar, toggle_pin, undo_delete_clip, update_clip_content,
     update_settings,
 };
@@ -591,6 +591,7 @@ fn main() {
             export_favorites,
             import_favorites,
             get_diagnostics,
+            open_licenses,
             open_log_folder,
             disable_global_shortcut,
             enable_global_shortcut,

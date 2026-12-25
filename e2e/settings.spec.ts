@@ -93,7 +93,8 @@ useTauriMock('main', () => {
       return args.purpose === 'location' ? '/qa/new-data' : '/qa/favorites.json';
     if (cmd === 'export_favorites') return { exported: 3, skipped: 2 };
     if (cmd === 'count_expired_clips') return 2;
-    if (cmd === 'get_diagnostics') return 'ClipLeaf diagnostics';
+    if (cmd === 'get_diagnostics')
+      return 'ClipLeaf 2.5.3\nOS: macos aarch64 Version 27.3\nLog folder: /Users/A & B/Logs';
     if (cmd === 'get_storage_usage') {
       if (w.failUsage) throw new Error('storage unavailable');
       return structuredClone(w.storageUsage);
@@ -1065,7 +1066,9 @@ test('a reset confirmed while a save is in flight runs after it', async ({ page 
     .toEqual([false, true]);
 });
 
-test('About shares usage statistics by default and saves only that preference', async ({ page }) => {
+test('About shares usage statistics by default and saves only that preference', async ({
+  page,
+}) => {
   await openSettings(page);
   await page.getByRole('button', { name: 'About', exact: true }).click();
   const toggle = page.getByRole('switch', { name: 'Share usage statistics' });
@@ -1082,9 +1085,7 @@ test('About keeps updates beside the version and groups diagnostic actions', asy
   await page.getByRole('button', { name: 'About', exact: true }).click();
   const row = page.locator('.settings-shell main div:has(> img)').filter({ hasText: 'v2.5.3' });
   const github = row.getByRole('button', { name: 'GitHub' });
-  await expect(row.locator('p').filter({ has: page.getByText('GitHub') })).toContainText(
-    'Clipboard manager ·'
-  );
+  await expect(row.getByText('Clipboard manager', { exact: true })).toBeVisible();
   await github.click();
   await row.getByRole('button', { name: 'Check for updates' }).click();
   await expect(row.getByRole('button', { name: 'Checking' })).toBeDisabled();
@@ -1096,17 +1097,100 @@ test('About keeps updates beside the version and groups diagnostic actions', asy
   for (const name of ['Open log folder', 'Copy diagnostics']) {
     expect(await page.getByRole('button', { name }).getAttribute('class')).toBe(outline);
   }
-  await report.click();
-  expect((await calls(page, 'get_diagnostics', 'copy_plain_text', 'open_url')).slice(-3)).toEqual([
-    { cmd: 'get_diagnostics', args: {} },
-    { cmd: 'copy_plain_text', args: { text: 'ClipLeaf diagnostics' } },
-    { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf/issues/new' } },
-  ]);
-  expect((await calls(page, 'open_url')).map((call) => call.args.url)).toEqual([
-    'https://github.com/RustyPiano/ClipLeaf',
-    'https://github.com/RustyPiano/ClipLeaf/issues/new',
+  expect(await calls(page, 'open_url')).toEqual([
+    { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf' } },
   ]);
 });
+
+async function switchToChinese(page: Page) {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.settings.locale = 'zh-CN';
+    w.emitTestEvent('settings-changed');
+  });
+}
+
+test('About opens the localized issue form with diagnostics without copying', async ({ page }) => {
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const diagnostics =
+    'ClipLeaf 2.5.3\nOS: macos aarch64 Version 27.3\nLog folder: /Users/A & B/Logs';
+  async function checkForm(name: string, template: string) {
+    await page.getByRole('button', { name }).click();
+    const url = new URL((await calls(page, 'open_url')).at(-1)!.args.url);
+    expect(url.origin + url.pathname).toBe('https://github.com/RustyPiano/ClipLeaf/issues/new');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      template,
+      version: '2.5.3',
+      system: 'macos aarch64 Version 27.3',
+      diagnostics,
+    });
+  }
+  await checkForm('Report an issue', 'bug-en.yml');
+  await switchToChinese(page);
+  await checkForm('反馈问题', 'bug-zh.yml');
+  expect(await calls(page, 'copy_plain_text')).toEqual([]);
+  await page.getByRole('button', { name: '复制诊断信息' }).click();
+  expect(await calls(page, 'copy_plain_text')).toEqual([
+    { cmd: 'copy_plain_text', args: { text: diagnostics } },
+  ]);
+});
+
+test('About renders release notes in the current language', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.update = {
+      ...w.update,
+      available: true,
+      latestVersion: '3.0.0',
+      body: '## ClipLeaf v3.0.0\n\n### 改进\n\n- **搜索**\n\n---\n\n# ClipLeaf v3.0.0\n\n### Improvements\n\n- **Search** with `Ctrl+K`\n\n[Details](https://clipleaf.app/)',
+    };
+  });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const notes = page.getByText('Release Notes', { exact: true }).locator('..');
+  await expect(notes.getByRole('heading')).toHaveText('Improvements');
+  await expect(notes.locator('li strong')).toHaveText('Search');
+  await expect(notes.locator('code')).toHaveText('Ctrl+K');
+  await expect(notes).not.toContainText('搜索');
+  await notes.getByRole('button', { name: 'Details' }).click();
+  expect(await calls(page, 'open_url')).toEqual([
+    { cmd: 'open_url', args: { url: 'https://clipleaf.app/' } },
+  ]);
+  await switchToChinese(page);
+  const chinese = page.getByText('更新内容', { exact: true }).locator('..');
+  await expect(chinese.getByRole('heading')).toHaveText('改进');
+  await expect(chinese.locator('li strong')).toHaveText('搜索');
+  await expect(chinese).not.toContainText('Search');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitTestEvent('update-status', { ...w.update, body: '中文\n\nEnglish' });
+  });
+  await expect(chinese.locator(':scope > div > p')).toHaveText(['中文', 'English']);
+});
+
+for (const width of [510, 820]) {
+  test(`release notes push the About settings down smoothly at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width, height: 600 });
+    await openSettings(page);
+    await page.getByRole('button', { name: 'About', exact: true }).click();
+    await page.evaluate(() => {
+      const w = window as any;
+      w.update = {
+        ...w.update,
+        available: true,
+        latestVersion: '3.0.0',
+        body: '### New\n\n- One\n- Two\n- Three\n- Four\n- Five\n- Six\n- Seven\n- Eight',
+      };
+    });
+    await page.getByRole('button', { name: 'Check for updates' }).click();
+    const film = await record(page, { below: 'label:has(#auto-check-updates)' }, () =>
+      page.evaluate(() => (window as any).finishCheck())
+    );
+    expectMotion(film, { below: 'smooth' });
+  });
+}
 
 test('an installed update keeps the restart button after switching tabs', async ({ page }) => {
   await page.addInitScript(() => {

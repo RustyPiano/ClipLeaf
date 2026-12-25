@@ -52,6 +52,7 @@ bun tauri build --bundles app --config '{"productName":"ClipLeaf QA","identifier
 - Read the related decision in `docs/adr/` before changing clipboard capture, pasting, the database, window behavior or releases. Update it if the decision changes.
 - Keep code free of comments and record non-obvious reasons in `docs/adr/` ([ADR 0001](docs/adr/0001-no-code-comments.md)).
 - Types shared by Rust and TypeScript are generated into `src/lib/bindings/` by `cargo test`. Commit the result.
+- After changing dependencies, run `scripts/third-party-licenses.sh` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) 0.9.3 and commit the result.
 - Return errors where they happen. Do not switch silently to another path or format.
 - Use [Conventional Commits](https://www.conventionalcommits.org/), such as `fix: keep the selection after deleting a clip`.
 
