@@ -2,7 +2,7 @@ import './app.css';
 import { mount } from 'svelte';
 import App from './routes/+page.svelte';
 
-const textInputTypes = new Set(['text', 'search', 'email', 'url', 'tel', 'password']);
+const textInputTypes = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
 
 window.addEventListener('contextmenu', (event) => {
   const { target, clientX, clientY } = event;
