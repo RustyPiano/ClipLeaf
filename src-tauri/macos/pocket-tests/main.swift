@@ -107,6 +107,13 @@ enum SelfTest {
         var detector = PocketShakeDetector()
         let path = (0..<60).map { CGPoint(x: 500, y: 900 - 8 * CGFloat($0)) } + wave(80, strokes: 5).map { CGPoint(x: 500 + $0, y: 420) }
         check(path.enumerated().contains { detector.feed($1, at: Double($0) * 0.011) }, "shake fires after dragging down")
+        detector.reset()
+        func shakes(from start: Double) -> Int {
+            wave(300, strokes: 15).enumerated().filter { detector.feed(CGPoint(x: $1, y: $1 * 0.4), at: start + Double($0) * 0.0125) }.count
+        }
+        check(shakes(from: 0) == 1, "a long shake fires once")
+        check(shakes(from: 1.8) == 0, "shaking on without a rest stays quiet")
+        check(shakes(from: 4.5) == 1, "shake fires again after a rest")
         check(!fires(wave(80, strokes: 4), step: 0.06), "slow movement stays quiet")
         check(!fires(wave(15, strokes: 8), step: 0.011), "jitter stays quiet")
         check(!fires((0..<200).map { CGFloat($0) * 9 }, step: 0.011), "straight drag stays quiet")

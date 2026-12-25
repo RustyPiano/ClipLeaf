@@ -9,6 +9,7 @@ struct PocketShakeDetector {
     private var last: CGPoint?
     private var headings: [CGVector] = []
     private var reversals: [TimeInterval] = []
+    private var firedShakeTurn: TimeInterval?
     private(set) var samples = 0
 
     mutating func reset() { self = PocketShakeDetector() }
@@ -26,9 +27,15 @@ struct PocketShakeDetector {
         let turned = headings.contains { $0.dx * heading.dx + $0.dy * heading.dy < Self.turnCosine }
         headings = turned ? [heading] : headings.suffix(1) + [heading]
         guard turned else { return false }
+        if let turn = firedShakeTurn, time - turn <= Self.window {
+            firedShakeTurn = time
+            return false
+        }
+        firedShakeTurn = nil
         reversals = reversals.filter { time - $0 <= Self.window } + [time]
         guard reversals.count >= Self.reversalsNeeded else { return false }
         reversals = []
+        firedShakeTurn = time
         return true
     }
 }

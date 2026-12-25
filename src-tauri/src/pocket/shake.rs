@@ -3,6 +3,7 @@ pub struct ShakeDetector {
     last: Option<(f64, f64)>,
     headings: Vec<(f64, f64)>,
     turns: Vec<f64>,
+    fired_shake_turn: Option<f64>,
 }
 
 impl ShakeDetector {
@@ -36,12 +37,21 @@ impl ShakeDetector {
         if !turned {
             return false;
         }
+        if self
+            .fired_shake_turn
+            .is_some_and(|turn| time - turn <= Self::WINDOW)
+        {
+            self.fired_shake_turn = Some(time);
+            return false;
+        }
+        self.fired_shake_turn = None;
         self.turns.retain(|old| time - old <= Self::WINDOW);
         self.turns.push(time);
         if self.turns.len() < Self::TURNS {
             return false;
         }
         self.turns.clear();
+        self.fired_shake_turn = Some(time);
         true
     }
 }
@@ -50,24 +60,32 @@ impl ShakeDetector {
 mod tests {
     use super::*;
 
-    fn stroke(points: &[(f64, f64)], seconds: f64) -> bool {
-        let mut detector = ShakeDetector::default();
-        let mut time = 0.0;
-        let mut shaken = false;
+    fn shakes(
+        detector: &mut ShakeDetector,
+        points: &[(f64, f64)],
+        from: f64,
+        seconds: f64,
+    ) -> usize {
+        let mut time = from;
+        let mut count = 0;
         for pair in points.windows(2) {
             for step in 1..=8 {
                 let part = f64::from(step) / 8.0;
                 time += seconds / 8.0;
-                shaken |= detector.feed(
+                count += usize::from(detector.feed(
                     (
                         pair[0].0 + (pair[1].0 - pair[0].0) * part,
                         pair[0].1 + (pair[1].1 - pair[0].1) * part,
                     ),
                     time,
-                );
+                ));
             }
         }
-        shaken
+        count
+    }
+
+    fn stroke(points: &[(f64, f64)], seconds: f64) -> bool {
+        shakes(&mut ShakeDetector::default(), points, 0.0, seconds) > 0
     }
 
     #[test]
@@ -78,6 +96,15 @@ mod tests {
                 0.1
             ));
         }
+    }
+
+    #[test]
+    fn one_shake_counts_once_until_the_hand_rests() {
+        let shaking = [(0.0, 0.0), (300.0, 120.0)].repeat(8);
+        let mut detector = ShakeDetector::default();
+        assert_eq!(shakes(&mut detector, &shaking, 0.0, 0.1), 1);
+        assert_eq!(shakes(&mut detector, &shaking, 1.7, 0.1), 0);
+        assert_eq!(shakes(&mut detector, &shaking, 4.5, 0.1), 1);
     }
 
     #[test]
