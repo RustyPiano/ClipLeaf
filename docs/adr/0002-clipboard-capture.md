@@ -17,6 +17,7 @@ macOS 上，Chrome 复制大图时先清空剪贴板，再编码并写入 PNG。
 - macOS 每次读取前也检查隐私标记。前后任一次命中隐私过滤就停止采集，来源网址取最后一次读取的值。
 - 等待后采集的文件、文本和图片都用首次发现变化的时刻作为复制时间。来源应用取当时的前台应用，排除检查保留那次轮询两端的应用。等待期间仅在确认编号未变时更新 `last_poll`，为下一次复制保留准确的[同步时间区间](0030-device-sync.md)。
 - `clipboard::start_monitor` 把 `Master::new` 的错误返回给调用方。`run()` 只在系统剪贴板不可用时返回错误，这时应用无法工作，监听线程直接 panic。
+- clipboard-master 在 Linux 上只认 `XDG_SESSION_TYPE` 为 `x11` 或 `wayland`，用 `startx` 或部分窗口管理器启动时该变量缺失或为 `tty`，监听会创建失败。`main` 在启动线程前补上：有 `WAYLAND_DISPLAY` 时设为 `wayland`，否则设为 `x11`。
 - 在同一对剪贴板序号之间读取系统隐私标记、来源网页和内容。序号变化就放弃，避免串到下一次复制。来源网址只接受不超过 8192 字节的 HTTP(S) 链接，读不到就留空。
 - Windows 优先读取 `Chromium internal source URL` 中以 NUL 结尾的 UTF-8 网址，缺失时再读 CF_HTML 头部的 `SourceURL`。HTML 片段统一由 arboard 读取，避免重复解析。
 - X11 用常驻 XFixes 连接统计所有者变化，每次读取前先做一次往返请求。同一应用再次复制也会重新设置所有者。采集线程另用一条常驻连接，复用探测窗口和原子。查询前排空残留事件，读完删除属性，超时、拒绝或收到 INCR 时换用新窗口，避免错收迟到的回应。连接出错时返回错误，下次采集重新连接。隐私标记和来源网页共用一次 TARGETS 查询，`x-kde-passwordManagerHint=secret` 表示密码。

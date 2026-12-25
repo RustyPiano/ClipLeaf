@@ -273,6 +273,15 @@ fn spawn_fatal_alert(app: &tauri::AppHandle, message: String) {
 fn main() {
     diagnostics::install_panic_hook();
 
+    #[cfg(target_os = "linux")]
+    if !matches!(
+        std::env::var("XDG_SESSION_TYPE").as_deref(),
+        Ok("x11" | "wayland")
+    ) {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        std::env::set_var("XDG_SESSION_TYPE", if wayland { "wayland" } else { "x11" });
+    }
+
     #[cfg(target_os = "macos")]
     match identity::relaunch_from_renamed_bundle() {
         Ok(true) => return,
