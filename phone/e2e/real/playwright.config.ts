@@ -7,7 +7,7 @@ export default defineConfig({
   timeout: 360000,
   expect: { timeout: 30000 },
   use: {
-    baseURL: 'http://127.0.0.1:4186/ClipLeaf/',
+    baseURL: 'http://127.0.0.1:4186/m/',
     viewport: { width: 390, height: 844 },
     locale: 'en-US',
     userAgent:
@@ -19,6 +19,6 @@ export default defineConfig({
   ],
   webServer: {
     command: 'node serve.mjs',
-    url: 'http://127.0.0.1:4186/ClipLeaf/',
+    url: 'http://127.0.0.1:4186/m/',
   },
 });

@@ -6,7 +6,7 @@
 
 电脑同步的 endpoint 使用长期设备密钥，只接收同步协议。每次打开手机二维码时单独创建临时 iroh endpoint，使用 Minimal 配置和 `clipleaf/phone/1`，不注册地址查询服务，不广播局域网发现。每次扫码会话都独立探测中转，优先选自建中转，不可用时选最先响应的公共中转。等中转在线后再显示二维码。关闭二维码、结束会话或退出应用时关闭临时 endpoint，不影响电脑同步。
 
-二维码是 `https://clipleaf.app/m/#<连接信息>`。GitHub Pages 托管 `phone/dist`，网址转发须保留片段。片段不随网页 HTTP 请求发送。连接信息使用无填充 base64url，按顺序编码下列字段。
+二维码是 `https://clipleaf.app/m/#<连接信息>`。`phone.yml` 在测试通过后将 `phone/dist` 发布到 `phone-dist` 分支，通过 `VERCEL_DEPLOY_HOOK` 触发官网构建。Vercel 将手机网页与官网一起部署，直接从 `/m/` 提供静态文件。片段不随网页 HTTP 请求发送。连接信息使用无填充 base64url，按顺序编码下列字段。
 
 | 字节 | 内容 |
 | --- | --- |
