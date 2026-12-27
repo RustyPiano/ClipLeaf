@@ -150,22 +150,23 @@ def main():
                  'Ordinary paste did not resume after the sequence')
             results.append({'pasteSequence': True, 'ordinaryPasteRestored': True})
 
-            rich = f'{marker} Rich Bold 789'
-            ctl('copy-rtf', rich)
-            wait(lambda: captured(rich), 'RTF text was not captured')
-            distractor = f'{marker}_after_rtf'
-            ctl('copy', distractor)
-            wait(lambda: captured(distractor), 'RTF test distractor missing')
-            ctl('key', TARGET, 0, 'cmd')
-            open_quickbar_over(TARGET)
-            ctl('key', QA, 125)
             modifiers = [] if settings.get('pasteFormat', 'original') == 'original' else ['alt']
-            ctl('key', QA, 36, *modifiers)
-            wait(lambda: front(TARGET), 'RTF paste did not restore TextEdit focus')
-            wait(lambda: ctl('read-receiver', receiver.name) == rich, 'RTF text changed during paste')
-            ctl('key', TARGET, 1, 'cmd')
-            wait(lambda: ctl('check-rtf', receiver, rich).strip() == 'true', 'TextEdit lost the bold range')
-            results.append({'richTextPaste': True})
+            for index, sample in enumerate(('Rich Bold 789', '第一行\nRich Bold 789', 'Rich Bold 789\n')):
+                rich = f'{marker}_{index} {sample}'
+                ctl('copy-rtf', rich)
+                wait(lambda: captured(rich), 'RTF text was not captured')
+                distractor = f'{marker}_after_rtf_{index}'
+                ctl('copy', distractor)
+                wait(lambda: captured(distractor), 'RTF test distractor missing')
+                ctl('key', TARGET, 0, 'cmd')
+                open_quickbar_over(TARGET)
+                ctl('key', QA, 125)
+                ctl('key', QA, 36, *modifiers)
+                wait(lambda: front(TARGET), 'RTF paste did not restore TextEdit focus')
+                wait(lambda: ctl('read-receiver', receiver.name) == rich, f'RTF text changed for {sample!r}')
+                ctl('key', TARGET, 1, 'cmd')
+                wait(lambda: ctl('check-rtf', receiver, rich).strip() == 'true', f'Bold range lost for {sample!r}')
+                results.append({'richTextPaste': True, 'sample': sample})
 
         for index in range(0 if storage_only else 4):
             paths = [work / f'文件 {index}.txt', work / f'item-{index}.txt']

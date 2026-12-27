@@ -9,7 +9,7 @@
 ## 决定
 
 - `clipboard::read_clipboard_snapshot` 每次变化只读取一个代表格式，优先级为 Files > Text（附带可选 HTML）> Image。图片解码要复制整张位图，只在没有文件和文本时才尝试。
-- macOS 上，TextEdit 等应用可能只提供纯文本和 RTF。缺少 HTML 时，监听线程用 AppKit 读取大小未超过 `max_text_bytes` 的 RTF。只有正文与纯文本一致时才导出带内联样式的 HTML 片段，沿用 HTML 的大小限制和隐私过滤。粘贴时由 arboard 添加 HTML 文档外层标签。
+- macOS 上，TextEdit 等应用可能只提供纯文本和 RTF。缺少 HTML 时，监听线程用 AppKit 读取大小未超过 `max_text_bytes` 的 RTF。只有正文与纯文本一致时才导出带内联样式的 HTML 片段，沿用 HTML 的大小限制和隐私过滤。若原文末尾没有换行，将 AppKit 导出的最后一个 `p` 改为 `span`，避免 TextEdit 粘贴时多出换行。粘贴时由 arboard 添加 HTML 文档外层标签。
 - `clipboard::start_monitor` 把监听器初始化错误返回给调用方。运行期间若监听器因系统剪贴板不可用而停止，监听线程直接 panic。
 - Linux 根据 `XDG_SESSION_TYPE` 选择监听方式。变量缺失或值不受支持时，`main` 根据是否设置了 `WAYLAND_DISPLAY` 选择 `wayland` 或 `x11`。
 - 采集前记下剪贴板序号。开启“忽略密码类剪贴板”时，拿不到序号、任一次命中隐私标记或无法核实标记，都放弃本次采集。读完再核对序号，防止把上一次复制的标记用于新内容。

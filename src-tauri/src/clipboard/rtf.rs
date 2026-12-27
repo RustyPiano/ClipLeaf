@@ -56,8 +56,21 @@ fn to_html(data: &NSData, text: &str) -> Option<String> {
     let html = unsafe { rich.dataFromRange_documentAttributes_error(range, &attributes) }
         .inspect_err(|error| log::warn!("Clipboard: RTF export failed ({})", error.code()))
         .ok()?;
-    String::from_utf8(html.to_vec())
+    let html = String::from_utf8(html.to_vec())
         .inspect_err(|_| log::warn!("Clipboard: invalid UTF-8 in exported HTML"))
         .ok()
-        .filter(|html| !html.is_empty())
+        .filter(|html| !html.is_empty())?;
+    if text.ends_with(['\n', '\r', '\u{2029}']) {
+        return Some(html);
+    }
+    let last_paragraph = html
+        .trim_end()
+        .strip_suffix("</p>")
+        .and_then(|body| body.rsplit_once("<p"));
+    match last_paragraph {
+        Some((before, paragraph)) if paragraph.starts_with([' ', '>']) => {
+            Some(format!("{before}<span{paragraph}</span>"))
+        }
+        _ => Some(html),
+    }
 }
