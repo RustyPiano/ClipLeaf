@@ -670,7 +670,8 @@ const en: Translations = {
   emptyHistoryHint: 'Copy any text, image, or file and it shows up here.',
   newVersionBadge: 'Version {version} available',
   shareUsageStats: 'Share usage statistics',
-  shareUsageStatsDesc: 'Daily totals for versions, features, announcements and errors. No clipboard content, search terms or device IDs.',
+  shareUsageStatsDesc:
+    'Daily totals for versions, features, announcements and errors. No clipboard content, search terms or device IDs.',
   autoCheckUpdates: 'Check for updates automatically',
   autoCheckUpdatesDesc:
     'Check daily for app updates, link cleaning rules, announcements and feature availability.',

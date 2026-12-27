@@ -57,7 +57,8 @@ const en: typeof zh = {
   shortcutFailed: 'Shortcut unavailable',
   changeShortcut: 'Change shortcut',
   whatsNew: 'What’s new',
-  usageStats: 'ClipLeaf sends anonymous usage and error statistics daily. You can turn this off in About.',
+  usageStats:
+    'ClipLeaf sends anonymous usage and error statistics daily. You can turn this off in About.',
   whatsNewTitle: 'What’s new in ClipLeaf 3.0',
   features: [
     {
