@@ -21,6 +21,7 @@ mod shortcuts;
 mod storage;
 mod tray;
 mod updates;
+mod usage;
 mod window;
 
 use commands::{
@@ -373,6 +374,10 @@ fn main() {
                 remote_config: Mutex::new(remote_config::load(app.handle())),
             });
 
+            if let Err(e) = usage::start(app.handle()) {
+                log::warn!("Could not start usage statistics: {e}");
+            }
+
             if let Err(e) = window::setup_windows(app.handle()) {
                 log::error!("Failed to set up QuickBar windows: {}", e);
             }
@@ -471,6 +476,7 @@ fn main() {
             batch_delete_clips,
             get_settings,
             update_settings,
+            usage::record_usage,
             check_clipboard_permission,
             check_accessibility_permission,
             open_accessibility_settings,

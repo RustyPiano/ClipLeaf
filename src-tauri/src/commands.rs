@@ -433,6 +433,7 @@ pub async fn create_pinned_clip(
     })
     .await?;
 
+    crate::usage::record(&app, crate::usage::Metric::Favorite);
     update_tray_menu(&app);
     Ok(FrontendClipItem::from_preview(preview))
 }
@@ -458,6 +459,9 @@ pub async fn batch_toggle_pin(
     .await?;
 
     crate::clipboard::emit_history_trimmed(&app, removed);
+    if changed > 0 && is_pinned {
+        crate::usage::record(&app, crate::usage::Metric::Favorite);
+    }
     update_tray_menu(&app);
     Ok(changed)
 }

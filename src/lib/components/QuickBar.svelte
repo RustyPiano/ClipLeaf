@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { recordUsage } from '$lib/usage';
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
   import Announcement from './Announcement.svelte';
   import ClipMenu from './ClipMenu.svelte';
-  import { getAbortSignal, onMount, tick } from 'svelte';
+  import { getAbortSignal, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
@@ -537,6 +538,24 @@
     }
   }
 
+  const visibleQuery = $derived(quickbarOpen ? clipboardStore.activeSearchQuery : '');
+  $effect(() => {
+    if (!visibleQuery) return;
+    untrack(() => {
+      if (!clipboardStore.searchError)
+        recordUsage(clipboardStore.searchResults.length ? 'search' : 'emptySearch');
+    });
+  });
+
+  const previewImage = $derived(
+    quickbarOpen && showPreview && selectedItem?.contentType === 'image' ? selectedItem.id : null
+  );
+  $effect(() => {
+    if (!previewImage) return;
+    const timer = setTimeout(() => recordUsage('imagePreview'), 200);
+    return () => clearTimeout(timer);
+  });
+
   onMount(() => {
     document.documentElement.classList.add('quickbar-window');
     void clipboardStore.initialize().then(() => {
@@ -703,7 +722,11 @@
   />
 
   {#if !onboardingOpen && !clipboardStore.capturePaused}
-    <Announcement quickbar notice={clipboardStore.update?.config?.announcement} />
+    <Announcement
+      quickbar
+      active={quickbarOpen && !menu && !actionsOpen && !newsOpen && !confirmStore.open}
+      notices={clipboardStore.update?.config?.announcements}
+    />
   {/if}
   {#if clipboardStore.capturePaused}
     <div

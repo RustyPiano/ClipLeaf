@@ -20,6 +20,7 @@
   const t = $derived(i18n.t);
 
   let status = $state<UpdateInfo | null>(null);
+  let settingsHidden = $state(false);
   let checking = $state(false);
   let installRequested = $state(false);
   const progress = $derived(status?.progress);
@@ -34,6 +35,7 @@
     const unlisteners: (() => void)[] = [];
     let disposed = false;
     const subscriptions = [
+      listen('settings-hidden', () => (settingsHidden = true)),
       listen<UpdateInfo>('update-status', (event) => {
         status = event.payload;
         message = '';
@@ -121,6 +123,8 @@
   }
 </script>
 
+<svelte:window onfocus={() => (settingsHidden = false)} />
+
 <div class="space-y-6">
   <h2 class="text-lg font-semibold">{t.settingsAbout}</h2>
 
@@ -139,7 +143,7 @@
       </div>
     </div>
 
-    <Announcement notice={status?.config?.announcement} />
+    <Announcement active={!settingsHidden} notices={status?.config?.announcements} />
 
     <div class="space-y-3 border-t border-border pt-5">
       {#if status?.available && status.latestVersion && !status.readyToRestart}
@@ -226,6 +230,16 @@
         <p class="text-xs text-muted-foreground">{t.autoCheckUpdatesDesc}</p>
       </div>
       <Switch id="auto-check-updates" bind:checked={settings.autoCheckUpdates} />
+    </div>
+
+    <div class="flex items-center justify-between gap-4 border-t border-border pt-5">
+      <div class="space-y-0.5">
+        <label for="share-usage-stats" class="cursor-pointer text-sm font-medium">
+          {t.shareUsageStats}
+        </label>
+        <p class="text-xs text-muted-foreground">{t.shareUsageStatsDesc}</p>
+      </div>
+      <Switch id="share-usage-stats" bind:checked={settings.shareUsageStats} />
     </div>
   </Card>
 

@@ -432,6 +432,7 @@ impl ClipboardHandler for Handler {
     }
 
     fn on_clipboard_error(&mut self, error: std::io::Error) -> CallbackResult {
+        crate::usage::record(&self.app_handle, crate::usage::Metric::CaptureFailed);
         log::error!("Clipboard error: {:?}", error.kind());
         CallbackResult::Next
     }
@@ -692,6 +693,7 @@ fn save_to_storage(app_handle: &AppHandle, item: ClipItem, generation: u64) -> b
             true
         }
         Err(e) => {
+            crate::usage::record(app_handle, crate::usage::Metric::CaptureFailed);
             log::error!("Failed to save clipboard item: {}", e);
             false
         }

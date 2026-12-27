@@ -117,6 +117,7 @@ pub fn show_quickbar_with_panel(
     panel_store: &QuickBarPanelStore,
     panel: QuickBarPanel,
 ) -> Result<(), String> {
+    let started = std::time::Instant::now();
     app.state::<crate::AppState>().sequence.cancel();
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
@@ -133,6 +134,7 @@ pub fn show_quickbar_with_panel(
         invalidate_panel_shadow(&quickbar);
     }
     *panel_store.lock().unwrap() = panel;
+    crate::usage::opened(app, started.elapsed());
     app.emit("quickbar-opened", serde_json::json!({ "panel": panel }))
         .map_err(to_string)
 }

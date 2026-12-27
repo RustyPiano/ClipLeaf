@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_store::StoreExt;
 
 const DEFAULT_LOCALE: &str = "zh-CN";
+pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+V";
 const SETTINGS_KEY: &str = "settings";
 const SETTINGS_FILE: &str = "settings.json";
 
@@ -89,6 +90,7 @@ pub struct Settings {
     pub capture_paused: bool,
     pub onboarding_completed: bool,
     pub auto_check_updates: bool,
+    pub share_usage_stats: bool,
     pub tray_click_opens_quickbar: bool,
     pub clean_tracking_links: bool,
     pub tracking_excluded_domains: Vec<String>,
@@ -97,7 +99,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            global_shortcut: "CommandOrControl+Shift+V".to_string(),
+            global_shortcut: DEFAULT_SHORTCUT.to_string(),
             auto_paste: true,
             paste_format: PASTE_FORMATS[0].to_string(),
             ignore_concealed: true,
@@ -119,6 +121,7 @@ impl Default for Settings {
             capture_paused: false,
             onboarding_completed: true,
             auto_check_updates: true,
+            share_usage_stats: true,
             tray_click_opens_quickbar: false,
             clean_tracking_links: false,
             tracking_excluded_domains: Vec::new(),
@@ -382,6 +385,9 @@ impl SettingsManager {
             matches!(&result, Ok((settings, true)) if !settings.onboarding_completed);
         self.apply_load_result(result.map(|(settings, _)| settings))?;
         if first_launch {
+            if let Err(e) = crate::usage::mark_new_install(app) {
+                log::warn!("Failed to record new installation: {e}");
+            }
             if let Err(e) = self.save(app, &self.get()) {
                 log::error!("Failed to record the first launch: {e}");
             }
@@ -396,7 +402,9 @@ impl SettingsManager {
                 Ok(())
             }
             Err(error) => {
-                self.settings.lock().unwrap().capture_paused = true;
+                let mut settings = self.settings.lock().unwrap();
+                settings.capture_paused = true;
+                settings.share_usage_stats = false;
                 Err(error)
             }
         }
@@ -473,6 +481,7 @@ mod tests {
             .apply_load_result(Err("unreadable settings".into()))
             .is_err());
         assert!(manager.get().capture_paused);
+        assert!(!manager.get().share_usage_stats);
         assert_eq!(manager.get().ignored_apps, ["Private App"]);
         manager.apply_load_result(Ok(Settings::default())).unwrap();
         assert!(!manager.get().capture_paused);

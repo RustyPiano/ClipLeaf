@@ -167,6 +167,7 @@ pub async fn use_clips(
     .map_err(|e| e.to_string())??;
 
     let marker = state.last_copied_by_us.clone();
+    let image = simulate && items.len() == 1 && items[0].content_type == ContentType::Image;
     let rules = state.link_rules.lock().unwrap().clone();
     let cache_dir = if action == ClipAction::WithoutLocation {
         Some(
@@ -236,6 +237,9 @@ pub async fn use_clips(
     .map_err(|error| error.to_string())??;
 
     let outcome = finish_copy(app, state, simulate, hide, foreground).await;
+    if image && outcome == UseOutcome::PasteRequested {
+        crate::usage::record(app, crate::usage::Metric::ImagePaste);
+    }
     let storage = state.storage.clone();
     let timestamp = crate::storage::current_timestamp();
     match tauri::async_runtime::spawn_blocking(move || {
@@ -353,8 +357,10 @@ async fn finish_copy(
     }
     .await;
     let outcome = use_outcome(simulate, action);
+    crate::usage::used(app, outcome, !state.sequence.active());
     #[cfg(target_os = "macos")]
     if outcome == UseOutcome::CopiedOnly && route == Some(PasteRoute::Denied) {
+        crate::usage::record(app, crate::usage::Metric::PermissionFailed);
         crate::accessibility::guide_reauthorization(app);
         return outcome;
     }

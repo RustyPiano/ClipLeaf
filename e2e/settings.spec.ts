@@ -28,6 +28,7 @@ useTauriMock('settings', () => {
     capturePaused: true,
     onboardingCompleted: true,
     autoCheckUpdates: true,
+    shareUsageStats: true,
     trayClickOpensQuickbar: false,
     cleanTrackingLinks: false,
     trackingExcludedDomains: [],
@@ -473,6 +474,18 @@ test('a reset confirmed while a save is in flight runs after it', async ({ page 
     .toEqual([false, true]);
 });
 
+test('usage statistics can be disabled without turning off update checks', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: 'Share usage statistics' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect
+    .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings.shareUsageStats)
+    .toBe(false);
+  await expect(page.locator('#auto-check-updates')).toBeChecked();
+});
+
 test('About removes expired announcements while the page stays open', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'About', exact: true }).click();
@@ -480,18 +493,39 @@ test('About removes expired announcements while the page stays open', async ({ p
   await page.clock.install();
   await page.evaluate(() => {
     const w = window as any;
-    const announcement = {
-      id: 'news',
-      rollout: 100,
-      title: { en: 'Service notice', 'zh-CN': '服务公告' },
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    };
-    w.emitTestEvent('update-status', { ...w.update, config: { announcement } });
+    const announcements = [
+      {
+        id: 'news',
+        rollout: 100,
+        title: { en: 'Service notice', 'zh-CN': '服务公告' },
+        startsAt: new Date(Date.now() + 30_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+      { id: 'general', rollout: 100, title: { en: 'General notice', 'zh-CN': '普通公告' } },
+    ];
+    const config = { announcements, features: { phoneLink: false, deviceSync: false } };
+    w.emitTestEvent('update-status', { ...w.update, config });
   });
   const notice = page.getByText('Service notice');
-  await expect(notice).toBeVisible();
-  await page.clock.fastForward(61_000);
+  const general = page.getByText('General notice');
+  const shown = async () =>
+    (await calls(page, 'record_usage'))
+      .filter(({ args }) => args.event === 'noticeShown')
+      .map(({ args }) => args.id);
+  await expect(general).toBeVisible();
+  await expect.poll(shown).toEqual(['general']);
   await expect(notice).toHaveCount(0);
+  await page.clock.fastForward(31_000);
+  await expect(notice).toBeVisible();
+  await expect(general).toHaveCount(0);
+  await expect.poll(shown).toEqual(['general', 'news']);
+  await page.clock.fastForward(30_000);
+  await expect(notice).toHaveCount(0);
+  await expect(general).toBeVisible();
+  await page.evaluate(() => (window as any).emitTestEvent('settings-hidden'));
+  await expect(general).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(general).toBeVisible();
 });
 
 test('an installed update keeps the restart button after switching tabs', async ({ page }) => {

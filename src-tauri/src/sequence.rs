@@ -210,6 +210,7 @@ pub async fn start_paste_sequence(
         panel.hide().map_err(|e| e.to_string())?;
         return Err(error);
     }
+    crate::usage::record(&app, crate::usage::Metric::Sequence);
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let mut used = false;

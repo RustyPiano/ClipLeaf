@@ -119,6 +119,7 @@
         </li>
       {/if}
     </ol>
+    <p class="mt-4 text-xs text-muted-foreground">{t.usageStats}</p>
 
     <Button
       id={ONBOARDING_START_ID}

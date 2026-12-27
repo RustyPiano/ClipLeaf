@@ -30,7 +30,7 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 - **Paste multiple clips** — Select clips to merge them, or choose “Paste in order” and press `⌘V` or `Ctrl+V` in each field. A floating panel shows the next clip and your progress.
 - **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links or shows them as QR codes, reads QR codes in images, reveals files in Finder/Explorer, and displays source-app icons on macOS—click one to see only what that app copied.
 - **Three crafted themes & tray access** — Paper (light), Ink (dark), and Petal themes that follow your system, compact single-column or split preview layouts, plus a menu bar / tray menu for quick copy-only access. You can also set a click on the icon to open QuickBar.
-- **Offline by design, private by default** — No account, no tracking. Your clipboard history stays on your computer. ClipLeaf skips clips marked as sensitive and filters common private keys and API tokens. Photos can be copied without their location, and copied links can have tracking parameters removed.
+- **Offline by design, private by default** — No account required. Your clipboard history stays on your computer. You can turn off [anonymous usage statistics](https://clipleaf.app/en/privacy/) in Settings → About. ClipLeaf skips clips marked as sensitive and filters common private keys and API tokens. Photos can be copied without their location, and copied links can have tracking parameters removed.
 
 <details>
 <summary>More built-in conveniences</summary>
