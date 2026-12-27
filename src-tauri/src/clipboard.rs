@@ -11,6 +11,9 @@ use uuid::Uuid;
 use crate::storage::{encode_file_paths, ClipItem, ContentType, CopyMarker};
 use crate::{paste::CopyWrite, settings::Settings, AppState};
 
+#[cfg(target_os = "macos")]
+mod rtf;
+
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 struct Handler {
@@ -440,6 +443,8 @@ impl ClipboardHandler for Handler {
         };
 
         #[cfg(target_os = "macos")]
+        let max_text_bytes = settings.max_text_bytes;
+        #[cfg(target_os = "macos")]
         let mut settings = settings;
         #[cfg(target_os = "macos")]
         let Some((snapshot, mut source)) = wait_for_clipboard_content(
@@ -448,7 +453,13 @@ impl ClipboardHandler for Handler {
                 if !settled(pasteboard_shape, std::thread::sleep) {
                     return Ok(None);
                 }
-                read_clipboard_snapshot(&mut clipboard)
+                let mut snapshot = read_clipboard_snapshot(&mut clipboard)?;
+                if let Some(ClipboardSnapshot::Text { text, html }) = &mut snapshot {
+                    if html.is_none() && !is_excluded {
+                        *html = rtf::clipboard_html(text, max_text_bytes);
+                    }
+                }
+                Ok(snapshot)
             },
             || {
                 settings = state.settings.get();
