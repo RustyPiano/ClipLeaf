@@ -563,6 +563,8 @@ fn main() {
             window::sequence_pointer_inside,
             window::set_window_held,
             window::set_quickbar_keep_open,
+            window::placement::start_quickbar_drag,
+            window::placement::reset_quickbar_position,
             window::quickbar_target_name,
             window::request_quickbar_focus,
             window::set_quickbar_search_focus,
@@ -624,9 +626,11 @@ fn main() {
                     state.sync.shutdown();
                 }
             }
-            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
-                if app.try_state::<RecoveringStorage>().is_some() {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+                if code.is_none() && app.try_state::<RecoveringStorage>().is_some() {
                     api.prevent_exit();
+                } else if let Some(bar) = app.get_webview_window(window::QUICKBAR_WINDOW_LABEL) {
+                    window::placement::remember_drag(&bar);
                 }
             }
         });

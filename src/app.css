@@ -313,6 +313,12 @@ html.quickbar-window body {
   box-shadow: none;
 }
 
+.qb-header,
+.qb-filter-bar,
+.qb-preview header {
+  cursor: grab;
+}
+
 .quickbar-panel .qb-search {
   border: 0;
   box-shadow: none;

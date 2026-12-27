@@ -147,6 +147,12 @@
         '浅色 深色 粉色 theme dark light pink',
       ],
       [t.language, '简体中文 English language'],
+      [
+        labels.windowPosition,
+        labels.windowPositionHint,
+        labels.resetPosition,
+        '窗口位置 window position',
+      ],
       [t.autostart, '启动 登录 startup'],
       [t.settingsTray, '菜单栏图标 托盘菜单 menu bar icon tray menu'],
       ...(!isLinux ? [[t.trayClickOpensQuickbar, t.trayClickOpensQuickbarDesc]] : []),

@@ -32,6 +32,7 @@
 </script>
 
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
   import { expand } from '$lib/motion';
   import Disclosure from '$lib/components/ui/Disclosure.svelte';
   import {
@@ -41,6 +42,8 @@
   } from '../PermissionCheck.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import { themeStore } from '$lib/stores/theme.svelte';
+  import { toastStore } from '$lib/stores/toast.svelte';
+  import { userError } from '$lib/utils/user-error';
   import { i18n } from '$lib/i18n';
   import { settingsText } from '$lib/i18n/settings';
   import Button from '$lib/components/ui/Button.svelte';
@@ -59,6 +62,12 @@
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
   let pointer: PointerEvent | undefined;
+
+  function resetPosition() {
+    void invoke('reset_quickbar_position').catch((error) =>
+      toastStore.add(userError(error), 'error')
+    );
+  }
 
   const languages = $derived([
     { value: 'system', label: t.themeSystem },
@@ -166,6 +175,16 @@
         locale === 'system' ? { followSystemLocale: true } : { followSystemLocale: false, locale }
       )}
   />
+</div>
+
+<div class="setting" {@attach highlight(labels.windowPosition)}>
+  <div class="min-w-0 flex-1 space-y-0.5">
+    <span class="block font-medium">{labels.windowPosition}</span>
+    <p class="text-xs leading-relaxed text-muted-foreground">{labels.windowPositionHint}</p>
+  </div>
+  <Button variant="outline" size="sm" onclick={resetPosition}>
+    {labels.resetPosition}
+  </Button>
 </div>
 
 <label {@attach highlight(t.autostart)} class="setting cursor-pointer">

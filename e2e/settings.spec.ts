@@ -283,6 +283,17 @@ test('ordinary settings allow blur to hide the window and reopen on the list', a
   await expect(page.getByRole('combobox')).toBeFocused();
 });
 
+test('restoring the QuickBar position leaves other settings untouched', async ({ page }) => {
+  await openSettings(page);
+  await page.getByPlaceholder('Search settings').fill('window position');
+  await expect(page.locator('#settings-tabs [aria-current]')).toHaveText('General');
+  await page.getByRole('button', { name: 'Restore default position' }).click();
+  expect(await calls(page, 'reset_quickbar_position')).toHaveLength(1);
+  expect(await calls(page, 'update_settings', 'hide_quickbar', 'set_quickbar_keep_open')).toEqual(
+    []
+  );
+});
+
 test('failed settings load cannot expose or save invented defaults; retry reads backend', async ({
   page,
 }) => {

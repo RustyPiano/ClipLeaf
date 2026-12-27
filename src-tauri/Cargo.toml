@@ -102,6 +102,8 @@ windows = { version = "0.58", features = [
 ] }
 
 [target.'cfg(not(any(target_os = "macos", target_os = "windows")))'.dependencies]
+gtk = "0.19"
+raw-window-handle = "0.6"
 x11rb = { version = "0.13", features = ["xfixes"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

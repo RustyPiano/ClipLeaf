@@ -148,7 +148,7 @@
       aria-activedescendant={activeId ? `clip-item-${activeId}` : undefined}
       aria-label={labels.copyOrder}
       value={labels.copyOrder}
-      class="qb-search h-10 min-w-0 flex-1 truncate text-[14px] text-muted-foreground caret-transparent"
+      class="qb-search h-8 min-w-0 flex-1 truncate text-[14px] text-muted-foreground caret-transparent"
       {@attach (el) => el.focus({ preventScroll: true })}
     />
     {@render controls()}
@@ -162,7 +162,7 @@
         <Search class="size-4 shrink-0" />
       {/if}
     {/if}
-    <div class="query flex h-full items-center">
+    <div class="query flex h-8 items-center">
       <input
         id={SEARCH_INPUT_ID}
         type="text"

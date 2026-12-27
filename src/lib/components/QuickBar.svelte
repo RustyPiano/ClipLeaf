@@ -14,7 +14,6 @@
   import AnnotationEditor from '$lib/annotation/AnnotationEditor.svelte';
   import { flushSync, getAbortSignal, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { listen } from '@tauri-apps/api/event';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions, type TemplateForm } from '$lib/stores/clip-actions.svelte';
@@ -825,18 +824,49 @@
     );
   }
 
+  const quickbarHeader = '.qb-header, .qb-filter-bar, .qb-preview header';
+  const headerControls = 'button, input, textarea, select, a, [contenteditable], [role=menu], kbd';
+  let windowPress: PointerEvent | undefined;
+
   function handleWindowPointerDown(event: PointerEvent) {
     hover.pointerDown(event);
     const target = event.target as Element;
-    if (
-      event.button === 0 &&
-      ((!isLinux && target.closest('.settings-sheet h2, .settings-shell .search')) ||
-        (clipboardStore.keepOpen && target.closest('.qb-header, .qb-preview header'))) &&
-      !target.closest('button, input, [role=menu], kbd, span')
-    ) {
+    if (event.button !== 0 || target.closest(headerControls)) return;
+    if (target.closest(quickbarHeader)) {
       event.preventDefault();
-      void getCurrentWindow().startDragging().catch(reportError);
+      target.setPointerCapture(event.pointerId);
+      windowPress = event;
+    } else if (!isLinux && target.closest('.settings-sheet h2, .settings-shell .search')) {
+      event.preventDefault();
+      void invoke('start_quickbar_drag').catch(reportError);
     }
+  }
+
+  function handleWindowPointerMove(event: PointerEvent) {
+    if (isLinux && event.button === 0 && event.buttons === 1) {
+      handleWindowPointerDown(event);
+      return;
+    }
+    hover.pointerMove(event);
+    if (windowPress?.pointerId !== event.pointerId || !(event.buttons & 1)) return;
+    if (Math.hypot(event.clientX - windowPress.clientX, event.clientY - windowPress.clientY) <= 5)
+      return;
+    windowPress = undefined;
+    (event.target as Element).releasePointerCapture(event.pointerId);
+    void invoke('start_quickbar_drag').catch(reportError);
+  }
+
+  function handleWindowDoubleClick(event: MouseEvent) {
+    const target = event.target as Element;
+    if (
+      event.button !== 0 ||
+      !target.closest(quickbarHeader) ||
+      target.closest(headerControls) ||
+      target.closest('span, strong, dd, svg, img')
+    )
+      return;
+    event.preventDefault();
+    void invoke('reset_quickbar_position').catch(reportError);
   }
 
   function keepSearchFocus(event: MouseEvent) {
@@ -1298,6 +1328,7 @@
       listen('quickbar-target-changed', () => targetRevision++, { target: 'main' }),
       listen<[string, number]>('quickbar-hold', ({ payload }) => handleHold(payload)),
       listen('quickbar-hidden', () => {
+        windowPress = undefined;
         pauseMotion(true);
         dismissSequence?.();
         dismissSequence = undefined;
@@ -1340,7 +1371,11 @@
   oncontextmenu={contextMenu}
   onkeydowncapture={handleKey}
   onresize={() => (viewportWidth = window.innerWidth)}
-  onpointermove={hover.pointerMove}
+  onpointermove={handleWindowPointerMove}
+  onlostpointercapture={(event) => {
+    if (windowPress?.pointerId === event.pointerId) windowPress = undefined;
+  }}
+  ondblclick={handleWindowDoubleClick}
   onpointerdowncapture={(event) => {
     cancelHold();
     const target = event.target as Element | null;
