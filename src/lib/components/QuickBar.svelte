@@ -7,6 +7,7 @@
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide, type FeatureId } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
+  import Announcement from './Announcement.svelte';
   import PhoneLinkDialog from './PhoneLinkDialog.svelte';
   import { phoneLink } from '$lib/stores/phone.svelte';
   import ItemMenu from './quickbar/ItemMenu.svelte';
@@ -251,7 +252,8 @@
       if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
       resetPanel('recent');
       clipboardStore.setFilter('image');
-    } else if (phoneLink.connected || phoneLink.reconnecting) openSettings('phone');
+    } else if (!phoneLink.available || phoneLink.connected || phoneLink.reconnecting)
+      openSettings('phone');
     else {
       focusSearch();
       phoneLink.openDialog();
@@ -1545,6 +1547,9 @@
             else clipboardStore.setFilter(filter);
           }}
         />
+      {/if}
+      {#if !onboardingOpen && !history && !captureFailed && !clipboardStore.capturePaused}
+        <Announcement quickbar notice={clipboardStore.update?.config?.announcement} />
       {/if}
       {#if captureFailed}
         <div

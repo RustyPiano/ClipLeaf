@@ -1936,6 +1936,42 @@ test('context menu opens the selected link in a narrow preview and restores the 
   expect(await calls(page, 'paste_clip', 'hide_quickbar')).toEqual([]);
 });
 
+test('beta invitations respect rollout and stay dismissed across restarts', async ({ page }) => {
+  const invite = (id: string, rollout: number) =>
+    page.evaluate(
+      ({ id, rollout }) => {
+        const announcement = {
+          id,
+          rollout,
+          action: 'viewBeta',
+          title: { en: 'Try the beta', 'zh-CN': '试用测试版' },
+        };
+        (window as any).emitTestEvent('update-status', {
+          config: { announcement, features: { phoneLink: true, deviceSync: true } },
+        });
+      },
+      { id, rollout }
+    );
+
+  const button = page.getByRole('button', { name: 'Try the beta' });
+  await page.evaluate(() => localStorage.setItem('announcement-group', '20'));
+  await invite('first', 20);
+  await expect(button).toHaveCount(0);
+  await invite('first', 21);
+  await button.click();
+  expect(await calls(page, 'open_url', 'install_update')).toEqual([
+    { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf/releases' } },
+  ]);
+  await button.locator('..').getByRole('button', { name: 'Close' }).click();
+  await expect(button).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('grid')).toBeVisible();
+  await invite('first', 100);
+  await expect(button).toHaveCount(0);
+  await invite('next', 100);
+  await expect(button).toBeVisible();
+});
+
 test('release highlights can be dismissed and restart supersedes the available badge', async ({
   page,
 }) => {

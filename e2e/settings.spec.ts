@@ -1077,6 +1077,33 @@ test('a reset confirmed while a save is in flight runs after it', async ({ page 
     .toEqual([false, true]);
 });
 
+test('About expires notices and feature switches preserve preferences', async ({ page }) => {
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  await expect(page.getByText('v2.5.3', { exact: true })).toBeVisible();
+  await page.clock.install();
+  await page.evaluate(() => {
+    const w = window as any;
+    const announcement = {
+      id: 'news',
+      rollout: 100,
+      title: { en: 'Service notice', 'zh-CN': '服务公告' },
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const config = { announcement, features: { phoneLink: false, deviceSync: false } };
+    w.emitTestEvent('update-status', { ...w.update, config });
+  });
+  const notice = page.getByText('Service notice');
+  await expect(notice).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect(notice).toHaveCount(0);
+  for (const name of ['Devices', 'Connect phone']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByText(/temporarily unavailable/)).toBeVisible();
+  }
+  expect(await calls(page, 'start_phone_link', 'update_settings', 'start_pairing')).toEqual([]);
+});
+
 test('About shares usage statistics by default and saves only that preference', async ({
   page,
 }) => {

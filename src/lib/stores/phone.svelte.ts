@@ -31,6 +31,7 @@ export function sendSummary(item: ClipItem) {
 }
 
 class PhoneLink {
+  available = $state(true);
   status = $state.raw<PhoneStatus>({ state: 'idle', phone: null, url: null, sessionId: null });
   dialog = $state.raw<{ id: number; pending?: ClipItem; sessionId?: string } | null>(null);
   private dialogId = 0;
@@ -40,6 +41,14 @@ class PhoneLink {
   private reads = new RequestSequencer();
   private subscription: Promise<unknown> | null = null;
   private disconnecting = false;
+
+  setAvailable(available: boolean) {
+    this.available = available;
+    if (!available) {
+      this.closeDialog();
+      this.clearRetries();
+    }
+  }
 
   get connected() {
     return this.status.state === 'connected';
@@ -85,8 +94,7 @@ class PhoneLink {
     }
     this.status = next;
     if (!this.connected) return;
-    for (const dismiss of this.retries.values()) dismiss();
-    this.retries.clear();
+    this.clearRetries();
     this.sendAfterPairing();
   }
 
@@ -116,6 +124,7 @@ class PhoneLink {
   }
 
   openDialog(pending?: ClipItem) {
+    if (!this.available) return;
     this.dialog = { id: ++this.dialogId, pending };
   }
 
@@ -164,7 +173,13 @@ class PhoneLink {
     this.preparing.delete(id);
   }
 
+  private clearRetries() {
+    for (const dismiss of this.retries.values()) dismiss();
+    this.retries.clear();
+  }
+
   private offerRetry(pending: ClipItem) {
+    if (!this.available) return;
     const id = pending.id;
     this.retries.get(id)?.();
     const message = sendSummary(pending) + ' · ' + i18n.t.phoneDisconnected;

@@ -175,7 +175,9 @@ impl Service {
             app: app.clone(),
             tracker: self.tracker.clone(),
         });
-        let (engine, requests) = Engine::new(db, host, app.config().identifier.clone());
+        let state = app.state::<AppState>();
+        let enabled = state.remote_config.lock().unwrap().features.device_sync;
+        let (engine, requests) = Engine::new(db, host, app.config().identifier.clone(), enabled);
         let (tx, rx) = mpsc::unbounded_channel();
         tauri::async_runtime::spawn(engine.run(rx, requests));
         *active = Some(tx.clone());
@@ -185,6 +187,14 @@ impl Service {
     pub fn resume(&self, app: &AppHandle, db: &Arc<Mutex<ClipStorage>>) {
         if db.lock().unwrap().is_paired() {
             self.start(app, db.clone());
+        }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        if let Some(tx) = self.commands.lock().unwrap().as_ref() {
+            if tx.send(Command::SetEnabled(enabled)).is_err() {
+                log::warn!("Sync stopped before applying the feature switch");
+            }
         }
     }
 

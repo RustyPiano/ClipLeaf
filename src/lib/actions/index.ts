@@ -615,6 +615,7 @@ function hasSendableFiles(item: ClipItem, full: ActionDetail | null) {
 }
 
 function phoneAction(item: ClipItem, full: ActionDetail | null): Action | undefined {
+  if (!phoneLink.available) return;
   if (phoneLink.progress.has(item.id))
     return {
       id: 'sendToPhone',

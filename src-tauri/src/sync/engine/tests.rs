@@ -121,7 +121,7 @@ impl Node {
             offsets: Default::default(),
             hold: Default::default(),
         });
-        let (mut engine, requests) = Engine::new(db.clone(), host.clone(), "test".into());
+        let (mut engine, requests) = Engine::new(db.clone(), host.clone(), "test".into(), true);
         engine.local = Some((endpoint, vec![]));
         engine.me = device;
         let (commands, rx) = mpsc::unbounded_channel();
@@ -342,6 +342,44 @@ async fn removing_last_online_peer_notifies_and_stops_network() {
         rx.await.unwrap().unwrap();
         until(|| !b.db.lock().unwrap().is_paired()).await;
         assert!(a.inspect(|e| e.network.is_none()).await);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn disabling_sync_stops_network_without_losing_pairing_or_choices() {
+    timeout(Duration::from_secs(10), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.group(&group, false);
+        b.group(&group, false);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        a.engine.as_mut().unwrap().enabled = false;
+        a.start();
+        assert!(a.inspect(|e| e.network.is_none()).await);
+        let (reply, rx) = oneshot::channel();
+        a.commands.send(Command::Show(reply)).unwrap();
+        assert!(matches!(rx.await.unwrap(), Err(e) if e == "pairing_cancelled"));
+
+        a.commands.send(Command::SetEnabled(true)).unwrap();
+        b.start();
+        a.ready(1).await;
+        a.choices(false).await;
+        a.commands.send(Command::SetEnabled(false)).unwrap();
+        assert!(
+            a.inspect(|e| e.network.is_none() && e.peers.is_empty())
+                .await
+        );
+        let (reply, rx) = oneshot::channel();
+        a.commands.send(Command::Status(reply)).unwrap();
+        let status = rx.await.unwrap().unwrap();
+        assert_eq!(status.devices[0].id, b.identity.device);
+        assert!(!status.devices[0].connected);
+        assert_eq!(status.receive_to_clipboard, Some(true));
+        assert_eq!(status.sync_favorites, Some(false));
     })
     .await
     .unwrap();

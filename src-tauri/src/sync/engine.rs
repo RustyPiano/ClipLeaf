@@ -60,6 +60,7 @@ pub struct Install {
 
 pub type Reply<T> = oneshot::Sender<Result<T, String>>;
 pub enum Command {
+    SetEnabled(bool),
     FileStatus(String, Reply<files::Status>),
     FetchFiles(String, Reply<()>),
     CancelFiles(String, Reply<()>),
@@ -146,6 +147,7 @@ pub struct Engine {
     identifier: String,
     me: String,
     group: Option<Group>,
+    enabled: bool,
     network: Option<Network>,
     events: Option<net::Events>,
     peers: BTreeMap<String, Session>,
@@ -203,6 +205,7 @@ impl Engine {
         db: Arc<Mutex<ClipStorage>>,
         host: Arc<dyn Host>,
         identifier: String,
+        enabled: bool,
     ) -> (Self, mpsc::UnboundedReceiver<Request>) {
         let (requests, rx) = mpsc::unbounded_channel();
         (
@@ -210,6 +213,7 @@ impl Engine {
                 db,
                 host,
                 identifier,
+                enabled,
                 jobs: Default::default(),
                 downloads: JoinSet::new(),
                 probes: JoinSet::new(),
@@ -355,7 +359,7 @@ impl Engine {
         }
         self.peers.clear();
         for job in self.jobs.values_mut() {
-            if self.group.is_none() {
+            if !self.enabled || self.group.is_none() {
                 job.cancel.take();
             }
             job.link.send_replace(None);
@@ -381,6 +385,9 @@ impl Engine {
     }
 
     async fn connect(&mut self) -> Result<(), String> {
+        if !self.enabled {
+            return Ok(());
+        }
         let Some(group) = self.group.clone() else {
             self.disconnect();
             return Ok(());
@@ -556,6 +563,9 @@ impl Engine {
     }
 
     fn identity(&mut self) -> Result<Identity, String> {
+        if !self.enabled {
+            return Err("pairing_cancelled".into());
+        }
         if self
             .group
             .as_ref()
@@ -705,6 +715,16 @@ impl Engine {
 
     async fn command(&mut self, cmd: Command) -> Result<(), String> {
         match cmd {
+            Command::SetEnabled(enabled) => {
+                self.enabled = enabled;
+                if enabled {
+                    self.connect().await?;
+                } else {
+                    self.cancel_changed_pairing();
+                    self.disconnect();
+                }
+                self.publish()?;
+            }
             Command::FileStatus(id, reply) => {
                 let Ok(target) = self.store(|db| db.file_target(&id)) else {
                     let _ = reply.send(Err("remote_file_missing".into()));

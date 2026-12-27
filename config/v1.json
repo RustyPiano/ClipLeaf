@@ -1,0 +1,7 @@
+{
+  "announcement": null,
+  "features": {
+    "phoneLink": true,
+    "deviceSync": true
+  }
+}

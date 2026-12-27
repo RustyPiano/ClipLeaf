@@ -291,18 +291,22 @@ class ClipboardStore {
       this.resetRecentPagination();
     });
 
-    await listen<UpdateInfo>('update-status', (event) => {
-      this.update = event.payload;
-    });
+    await listen<UpdateInfo>('update-status', ({ payload }) => this.setUpdateStatus(payload));
 
     await this.refreshSettings();
     void this.refreshUpdateStatus();
     await this.loadHistory();
   }
 
+  private setUpdateStatus(status: UpdateInfo) {
+    this.update = status;
+    phoneLink.setAvailable(status.config?.features.phoneLink !== false);
+  }
+
   private async refreshUpdateStatus() {
     try {
-      this.update = await invoke<UpdateInfo>('get_update_status');
+      const status = await invoke<UpdateInfo>('get_update_status');
+      if (!this.update) this.setUpdateStatus(status);
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }

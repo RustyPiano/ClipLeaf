@@ -11,6 +11,7 @@
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Checkbox from '$lib/components/ui/Checkbox.svelte';
@@ -97,6 +98,10 @@
   const MIGRATION_CANCEL_ID = 'migration-dialog-cancel';
 
   let activeTab = $state<SettingsTab>('general');
+  const unavailable = $derived(
+    (activeTab === 'devices' && clipboardStore.update?.config?.features.deviceSync === false) ||
+      (activeTab === 'phone' && clipboardStore.update?.config?.features.phoneLink === false)
+  );
   const search = $derived(query.trim().toLowerCase());
   const needsApps = $derived((isMac || isWindows) && (!!search || activeTab === 'clipboard'));
   $effect(() => {
@@ -565,6 +570,8 @@
               <ShortcutSettings bind:this={shortcuts} {settings} {save} {highlight} />
             {:else if activeTab === 'clipboard'}
               <ClipboardSettings {settings} {save} {highlight} {apps} {match} />
+            {:else if unavailable}
+              <p class="py-3 text-sm text-muted-foreground" role="status">{t.featureUnavailable}</p>
             {:else if activeTab === 'devices'}
               <DeviceSettings bind:this={devicesPage} {highlight} />
             {:else if activeTab === 'phone'}

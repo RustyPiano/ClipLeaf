@@ -255,7 +255,7 @@ test.describe('phone', () => {
     ]);
   });
 
-  test('disconnected send reconnects and resends only the requested item', async ({ page }) => {
+  async function interruptSend(page: Page) {
     await page.evaluate(() => {
       const w = window as any;
       w.connectPhone();
@@ -270,6 +270,23 @@ test.describe('phone', () => {
       w.finishSend();
     });
     await expect(toast(page, 'Keep common actions')).toContainText('Reconnect and send');
+  }
+
+  test('disabling phone transfer removes pending retry actions', async ({ page }) => {
+    await interruptSend(page);
+    await page.evaluate(() =>
+      (window as any).emitTestEvent('update-status', {
+        config: { announcement: null, features: { phoneLink: false, deviceSync: true } },
+      })
+    );
+    await expect(page.getByRole('button', { name: 'Reconnect and send' })).toHaveCount(0);
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await expect(page.locator('#action-sendToPhone')).toHaveCount(0);
+  });
+
+  test('disconnected send reconnects and resends only the requested item', async ({ page }) => {
+    await interruptSend(page);
     await page.getByRole('button', { name: 'Reconnect and send' }).click();
     await expect(
       page.getByRole('dialog', { name: 'Connect phone' }).getByRole('img')

@@ -13,6 +13,7 @@
     ExternalLink,
   } from 'lucide-svelte';
   import WhatsNew from '$lib/components/WhatsNew.svelte';
+  import Announcement from '$lib/components/Announcement.svelte';
   import ReleaseNotes from './ReleaseNotes.svelte';
   import { settingsText } from '$lib/i18n/settings';
   import { invoke } from '@tauri-apps/api/core';
@@ -296,6 +297,7 @@
         {/if}
       </div>
     </div>
+    <Announcement notice={status?.config?.announcement} />
     {#if status?.available && status.body && !status.readyToRestart}
       <div transition:expand={{ animate: requested }}>
         <div

@@ -442,6 +442,9 @@ impl Service {
 
     async fn start(&self, app: AppHandle) -> Result<PhoneStatus> {
         let _guard = self.starting.lock().await;
+        let state = app.state::<AppState>();
+        let enabled = || state.remote_config.lock().unwrap().features.phone_link;
+        ensure!(enabled(), "Phone link disabled");
         if let Some(server) = self.current() {
             server.stop(ENDED, true);
             ensure!(
@@ -449,7 +452,7 @@ impl Service {
                 "Already connected"
             );
         }
-        let db = app.state::<AppState>().storage.clone();
+        let db = state.storage.clone();
         let storage = db.clone();
         let computer = tokio::task::spawn_blocking(move || -> Result<_> {
             let db = storage.lock().unwrap();
@@ -469,12 +472,16 @@ impl Service {
             .await
             .map_err(anyhow::Error::msg)?;
         let history = History {
-            app: Some(app),
+            app: Some(app.clone()),
             db,
             downloads: dirs::download_dir(),
         };
         let server = Server::start(history, computer, relay).await?;
         *self.server.lock().unwrap() = Arc::downgrade(&server);
+        if !enabled() {
+            server.stop(ENDED, false);
+            bail!("Phone link disabled");
+        }
         let access = server.access.lock().unwrap();
         server.emit(&access);
         Ok(server.snapshot(&access))
