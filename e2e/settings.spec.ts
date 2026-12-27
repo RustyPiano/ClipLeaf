@@ -105,6 +105,14 @@ test('failed settings load cannot expose or save invented defaults; retry reads 
   expect(await calls(page, 'update_settings')).toEqual([]);
 });
 
+test('resetting the QuickBar position leaves other settings alone', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Restore default position' }).click();
+  await expect(page.getByText('QuickBar position reset')).toBeVisible();
+  expect(await calls(page, 'reset_quickbar_position')).toHaveLength(1);
+  expect(await calls(page, 'reset_settings', 'update_settings')).toEqual([]);
+});
+
 test('changes save automatically and a rejected save reverts the control', async ({ page }) => {
   await page.goto('/');
   const autostart = page.locator('#enable-autostart');

@@ -61,9 +61,9 @@ def main():
         configured = saved.get('settings', saved)
         if configured.get('customDataPath') or configured.get('custom_data_path'):
             raise RuntimeError('QA must use its default data directory; customDataPath is not allowed')
-    receiver = work / f'receiver-{work.name}.txt'
+    receiver = work / f'receiver-{work.name}.rtf'
     os.environ['CLIPLEAF_QA_RECEIVER'] = receiver.name
-    receiver.write_text('ClipLeaf native QA target\n')
+    receiver.write_text(r'{\rtf1\ansi ClipLeaf native QA target}')
     backup = work / 'clipboard.plist'
     ctl('backup', backup)
     print('Test evidence:', work, flush=True)
@@ -149,6 +149,23 @@ def main():
             wait(lambda: ctl('read-receiver', receiver.name) == ordinary,
                  'Ordinary paste did not resume after the sequence')
             results.append({'pasteSequence': True, 'ordinaryPasteRestored': True})
+
+            rich = f'{marker} Rich Bold 789'
+            ctl('copy-rtf', rich)
+            wait(lambda: captured(rich), 'RTF text was not captured')
+            distractor = f'{marker}_after_rtf'
+            ctl('copy', distractor)
+            wait(lambda: captured(distractor), 'RTF test distractor missing')
+            ctl('key', TARGET, 0, 'cmd')
+            open_quickbar_over(TARGET)
+            ctl('key', QA, 125)
+            modifiers = [] if settings.get('pasteFormat', 'original') == 'original' else ['alt']
+            ctl('key', QA, 36, *modifiers)
+            wait(lambda: front(TARGET), 'RTF paste did not restore TextEdit focus')
+            wait(lambda: ctl('read-receiver', receiver.name) == rich, 'RTF text changed during paste')
+            ctl('key', TARGET, 1, 'cmd')
+            wait(lambda: ctl('check-rtf', receiver, rich).strip() == 'true', 'TextEdit lost the bold range')
+            results.append({'richTextPaste': True})
 
         for index in range(0 if storage_only else 4):
             paths = [work / f'文件 {index}.txt', work / f'item-{index}.txt']

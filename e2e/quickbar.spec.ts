@@ -266,6 +266,52 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('row').first()).toBeVisible();
 });
 
+test('empty QuickBar headers drag and reset without hijacking search or buttons', async ({
+  page,
+}) => {
+  const search = page.getByRole('combobox');
+  const drag = 'start_quickbar_drag';
+  const reset = 'reset_quickbar_position';
+  await search.dblclick();
+  await page.locator('.qb-filter-pill').first().dblclick();
+  await search.focus();
+  await page.locator('.qb-header').click({ position: { x: 100, y: 4 } });
+  expect(await calls(page, drag, reset)).toEqual([]);
+  for (const selector of ['.qb-header', '.qb-filter-bar', '.qb-preview header']) {
+    const region = page.locator(selector);
+    const position = { x: 6, y: 4 };
+    await region.dblclick({ position });
+    await region.dragTo(region, { sourcePosition: position, targetPosition: { x: 25, y: 4 } });
+  }
+  await expect(search).toBeFocused();
+  expect(await calls(page, drag)).toHaveLength(3);
+  expect(await calls(page, reset)).toHaveLength(3);
+  expect(await calls(page, 'hide_quickbar')).toEqual([]);
+});
+
+test('opening under a stationary pointer keeps the first row selected until the mouse moves', async ({
+  page,
+}) => {
+  const row = page.locator('#clip-item-clip-3');
+  const bounds = await row.boundingBox();
+  if (!bounds) throw new Error('Missing clip row');
+  const x = Math.round(bounds.x + bounds.width / 2);
+  const y = Math.round(bounds.y + bounds.height / 2);
+  await page.locator('.quickbar-panel').dispatchEvent('pointerenter', {
+    pointerType: 'mouse',
+    clientX: x,
+    clientY: y,
+  });
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(180);
+  const active = page.locator('[data-active=true]');
+  await expect(active).toHaveId('clip-item-clip-0');
+  await page.keyboard.press('ArrowDown');
+  await expect(active).toHaveId('clip-item-clip-1');
+  await page.mouse.move(x - 12, y);
+  await expect(active).toHaveId('clip-item-clip-3');
+});
+
 test('the system context menu opens only in text fields or on selected text', async ({ page }) => {
   const result = await page.locator('aside pre').evaluate((preview) => {
     function prevented(target: Element, clientX = 0, clientY = 0) {

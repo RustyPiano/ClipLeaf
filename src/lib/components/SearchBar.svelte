@@ -93,7 +93,7 @@
   });
 </script>
 
-<div class="relative flex w-full items-center">
+<div class="relative flex h-10 w-full items-center">
   <div class="pointer-events-none flex flex-none items-center pl-1 pr-2.5 text-muted-foreground/70">
     {#if slow}
       <Loader2 class="h-4 w-4 animate-spin" />
@@ -117,7 +117,7 @@
     oninput={handleInput}
     oncompositionstart={handleCompositionStart}
     oncompositionend={handleCompositionEnd}
-    class="qb-search h-10 w-full pr-7 text-[14px]"
+    class="qb-search h-8 w-full pr-7 text-[14px]"
   />
 
   {#if clipboardStore.searchQuery}

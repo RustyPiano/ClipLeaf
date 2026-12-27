@@ -14,6 +14,7 @@
   import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { userError } from '$lib/utils/user-error';
+  import { isLinux } from '$lib/utils/platform';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { i18n } from '$lib/i18n';
   import { shortcutLabel } from '$lib/utils/shortcut';
@@ -349,11 +350,50 @@
     clipboardStore.newFavoriteOpen = true;
   }
 
+  const quickbarHeader = '.qb-header, .qb-filter-bar, .qb-preview header';
+  const headerControls = 'button, input, textarea, select, a, [contenteditable], [role=menu], kbd';
+  let windowPress: PointerEvent | undefined;
+
   function handleWindowPointerDown(event: PointerEvent) {
     hover.pointerDown(event);
     if (actionsOpen && actionsContainer && !actionsContainer.contains(event.target as Node)) {
       actionsOpen = false;
     }
+    const target = event.target as Element;
+    if (event.button !== 0 || !target.closest(quickbarHeader) || target.closest(headerControls))
+      return;
+    event.preventDefault();
+    target.setPointerCapture(event.pointerId);
+    windowPress = event;
+  }
+
+  function handleWindowPointerMove(event: PointerEvent) {
+    if (isLinux && event.button === 0 && event.buttons === 1) {
+      handleWindowPointerDown(event);
+      return;
+    }
+    hover.pointerMove(event);
+    if (windowPress?.pointerId !== event.pointerId || !(event.buttons & 1)) return;
+    if (Math.hypot(event.clientX - windowPress.clientX, event.clientY - windowPress.clientY) <= 5)
+      return;
+    windowPress = undefined;
+    (event.target as Element).releasePointerCapture(event.pointerId);
+    void invoke('start_quickbar_drag').catch((error) => toastStore.add(userError(error), 'error'));
+  }
+
+  function handleWindowDoubleClick(event: MouseEvent) {
+    const target = event.target as Element;
+    if (
+      event.button !== 0 ||
+      !target.closest(quickbarHeader) ||
+      target.closest(headerControls) ||
+      target.closest('span, strong, dd, svg, img')
+    )
+      return;
+    event.preventDefault();
+    void invoke('reset_quickbar_position').catch((error) =>
+      toastStore.add(userError(error), 'error')
+    );
   }
 
   function handleWindowFocusIn(event: FocusEvent) {
@@ -548,6 +588,7 @@
       listen('confirm-clear-history', () => void clearHistory(), { target: 'main' }),
       listen<string>('app-icon-saved', (event) => appIconStore.invalidate(event.payload)),
       listen('quickbar-hidden', () => {
+        windowPress = undefined;
         confirmStore.cancel();
         hover.disarm();
         quickbarOpen = false;
@@ -574,7 +615,11 @@
   oncontextmenu={contextMenu}
   onkeydowncapture={handleKey}
   onresize={() => (viewportWidth = window.innerWidth)}
-  onpointermove={hover.pointerMove}
+  onpointermove={handleWindowPointerMove}
+  onlostpointercapture={(event) => {
+    if (windowPress?.pointerId === event.pointerId) windowPress = undefined;
+  }}
+  ondblclick={handleWindowDoubleClick}
   onpointerdown={handleWindowPointerDown}
   onfocus={() => fileRefresh++}
   onfocusin={handleWindowFocusIn}
@@ -582,6 +627,8 @@
 
 <div
   bind:this={quickbar}
+  role="presentation"
+  onpointerenter={hover.disarm}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
   {#if clipboardStore.onboardingCompleted}

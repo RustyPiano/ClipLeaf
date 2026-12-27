@@ -570,6 +570,7 @@ dependencies = [
 name = "clipleaf"
 version = "2.10.3"
 dependencies = [
+ "anyhow",
  "arboard",
  "auto-launch",
  "block2 0.6.2",
@@ -579,6 +580,7 @@ dependencies = [
  "data-encoding",
  "dirs 7.0.0",
  "enigo",
+ "gtk",
  "image",
  "img-parts",
  "libc",
@@ -591,6 +593,7 @@ dependencies = [
  "objc2-image-io",
  "qrcode",
  "ra-ap-rustc_lexer",
+ "raw-window-handle",
  "regex",
  "reqwest",
  "rqrr",
@@ -610,6 +613,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-store",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
  "ts-rs",
  "url",

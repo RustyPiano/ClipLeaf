@@ -9,14 +9,15 @@
 ## 决定
 
 - `clipboard::read_clipboard_snapshot` 每次变化只读取一个代表格式，优先级为 Files > Text（附带可选 HTML）> Image。图片解码要复制整张位图，只在没有文件和文本时才尝试。
-- `clipboard::start_monitor` 把 `Master::new` 的错误返回给调用方。`run()` 只在系统剪贴板不可用时返回错误，这时应用无法工作，监听线程直接 panic。
-- clipboard-master 在 Linux 上只认 `XDG_SESSION_TYPE` 为 `x11` 或 `wayland`，用 `startx` 或部分窗口管理器启动时该变量缺失或为 `tty`，监听会创建失败。`main` 在启动线程前补上：有 `WAYLAND_DISPLAY` 时设为 `wayland`，否则设为 `x11`。
+- macOS 上，TextEdit 等应用可能只提供纯文本和 RTF。缺少 HTML 时，监听线程用 AppKit 读取大小未超过 `max_text_bytes` 的 RTF。只有正文与纯文本一致时才导出带内联样式的 HTML 片段，沿用 HTML 的大小限制和隐私过滤。粘贴时由 arboard 添加 HTML 文档外层标签。
+- `clipboard::start_monitor` 把监听器初始化错误返回给调用方。运行期间若监听器因系统剪贴板不可用而停止，监听线程直接 panic。
+- Linux 根据 `XDG_SESSION_TYPE` 选择监听方式。变量缺失或值不受支持时，`main` 根据是否设置了 `WAYLAND_DISPLAY` 选择 `wayland` 或 `x11`。
 - 采集前记下剪贴板序号。开启“忽略密码类剪贴板”时，拿不到序号、任一次命中隐私标记或无法核实标记，都放弃本次采集。读完再核对序号，防止把上一次复制的标记用于新内容。
 - 读取格式时，遇到 `ContentNotAvailable` 就静默跳过，其他非占用错误只记类别，继续尝试其他格式。任一格式（含 HTML）返回 `ClipboardOccupied` 时，等 10 ms 后从头重试，约 200 ms 后仍被占用就记一次错误并放弃。每次尝试先核对序号，再检查隐私标记和读取内容。Windows 打开剪贴板检查隐私标记和读取内容共用这段重试时间。
 - macOS 上，应用可能先清空剪贴板，稍后才分批写入内容，期间 `changeCount` 不再变化。没有内容时每 100 ms 重读一次，最多等 10 秒。有项目后，每 10 ms 核对项目数和各项的格式数，连续 50 ms 不变才读取。首次和延迟读取都在读完后复查隐私标记和序号。序号变化、暂停记录或清空历史导致 `capture_generation` 变化时停止等待。
 - X11 没有剪贴板序号，ClipLeaf 用 XFixes 自己计数：一个常驻连接订阅 `CLIPBOARD` 的所有者变化事件（`X11SelectionWatch`），每次读取序号前先做一次往返请求，确保之前的事件都已到达，再累加收到的事件数。同一个应用再次复制也会重新设置所有者，所以能区分连续两次复制。开启“忽略密码类剪贴板”时拿不到序号就跳过本次采集，因为无法确认标记和内容属于同一次复制。
-- Linux 在 X11 下检查隐私标记：先读 `CLIPBOARD` 的 `TARGETS`，含 `x-kde-passwordManagerHint` 时再读它的值，值为 `secret` 就跳过本次采集。KeePassXC 复制密码时会设置这个标记。项目在 Linux 上只通过 X11 读剪贴板（arboard 没有开启 Wayland 支持，clipboard-master 只支持 X11），所以没有单独的 Wayland 检查。连不上 X 服务器、剪贴板所有者拒绝提供 `TARGETS`、1 秒内没有响应或用 INCR 分段传输时都返回错误，按无法检查处理，跳过本次采集。
-- `Handler::sleep_interval` 设为 100ms，替换 clipboard-master 默认的 500ms。macOS 按这个间隔轮询 `changeCount`；X11 用它作为两次检查事件之间的等待，每次采集后还要再等一个间隔才重新监听，这段时间里的新复制会被漏掉。Windows 由 `WM_CLIPBOARDUPDATE` 消息驱动，不使用这个值。
+- Linux 在 X11 下先读 `CLIPBOARD` 的 `TARGETS`，含 `x-kde-passwordManagerHint` 时再读它的值，值为 `secret` 就跳过本次采集。KeePassXC 复制密码时会设置这个标记。连不上 X 服务器、剪贴板所有者拒绝提供 `TARGETS`、1 秒内没有响应或用 INCR 分段传输时都返回错误，按无法检查处理，跳过本次采集。
+- X11 监听线程使用独立连接持续订阅 XFixes，在处理复制时也能接收后续通知。通知只包含所有者信息，同一批通知里只有最新内容可读。清空剪贴板时跳过采集。macOS 每 100 ms 轮询 `changeCount`，Windows 由 `WM_CLIPBOARDUPDATE` 消息驱动。
 - macOS 用首次发现变化时的前台应用作为来源，文本、文件和图片都用当时的时间。该次轮询开始或结束时的应用命中排除名单，就直接跳过，不等待内容。
 - HTML 超过 `max_text_bytes` 时只丢弃 HTML，纯文本照常保存（`capture_text`）。
 - `save_to_storage` 只在插入失败时返回 false。新记录因历史上限被立即裁掉（`Ok(None)`）也算保存成功，globalPlain 是否剥离格式不受历史上限影响。

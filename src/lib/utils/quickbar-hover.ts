@@ -41,7 +41,7 @@ export function createQuickbarHover(context: () => HoverContext, select: (index:
     pointerY = event.clientY;
     cancel();
     const { displayItems, selectedIndex, showPreview, menuOpen, blocked } = context();
-    if (event.pointerType !== 'mouse' || menuOpen || blocked) return;
+    if (event.pointerType !== 'mouse' || event.buttons || menuOpen || blocked) return;
     if (!hoverSelectArmed) {
       if (Math.hypot(pointerX - disarmedX, pointerY - disarmedY) <= 6) return;
       hoverSelectArmed = true;
@@ -60,8 +60,12 @@ export function createQuickbarHover(context: () => HoverContext, select: (index:
     } else select(index);
   }
 
-  function disarm() {
+  function disarm(entry?: PointerEvent) {
     cancel();
+    if (entry) {
+      pointerX = entry.clientX;
+      pointerY = entry.clientY;
+    }
     lastMove = 0;
     hoverSelectArmed = false;
     disarmedX = pointerX;

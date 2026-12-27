@@ -156,6 +156,15 @@
     void stopRecording(keys.join('+'));
   }
 
+  async function resetPosition() {
+    try {
+      await invoke('reset_quickbar_position');
+      toastStore.add(labels.positionReset, 'success');
+    } catch (error) {
+      toastStore.add(userError(error), 'error');
+    }
+  }
+
   onDestroy(() => {
     void stopRecording();
   });
@@ -177,6 +186,14 @@
         {t.autostart}
       </label>
       <Switch id="enable-autostart" bind:checked={settings.enableAutostart} />
+    </div>
+
+    <div class="flex items-center justify-between gap-4 border-t border-border pt-4">
+      <div class="space-y-0.5">
+        <span class="text-sm font-medium">{labels.windowPosition}</span>
+        <p class="text-xs text-muted-foreground">{labels.windowPositionHint}</p>
+      </div>
+      <Button variant="outline" onclick={resetPosition}>{labels.resetPosition}</Button>
     </div>
 
     {#each shortcutFields as field (field)}

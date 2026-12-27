@@ -1,6 +1,10 @@
 export const settingsText = {
   'zh-CN': {
     privacy: '隐私',
+    windowPosition: 'QuickBar 位置',
+    windowPositionHint: '拖动后自动记住位置。双击顶部空白处可恢复默认位置。',
+    resetPosition: '恢复默认位置',
+    positionReset: '已恢复 QuickBar 默认位置',
     links: '链接',
     capacity: '容量限制',
     historyLimit: '未收藏记录上限',
@@ -14,6 +18,11 @@ export const settingsText = {
   },
   en: {
     privacy: 'Privacy',
+    windowPosition: 'QuickBar position',
+    windowPositionHint:
+      'QuickBar remembers where you drag it. Double-click empty space at the top to reset its position.',
+    resetPosition: 'Restore default position',
+    positionReset: 'QuickBar position reset',
     links: 'Links',
     capacity: 'Size limits',
     historyLimit: 'Non-favorite history limit',

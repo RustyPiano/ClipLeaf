@@ -10,6 +10,9 @@ use uuid::Uuid;
 use crate::storage::{encode_file_paths, ClipItem, ContentType, CopyMarker};
 use crate::{paste::CopyWrite, settings::Settings, AppState};
 
+#[cfg(target_os = "macos")]
+mod rtf;
+
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 #[cfg(any(target_os = "macos", test))]
 const CONTENT_WAIT_LIMIT: Duration = Duration::from_secs(10);
@@ -329,7 +332,13 @@ impl ClipboardHandler for Handler {
                 if !settled(pasteboard_shape, unchanged, std::thread::sleep) {
                     return Ok(None);
                 }
-                read()
+                let mut snapshot = read()?;
+                if let Some(ClipboardSnapshot::Text { text, html }) = &mut snapshot {
+                    if html.is_none() {
+                        *html = rtf::clipboard_html(text, settings.max_text_bytes);
+                    }
+                }
+                Ok(snapshot)
             },
             || {
                 let settings = state.settings.get();
@@ -432,18 +441,28 @@ pub fn start_monitor(
     app_handle: AppHandle,
     last_copied_by_us: Arc<Mutex<Option<CopyWrite>>>,
 ) -> Result<(), String> {
-    let (ready_sender, ready_receiver) = mpsc::channel();
+    let handler = move || Handler {
+        app_handle,
+        last_copied_by_us,
+        last_marker: None,
+        generation: 0,
+        #[cfg(target_os = "macos")]
+        front: std::cell::Cell::new(None),
+    };
+    #[cfg(target_os = "linux")]
+    if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("x11") {
+        let watch = X11SelectionWatch::connect()?;
+        std::thread::spawn(move || {
+            if let Err(error) = watch.run(handler()) {
+                panic!("Clipboard monitoring stopped: {error}");
+            }
+        });
+        return Ok(());
+    }
 
+    let (ready_sender, ready_receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let handler = Handler {
-            app_handle,
-            last_copied_by_us,
-            last_marker: None,
-            generation: 0,
-            #[cfg(target_os = "macos")]
-            front: std::cell::Cell::new(None),
-        };
-        let mut master = match Master::new(handler) {
+        let mut master = match Master::new(handler()) {
             Ok(master) => master,
             Err(e) => {
                 ready_sender
@@ -1075,6 +1094,33 @@ impl X11SelectionWatch {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    fn run(self, mut handler: impl ClipboardHandler) -> anyhow::Result<()> {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::Event;
+
+        loop {
+            let mut event = Some(self.connection.wait_for_event()?);
+            let mut owner = x11rb::NONE;
+            while let Some(next) = event {
+                if let Event::XfixesSelectionNotify(change) = next {
+                    if change.selection == self.clipboard {
+                        owner = change.owner;
+                    }
+                }
+                event = self.connection.poll_for_event()?;
+            }
+            if owner == x11rb::NONE {
+                continue;
+            }
+            match handler.on_clipboard_change() {
+                CallbackResult::Next => {}
+                CallbackResult::Stop => return Ok(()),
+                CallbackResult::StopWithError(error) => return Err(error.into()),
+            }
+        }
+    }
+
     fn sequence(&mut self) -> Result<u64, String> {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::ConnectionExt;
@@ -1600,6 +1646,39 @@ mod tests {
         settle();
         let second = x11_clipboard_sequence().unwrap();
         assert!(start < first && first < second, "{start} {first} {second}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X11 display"]
+    fn x11_monitor_receives_a_copy_made_during_capture() {
+        struct Copies(mpsc::Sender<String>);
+
+        impl ClipboardHandler for Copies {
+            fn on_clipboard_change(&mut self) -> CallbackResult {
+                let mut clipboard = Clipboard::new().unwrap();
+                let text = clipboard.get_text().unwrap();
+                let first = text == "first";
+                self.0.send(text).unwrap();
+                if first {
+                    clipboard.set_text("second").unwrap();
+                    CallbackResult::Next
+                } else {
+                    CallbackResult::Stop
+                }
+            }
+        }
+
+        let mut clipboard = Clipboard::new().unwrap();
+        let watch = X11SelectionWatch::connect().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let monitor = std::thread::spawn(move || watch.run(Copies(sender)).unwrap());
+        clipboard.set_text("first").unwrap();
+        for expected in ["first", "second"] {
+            let text = receiver.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(text, expected);
+        }
+        monitor.join().unwrap();
     }
 
     #[cfg(target_os = "macos")]

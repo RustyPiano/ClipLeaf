@@ -25,6 +25,7 @@ auto-launch = "0.6.1"
 dirs = "7"
 tauri-plugin-single-instance = "2.5.5"
 
+anyhow = "1"
 arboard = "3.7"
 enigo = { version = "0.3.0", default-features = false, features = ["x11rb"] }
 
@@ -71,6 +72,8 @@ windows = { version = "0.58", features = [
 ] }
 
 [target.'cfg(not(any(target_os = "macos", target_os = "windows")))'.dependencies]
+gtk = "0.19"
+raw-window-handle = "0.6"
 x11rb = { version = "0.13", features = ["xfixes"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -91,6 +94,8 @@ objc2-core-foundation = { version = "0.3.2", features = ["CFDictionary", "CFNumb
 objc2-image-io = { version = "0.3.2", default-features = false, features = ["std", "CGImageDestination", "CGImageMetadata", "CGImageSource"] }
 
 [dev-dependencies]
+tempfile = "3"
+tauri = { version = "2.13.0", default-features = false, features = ["test"] }
 ra-ap-rustc_lexer = "0.186.0"
 qrcode = { version = "0.14", default-features = false }
 

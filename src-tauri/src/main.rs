@@ -479,6 +479,8 @@ fn main() {
             sequence::start_paste_sequence,
             sequence::get_paste_progress,
             window::sequence_pointer_inside,
+            window::placement::start_quickbar_drag,
+            window::placement::reset_quickbar_position,
             paste_clip,
             paste_clips,
             set_clip_label,
@@ -518,9 +520,11 @@ fn main() {
             if matches!(event, tauri::RunEvent::Reopen { .. }) {
                 window::reopen_quickbar(app);
             }
-            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
-                if app.try_state::<RecoveringStorage>().is_some() {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+                if code.is_none() && app.try_state::<RecoveringStorage>().is_some() {
                     api.prevent_exit();
+                } else if let Some(bar) = app.get_webview_window(window::QUICKBAR_WINDOW_LABEL) {
+                    window::placement::remember_drag(&bar);
                 }
             }
         });
