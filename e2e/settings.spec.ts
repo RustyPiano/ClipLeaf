@@ -473,6 +473,27 @@ test('a reset confirmed while a save is in flight runs after it', async ({ page 
     .toEqual([false, true]);
 });
 
+test('About removes expired announcements while the page stays open', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  await expect(page.getByText('v2.5.3', { exact: true })).toBeVisible();
+  await page.clock.install();
+  await page.evaluate(() => {
+    const w = window as any;
+    const announcement = {
+      id: 'news',
+      rollout: 100,
+      title: { en: 'Service notice', 'zh-CN': '服务公告' },
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    w.emitTestEvent('update-status', { ...w.update, config: { announcement } });
+  });
+  const notice = page.getByText('Service notice');
+  await expect(notice).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect(notice).toHaveCount(0);
+});
+
 test('an installed update keeps the restart button after switching tabs', async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as any;

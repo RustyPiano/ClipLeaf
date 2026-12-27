@@ -3,6 +3,7 @@
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
+  import Announcement from './Announcement.svelte';
   import ClipMenu from './ClipMenu.svelte';
   import { getAbortSignal, onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -701,6 +702,9 @@
     }}
   />
 
+  {#if !onboardingOpen && !clipboardStore.capturePaused}
+    <Announcement quickbar notice={clipboardStore.update?.config?.announcement} />
+  {/if}
   {#if clipboardStore.capturePaused}
     <div
       class="flex items-center justify-between border-b px-4 py-1 text-xs"

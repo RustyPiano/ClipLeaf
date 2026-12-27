@@ -4,6 +4,7 @@
   import Switch from '$lib/components/ui/Switch.svelte';
   import { Loader2, RefreshCw, Download, RotateCw, ClipboardCopy, FolderOpen } from 'lucide-svelte';
   import WhatsNew from '$lib/components/WhatsNew.svelte';
+  import Announcement from '$lib/components/Announcement.svelte';
   import { settingsText } from '$lib/i18n/settings';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -137,6 +138,8 @@
         </p>
       </div>
     </div>
+
+    <Announcement notice={status?.config?.announcement} />
 
     <div class="space-y-3 border-t border-border pt-5">
       {#if status?.available && status.latestVersion && !status.readyToRestart}

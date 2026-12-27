@@ -23,6 +23,7 @@ pub struct UpdateState {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UpdateInfo {
+    pub config: crate::remote_config::RemoteConfig,
     pub available: bool,
     pub current_version: String,
     pub latest_version: Option<String>,
@@ -44,6 +45,12 @@ fn info(app: &AppHandle, update: Option<&Update>) -> UpdateInfo {
     let state = app.state::<UpdateState>();
     let progress = state.progress.lock().unwrap().clone();
     UpdateInfo {
+        config: app
+            .state::<AppState>()
+            .remote_config
+            .lock()
+            .unwrap()
+            .clone(),
         progress,
         available: update.is_some(),
         current_version: app.package_info().version.to_string(),
@@ -166,6 +173,54 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+pub fn read_cache(app: &AppHandle, name: &str) -> anyhow::Result<Option<String>> {
+    let path = app.path().app_cache_dir()?.join(name);
+    match std::fs::read_to_string(path) {
+        Ok(json) => Ok(Some(json)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub async fn download_json(app: &AppHandle, url: &str, limit: usize) -> anyhow::Result<String> {
+    #[cfg(not(windows))]
+    anyhow::ensure!(
+        rustls::crypto::CryptoProvider::get_default().is_some(),
+        "The TLS provider is installed by the first update check"
+    );
+    let mut response = reqwest::Client::builder()
+        .user_agent(format!("ClipLeaf/{}", app.package_info().version))
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
+        .get(url)
+        .send()
+        .await?;
+    anyhow::ensure!(response.status().is_success(), "HTTP {}", response.status());
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(
+            body.len() + chunk.len() <= limit,
+            "Download exceeds {limit} bytes"
+        );
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8(body)?)
+}
+
+pub async fn save_cache(app: &AppHandle, name: &str, json: String) -> anyhow::Result<()> {
+    let dir = app.path().app_cache_dir()?;
+    let path = dir.join(name);
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(dir)?;
+        let temporary = path.with_extension("download");
+        std::fs::write(&temporary, json)?;
+        std::fs::rename(temporary, path)
+    })
+    .await??;
+    Ok(())
+}
+
 pub fn spawn_periodic_checks(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
@@ -177,6 +232,11 @@ pub fn spawn_periodic_checks(app: AppHandle) {
                 }
                 if let Err(e) = crate::links::refresh(&app).await {
                     log::warn!("Tracking rules refresh failed: {e}");
+                }
+                if app.state::<AppState>().settings.get().auto_check_updates {
+                    if let Err(e) = crate::remote_config::refresh(&app).await {
+                        log::warn!("Remote config refresh failed: {e}");
+                    }
                 }
             }
             tokio::time::sleep(CHECK_INTERVAL).await;

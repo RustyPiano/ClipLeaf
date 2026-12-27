@@ -158,7 +158,8 @@ class ClipboardStore {
 
   private async refreshUpdateStatus() {
     try {
-      this.update = await invoke<UpdateInfo>('get_update_status');
+      const status = await invoke<UpdateInfo>('get_update_status');
+      this.update ??= status;
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }

@@ -1,13 +1,11 @@
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
 
 use regex::Regex;
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 use url::Url;
 
-use crate::AppState;
+use crate::{updates, AppState};
 
 const RULES_URL: &str = "https://clipleaf.app/rules/tracking-rules-v1.json";
 const BUNDLED_RULES: &str = include_str!("../rules/tracking-rules-v1.json");
@@ -534,24 +532,14 @@ pub fn current(app: &AppHandle) -> Arc<LinkRules> {
     app.state::<AppState>().link_rules.lock().unwrap().clone()
 }
 
-fn cache_path(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_cache_dir()
-        .map(|dir| dir.join(CACHE_FILE))
-        .map_err(|e| format!("Failed to resolve the cache directory: {e}"))
-}
-
-fn read_cached(path: &Path) -> Result<Option<LinkRules>, String> {
-    match std::fs::read_to_string(path) {
-        Ok(json) => LinkRules::parse(&json).map(Some),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("Failed to read {}: {e}", path.display())),
-    }
-}
-
 pub fn load(app: &AppHandle) -> LinkRules {
     let bundled = LinkRules::bundled();
-    let cached = cache_path(app).and_then(|path| read_cached(&path));
+    let cached = updates::read_cache(app, CACHE_FILE).and_then(|json| {
+        json.as_deref()
+            .map(LinkRules::parse)
+            .transpose()
+            .map_err(anyhow::Error::msg)
+    });
     match cached {
         Ok(Some(cached)) if cached.version > bundled.version => cached,
         Ok(_) => bundled,
@@ -562,54 +550,14 @@ pub fn load(app: &AppHandle) -> LinkRules {
     }
 }
 
-pub async fn refresh(app: &AppHandle) -> Result<(), String> {
-    #[cfg(not(windows))]
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        return Err("The TLS provider is installed by the first update check".into());
-    }
-    let mut response = reqwest::Client::builder()
-        .user_agent(format!("ClipLeaf/{}", app.package_info().version))
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?
-        .get(RULES_URL)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| format!("Failed to download tracking rules: {e}"))?;
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("Failed to download tracking rules: {e}"))?
-    {
-        if body.len() + chunk.len() > MAX_RULES_BYTES {
-            return Err(format!("Tracking rules exceed {MAX_RULES_BYTES} bytes"));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    let json =
-        std::str::from_utf8(&body).map_err(|e| format!("Tracking rules are not UTF-8: {e}"))?;
-    let rules = LinkRules::parse(json)?;
-    if rules.version <= current(app).version {
+pub async fn refresh(app: &AppHandle) -> anyhow::Result<()> {
+    let json = updates::download_json(app, RULES_URL, MAX_RULES_BYTES).await?;
+    let rules = LinkRules::parse(&json).map_err(anyhow::Error::msg)?;
+    let version = rules.version;
+    if version <= current(app).version {
         return Ok(());
     }
-
-    let path = cache_path(app)?;
-    let temporary = path.with_extension("download");
-    let version = rules.version;
-    let json = json.to_owned();
-    tauri::async_runtime::spawn_blocking(move || {
-        std::fs::create_dir_all(
-            path.parent()
-                .expect("the cache file has a parent directory"),
-        )?;
-        std::fs::write(&temporary, json)?;
-        std::fs::rename(&temporary, &path)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("Failed to save tracking rules: {e}"))?;
+    updates::save_cache(app, CACHE_FILE, json).await?;
     *app.state::<AppState>().link_rules.lock().unwrap() = Arc::new(rules);
     log::info!("Tracking rules updated to version {version}");
     Ok(())

@@ -599,6 +599,7 @@ dependencies = [
  "rqrr",
  "rusqlite",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

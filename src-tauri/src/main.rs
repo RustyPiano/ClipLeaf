@@ -12,6 +12,7 @@ mod migration;
 mod paste;
 mod photos;
 mod qr;
+mod remote_config;
 mod secrets;
 mod sequence;
 mod settings;
@@ -61,6 +62,7 @@ pub struct AppState {
     pub quickbar_foreground_window: window::ForegroundWindowStore,
     pub quickbar_panel: window::QuickBarPanelStore,
     pub link_rules: Mutex<Arc<links::LinkRules>>,
+    remote_config: Mutex<remote_config::RemoteConfig>,
 }
 
 fn initialize_storage_core(
@@ -368,6 +370,7 @@ fn main() {
                 quickbar_foreground_window: quickbar_foreground_window.clone(),
                 quickbar_panel: quickbar_panel.clone(),
                 link_rules: Mutex::new(Arc::new(links::load(app.handle()))),
+                remote_config: Mutex::new(remote_config::load(app.handle())),
             });
 
             if let Err(e) = window::setup_windows(app.handle()) {
