@@ -26,6 +26,7 @@ Paste clean text into Word & slides · Search thousands of clips instantly · CJ
 - **Clean plain-text paste for Word & slides** — Stop pasting messy web fonts, backgrounds, and links. Choose between keeping original formatting, stripping formatting when pasting from ClipLeaf, or converting copied rich text to plain text globally. Press `⌥Enter` anytime to flip the mode for a single paste, or rejoin lines broken by PDFs and web pages before copying.
 - **Instant search, zero IME misfires** — Search thousands of text, image, file, and link entries with keyword highlighting and category filters. Pressing `Enter` to confirm Pinyin/CJK input candidates on macOS never triggers an accidental paste.
 - **Favorites and one-time edits** — Save prompts, commands, and replies as templates. Edit a copy in the preview and choose “Paste once” to keep the original intact.
+- **Move QuickBar** — Drag the empty space at the top of the window. QuickBar remembers its position across restarts. Double-click the same area to restore the default position.
 - **Paste multiple clips** — Select clips to merge them, or choose “Paste in order” and press `⌘V` or `Ctrl+V` in each field. A floating panel shows the next clip and your progress.
 - **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links or shows them as QR codes, reads QR codes in images, reveals files in Finder/Explorer, and displays source-app icons on macOS—click one to see only what that app copied.
 - **Three crafted themes & tray access** — Paper (light), Ink (dark), and Petal themes that follow your system, compact single-column or split preview layouts, plus a menu bar / tray menu for quick copy-only access. You can also set a click on the icon to open QuickBar.
@@ -57,7 +58,7 @@ Install via Homebrew:
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-Or download `ClipLeaf_2.10.3_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.3_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+Or download `ClipLeaf_2.10.4_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.4_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > **macOS first launch & Accessibility permission**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
@@ -65,12 +66,12 @@ Or download `ClipLeaf_2.10.3_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.3_x6
 
 ### Windows (Windows 10 / 11, 64-bit)
 
-- Download `ClipLeaf_2.10.3_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download `ClipLeaf_2.10.4_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 - **WinGet:** [Submission under review](https://github.com/microsoft/winget-pkgs/pull/495870).
 
 ### Linux (x86_64, X11 / XWayland)
 
-- Download the `ClipLeaf_2.10.3_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the `ClipLeaf_2.10.4_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > *Upgrading from ClipMan?* ClipLeaf automatically migrates your history, favorites, and settings (and resumes if interrupted).
 

@@ -26,6 +26,7 @@
 - **粘进 Word / PPT，不再带一堆乱格式** — 三种粘贴格式随你选：保留原格式、从悬浮窗取用时自动去格式、或复制富文本时全局直接转为纯文本；平时保留格式时，按 `⌥Enter` 即可临时去格式粘贴一次；PDF、网页里被折断的段落可以合并换行后再复制。
 - **万条历史秒搜，中文输入法不误触** — 输入关键词即时高亮匹配，支持按文本、图片、文件、链接分类筛选。在 macOS 上用拼音输入法按回车选词，绝不会误触发粘贴。
 - **收藏模板，临时改字** — 在收藏夹里保存常用提示词、命令和回复。在预览栏改好文字后，选「粘贴一次」即可保留模板原文。
+- **记住 QuickBar 位置** — 拖动窗口顶部空白处即可移动，重启后仍保留位置。双击同一区域可恢复默认位置。
 - **合并或连续粘贴** — 多选后可批量收藏、删除或合并粘贴。填写表单时选「连续粘贴」，在每个输入框按一次 `⌘V` 或 `Ctrl+V`。浮窗会显示下一条和进度。
 - **色值、图片、文件，预览即所得** — 复制色号自动识别并提供 `HEX` / `RGB` / `HSL` 一键复制；透明 PNG 棋盘格清晰预览；链接一键打开或显示成二维码，图片里的二维码直接识别成文字；本地文件直达访达/文件夹；macOS 上自动显示来源应用图标，点一下只看这个应用复制的内容。
 - **三套冷暖主题与托盘速取** — 内置「素纸」「墨夜」「落樱」三套主题，支持跟随系统，单栏紧凑与双栏预览随时切换；菜单栏/系统托盘点开即可快速复制最近记录与常用收藏，也可以设置成点击图标直接打开 QuickBar。
@@ -57,7 +58,7 @@
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.10.3_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.10.3_x64.dmg`（Intel）。
+也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.10.4_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.10.4_x64.dmg`（Intel）。
 
 > **macOS 首次打开与自动粘贴权限说明**
 > - **首次打开：** Mac 版使用自签名证书，尚未通过 Apple 公证。若系统拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」。
@@ -65,12 +66,12 @@ brew install --cask rustypiano/tap/clipleaf
 
 ### Windows（Windows 10 / 11，64 位）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.3_x64_en-US.msi`。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.4_x64_en-US.msi`。
 - **WinGet：** [软件包正在审核中](https://github.com/microsoft/winget-pkgs/pull/495870)。
 
 ### Linux（x86_64，X11 / XWayland）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.3_amd64.AppImage` 运行。
+- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.4_amd64.AppImage` 运行。
 
 > *从旧版 ClipMan 升级？* ClipLeaf 会自动迁移你的历史记录、收藏和设置，中断后下次启动也会继续完成。
 
