@@ -347,7 +347,9 @@ impl Engine {
         }
         let fetching = payload.is_some();
         let settings = self.host.settings();
-        let applied = self.store(|db| db.apply_download(r, payload, &settings))?;
+        let applied = self
+            .store(|db| db.apply_download(r, payload, &settings))
+            .inspect_err(|_| self.host.usage(crate::usage::Metric::SyncFailed))?;
         if applied.change == Applied::NeedContent {
             if fetching {
                 return Err("Missing sync payload".into());
@@ -447,6 +449,7 @@ impl Engine {
         let mut result = match result {
             Ok(payload) => Some(payload),
             Err(e) => {
+                self.host.usage(crate::usage::Metric::SyncFailed);
                 log::warn!("Sync transfer failed: {e}");
                 self.fail(&source);
                 waiting.retain(|p| p.peer != source);

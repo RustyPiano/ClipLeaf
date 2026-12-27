@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { recordUsage } from '$lib/usage';
   import { practice } from '$lib/stores/practice.svelte';
   import { trackSelectionOutput } from '$lib/stores/selection-output.svelte';
   import Toast from './Toast.svelte';
@@ -1197,6 +1198,24 @@
 
   $effect(() => void checkAccessibility());
 
+  const visibleQuery = $derived(quickbarOpen ? clipboardStore.activeSearchQuery : '');
+  $effect(() => {
+    if (!visibleQuery) return;
+    untrack(() => {
+      if (!clipboardStore.searchError)
+        recordUsage(clipboardStore.searchResults.length ? 'search' : 'emptySearch');
+    });
+  });
+
+  const previewImage = $derived(
+    quickbarOpen && showPreview && selectedItem?.contentType === 'image' ? selectedItem.id : null
+  );
+  $effect(() => {
+    if (!previewImage) return;
+    const timer = setTimeout(() => recordUsage('imagePreview'), 200);
+    return () => clearTimeout(timer);
+  });
+
   onMount(() => {
     document.documentElement.classList.add('quickbar-window');
     void clipboardStore.initialize().then(() => {
@@ -1549,7 +1568,11 @@
         />
       {/if}
       {#if !onboardingOpen && !history && !captureFailed && !clipboardStore.capturePaused}
-        <Announcement quickbar notice={clipboardStore.update?.config?.announcement} />
+        <Announcement
+          quickbar
+          active={quickbarOpen && listActive && !listInert}
+          notices={clipboardStore.update?.config?.announcements}
+        />
       {/if}
       {#if captureFailed}
         <div

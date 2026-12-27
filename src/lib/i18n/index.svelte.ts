@@ -299,7 +299,7 @@ const zh = {
   emptyHistoryHint: '复制任意文字、图片或文件，它会出现在这里。',
   newVersionBadge: '新版本 {version}',
   shareUsageStats: '发送使用统计',
-  shareUsageStatsDesc: '匿名统计用户数，不含剪贴板内容。',
+  shareUsageStatsDesc: '每天汇总版本、功能使用、公告互动和故障，不含剪贴板内容、搜索词或设备标识。',
   autoCheckUpdates: '自动检查更新',
   autoCheckUpdatesDesc: '每天检查应用更新、链接清理规则、公告和功能开关。',
   featureUnavailable: '此功能暂时不可用，已保留你的设置。',
@@ -670,7 +670,7 @@ const en: Translations = {
   emptyHistoryHint: 'Copy any text, image, or file and it shows up here.',
   newVersionBadge: 'Version {version} available',
   shareUsageStats: 'Share usage statistics',
-  shareUsageStatsDesc: 'Counts users anonymously. No clipboard content is included.',
+  shareUsageStatsDesc: 'Daily totals for versions, features, announcements and errors. No clipboard content, search terms or device IDs.',
   autoCheckUpdates: 'Check for updates automatically',
   autoCheckUpdatesDesc:
     'Check daily for app updates, link cleaning rules, announcements and feature availability.',

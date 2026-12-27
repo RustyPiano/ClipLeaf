@@ -18,6 +18,7 @@ struct Mock {
 }
 
 impl Host for Mock {
+    fn usage(&self, _: crate::usage::Metric) {}
     fn settings(&self) -> Settings {
         Settings::default()
     }

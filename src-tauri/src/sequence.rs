@@ -512,6 +512,7 @@ fn activate(
         panel.hide().map_err(|e| e.to_string())?;
         return Err(error);
     }
+    crate::usage::record(app, crate::usage::Metric::Sequence);
     Ok(events)
 }
 

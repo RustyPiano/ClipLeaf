@@ -178,6 +178,14 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     }
     *state.progress.lock().unwrap() = None;
     let _ = app.emit("update-status", status(app));
+    crate::usage::record(
+        app,
+        if result.is_ok() {
+            crate::usage::Metric::Update
+        } else {
+            crate::usage::Metric::UpdateFailed
+        },
+    );
     result?;
     log::info!("Update {} installed; waiting for restart", update.version);
     crate::tray::update_tray_menu(app);

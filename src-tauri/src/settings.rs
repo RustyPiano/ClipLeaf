@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_store::StoreExt;
 
 const DEFAULT_LOCALE: &str = "zh-CN";
+pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+V";
 const SETTINGS_KEY: &str = "settings";
 const SETTINGS_FILE: &str = "settings.json";
 
@@ -101,7 +102,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            global_shortcut: "CommandOrControl+Shift+V".to_string(),
+            global_shortcut: DEFAULT_SHORTCUT.to_string(),
             auto_paste: true,
             paste_format: PASTE_FORMATS[0].to_string(),
             ignore_concealed: true,
@@ -544,6 +545,7 @@ mod tests {
             .apply_load_result(Err("unreadable settings".into()))
             .is_err());
         assert!(manager.get().capture_paused);
+        assert!(!manager.get().share_usage_stats);
         assert_eq!(manager.get().ignored_apps, ["Private App"]);
         manager.apply_load_result(Ok(Settings::default())).unwrap();
         assert!(!manager.get().capture_paused);

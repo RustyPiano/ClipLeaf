@@ -428,6 +428,10 @@ fn main() {
                 remote_config: Mutex::new(remote_config::load(app.handle())),
             });
 
+            if let Err(e) = usage::start(app.handle()) {
+                log::warn!("Could not start usage statistics: {e}");
+            }
+
             if let Err(e) = window::setup_windows(app.handle()) {
                 log::error!("Failed to set up QuickBar windows: {}", e);
             }
@@ -488,7 +492,6 @@ fn main() {
             state.sync.resume(app.handle(),&state.storage);
             settings_update::start_history_expiry(app.handle().clone());
             updates::spawn_periodic_checks(app.handle().clone());
-            usage::spawn_periodic_checks(app.handle().clone());
 
             Ok(())
         })
@@ -534,6 +537,7 @@ fn main() {
             batch_delete_clips,
             get_settings,
             update_settings,
+            usage::record_usage,
             check_clipboard_permission,
             check_accessibility_permission,
             open_accessibility_settings,

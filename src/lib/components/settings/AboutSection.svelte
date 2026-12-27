@@ -297,7 +297,7 @@
         {/if}
       </div>
     </div>
-    <Announcement notice={status?.config?.announcement} />
+    <Announcement notices={status?.config?.announcements} />
     {#if status?.available && status.body && !status.readyToRestart}
       <div transition:expand={{ animate: requested }}>
         <div

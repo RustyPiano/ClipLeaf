@@ -29,6 +29,10 @@ struct Desktop {
 }
 
 impl Host for Desktop {
+    fn usage(&self, metric: crate::usage::Metric) {
+        crate::usage::record(&self.app, metric);
+    }
+
     fn settings(&self) -> crate::settings::Settings {
         self.app.state::<AppState>().settings.get()
     }
@@ -55,6 +59,9 @@ impl Host for Desktop {
     }
 
     fn refresh(&self, added: usize, removed: Vec<String>) {
+        if added > 0 {
+            crate::usage::received(&self.app, added);
+        }
         let app = self.app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             if let Err(e) = app.emit(

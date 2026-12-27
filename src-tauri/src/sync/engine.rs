@@ -33,6 +33,7 @@ mod tests;
 
 pub trait Host: Send + Sync + 'static {
     fn settings(&self) -> Settings;
+    fn usage(&self, metric: crate::usage::Metric);
     fn status(&self, status: SyncStatus);
     #[cfg(test)]
     fn sent_first_chunk(&self, _offset: u64) {}
@@ -1176,6 +1177,11 @@ impl Engine {
             Some(result) = self.pairing.join_next() => {
                 let input = self.input.take();
                 let result = self.paired(result.unwrap_or(Err(pairing::Error::Transport)), input.is_none()).await;
+                match &result {
+                    Ok(_) => self.host.usage(crate::usage::Metric::Pair),
+                    Err(e) if e != "pairing_cancelled" => self.host.usage(crate::usage::Metric::PairFailed),
+                    Err(_) => {}
+                }
                 if let Some(reply) = input {
                     let _ = reply.send(result);
                 } else {

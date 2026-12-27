@@ -124,6 +124,9 @@ pub fn update_settings_blocking(
     let settings = apply_settings_update(&old, settings, &AppSettingsEffects { app, state })?;
 
     state.settings.set(settings.clone());
+    if old.share_usage_stats != settings.share_usage_stats {
+        crate::usage::settings_changed(app, settings.share_usage_stats);
+    }
     let _ = app.emit("settings-changed", ());
 
     if old.tray_labels_only != settings.tray_labels_only

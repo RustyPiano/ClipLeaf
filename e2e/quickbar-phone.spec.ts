@@ -276,7 +276,7 @@ test.describe('phone', () => {
     await interruptSend(page);
     await page.evaluate(() =>
       (window as any).emitTestEvent('update-status', {
-        config: { announcement: null, features: { phoneLink: false, deviceSync: true } },
+        config: { announcements: [], features: { phoneLink: false, deviceSync: true } },
       })
     );
     await expect(page.getByRole('button', { name: 'Reconnect and send' })).toHaveCount(0);

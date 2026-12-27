@@ -54,7 +54,7 @@ sha2 = "0.11"
 getrandom = "0.4"
 
 uuid = { version = "1.29", features = ["v4"] }
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1.13"
 pinyin = { version = "0.10", default-features = false, features = ["plain", "heteronym"] }

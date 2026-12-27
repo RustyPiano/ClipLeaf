@@ -1947,7 +1947,10 @@ test('beta invitations respect rollout and stay dismissed across restarts', asyn
           title: { en: 'Try the beta', 'zh-CN': '试用测试版' },
         };
         (window as any).emitTestEvent('update-status', {
-          config: { announcement, features: { phoneLink: true, deviceSync: true } },
+          config: {
+            announcements: [announcement],
+            features: { phoneLink: true, deviceSync: true },
+          },
         });
       },
       { id, rollout }
@@ -1957,13 +1960,23 @@ test('beta invitations respect rollout and stay dismissed across restarts', asyn
   await page.evaluate(() => localStorage.setItem('announcement-group', '20'));
   await invite('first', 20);
   await expect(button).toHaveCount(0);
+  const events = async () =>
+    (await calls(page, 'record_usage'))
+      .filter(({ args }) => args.id === 'first')
+      .map(({ args }) => args.event);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
   await invite('first', 21);
+  await expect(button).toHaveCount(0);
+  expect(await events()).toEqual([]);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  await expect.poll(events).toEqual(['noticeShown']);
   await button.click();
   expect(await calls(page, 'open_url', 'install_update')).toEqual([
     { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf/releases' } },
   ]);
   await button.locator('..').getByRole('button', { name: 'Close' }).click();
   await expect(button).toHaveCount(0);
+  expect(await events()).toEqual(['noticeShown', 'noticeClicked', 'noticeDismissed']);
   await page.reload();
   await expect(page.getByRole('grid')).toBeVisible();
   await invite('first', 100);

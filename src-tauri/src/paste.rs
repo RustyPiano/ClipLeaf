@@ -506,6 +506,7 @@ async fn use_if_current(
     let merge = matches!(action, ClipAction::Merge(..) | ClipAction::Files(_));
     let mut items = load_items(state.storage.clone(), ids, merge).await?;
 
+    let image = simulate && items.len() == 1 && items[0].content_type == ContentType::Image;
     let rules = state.link_rules.lock().unwrap().clone();
     let output = state.file_output.lock().unwrap().clone();
     let Some(ids) = tauri::async_runtime::spawn_blocking(move || {
@@ -568,18 +569,20 @@ async fn use_if_current(
         return Ok(None);
     };
 
-    Ok(Some(
-        finish_use(
-            app,
-            state,
-            simulate,
-            hide,
-            foreground,
-            PasteGuard::new(state, source, session),
-            ids,
-        )
-        .await?,
-    ))
+    let outcome = finish_use(
+        app,
+        state,
+        simulate,
+        hide,
+        foreground,
+        PasteGuard::new(state, source, session),
+        ids,
+    )
+    .await?;
+    if image && outcome == UseOutcome::PasteRequested {
+        crate::usage::record(app, crate::usage::Metric::ImagePaste);
+    }
+    Ok(Some(outcome))
 }
 
 async fn finish_use(
@@ -744,11 +747,13 @@ async fn finish_copy(
         guard.check()?;
     }
     let outcome = use_outcome(simulate, action);
+    crate::usage::used(app, outcome, source == PasteSource::Regular);
     if outcome == UseOutcome::CopiedOnly {
         #[cfg(target_os = "macos")]
         if state.settings.get().auto_paste
             && foreground.is_some_and(|pid| !crate::accessibility::can_paste_to(pid as i32))
         {
+            crate::usage::record(app, crate::usage::Metric::PermissionFailed);
             crate::accessibility::guide_reauthorization(app);
             return Ok(outcome);
         }

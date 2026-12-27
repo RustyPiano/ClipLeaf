@@ -373,6 +373,7 @@ fn show_quickbar_internal(
     panel: QuickBarPanel,
     force_focus: bool,
 ) -> Result<(), String> {
+    let started = std::time::Instant::now();
     app.state::<crate::AppState>().sequence.pause();
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
@@ -435,6 +436,7 @@ fn show_quickbar_internal(
     }
     set_window_held(false);
     *panel_store.lock().unwrap() = panel;
+    crate::usage::opened(app, started.elapsed());
     app.emit(
         "quickbar-opened",
         serde_json::json!({ "panel": panel, "unfocused": opened_unfocused, "captureFailed": app.state::<crate::AppState>().capture_failed.load(Ordering::SeqCst) }),

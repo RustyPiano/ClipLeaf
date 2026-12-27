@@ -1084,19 +1084,35 @@ test('About expires notices and feature switches preserve preferences', async ({
   await page.clock.install();
   await page.evaluate(() => {
     const w = window as any;
-    const announcement = {
-      id: 'news',
-      rollout: 100,
-      title: { en: 'Service notice', 'zh-CN': '服务公告' },
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    };
-    const config = { announcement, features: { phoneLink: false, deviceSync: false } };
+    const announcements = [
+      {
+        id: 'news',
+        rollout: 100,
+        title: { en: 'Service notice', 'zh-CN': '服务公告' },
+        startsAt: new Date(Date.now() + 30_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+      { id: 'general', rollout: 100, title: { en: 'General notice', 'zh-CN': '普通公告' } },
+    ];
+    const config = { announcements, features: { phoneLink: false, deviceSync: false } };
     w.emitTestEvent('update-status', { ...w.update, config });
   });
   const notice = page.getByText('Service notice');
-  await expect(notice).toBeVisible();
-  await page.clock.fastForward(61_000);
+  const general = page.getByText('General notice');
+  const shown = async () =>
+    (await calls(page, 'record_usage'))
+      .filter(({ args }) => args.event === 'noticeShown')
+      .map(({ args }) => args.id);
+  await expect(general).toBeVisible();
+  await expect.poll(shown).toEqual(['general']);
   await expect(notice).toHaveCount(0);
+  await page.clock.fastForward(31_000);
+  await expect(notice).toBeVisible();
+  await expect(general).toHaveCount(0);
+  await expect.poll(shown).toEqual(['general', 'news']);
+  await page.clock.fastForward(30_000);
+  await expect(notice).toHaveCount(0);
+  await expect(general).toBeVisible();
   for (const name of ['Devices', 'Connect phone']) {
     await page.getByRole('button', { name, exact: true }).click();
     await expect(page.getByText(/temporarily unavailable/)).toBeVisible();

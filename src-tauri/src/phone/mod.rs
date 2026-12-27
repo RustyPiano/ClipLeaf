@@ -283,6 +283,14 @@ impl Server {
                 };
                 let result = timeout(Duration::from_secs(15), handshake).await;
                 drop(slot);
+                if let Some(app) = &server.transfers.history.app {
+                    let metric = if matches!(result, Ok(Ok((_, Some(_))))) {
+                        crate::usage::Metric::PhoneConnect
+                    } else {
+                        crate::usage::Metric::PhoneConnectFailed
+                    };
+                    crate::usage::record(app, metric);
+                }
                 match result {
                     Ok(Ok((connection, Some(generation)))) => {
                         server.run(connection, generation).await
@@ -413,6 +421,15 @@ impl Server {
             result = transfer => result,
         };
         self.transfers.end(&id);
+        if let Some(app) = &self.transfers.history.app {
+            match &result {
+                Ok(_) => crate::usage::record(app, crate::usage::Metric::PhoneSend),
+                Err(e) if e.to_string() != "Phone send cancelled" => {
+                    crate::usage::record(app, crate::usage::Metric::PhoneSendFailed);
+                }
+                Err(_) => {}
+            }
+        }
         result
     }
 }
