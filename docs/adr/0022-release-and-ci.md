@@ -42,4 +42,4 @@
 - 发布说明写在 `.github/release-notes/<版本号>.md`，中文在前、英文在后，用单独一行 `---` 分隔。`release.yml` 在打标签后要求该文件存在。草稿 Release 的正文由 `scripts/release-body.sh` 生成，在说明前加一张按系统排列的下载表，正式版再加 Homebrew 命令。每种语言第一个 `###` 之前的内容直接显示，其余折进 `<details>`，没有开头内容时不折叠。`X.0.0` 正式版在折叠部分前放 QuickBar 截图，链接到官网演示。折叠标签和截图只由脚本添加，因为「关于」页不显示 HTML 和图片。`latest.json` 只带说明原文，「关于」页按界面语言显示其中一段。
 - 发布者填 `ClipLeaf`。NSIS 用发布者拼注册表路径，此前默认取标识中的 `clipleaf`，注册表不分大小写，已有安装能继续识别。换成其他名称需要在 `hooks.nsh` 里增加迁移。NSIS 安装界面按系统语言显示英文或简体中文。MSI 保持 `en-US`，因为文件名带语言，官网、README 和 WinGet 都引用它。
 - 打包作业用 GitHub 的构建来源证明记录安装包和更新包的摘要，用户可用 `gh attestation verify` 核对。
-- 依赖的许可全文放在 `src-tauri/licenses/third-party.html`，随安装包分发，从「关于」页打开。文件由 `scripts/third-party-licenses.sh` 生成并提交，CI 重新生成后比对。这样本机构建不需要安装 cargo-about。
+- 依赖的许可全文放在 `src-tauri/licenses/third-party.html`，随安装包分发，从「关于」页打开。文件由 `scripts/third-party-licenses.sh` 生成并提交，CI 重新生成后比对。这样本机构建不需要安装 cargo-about。手机网页的依赖许可由 `phone.yml` 用同一脚本加 `phone` 参数在构建时生成，并入网页的 `license.txt`，不提交到仓库。

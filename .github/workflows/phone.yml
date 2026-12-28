@@ -6,6 +6,9 @@ on:
     paths: &phone_paths
       - 'LICENSE'
       - 'NOTICE'
+      - 'scripts/third-party-licenses.sh'
+      - 'src-tauri/about.toml'
+      - 'src-tauri/licenses/about.hbs'
       - 'phone/**'
       - 'src/lib/components/FileBadge.svelte'
       - 'src/lib/motion.ts'
@@ -75,6 +78,11 @@ jobs:
           after=$(stat -c%s "$pkg/$wasm")
           gzip=$(gzip -9nc "$pkg/$wasm" | wc -c)
           echo "WASM before $before bytes, optimized $after bytes, gzip $gzip bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: Collect third-party licenses
+        run: bash scripts/third-party-licenses.sh phone
       - run: bun run phone:build
       - run: bun run build
       - name: Build headless host and run phone tests

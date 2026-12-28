@@ -200,7 +200,7 @@ A:
 | `scripts/release.sh`                    | 一键升级四个清单 + README 文件名 + 生成 release notes 模板（纯 sed，无工具链依赖） |
 | `scripts/check-versions.sh`             | 断言四个清单版本一致；可选传入期望版本/标签再断言相等                              |
 | `scripts/release-body.sh`               | 生成 Release 正文：下载表、Homebrew 命令、大版本截图和可折叠的发布说明 |
-| `scripts/third-party-licenses.sh`       | 重新生成随安装包分发的第三方许可，依赖变化后运行并提交                             |
+| `scripts/third-party-licenses.sh`       | 重新生成随安装包分发的第三方许可，依赖变化后运行并提交。加 `phone` 参数时生成手机网页的许可，由 `phone.yml` 调用                             |
 | `scripts/version-utils.sh`             | 共享版本格式、顺序和已有标签检查                                                  |
 | `scripts/verify-release.py`            | 校验历史公钥、平台附件、更新清单及更新包签名                                      |
 | `.github/workflows/prepare-release.yml` | 检查输入、同步版本、原子推送提交与标签（需 `RELEASE_PAT`）                         |

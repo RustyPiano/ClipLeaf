@@ -6,13 +6,23 @@ if [[ "$(cargo-about --version)" != "cargo-about 0.9.3" ]]; then
   echo "Expected cargo-about 0.9.3" >&2
   exit 1
 fi
-cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+case "${1:-desktop}" in
+  desktop) export SCOPE=desktop MANIFEST=src-tauri/Cargo.toml ;;
+  phone) export SCOPE=phone MANIFEST=phone/page/Cargo.toml ;;
+  *)
+    echo "Usage: scripts/third-party-licenses.sh [desktop|phone]" >&2
+    exit 1
+    ;;
+esac
+cargo fetch --locked --manifest-path "$MANIFEST"
 
 bun - <<'EOF'
 import { $ } from 'bun';
 import { dirname, join } from 'node:path';
 import { build } from 'vite';
 
+const { SCOPE, MANIFEST } = process.env;
+const phone = SCOPE === 'phone';
 const groups = new Map();
 function add(id, text, name, version) {
   if (!id || !text?.trim() || text.startsWith('SPDXVersion:') || text.includes('<year>')) {
@@ -27,10 +37,12 @@ function add(id, text, name, version) {
   group.packages.add(`${name} ${version}`);
 }
 
-const { targets } = Bun.TOML.parse(await Bun.file('src-tauri/about.toml').text());
+const targets = phone
+  ? ['wasm32-unknown-unknown']
+  : Bun.TOML.parse(await Bun.file('src-tauri/about.toml').text()).targets;
 const runtime = new Set();
 for (const target of targets) {
-  const tree = await $`cargo tree --frozen --manifest-path src-tauri/Cargo.toml --target ${target} --edges normal,no-proc-macro --prefix none`.text();
+  const tree = await $`cargo tree --frozen --manifest-path ${MANIFEST} --target ${target} --edges normal,no-proc-macro --prefix none`.text();
   for (const line of tree.trim().split('\n').slice(1)) {
     const [name, version] = line.split(' ');
     runtime.add(`${name} ${version.slice(1)}`);
@@ -45,7 +57,7 @@ const notices = new Map([
 Copyright (C) 2019 Ahmed Masud <ahmed.masud@saf.ai>
 Copyright (C) 2022 OpenByte <development.openbyte@gmail.com>`],
 ]);
-const licenses = await $`cargo-about generate --frozen --fail --manifest-path src-tauri/Cargo.toml src-tauri/licenses/about.hbs`.json();
+const licenses = await $`cargo-about generate --frozen --fail --config src-tauri/about.toml ${targets.flatMap(target => ['--target', target])} --manifest-path ${MANIFEST} src-tauri/licenses/about.hbs`.json();
 const covered = new Set();
 for (const [id, text, crates] of licenses) {
   for (const [name, version, manifest, repository] of crates) {
@@ -76,6 +88,7 @@ const missing = [...runtime.difference(covered)];
 if (missing.length) throw new Error(`Missing licenses: ${missing.join(', ')}`);
 
 const { output } = await build({
+  configFile: phone ? 'phone/vite.config.ts' : 'vite.config.js',
   build: { write: false, license: { fileName: 'licenses.json' } },
 });
 const packages = JSON.parse(output.find(file => file.fileName === 'licenses.json').source);
@@ -85,6 +98,15 @@ for (const { name, version, identifier, text } of packages) {
   } else {
     add(identifier, text, name, version);
   }
+}
+
+if (phone) {
+  const texts = [...groups.values()].map(({ text, ids, packages }) =>
+    [[...ids].sort().join(' / '), [...packages].sort().join(' · '), '', text].join('\n')
+  );
+  const divider = '\n\n' + '-'.repeat(72) + '\n\n';
+  await Bun.write('phone/web/src/pkg/third-party.txt', texts.sort().join(divider) + '\n');
+  process.exit();
 }
 
 const escape = Bun.escapeHTML;
