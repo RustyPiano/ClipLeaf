@@ -137,8 +137,6 @@ Send feedback or report a bug in [Issues](https://github.com/RustyPiano/ClipLeaf
 
 The desktop app and phone page are licensed under [GNU GPL version 3 only](LICENSE) (`GPL-3.0-only`). Commercial use and paid distribution are allowed. If you distribute a modified version, mark your changes and license the covered work under the same terms. When distributing binaries, make the corresponding source available under section 6.
 
-Earlier MIT releases, including 3.0.0-beta.1 through beta.3, remain available under their original terms. See [copyright and license notices](NOTICE).
-
 Use a distinct name and icon for your own distribution. See the [brand and icon policy](BRANDING.md) and [online service terms](SERVICES.md).
 
 Built with [Tauri](https://tauri.app/), [Svelte](https://svelte.dev/), [rusqlite](https://github.com/rusqlite/rusqlite), and [arboard](https://github.com/1Password/arboard).

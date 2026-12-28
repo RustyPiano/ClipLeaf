@@ -137,8 +137,6 @@ bun tauri build --config src-tauri/tauri.preview.conf.json
 
 桌面端和手机网页采用 [GNU 通用公共许可证第 3 版](LICENSE)（仅限此版本，`GPL-3.0-only`）。允许商用和收费分发。分发修改版时，须标明改动，并按相同许可证分发受其保护的作品。分发安装包时，须按第 6 条提供对应源码。
 
-已按 MIT 发布的版本（包括 3.0.0-beta.1 至 beta.3）仍适用原许可，详见[版权和许可声明](NOTICE)。
-
 发布自己的衍生产品时，请使用独立的名称和图标。详见[品牌和图标使用规则](BRANDING.md)与[在线服务条款](SERVICES.md)。
 
 感谢 [Tauri](https://tauri.app/)、[Svelte](https://svelte.dev/)、[rusqlite](https://github.com/rusqlite/rusqlite) 与 [arboard](https://github.com/1Password/arboard)。
