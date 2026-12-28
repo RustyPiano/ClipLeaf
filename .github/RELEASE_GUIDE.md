@@ -116,7 +116,11 @@ codesign --verify --strict /Applications/ClipLeaf.app
 - [ ] `.github/release-notes/<版本>.md` 内容写实、准确
 - [ ] README 的**功能列表**已随新特性更新（版本号是自动的，特性描述不是）
 - [ ] 安装包在目标平台实测通过
+- [ ] 发布 3.0 前，确认官网中英文备份指南（`/backup/`）可访问，检查更新说明里的链接
+- [ ] 如已通过[远程配置](../config/README.md)邀请 2.x 用户试用 Beta，转正前撤下邀请
 - [ ] 已知 bug 已在团队当前的跟踪渠道登记
+
+正式版公开并通过 `verify-public` 后，在官网仓库运行 `bun run website:mirror-stable --dry-run` 核对下载文件，再用 `bun run website:mirror-stable` 同步到镜像。若官网已提前重建，镜像就绪后重新部署，检查中英文首页的四个主下载链接和 GitHub 备用链接。
 
 ## 本地发布构建
 

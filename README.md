@@ -98,7 +98,7 @@ Or download `ClipLeaf_2.10.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.1_x6
 Yes. Pair your computers with a code under **Settings → Devices**. macOS, Windows, and Linux can sync with each other, and each computer needs version 3.0 or later. Everything is end-to-end encrypted. Computers connect directly when they can. Otherwise a relay forwards the data without storing it.
 
 **What should I know before upgrading from 2.x?**
-ClipLeaf 3.0 upgrades your history database the first time it opens. Version 2.x can’t open it afterwards. ClipLeaf backs up the original database first.
+ClipLeaf 3.0 backs up and upgrades your history database on first launch. Going back to 2.x requires restoring the backup. It won't include clips added after the upgrade. Read the [backup and restore guide](https://clipleaf.app/en/backup/) before upgrading.
 
 **How lightweight is it?**
 ClipLeaf uses the system webview. The Mac installer is about 13–14 MB, the Windows EXE about 7 MB, and the Linux AppImage about 88 MB.

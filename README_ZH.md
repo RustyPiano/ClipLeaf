@@ -98,7 +98,7 @@ brew install --cask rustypiano/tap/clipleaf
 支持。在两台电脑的「设置 → 设备」里用配对码连接即可，macOS、Windows 和 Linux 之间都能同步，每台电脑都需要 3.0 或更高版本。内容端到端加密，优先在电脑之间直接传，连不上时由服务器转发，服务器不保存内容。
 
 **从 2.x 升级要注意什么？**
-首次打开 3.0 会升级历史数据库，升级后不能再用 2.x 打开。升级前会自动备份原来的数据库。
+首次打开 3.0 时，ClipLeaf 会自动备份并升级历史数据库。回到 2.x 需要恢复升级前的备份，升级后新增的记录不会出现在旧库里。请先阅读[备份与恢复指南](https://clipleaf.app/backup/)。
 
 **安装包有多大？**
 Mac 安装包约 13–14 MB，Windows EXE 约 7 MB，Linux AppImage 约 88 MB。
