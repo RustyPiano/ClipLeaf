@@ -781,7 +781,10 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
     node.scrollTop = node.scrollHeight / 2;
     return node.scrollHeight;
   });
-  await expect(grid.locator('.day').first()).toBeInViewport();
+  const day = grid.locator('.day').first();
+  await expect(day).toBeInViewport();
+  expect((await day.boundingBox())!.y).toBe((await grid.boundingBox())!.y);
+  await expect(day).toHaveCSS('background-clip', 'border-box');
   await expect(grid.locator('#clip-item-scale-0')).toHaveCount(0);
   expect(await grid.evaluate((node) => node.scrollHeight)).toBe(height);
   expect(await grid.getByRole('row').count()).toBeLessThan(20);

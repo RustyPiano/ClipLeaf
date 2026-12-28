@@ -735,14 +735,12 @@
   }
   .day {
     position: sticky;
-    top: 0;
+    top: calc(-1 * var(--list-inset));
     height: 30px;
-    border-block: 2px solid transparent;
-    padding: 0 12px;
+    padding: 2px 12px;
     z-index: 3;
     color: var(--muted-foreground);
     background: var(--qb-surface);
-    background-clip: padding-box;
     font-size: 12px;
     font-weight: 600;
     line-height: 26px;
