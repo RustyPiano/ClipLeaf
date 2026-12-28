@@ -47,4 +47,4 @@
 
 `features` 的两个开关独立于公告筛选，只影响支持这些功能的 3.0 客户端。`phoneLink` 控制手机互传，`deviceSync` 控制电脑同步。设为 `false` 后，客户端收到配置时断开相应连接。恢复为 `true` 后，已配对的电脑可以重新同步，手机需要重新扫码。开关不会更改用户偏好或更新渠道。
 
-提交前在 `src-tauri` 目录运行 `cargo test remote_config` 验证配置。需要撤回时恢复上一份有效 JSON。
+发布前，将待发布的 JSON 放到客户端 `3.0` 分支的 `config/v1.json`，在该分支的 `src-tauri` 目录运行 `cargo test remote_config::tests::published_config_parses -- --exact`。确认输出包含 `published_config_parses ... ok`，再将同一份 JSON 提交到 `main`。需要撤回时恢复上一份有效 JSON。
