@@ -149,7 +149,7 @@ with closing(sqlite3.connect(history)) as conn:
 if mode=='custom':
     folder = work / 'Custom data 中文'
     folder.mkdir()
-    history=history.rename(folder/'clipleaf.db')
+    history = Path(shutil.move(history, folder / 'clipleaf.db'))
     settings['customDataPath']=str(folder)
     store.write_text(json.dumps({'settings':settings}),encoding='utf-8')
 original=snapshot(history)
