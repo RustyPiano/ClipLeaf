@@ -42,8 +42,13 @@ export async function record(
       const ready = new Promise<void>((resolve) => (begin = resolve));
       let complete: (error?: string) => void;
       const result = new Promise<string | undefined>((resolve) => (complete = resolve));
-      let stopped = false;
-      const mutations = new MutationObserver(() => setTimeout(() => !stopped && holdNew()));
+      const { animate } = Element.prototype;
+      Element.prototype.animate = function (...args) {
+        const animation = animate.apply(this, args);
+        if (finite(animation)) hold(animation, 0);
+        return animation;
+      };
+      const mutations = new MutationObserver(holdNew);
       const timer = setTimeout(
         () =>
           stop(
@@ -54,11 +59,11 @@ export async function record(
       );
 
       function stop(error?: string) {
-        stopped = true;
         clearTimeout(timer);
         cancelAnimationFrame(raf);
         observer?.disconnect();
         mutations.disconnect();
+        Element.prototype.animate = animate;
         for (const animation of held) animation.playbackRate = 1;
         held.clear();
         complete(error);
