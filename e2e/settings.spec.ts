@@ -1134,23 +1134,32 @@ test('About shares usage statistics by default and saves only that preference', 
     .toEqual([{ cmd: 'update_settings', args: { settings: { shareUsageStats: false } } }]);
 });
 
-test('About keeps updates beside the version and groups diagnostic actions', async ({ page }) => {
+test('About keeps updates beside the version and collapses diagnostic tools', async ({ page }) => {
   await openSettings(page);
   await page.getByRole('button', { name: 'About', exact: true }).click();
   const row = page.locator('.settings-shell main div:has(> img)').filter({ hasText: 'v2.5.3' });
-  const github = row.getByRole('button', { name: 'GitHub' });
+  const footer = page.locator('.settings-sheet footer');
   await expect(row.getByText('Clipboard manager', { exact: true })).toBeVisible();
-  await github.click();
+  await expect(footer.getByRole('button', { name: 'Support ClipLeaf' })).toBeVisible();
+  await footer.getByRole('button', { name: 'GitHub', exact: true }).click();
   await row.getByRole('button', { name: 'Check for updates' }).click();
   await expect(row.getByRole('button', { name: 'Checking' })).toBeDisabled();
   await page.evaluate(() => (window as any).finishCheck());
   await expect(row.getByText('You are on the latest version')).toBeVisible();
-  const report = page.getByRole('button', { name: 'Report an issue' });
-  await expect(report.locator('svg')).toBeVisible();
-  const outline = await report.getAttribute('class');
-  for (const name of ['Open log folder', 'Copy diagnostics']) {
-    expect(await page.getByRole('button', { name }).getAttribute('class')).toBe(outline);
-  }
+  const help = page.getByRole('region', { name: 'Help and feedback' });
+  await expect(help.getByRole('button', { name: 'Email feedback' })).toBeVisible();
+  await expect(help.getByRole('button', { name: 'Report on GitHub' })).toBeVisible();
+  const toggle = help.getByRole('button', { name: 'Diagnostics', exact: true });
+  const logs = help.getByRole('button', { name: 'Open log folder' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(logs).toBeHidden();
+  await page.getByPlaceholder('Search settings').fill('Open log folder');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(logs).toBeInViewport();
+  await logs.click();
+  expect(await calls(page, 'open_log_folder')).toHaveLength(1);
+  await toggle.click();
+  await expect(logs).toBeHidden();
   expect(await calls(page, 'open_url')).toEqual([
     { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf' } },
   ]);
@@ -1163,6 +1172,36 @@ async function switchToChinese(page: Page) {
     w.emitTestEvent('settings-changed');
   });
 }
+
+test('About switches help and support links with the language and keeps email private', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 510, height: 600 });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  for (const locale of ['en', 'zh'] as const) {
+    if (locale === 'zh') await switchToChinese(page);
+    const base = locale === 'zh' ? 'https://clipleaf.app/' : 'https://clipleaf.app/en/';
+    const links = [
+      ['Website', '官网', ''],
+      ['Support ClipLeaf', '支持 ClipLeaf', 'support/'],
+      ['User guide', '使用指南', 'guide/'],
+      ['How to sync', '同步教程', 'sync/'],
+      ['Backup and restore', '备份与恢复', 'backup/'],
+      ['Privacy', '隐私政策', 'privacy/'],
+      ['Terms', '服务条款', 'terms/'],
+    ];
+    for (const [en, zh, path] of links) {
+      await page.getByRole('button', { name: locale === 'zh' ? zh : en, exact: true }).click();
+      expect((await calls(page, 'open_url')).at(-1)?.args.url).toBe(base + path);
+    }
+    await expect(page.getByText('me@rustypiano.com')).toBeVisible();
+    const name = locale === 'zh' ? '邮件反馈' : 'Email feedback';
+    await page.getByRole('button', { name, exact: true }).click();
+  }
+  expect(await calls(page, 'open_feedback_email')).toHaveLength(2);
+  expect(await calls(page, 'get_diagnostics', 'copy_plain_text')).toEqual([]);
+});
 
 test('About opens the localized issue form with diagnostics without copying', async ({ page }) => {
   await openSettings(page);
@@ -1180,10 +1219,11 @@ test('About opens the localized issue form with diagnostics without copying', as
       diagnostics,
     });
   }
-  await checkForm('Report an issue', 'bug-en.yml');
+  await checkForm('Report on GitHub', 'bug-en.yml');
   await switchToChinese(page);
-  await checkForm('反馈问题', 'bug-zh.yml');
+  await checkForm('GitHub 反馈', 'bug-zh.yml');
   expect(await calls(page, 'copy_plain_text')).toEqual([]);
+  await page.getByRole('button', { name: '诊断信息', exact: true }).click();
   await page.getByRole('button', { name: '复制诊断信息' }).click();
   expect(await calls(page, 'copy_plain_text')).toEqual([
     { cmd: 'copy_plain_text', args: { text: diagnostics } },

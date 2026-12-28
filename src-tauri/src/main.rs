@@ -609,6 +609,7 @@ fn main() {
             export_favorites,
             import_favorites,
             get_diagnostics,
+            commands::open_feedback_email,
             open_licenses,
             open_log_folder,
             disable_global_shortcut,

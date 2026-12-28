@@ -53,7 +53,8 @@ test.describe('Settings disclosures', () => {
         const panel = '#' + id;
         const button = 'button[aria-controls="' + id + '"]';
         const title = button + ' span';
-        const below = 'div:has(> ' + panel + ') + *';
+        const below =
+          tab === 'About' ? `section:has(> div > ${panel}) + *` : `div:has(> ${panel}) + *`;
         await expect(page.locator(below)).toBeVisible();
         for (const expanded of [true, false]) {
           await page.locator(button).hover();

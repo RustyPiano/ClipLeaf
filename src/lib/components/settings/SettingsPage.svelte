@@ -278,15 +278,33 @@
     ],
     about: [
       [t.checkUpdate, t.installUpdate, t.restartNow, '版本 更新 version update'],
+      [labels.website, '官网 官方网站 website clipleaf.app'],
+      ['GitHub', '源码 source code'],
+      [labels.supportProject, '赞赏 打赏 赞助 donate sponsor'],
+      [labels.preferences, '偏好 preferences'],
+      [labels.help, '使用帮助 help'],
+      [labels.userGuide, '使用指南 user guide'],
+      [labels.syncGuide, '同步教程 sync guide'],
+      [labels.backupGuide, '备份与恢复 backup restore'],
+      [labels.emailFeedback, '邮件 邮箱 email me@rustypiano.com'],
       [labels.privacyPolicy, '隐私政策 privacy policy'],
       [labels.serviceTerms, '在线服务条款 online service terms'],
       [labels.licenses, '开源许可 licenses open source GPL'],
-      [t.autoCheckUpdates, t.autoCheckUpdatesDesc],
-      [t.shareUsageStats, t.shareUsageStatsDesc, '统计 隐私 telemetry privacy'],
+      [
+        t.autoCheckUpdates,
+        t.autoCheckUpdatesDesc,
+        '应用更新 link cleaning rules feature availability',
+      ],
+      [
+        t.shareUsageStats,
+        t.shareUsageStatsDesc,
+        t.shareUsageStatsHint,
+        '统计 隐私 telemetry privacy',
+      ],
       [guide[i18n.locale].whatsNew],
       [t.copyDiagnostics],
       [t.openLogs, '日志 log'],
-      [labels.feedback, labels.feedbackHint, '反馈 feedback'],
+      [labels.feedback, labels.feedbackHint, '反馈问题 feedback report an issue'],
       [t.diagnostics, t.diagnosticsDesc, '诊断'],
     ],
   });
@@ -701,6 +719,7 @@
   }
   main > * {
     width: calc(100cqw - 2 * var(--inset));
+    max-width: 100%;
   }
   .pane :global(.settings-rows > *) {
     padding: 8px 0;

@@ -2067,8 +2067,9 @@ test('What’s new opens each feature from the dialog and from About', async ({ 
   const title = page.locator('.settings-sheet h2');
   const about = async () => {
     await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'about'));
-    await page.locator('.settings-sheet').getByRole('button', { name: 'What’s new' }).click();
-    const panel = page.locator('.settings-sheet .panel');
+    const toggle = page.locator('.settings-sheet').getByRole('button', { name: 'What’s new' });
+    await toggle.click();
+    const panel = page.locator('#' + (await toggle.getAttribute('aria-controls')));
     await panel.evaluate((node) =>
       Promise.all(node.getAnimations().map((animation) => animation.finished))
     );

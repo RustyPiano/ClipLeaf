@@ -1183,6 +1183,21 @@ pub async fn get_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Resu
 }
 
 #[tauri::command]
+pub async fn open_feedback_email(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let mut email = url::Url::parse("mailto:me@rustypiano.com").map_err(|e| e.to_string())?;
+    email.set_query(Some(if state.settings.get().locale == "zh-CN" {
+        "subject=ClipLeaf 使用反馈"
+    } else {
+        "subject=ClipLeaf feedback"
+    }));
+    app.opener()
+        .open_url(email.as_str(), None::<&str>)
+        .map_err(|e| format!("Failed to open email client: {e}"))
+}
+
+#[tauri::command]
 pub async fn open_licenses(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
 
