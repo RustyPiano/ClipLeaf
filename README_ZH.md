@@ -9,7 +9,7 @@
 电脑、手机互传 · 图片文字可搜可复制 · 粘贴不带乱格式 · 万条历史秒搜
 
 [![最新版本](https://img.shields.io/github/v/release/RustyPiano/ClipLeaf)](https://github.com/RustyPiano/ClipLeaf/releases/latest)
-[![MIT 许可证](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
 [中文官网](https://clipleaf.app/) · [最新版本下载](https://github.com/RustyPiano/ClipLeaf/releases/latest) · **[English](README.md)**
 
@@ -135,7 +135,11 @@ bun tauri build --config src-tauri/tauri.preview.conf.json
 
 欢迎通过 [Issues](https://github.com/RustyPiano/ClipLeaf/issues) 反馈 Bug 或提建议，也欢迎提交 Pull Request。安全问题请按[安全说明](SECURITY.md)私下反馈。
 
-代码基于 [MIT License](LICENSE) 开源。发布修改版时，请换用自己的名称和图标。
+桌面端和手机网页采用 [GNU 通用公共许可证第 3 版](LICENSE)（仅限此版本，`GPL-3.0-only`）。允许商用和收费分发。分发修改版时，须标明改动，并按相同许可证分发受其保护的作品。分发安装包时，须按第 6 条提供对应源码。
+
+已按 MIT 发布的版本（包括 3.0.0-beta.1 至 beta.3）仍适用原许可，详见[版权和许可声明](NOTICE)。
+
+发布自己的衍生产品时，请使用独立的名称和图标。详见[品牌和图标使用规则](BRANDING.md)与[在线服务条款](SERVICES.md)。
 
 感谢 [Tauri](https://tauri.app/)、[Svelte](https://svelte.dev/)、[rusqlite](https://github.com/rusqlite/rusqlite) 与 [arboard](https://github.com/1Password/arboard)。
 

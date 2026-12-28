@@ -71,6 +71,7 @@ const zh = {
   refresh: '刷新',
   product: 'ClipLeaf：免费的电脑剪贴板工具',
   website: 'https://clipleaf.app/',
+  license: '源码与许可',
 };
 
 const en: typeof zh = {
@@ -143,6 +144,7 @@ const en: typeof zh = {
   refresh: 'Refresh',
   product: 'ClipLeaf: a free clipboard manager for your computer',
   website: 'https://clipleaf.app/en/',
+  license: 'Source & license',
 };
 
 export const t = navigator.language.toLowerCase().startsWith('zh') ? zh : en;

@@ -28,6 +28,8 @@ cat <<TABLE
 | Windows (x64) | $windows |
 | Linux (x64) | $linux |
 
+[对应源码 / Source code](https://github.com/RustyPiano/ClipLeaf/tree/v$version) · [许可证 / License](https://github.com/RustyPiano/ClipLeaf/blob/v$version/LICENSE)
+
 TABLE
 if [[ $version != *-beta.* ]]; then
   cat <<'BREW'

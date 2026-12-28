@@ -11,3 +11,11 @@
   <img src="./apple-touch-icon.png" alt="" class="size-5 shrink-0" />
   {t.product}
 </a>
+<a
+  href="./license.txt"
+  target="_blank"
+  rel="license noopener"
+  class="press inline-flex min-h-11 items-center rounded-full px-2 text-[13px] text-muted-foreground active:bg-secondary"
+>
+  {t.license}
+</a>

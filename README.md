@@ -9,7 +9,7 @@
 Share between computers and your phone · Copy and search text in images · Paste clean text · Search thousands of clips instantly
 
 [![Latest release](https://img.shields.io/github/v/release/RustyPiano/ClipLeaf)](https://github.com/RustyPiano/ClipLeaf/releases/latest)
-[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
 [Website](https://clipleaf.app/en/) · [Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) · **[简体中文](README_ZH.md)**
 
@@ -135,7 +135,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and conventions, and [docs/adr
 
 Send feedback or report a bug in [Issues](https://github.com/RustyPiano/ClipLeaf/issues). Pull requests are welcome. For security issues, follow the [security policy](SECURITY.md).
 
-The code is released under the [MIT License](LICENSE). If you publish a modified version, please use your own name and icon.
+The desktop app and phone page are licensed under [GNU GPL version 3 only](LICENSE) (`GPL-3.0-only`). Commercial use and paid distribution are allowed. If you distribute a modified version, mark your changes and license the covered work under the same terms. When distributing binaries, make the corresponding source available under section 6.
+
+Earlier MIT releases, including 3.0.0-beta.1 through beta.3, remain available under their original terms. See [copyright and license notices](NOTICE).
+
+Use a distinct name and icon for your own distribution. See the [brand and icon policy](BRANDING.md) and [online service terms](SERVICES.md).
 
 Built with [Tauri](https://tauri.app/), [Svelte](https://svelte.dev/), [rusqlite](https://github.com/rusqlite/rusqlite), and [arboard](https://github.com/1Password/arboard).
 

@@ -279,7 +279,8 @@
     about: [
       [t.checkUpdate, t.installUpdate, t.restartNow, '版本 更新 version update'],
       [labels.privacyPolicy, '隐私政策 privacy policy'],
-      [labels.licenses, '开源许可 licenses open source'],
+      [labels.serviceTerms, '在线服务条款 online service terms'],
+      [labels.licenses, '开源许可 licenses open source GPL'],
       [t.autoCheckUpdates, t.autoCheckUpdatesDesc],
       [t.shareUsageStats, t.shareUsageStatsDesc, '统计 隐私 telemetry privacy'],
       [guide[i18n.locale].whatsNew],

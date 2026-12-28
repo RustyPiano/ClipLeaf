@@ -4,6 +4,8 @@ on:
   push:
     branches: ['3.0', main]
     paths: &phone_paths
+      - 'LICENSE'
+      - 'NOTICE'
       - 'phone/**'
       - 'src/lib/components/FileBadge.svelte'
       - 'src/lib/motion.ts'

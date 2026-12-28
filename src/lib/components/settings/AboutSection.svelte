@@ -36,8 +36,8 @@
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
   const github = 'https://github.com/RustyPiano/ClipLeaf';
-  const privacyUrl = $derived(
-    i18n.locale === 'zh-CN' ? 'https://clipleaf.app/privacy/' : 'https://clipleaf.app/en/privacy/'
+  const website = $derived(
+    i18n.locale === 'zh-CN' ? 'https://clipleaf.app/' : 'https://clipleaf.app/en/'
   );
 
   let status = $state<UpdateInfo | null>(null);
@@ -192,9 +192,18 @@
             type="button"
             {@attach highlight(labels.privacyPolicy)}
             class="inline-flex items-center gap-0.5 hover:text-foreground hover:underline"
-            onclick={() => openUrl(privacyUrl)}
+            onclick={() => openUrl(website + 'privacy/')}
           >
             {labels.privacyPolicy}
+            <ExternalLink class="size-3" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            {@attach highlight(labels.serviceTerms)}
+            class="inline-flex items-center gap-0.5 hover:text-foreground hover:underline"
+            onclick={() => openUrl(website + 'terms/')}
+          >
+            {labels.serviceTerms}
             <ExternalLink class="size-3" aria-hidden="true" />
           </button>
           <button

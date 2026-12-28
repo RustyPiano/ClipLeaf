@@ -2,6 +2,8 @@
 
 Bug reports and pull requests are welcome. Please open an issue before starting a large change.
 
+Submit code you have the right to contribute under [GPL-3.0-only](LICENSE). Preserve existing [notices](NOTICE) and identify any third-party material and its license. For independent distributions, see the [brand policy](BRANDING.md) and [online service terms](SERVICES.md).
+
 ## Setup
 
 You need Bun 1.3+ and the Rust version pinned in `rust-toolchain.toml`. On Linux, also install `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`.

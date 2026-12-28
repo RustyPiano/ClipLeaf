@@ -72,7 +72,8 @@ for (const locale of ['zh-CN', 'en-US']) {
             await page.evaluate(() =>
               window.dispatchEvent(new CustomEvent('mock:link', { detail: 'ended' }))
             );
-            await expect(page.getByRole('link')).toBeVisible();
+            await expect(page.getByRole('link', { name: /ClipLeaf/ })).toBeVisible();
+            await expect(page.locator('a[rel~="license"]')).toHaveAttribute('href', './license.txt');
             await expect(page.locator('header').getByRole('status')).toHaveCount(0);
             await shoot('connected-ended');
           }

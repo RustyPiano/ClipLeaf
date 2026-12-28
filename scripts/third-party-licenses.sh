@@ -102,7 +102,7 @@ await Bun.write('src-tauri/licenses/third-party.html', `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Third-party licenses · ClipLeaf</title>
+<title>Licenses · ClipLeaf</title>
 <style>
   :root { color-scheme: light dark; font: 15px/1.6 system-ui, sans-serif }
   body { max-width: 60rem; margin: 3rem auto; padding: 0 1.5rem; overflow-wrap: anywhere }
@@ -113,7 +113,11 @@ await Bun.write('src-tauri/licenses/third-party.html', `<!doctype html>
   @media (prefers-color-scheme: dark) { strong { color: #81dbb1 } }
   pre { white-space: pre-wrap; font: 0.9rem/1.55 ui-monospace, monospace; margin: 0 0 1.5rem }
 </style>
-<h1>ClipLeaf · Third-party licenses</h1>
+<h1>ClipLeaf · GPL-3.0-only</h1>
+<p>Copyright © 2025–2026 RustyPiano and contributors. Distributed without warranty.</p>
+<p><a href="LICENSE.txt">GNU GPL v3</a> · <a href="NOTICE.txt">Notices</a> · <a href="https://github.com/RustyPiano/ClipLeaf/releases">Source by version</a></p>
+<p><a href="BRANDING.txt">Brand and icon policy</a> · <a href="SERVICES.txt">Online service terms</a></p>
+<h2>Third-party licenses</h2>
 ${sections.sort().join('\n')}
 </html>
 `);

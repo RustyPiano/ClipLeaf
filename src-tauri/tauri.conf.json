@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ClipLeaf",
-  "version": "3.0.0-beta.3",
+  "version": "3.0.0-beta.4",
   "identifier": "app.clipleaf.desktop",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -46,7 +46,13 @@
     "homepage": "https://clipleaf.app/",
     "category": "Utility",
     "shortDescription": "ClipLeaf lets you search, organize, and reuse your clipboard history.",
-    "resources": ["licenses/third-party.html"],
+    "resources": {
+      "../LICENSE": "licenses/LICENSE.txt",
+      "../NOTICE": "licenses/NOTICE.txt",
+      "../BRANDING.md": "licenses/BRANDING.txt",
+      "../SERVICES.md": "licenses/SERVICES.txt",
+      "licenses/third-party.html": "licenses/third-party.html"
+    },
     "targets": "all",
     "createUpdaterArtifacts": true,
     "icon": [
