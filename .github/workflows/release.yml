@@ -171,6 +171,7 @@ jobs:
         with:
           releaseId: ${{ needs.draft-release.outputs.release-id }}
           uploadUpdaterJson: false
+          tauriScript: ${{ runner.os == 'macOS' && 'bash scripts/build-macos-release.sh' || '' }}
           args: ${{ matrix.args }}
 
       - uses: actions/attest-build-provenance@v4

@@ -14,7 +14,8 @@
 
 ### 构建与发布
 
-- macOS 版本用自签名证书签名。没有 Apple Developer 账号也能让签名要求（Designated Requirement）在各版本间保持不变，用户只需授予一次辅助功能权限。每次发布必须使用同一张证书，否则所有用户更新后都要重新授权。应用没有公证，首次打开仍有一次 Gatekeeper 提示。
+- macOS 的 Beta 和正式版只给 ClipLeaf.app 签名。每次发布使用同一张自签名证书，保持签名要求（Designated Requirement）一致，避免升级后重新授予辅助功能权限。应用未经公证，首次打开时仍可能出现 Gatekeeper 提示。
+- 在 tauri-action 上传前，使用 hdiutil 将安装磁盘映像转换为无签名的 DMG，检查映像完整性、应用签名和安装窗口资源。自动更新仍使用 Tauri 生成的应用归档和更新签名。
 - 工作流自己建立 keychain，并把证书信任为代码签名根，不交给 tauri-action 导入：自签名证书默认不受信任，会被 `security find-identity -v -p codesigning` 过滤掉，Tauri bundler 因此报 "failed to resolve signing identity"。tauri-action 不设置 `APPLE_CERTIFICATE`，bundler 从默认 keychain 取得签名身份。
 - tauri-action 固定在 `dev` 分支 2026-07-07 的提交 SHA，冻结发布使用的 action 代码。新版本在这条发布流程上验证后再有意升级，最好升级到正式 tag。
 - Release 工作流的 concurrency 不取消进行中的构建：重新推送同一标签时让已有构建完成；不同标签的 ref 不同，不会共用一组。
