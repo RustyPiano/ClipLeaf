@@ -1,6 +1,6 @@
 {
   "name": "clipleaf",
-  "version": "3.0.0-beta.2",
+  "version": "3.0.0-beta.3",
   "description": "A modern clipboard manager",
   "type": "module",
   "scripts": {
