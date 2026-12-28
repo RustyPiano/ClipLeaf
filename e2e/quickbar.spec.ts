@@ -1802,6 +1802,28 @@ test('moving the highlight across a scrolled list keeps rows in place', async ({
   }
 });
 
+test('opening under a stationary pointer keeps the first row selected until the mouse moves', async ({
+  page,
+}) => {
+  const row = page.locator('#clip-item-clip-3');
+  const bounds = (await row.boundingBox())!;
+  const x = Math.round(bounds.x + bounds.width / 2);
+  const y = Math.round(bounds.y + bounds.height / 2);
+  await page.locator('.quickbar-panel').dispatchEvent('pointerenter', {
+    pointerType: 'mouse',
+    clientX: x,
+    clientY: y,
+  });
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(180);
+  const active = page.locator('[data-active=true]');
+  await expect(active).toHaveId('clip-item-clip-0');
+  await page.keyboard.press('ArrowDown');
+  await expect(active).toHaveId('clip-item-clip-1');
+  await page.mouse.move(x - 12, y);
+  await expect(active).toHaveId('clip-item-clip-3');
+});
+
 test('keyboard selection survives stationary pointer events until the mouse moves', async ({
   page,
 }) => {

@@ -1420,6 +1420,8 @@
   bind:this={quickbar}
   style:opacity={quickbarOpen || isMac ? undefined : 0}
   inert={editorOpen || !!closing}
+  role="presentation"
+  onpointerenter={hover.pointerEnter}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
   <div class="contents" inert={layer === 'template' || layer === 'settings'}>

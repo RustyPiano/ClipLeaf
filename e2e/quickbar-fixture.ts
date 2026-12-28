@@ -963,6 +963,7 @@ export function useQuickbarMock() {
     });
     await page.goto('/');
     await expect(page.getByRole('row').first()).toBeVisible();
+    await page.mouse.move(20, 4);
     await page.waitForFunction(() =>
       [...document.querySelectorAll<HTMLImageElement>('.clip-row img')].every(
         (image) => image.complete && image.naturalWidth > 0

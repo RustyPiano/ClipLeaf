@@ -32,6 +32,12 @@ export function createQuickbarHover(
     pointerY = event.clientY;
   }
 
+  function pointerEnter(event: PointerEvent) {
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    disarm();
+  }
+
   function pointerMove(event: PointerEvent) {
     if (event.clientX === pointerX && event.clientY === pointerY) return;
     if (event.timeStamp - lastMove > 90) {
@@ -86,5 +92,5 @@ export function createQuickbarHover(
     if (scrollPosition() !== armed?.scrollTop) disarm();
   });
 
-  return { pointerMove, pointerDown };
+  return { pointerMove, pointerDown, pointerEnter };
 }
