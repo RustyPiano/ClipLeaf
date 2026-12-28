@@ -159,9 +159,12 @@ with launch(old,source,'baseline') as app:
     check_shortcut(app)
 assert not list(history.parent.glob('clipleaf.pre-v4-*.db'))
 print('Old database verified, schema',before,mode,flush=True)
-if os.environ.get('CHECK_BASELINE_ONLY')=='1' and linux:
-    sys.exit(0)
+if before == 3 and os.name == 'nt':
+    shutil.copytree(old.parent, work / 'original')
+    old = work / 'original' / old.name
 new=install(target)
+if before == 3 and mac:
+    old = work / 'old.app/Contents/MacOS/clipleaf'
 with launch(new,target,'upgrade') as app:
     verify(history,4)
     check_shortcut(app)
@@ -179,17 +182,16 @@ with launch(new,target,'restart') as app:
 assert list(history.parent.glob('clipleaf.pre-v4-*.db'))==backups
 if backups:
     assert backups[0].read_bytes()==saved
-    if linux:
-        retained=work/'retained'
-        retained.mkdir()
-        for suffix in ['', '-wal', '-shm','-journal']:
-            path=history.with_name(history.name+suffix)
-            if path.exists():
-                path.rename(retained/path.name)
-        shutil.copy2(backups[0],history)
-        with launch(old,source,'restore') as app:
-            verify(history,3)
-            check_shortcut(app)
-            assert not query(history,'SELECT id FROM clips WHERE content=?',(markers[2].encode(),))
-        print('Restored pre-v4 backup with 2.10.5')
+    retained = work / 'retained'
+    retained.mkdir()
+    for suffix in ['', '-wal', '-shm', '-journal']:
+        path = history.with_name(history.name + suffix)
+        if path.exists():
+            shutil.move(path, retained / path.name)
+    shutil.copy2(backups[0], history)
+    with launch(old, source, 'restore') as app:
+        verify(history, 3)
+        check_shortcut(app)
+        assert not query(history,'SELECT id FROM clips WHERE content=?',(markers[2].encode(),))
+    print('Restored pre-v4 backup with 2.10.5')
 print('PASS',sys.platform,source,'to',target,mode,'history, pin, custom settings, clipboard, FTS, integrity, restart, backup count',len(backups))
