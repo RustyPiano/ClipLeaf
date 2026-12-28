@@ -412,7 +412,7 @@ impl Server {
                 result = load => result??,
             };
             let count = items.len();
-            self.transfers.send(&id, items, cancelled).await?;
+            self.transfers.send(&id, items, cancelled.clone()).await?;
             Ok(count)
         };
         let result = tokio::select! {
@@ -422,12 +422,10 @@ impl Server {
         };
         self.transfers.end(&id);
         if let Some(app) = &self.transfers.history.app {
-            match &result {
-                Ok(_) => crate::usage::record(app, crate::usage::Metric::PhoneSend),
-                Err(e) if e.to_string() != "Phone send cancelled" => {
-                    crate::usage::record(app, crate::usage::Metric::PhoneSendFailed);
-                }
-                Err(_) => {}
+            if result.is_ok() {
+                crate::usage::record(app, crate::usage::Metric::PhoneSend);
+            } else if !*cancelled.borrow() {
+                crate::usage::record(app, crate::usage::Metric::PhoneSendFailed);
             }
         }
         result
