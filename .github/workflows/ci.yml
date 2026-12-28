@@ -159,7 +159,7 @@ jobs:
       - name: install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb
 
       - name: setup bun
         uses: oven-sh/setup-bun@v2
@@ -185,6 +185,10 @@ jobs:
       - name: cargo test
         working-directory: src-tauri
         run: cargo test
+
+      - name: X11 clipboard tests
+        working-directory: src-tauri
+        run: xvfb-run -a cargo test x11_ -- --ignored --test-threads=1
 
   rust-windows:
     runs-on: windows-latest
