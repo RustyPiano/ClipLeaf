@@ -781,12 +781,12 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
     node.scrollTop = node.scrollHeight / 2;
     return node.scrollHeight;
   });
+  await expect(grid.locator('#clip-item-scale-0')).toHaveCount(0);
   const day = grid.locator('.day').first();
   const top = (await grid.boundingBox())!.y;
   expect((await day.boundingBox())!.y).toBe(top);
   expect((await grid.locator('.day-backdrop').boundingBox())!.y).toBe(top);
   await expect(grid.locator('.day').last()).toHaveCSS('background', /none/);
-  await expect(grid.locator('#clip-item-scale-0')).toHaveCount(0);
   expect(await grid.evaluate((node) => node.scrollHeight)).toBe(height);
   expect(await grid.getByRole('row').count()).toBeLessThan(20);
 });
