@@ -769,7 +769,7 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
     clipboardStore.recentItems = Array.from({ length: 10000 }, (_, index) => ({
       ...item,
       id: `scale-${index}`,
-      timestamp: item.timestamp - index * 3600,
+      timestamp: item.timestamp - index * 14400,
     }));
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
@@ -782,9 +782,16 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
     return node.scrollHeight;
   });
   const day = grid.locator('.day').first();
-  await expect(day).toBeInViewport();
-  expect((await day.boundingBox())!.y).toBe((await grid.boundingBox())!.y);
-  await expect(day).toHaveCSS('background-clip', 'border-box');
+  await expect(day).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect(
+    await day.evaluate((node) => {
+      const { top, bottom } = node.getBoundingClientRect();
+      return [
+        node.previousElementSibling!.getBoundingClientRect().bottom - top,
+        node.nextElementSibling!.getBoundingClientRect().top - bottom,
+      ];
+    })
+  ).toEqual([0, 0]);
   await expect(grid.locator('#clip-item-scale-0')).toHaveCount(0);
   expect(await grid.evaluate((node) => node.scrollHeight)).toBe(height);
   expect(await grid.getByRole('row').count()).toBeLessThan(20);

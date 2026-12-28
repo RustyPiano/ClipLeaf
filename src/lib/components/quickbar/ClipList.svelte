@@ -126,6 +126,10 @@
     return index * rowHeight + (dayByRow[index]?.number ?? 0) * DAY_HEIGHT;
   }
 
+  function dayInset(index: number) {
+    return dayByRow[index]?.start === index ? DAY_HEIGHT : 0;
+  }
+
   function firstRow(offset: number) {
     if (gallery) return 2 * Math.floor(offset / itemHeight);
     if (!dayByRow.length) return Math.floor(offset / rowHeight);
@@ -148,8 +152,7 @@
       firstRow(scrollTop + viewportHeight) + OVERSCAN + (gallery ? 2 : 1)
     )
   );
-  const firstDay = $derived(dayByRow[startIndex]);
-  const leadingSpace = $derived(rowTop(startIndex) - (firstDay ? DAY_HEIGHT : 0));
+  const leadingSpace = $derived(rowTop(startIndex) - dayInset(startIndex));
   const trailingSpace = $derived(rowTop(displayItems.length - 1) - rowTop(endIndex - 1));
   const visibleItems = $derived(displayItems.slice(startIndex, endIndex));
   let modifier = $state(false);
@@ -332,8 +335,10 @@
     if (!resultsScroller) return;
     const index = selectionStore.index(displayItems);
     const top = rowTop(index);
-    const inset = dayByRow[index] ? DAY_HEIGHT : 0;
-    const next = Math.max(top + itemHeight - viewportHeight, Math.min(scrollTop, top - inset));
+    const next = Math.max(
+      top + itemHeight - viewportHeight,
+      Math.min(scrollTop, top - dayInset(index))
+    );
     resultsScroller.scrollTop = next;
     scrollTop = resultsScroller.scrollTop;
   }
@@ -666,14 +671,10 @@
       ></div>
     {/if}
     <div style:height={leadingSpace + 'px'} aria-hidden="true"></div>
-    {#if firstDay}
-      <div class="day" aria-hidden="true">{dayLabel(firstDay.midnight)}</div>
-    {/if}
     {#each rows as { item, position } (item.id)}
       {@const dragged = drag?.item.id === item.id}
-      {@const day = dayByRow[position]}
-      {#if position > startIndex && day?.start === position}
-        <div class="day" aria-hidden="true">{dayLabel(day.midnight)}</div>
+      {#if dayInset(position)}
+        <div class="day" aria-hidden="true">{dayLabel(dayByRow[position].midnight)}</div>
       {/if}
       {#if dragged && position >= startIndex && position < endIndex}
         <div aria-hidden="true" style:height={rowHeight + 'px'}></div>
@@ -734,13 +735,10 @@
     grid-column: 1 / -1;
   }
   .day {
-    position: sticky;
-    top: calc(-1 * var(--list-inset));
+    position: relative;
     height: 30px;
     padding: 2px 12px;
-    z-index: 3;
     color: var(--muted-foreground);
-    background: var(--qb-surface);
     font-size: 12px;
     font-weight: 600;
     line-height: 26px;
