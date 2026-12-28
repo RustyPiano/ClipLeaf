@@ -101,7 +101,7 @@ Yes. Pair your computers with a code under **Settings → Devices**. macOS, Wind
 ClipLeaf 3.0 upgrades your history database the first time it opens. Version 2.x can’t open it afterwards. ClipLeaf backs up the original database first.
 
 **How lightweight is it?**
-ClipLeaf uses the system webview. The Mac installer is about 6 MB, the Windows MSI about 4 MB, and the Linux AppImage about 83 MB.
+ClipLeaf uses the system webview. The Mac installer is about 13–14 MB, the Windows EXE about 7 MB, and the Linux AppImage about 88 MB.
 
 ## Development
 

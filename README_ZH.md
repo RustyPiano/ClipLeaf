@@ -101,7 +101,7 @@ brew install --cask rustypiano/tap/clipleaf
 首次打开 3.0 会升级历史数据库，升级后不能再用 2.x 打开。升级前会自动备份原来的数据库。
 
 **安装包有多大？**
-Mac 安装包约 6 MB，Windows MSI 约 4 MB，Linux AppImage 约 83 MB。
+Mac 安装包约 13–14 MB，Windows EXE 约 7 MB，Linux AppImage 约 88 MB。
 
 ## 本地开发与构建
 
