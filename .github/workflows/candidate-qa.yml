@@ -1,0 +1,77 @@
+name: Beta 7 upgrade check
+on:
+  push:
+    branches: ['qa/beta-7-upgrade']
+permissions: {}
+jobs:
+  upgrade:
+    if: github.repository == 'RustyPiano/ClipLeaf' && github.actor == 'RustyPiano'
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, macos-15-intel]
+        source: ['2.10.5', '3.0.0-beta.6']
+        include:
+          - os: windows-latest
+            variant: windows
+          - os: macos-latest
+            variant: mac-arm
+          - os: macos-15-intel
+            variant: mac-intel
+          - source: '2.10.5'
+            mode: default
+          - source: '3.0.0-beta.6'
+            mode: custom
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/candidate-qa
+      - name: Download installers and check digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" -Bu scripts/candidate-qa/fetch.py "${{ matrix.variant }}" "${{ matrix.source }}"
+      - name: Check old and new installs, persistence and backup
+        shell: bash
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" -Bu scripts/candidate-qa/upgrade.py "${{ matrix.source }}" 3.0.0-beta.7 "${{ matrix.mode }}"
+  linux:
+    if: github.repository == 'RustyPiano/ClipLeaf' && github.actor == 'RustyPiano'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/candidate-qa
+            src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+      - name: Install desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 xvfb xclip xdotool minisign x11-utils
+          echo "QA=$RUNNER_TEMP/upgrade" >> "$GITHUB_ENV"
+      - name: Download installers and check digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -Bu scripts/candidate-qa/fetch.py
+      - name: Check signatures and test both storage locations
+        run: |
+          cp scripts/candidate-qa/*.sh scripts/candidate-qa/upgrade.py "$QA/"
+          bash "$QA/extract.sh" 2.10.5 3.0.0-beta.6 3.0.0-beta.7
+          bash "$QA/session.sh" bash "$QA/paths.sh"
