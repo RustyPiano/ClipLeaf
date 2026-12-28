@@ -1,5 +1,5 @@
 Source code / 对应源码
-https://github.com/RustyPiano/ClipLeaf/tree/f21a187e395a3cb431bb93f1174f24bb3b926c67
+https://github.com/RustyPiano/ClipLeaf/tree/e126ee8485d82cb63ea8294d1615e7546df62cf6
 
 ClipLeaf
 Copyright (c) 2025–2026 RustyPiano and contributors
