@@ -49,7 +49,7 @@ fn roster(n: usize) -> Group {
 
 fn test_clock(step: i64) -> i64 {
     static BASE: std::sync::LazyLock<i64> =
-        std::sync::LazyLock::new(|| (chrono::Utc::now().timestamp_millis() + 86_400_000) << 16);
+        std::sync::LazyLock::new(|| (jiff::Timestamp::now().as_millisecond() + 86_400_000) << 16);
     *BASE + step * 16
 }
 

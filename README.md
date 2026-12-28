@@ -41,7 +41,7 @@ Share between computers and your phone · Copy and search text in images · Past
 - Right-click a clip to edit its label or text. Depending on the clip, you can also copy paths, show a QR code, or clean links.
 - Hide recent clips in the tray. The labels-only option hides unlabeled favorites and image thumbnails.
 - Background update checks with download progress (you decide when to restart)
-- Undo a single deletion within eight seconds. New installations keep 5,000 non-favorites by default. Upgrades preserve your limit. Optionally expire non-favorites after 24 hours, 7 days, or 30 days.
+- Undo a single deletion within eight seconds. New installations keep 5,000 non-favorites by default. Upgrades preserve your limit. You can set non-favorites to expire after 24 hours, 7 days, 1 month, or 1 year.
 - Custom storage directory, disk usage view, favorites export/import, and old backup cleanup
 - Launch at startup and instant auto-saved settings
 - English and Chinese UI (auto-detects system language)
@@ -51,6 +51,8 @@ Share between computers and your phone · Copy and search text in images · Past
 
 ## Installation
 
+> **Before upgrading from 2.x to 3.0, quit ClipLeaf and [back up the entire data folder](https://clipleaf.app/en/backup/).** Version 2.x cannot open the upgraded database.
+
 ### macOS (Apple Silicon & Intel, macOS 13.3+)
 
 Install via Homebrew:
@@ -59,20 +61,20 @@ Install via Homebrew:
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-Or download `ClipLeaf_2.10.1_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.1_x64.dmg` (Intel) from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+You can also download a DMG from [clipleaf.app](https://clipleaf.app/en/#get). For the stable release, choose `ClipLeaf_2.10.5_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.5_x64.dmg` (Intel) on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
-> **macOS first launch & Accessibility permission**
+> **First launch and auto-paste on macOS**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
-> - **Auto-paste:** Enable ClipLeaf under **System Settings → Privacy & Security → Accessibility** to paste straight back into your app (on macOS 27.3 and later, add it under **System & App Protection Override**; ClipLeaf guides you through it), or copy from QuickBar and press `Cmd+V` yourself.
+> - **Auto-paste:** Open **System Settings → Privacy & Security**. On macOS 27.3 or later, add ClipLeaf under **System & App Protection Override** and choose **Override System Protections**. On macOS 27.0 through 27.2, enable ClipLeaf under **Device Control and Data Access**. On earlier versions, use **Accessibility**. You can also choose **Copy only** and press `Cmd+V` to paste manually.
 
 ### Windows (Windows 10 / 11, 64-bit)
 
-- Download `ClipLeaf_2.10.1_x64_en-US.msi` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the EXE installer from [clipleaf.app](https://clipleaf.app/en/#get). For the MSI installer, download `ClipLeaf_2.10.5_x64_en-US.msi` from the stable release on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 - **WinGet:** [Submission under review](https://github.com/microsoft/winget-pkgs/pull/495870).
 
 ### Linux (x86_64, X11 / XWayland)
 
-- Download the `ClipLeaf_2.10.1_amd64.AppImage` from [clipleaf.app](https://clipleaf.app/en/) or [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the AppImage from [clipleaf.app](https://clipleaf.app/en/#get) or get the stable version, `ClipLeaf_2.10.5_amd64.AppImage`, from [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > *Upgrading from ClipMan?* ClipLeaf automatically migrates your history, favorites, and settings (and resumes if interrupted).
 

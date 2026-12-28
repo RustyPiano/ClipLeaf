@@ -1,7 +1,7 @@
 use crate::{settings::DEFAULT_SHORTCUT, AppState};
 use anyhow::{ensure, Result};
-use chrono::{Datelike, NaiveDate, Utc};
 use iroh::tls::{default_provider, CaTlsConfig};
+use jiff::{civil::Date, tz::TimeZone, Timestamp};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -75,7 +75,7 @@ enum Action {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Origin {
-    date: NaiveDate,
+    date: Date,
     version: String,
 }
 
@@ -121,9 +121,9 @@ struct History {
 }
 
 impl History {
-    fn expire(&mut self, today: NaiveDate) {
+    fn expire(&mut self, today: Date) {
         self.days.retain(|day| {
-            if (0..=7).contains(&(today - day.origin.date).num_days()) {
+            if (0..=7).contains(&(today - day.origin.date).get_days()) {
                 return true;
             }
             if day.counts.contains_key(&Metric::First) {
@@ -137,7 +137,7 @@ impl History {
             false
         });
         self.exposures
-            .retain(|_, shown| (0..=90).contains(&(today - shown.origin.date).num_days()));
+            .retain(|_, shown| (0..=90).contains(&(today - shown.origin.date).get_days()));
         for day in &mut self.days {
             if self.first.is_none() {
                 day.cohort = None;
@@ -147,7 +147,7 @@ impl History {
         }
     }
 
-    fn start_day(&mut self, today: NaiveDate, version: &Version, new_install: bool, now: i64) {
+    fn start_day(&mut self, today: Date, version: &Version, new_install: bool, now: i64) {
         let current = version.to_string();
         if self
             .days
@@ -243,7 +243,7 @@ impl History {
                 counts.insert(Activated, 1);
             }
             if let Some(first) = &self.first {
-                if matches!((day.origin.date - first.date).num_days(), 1 | 7 | 30) {
+                if matches!((day.origin.date - first.date).get_days(), 1 | 7 | 30) {
                     day.cohort = Some(first.clone());
                 }
             } else {
@@ -308,18 +308,16 @@ impl History {
     }
 }
 
-fn flags(
-    last: Option<NaiveDate>,
-    today: NaiveDate,
-    new_install: bool,
-) -> Option<(bool, bool, bool)> {
+fn flags(last: Option<Date>, today: Date, new_install: bool) -> Option<(bool, bool, bool)> {
     let Some(last) = last else {
         return Some((true, true, new_install));
     };
     if last == today {
         return None;
     }
-    let week = last.iso_week() != today.iso_week();
+    let last_week = last.iso_week_date();
+    let this_week = today.iso_week_date();
+    let week = last_week.year() != this_week.year() || last_week.week() != this_week.week();
     let month = last.year() != today.year() || last.month() != today.month();
     Some((week, month, false))
 }
@@ -354,12 +352,12 @@ fn update(app: &AppHandle, change: impl FnOnce(&mut History)) {
     if !settings.share_usage_stats {
         return;
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     history.start_day(
-        now.date_naive(),
+        TimeZone::UTC.to_datetime(now).date(),
         &app.package_info().version,
         tracker.store.get("new") == Some(json!(true)),
-        now.timestamp(),
+        now.as_second(),
     );
     if settings.global_shortcut != DEFAULT_SHORTCUT
         || settings.pinned_shortcut.is_some()
@@ -463,7 +461,7 @@ pub fn record_usage(app: AppHandle, event: Event, id: Option<String>) -> Result<
         return Err("Unknown announcement ID".into());
     }
     update(&app, |history| {
-        history.notice(id, action, Utc::now().timestamp())
+        history.notice(id, action, Timestamp::now().as_second())
     });
     Ok(())
 }
@@ -472,7 +470,7 @@ async fn ping(app: &AppHandle) -> Result<()> {
     let tracker = app.state::<Tracker>();
     let store = &tracker.store;
     let last = store.get("date").map(serde_json::from_value).transpose()?;
-    let today = Utc::now().date_naive();
+    let today = TimeZone::UTC.to_datetime(Timestamp::now()).date();
     let Some((week, month, new)) = flags(last, today, store.get("new") == Some(json!(true))) else {
         return Ok(());
     };
@@ -563,10 +561,11 @@ pub fn start(app: &AppHandle) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::ToSpan;
 
     #[test]
     fn usage_flags_follow_utc_days_iso_weeks_and_calendar_months() {
-        let date = |s: &str| s.parse::<NaiveDate>().unwrap();
+        let date = |s: &str| s.parse::<Date>().unwrap();
         let today = date("2026-12-25");
         assert_eq!(flags(None, today, true), Some((true, true, true)));
         assert_eq!(flags(None, today, false), Some((true, true, false)));
@@ -588,7 +587,7 @@ mod tests {
     #[test]
     fn active_days_count_actions_once_and_keep_the_original_cohort() {
         let mut history = History::default();
-        let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let date = jiff::civil::date(2026, 12, 25);
         let start = Version::new(2, 10, 5);
         history.start_day(date, &start, true, 0);
         history.count(Metric::CaptureFailed);
@@ -609,14 +608,14 @@ mod tests {
             assert_eq!(counts[&flag], 1);
         }
         history.days.clear();
-        for days in [1, 2, 7, 30, 31] {
-            let day = date + chrono::Days::new(days);
+        for offset in [1, 2, 7, 30, 31] {
+            let day = date + offset.days();
             history.start_day(day, &Version::new(3, 0, 0), true, 0);
             assert!(history.days.last().unwrap().cohort.is_none());
             history.count(Metric::Paste);
             let current = history.days.last().unwrap();
             assert!(!current.counts.contains_key(&Metric::NewInstall));
-            assert_eq!(current.cohort.is_some(), matches!(days, 1 | 7 | 30));
+            assert_eq!(current.cohort.is_some(), matches!(offset, 1 | 7 | 30));
             if let Some(first) = &current.cohort {
                 assert_eq!(first.date, date);
                 assert_eq!(first.version, "2.10.5");
@@ -628,18 +627,18 @@ mod tests {
     #[test]
     fn expired_reports_do_not_leave_orphan_retention_or_clicks() {
         let mut history = History::default();
-        let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let date = jiff::civil::date(2026, 12, 25);
         let release = Version::new(2, 10, 5);
         history.start_day(date, &release, false, 0);
         history.count(Metric::Open);
         history.notice("trial".into(), Action::Shown, 0);
-        history.start_day(date.succ_opt().unwrap(), &release, false, 86400);
+        history.start_day(date.tomorrow().unwrap(), &release, false, 86400);
         history.count(Metric::Selected);
         history.count(Metric::Search);
         history.notice("trial".into(), Action::Clicked, 86400);
         assert!(!history.days[1].counts.contains_key(&Metric::Selected));
         assert!(history.days[1].cohort.is_some());
-        history.start_day(date + chrono::Days::new(8), &release, false, 8 * 86400);
+        history.start_day(date + 8.days(), &release, false, 8 * 86400);
         assert!(history.days[0].cohort.is_none());
         assert!(history.days[0].notices.is_empty());
     }
@@ -647,7 +646,7 @@ mod tests {
     #[test]
     fn upgrade_and_invitation_attribution_survive_restart_without_sending_local_timestamps() {
         let mut history = History::default();
-        let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let date = jiff::civil::date(2026, 12, 25);
         let beta = Version::parse("3.0.0-beta.2").unwrap();
         history.start_day(date, &Version::new(2, 10, 5), false, 0);
         for _ in 0..2 {
@@ -655,8 +654,8 @@ mod tests {
             history.notice("trial".into(), Action::Clicked, 50);
         }
         let mut history: History = serde_json::from_value(json!(history)).unwrap();
-        history.start_day(date.succ_opt().unwrap(), &beta, false, 86400);
-        history.start_day(date.succ_opt().unwrap(), &beta, false, 86401);
+        history.start_day(date.tomorrow().unwrap(), &beta, false, 86400);
+        history.start_day(date.tomorrow().unwrap(), &beta, false, 86401);
         let days = json!(history.days);
         assert_eq!(history.days[0].notices.len(), 2);
         assert_eq!(days[1]["from"], "2.10.5");
@@ -670,12 +669,7 @@ mod tests {
         assert_eq!(days[1]["counts"]["migrated2x"], 1);
         assert!(days[1]["counts"].get("betaGraduate").is_none());
         assert!(days[0]["notices"][1].get("clicked").is_none());
-        history.start_day(
-            date + chrono::Days::new(3),
-            &Version::new(3, 0, 0),
-            false,
-            250000,
-        );
+        history.start_day(date + 3.days(), &Version::new(3, 0, 0), false, 250000);
         let counts = &history.days[2].counts;
         assert_eq!(counts[&Metric::Migrated2x], 1);
         assert_eq!(counts[&Metric::BetaGraduate], 1);

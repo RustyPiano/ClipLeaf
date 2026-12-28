@@ -112,8 +112,8 @@ fn tick(db: &Connection, allocate: bool) -> Result<Stamp> {
         [],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let now = chrono::Utc::now()
-        .timestamp_millis()
+    let now = jiff::Timestamp::now()
+        .as_millisecond()
         .checked_mul(CLOCK_SCALE)
         .ok_or_else(|| error("Invalid system time"))?;
     let time = clock

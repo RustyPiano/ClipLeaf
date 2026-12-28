@@ -73,11 +73,11 @@ pub(crate) fn generate_file(
 }
 
 fn path_name(time: f64) -> Result<String, String> {
-    let date =
-        chrono::DateTime::from_timestamp(time.floor() as i64, 0).ok_or("Invalid copy time")?;
-    Ok(date
-        .with_timezone(&chrono::Local)
-        .format("clipleaf-%Y%m%d-%H%M.png")
+    let timestamp =
+        jiff::Timestamp::from_second(time.floor() as i64).map_err(|_| "Invalid copy time")?;
+    Ok(jiff::tz::TimeZone::system()
+        .to_datetime(timestamp)
+        .strftime("clipleaf-%Y%m%d-%H%M.png")
         .to_string())
 }
 

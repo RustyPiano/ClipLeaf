@@ -41,7 +41,7 @@
 - 右键点击记录即可编辑标签和内容，也可以根据记录类型复制路径、显示二维码或清理链接
 - 托盘可隐藏最近记录。开启「收藏只显示标签」后，未命名的收藏和图片缩略图都会隐藏
 - 后台自动检查更新并显示下载进度，装完由你决定何时重启
-- 单条删除后 8 秒内可撤销。全新安装默认保留 5000 条未收藏记录，升级保留已有上限。可另设 24 小时、7 天或 30 天后自动清理。
+- 单条删除后 8 秒内可撤销。全新安装默认保留 5000 条未收藏记录，升级保留已有上限。可设置在 24 小时、7 天、1 个月或 1 年后自动清理未收藏的记录。
 - 自定义存储位置、查看占用空间、导出/导入收藏、清理旧备份
 - 开机自启动，设置修改后即时自动保存
 - 支持简体中文与英文界面，自动跟随系统语言
@@ -51,6 +51,8 @@
 
 ## 安装
 
+> **从 2.x 升级到 3.0 前，请先退出 ClipLeaf，[备份整个数据文件夹](https://clipleaf.app/backup/)。** 2.x 无法打开升级后的数据库。
+
 ### macOS（Apple Silicon / Intel，macOS 13.3+）
 
 推荐使用 Homebrew 安装：
@@ -59,20 +61,20 @@
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-也可从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 直接下载 `ClipLeaf_2.10.1_aarch64.dmg`（Apple 芯片）或 `ClipLeaf_2.10.1_x64.dmg`（Intel）。
+也可从[官网](https://clipleaf.app/#get)下载 DMG。[GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 提供稳定版 `ClipLeaf_2.10.5_aarch64.dmg`（Apple 芯片）和 `ClipLeaf_2.10.5_x64.dmg`（Intel）。
 
 > **macOS 首次打开与自动粘贴权限说明**
 > - **首次打开：** Mac 版使用自签名证书，尚未通过 Apple 公证。若系统拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」。
-> - **回车自动粘贴：** 在「系统设置 → 隐私与安全性 → 辅助功能」中启用 ClipLeaf，macOS 27.3 起在「系统与 App 保护覆盖」中添加，应用内有分步引导。也可以在首次启动时选「仅使用复制」，从 QuickBar 复制后手动按 `⌘V` 粘贴。
+> - **回车自动粘贴：** 打开「系统设置 → 隐私与安全性」。macOS 27.3 及以上版本在「系统与 App 保护覆盖」中添加 ClipLeaf，选择「覆盖系统保护」。macOS 27.0 至 27.2 在「设备控制和数据访问」中启用 ClipLeaf，较早版本则在「辅助功能」中启用。也可以选「仅使用复制」，从 QuickBar 复制后按 `⌘V` 粘贴。
 
 ### Windows（Windows 10 / 11，64 位）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.1_x64_en-US.msi`。
+- 从[官网](https://clipleaf.app/#get)下载 EXE 安装包。如需 MSI，请到 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载稳定版 `ClipLeaf_2.10.5_x64_en-US.msi`。
 - **WinGet：** [软件包正在审核中](https://github.com/microsoft/winget-pkgs/pull/495870)。
 
 ### Linux（x86_64，X11 / XWayland）
 
-- 从 [中文官网](https://clipleaf.app/) 或 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载 `ClipLeaf_2.10.1_amd64.AppImage` 运行。
+- 从[官网](https://clipleaf.app/#get)下载 AppImage，或从 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载稳定版 `ClipLeaf_2.10.5_amd64.AppImage`。
 
 > *从旧版 ClipMan 升级？* ClipLeaf 会自动迁移你的历史记录、收藏和设置，中断后下次启动也会继续完成。
 
@@ -95,7 +97,7 @@ brew install --cask rustypiano/tap/clipleaf
 ## 常见问题
 
 **支持跨设备同步吗？**
-支持。在两台电脑的「设置 → 设备」里用配对码连接即可，macOS、Windows 和 Linux 之间都能同步，每台电脑都需要 3.0 或更高版本。内容端到端加密，优先在电脑之间直接传，连不上时由服务器转发，服务器不保存内容。
+支持。在两台电脑的「设置 → 同步电脑」里用配对码连接即可，macOS、Windows 和 Linux 之间都能同步，每台电脑都需要 3.0 或更高版本。内容端到端加密，优先在电脑之间直接传，连不上时由服务器转发，服务器不保存内容。
 
 **从 2.x 升级要注意什么？**
 首次打开 3.0 时，ClipLeaf 会自动备份并升级历史数据库。回到 2.x 需要恢复升级前的备份，升级后新增的记录不会出现在旧库里。请先阅读[备份与恢复指南](https://clipleaf.app/backup/)。

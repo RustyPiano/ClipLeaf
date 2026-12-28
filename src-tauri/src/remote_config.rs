@@ -4,6 +4,7 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use tauri::{AppHandle, Emitter, Manager};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use ts_rs::TS;
 
 const CONFIG_URL: &str = "https://clipleaf.app/config/v1.json";
@@ -86,7 +87,7 @@ fn parse(json: &str, version: &Version, platform: &str) -> Result<RemoteConfig> 
         }
         let date = |s: &Option<String>| {
             s.as_deref()
-                .map(chrono::DateTime::parse_from_rfc3339)
+                .map(|value| OffsetDateTime::parse(value, &Rfc3339))
                 .transpose()
         };
         if let (Some(start), Some(end)) = (date(&a.starts_at)?, date(&a.expires_at)?) {
@@ -209,6 +210,8 @@ mod tests {
         assert!(!valid(&file));
         file["announcements"][1]["id"] = json!("news");
         assert!(valid(&file));
+        file["announcements"][1]["expiresAt"] = json!("2027-02-02T00:00:00Z[UTC]");
+        assert!(!valid(&file));
         file["announcements"][1]["expiresAt"] = json!("2027-02-01T00:00:00Z");
         assert!(!valid(&file));
     }

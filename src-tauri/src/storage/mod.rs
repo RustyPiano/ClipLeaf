@@ -33,7 +33,7 @@ pub(crate) use maintenance::{
 };
 
 pub fn current_timestamp() -> f64 {
-    chrono::Utc::now().timestamp_micros() as f64 / 1_000_000.0
+    jiff::Timestamp::now().as_microsecond() as f64 / 1_000_000.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]

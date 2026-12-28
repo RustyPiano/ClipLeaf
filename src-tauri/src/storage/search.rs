@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{Local, TimeZone};
+use jiff::{tz::TimeZone, Timestamp, ZonedDateTime};
 use memchr::memmem::Finder;
 use rusqlite::{params, Result, Row};
 
@@ -42,18 +42,16 @@ impl Term {
         if all_literal() {
             return Ok(false);
         }
-        let date = Local
-            .timestamp_opt(seconds.floor() as i64, 0)
-            .single()
-            .ok_or_else(|| string_to_rusqlite_error("Invalid copy time".into()))?
-            .date_naive();
+        let timestamp = Timestamp::from_second(seconds.floor() as i64)
+            .map_err(|_| string_to_rusqlite_error("Invalid copy time".into()))?;
+        let date = TimeZone::system().to_datetime(timestamp).date();
         Ok(dates.contains(&date))
     }
 }
 
 impl ClipStorage {
     pub fn get_preview_highlights(&self, id: &str, query: &str) -> Result<PreviewHighlights> {
-        let terms = search::parse(query, Local::now().date_naive());
+        let terms = search::parse(query, ZonedDateTime::now().date());
         self.conn.query_row(
             "SELECT c.content_type, coalesce(c.copied_at, c.timestamp),
                     CASE WHEN c.content_type='text' THEN c.content END,
@@ -176,7 +174,7 @@ impl ClipStorage {
         pinned_only: bool,
     ) -> Result<SearchCandidates> {
         let mut terms = Vec::new();
-        for term in search::parse(query, Local::now().date_naive()) {
+        for term in search::parse(query, ZonedDateTime::now().date()) {
             let literal = term
                 .words
                 .iter()
@@ -623,10 +621,10 @@ mod tests {
     fn dates_use_copy_time_or_legacy_use_time_and_keep_the_text_alternative() {
         let path = temp_db_path("search_time");
         let storage = ClipStorage::new(&path).unwrap();
-        let time = Local
-            .with_ymd_and_hms(2026, 12, 16, 23, 59, 59)
+        let time = TimeZone::system()
+            .to_timestamp(jiff::civil::date(2026, 12, 16).at(23, 59, 59, 0))
             .unwrap()
-            .timestamp();
+            .as_second();
         for (id, text, used, copied) in [
             ("legacy", "denied old", time, None),
             (
