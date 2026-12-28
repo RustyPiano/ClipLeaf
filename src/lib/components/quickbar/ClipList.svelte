@@ -126,8 +126,8 @@
     return index * rowHeight + (dayByRow[index]?.number ?? 0) * DAY_HEIGHT;
   }
 
-  function dayInset(index: number) {
-    return dayByRow[index]?.start === index ? DAY_HEIGHT : 0;
+  function dayTop(day: { start: number }) {
+    return rowTop(day.start) - DAY_HEIGHT;
   }
 
   function firstRow(offset: number) {
@@ -152,7 +152,10 @@
       firstRow(scrollTop + viewportHeight) + OVERSCAN + (gallery ? 2 : 1)
     )
   );
-  const leadingSpace = $derived(rowTop(startIndex) - dayInset(startIndex));
+  const firstDay = $derived(dayByRow[startIndex]);
+  const leadingSpace = $derived(rowTop(startIndex) - (firstDay ? DAY_HEIGHT : 0));
+  const topDay = $derived(dayByRow[firstRow(scrollTop)]);
+  const dayPinned = $derived(!!topDay && scrollTop > dayTop(topDay));
   const trailingSpace = $derived(rowTop(displayItems.length - 1) - rowTop(endIndex - 1));
   const visibleItems = $derived(displayItems.slice(startIndex, endIndex));
   let modifier = $state(false);
@@ -335,10 +338,8 @@
     if (!resultsScroller) return;
     const index = selectionStore.index(displayItems);
     const top = rowTop(index);
-    const next = Math.max(
-      top + itemHeight - viewportHeight,
-      Math.min(scrollTop, top - dayInset(index))
-    );
+    const inset = dayByRow[index] ? DAY_HEIGHT : 0;
+    const next = Math.max(top + itemHeight - viewportHeight, Math.min(scrollTop, top - inset));
     resultsScroller.scrollTop = next;
     scrollTop = resultsScroller.scrollTop;
   }
@@ -526,6 +527,12 @@
   }
 </script>
 
+{#snippet dayHeader(day: { start: number; midnight: number })}
+  <div class="day" class:covering={dayTop(day) < scrollTop + DAY_HEIGHT} aria-hidden="true">
+    {dayLabel(day.midnight)}
+  </div>
+{/snippet}
+
 <svelte:window
   onkeydown={(event) => {
     if (event.key === 'Meta' || event.key === 'Control') modifier = true;
@@ -670,11 +677,18 @@
         }}
       ></div>
     {/if}
+    {#if dayPinned}
+      <div class="day-backdrop" aria-hidden="true"></div>
+    {/if}
     <div style:height={leadingSpace + 'px'} aria-hidden="true"></div>
+    {#if firstDay}
+      {@render dayHeader(firstDay)}
+    {/if}
     {#each rows as { item, position } (item.id)}
       {@const dragged = drag?.item.id === item.id}
-      {#if dayInset(position)}
-        <div class="day" aria-hidden="true">{dayLabel(dayByRow[position].midnight)}</div>
+      {@const day = dayByRow[position]}
+      {#if position > startIndex && day?.start === position}
+        {@render dayHeader(day)}
       {/if}
       {#if dragged && position >= startIndex && position < endIndex}
         <div aria-hidden="true" style:height={rowHeight + 'px'}></div>
@@ -734,14 +748,26 @@
   .gallery > div {
     grid-column: 1 / -1;
   }
-  .day {
-    position: relative;
+  .day,
+  .day-backdrop {
+    position: sticky;
+    top: calc(-1 * var(--list-inset));
+    z-index: 3;
     height: 30px;
+  }
+  .day-backdrop {
+    margin: 0 -4px -30px;
+    background: linear-gradient(var(--qb-surface) 22px, transparent);
+  }
+  .day {
     padding: 2px 12px;
     color: var(--muted-foreground);
     font-size: 12px;
     font-weight: 600;
     line-height: 26px;
+  }
+  .day.covering {
+    background: linear-gradient(var(--qb-surface) 22px, transparent 22px);
   }
   .new-favorite {
     display: flex;
