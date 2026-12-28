@@ -1,28 +1,21 @@
 <script lang="ts">
   import { expand } from '$lib/motion';
   import Button from '$lib/components/ui/Button.svelte';
-  import Disclosure from '$lib/components/ui/Disclosure.svelte';
   import Swap from '$lib/components/ui/Swap.svelte';
   import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
-  import {
-    RefreshCw,
-    Download,
-    RotateCw,
-    ClipboardCopy,
-    FolderOpen,
-    ExternalLink,
-    Mail,
-  } from 'lucide-svelte';
+  import { RefreshCw, Download, RotateCw } from 'lucide-svelte';
   import WhatsNew from '$lib/components/WhatsNew.svelte';
   import Announcement from '$lib/components/Announcement.svelte';
   import ReleaseNotes from './ReleaseNotes.svelte';
+  import WebLink from './WebLink.svelte';
   import { settingsText } from '$lib/i18n/settings';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
+  import { openUrl, websiteUrl } from '$lib/utils/website';
   import { toastStore } from '$lib/stores/toast.svelte';
   import appIcon from '../../../../src-tauri/icons/128x128.png';
   import type { FeatureId } from '$lib/i18n/guide';
@@ -38,9 +31,7 @@
   const t = $derived(i18n.t);
   const labels = $derived(settingsText[i18n.locale]);
   const github = 'https://github.com/RustyPiano/ClipLeaf';
-  const website = $derived(
-    i18n.locale === 'zh-CN' ? 'https://clipleaf.app/' : 'https://clipleaf.app/en/'
-  );
+  const feedbackEmail = 'me@rustypiano.com';
 
   let status = $state<UpdateInfo | null>(null);
   let checking = $state(false);
@@ -155,25 +146,25 @@
     }
   }
 
-  function openUrl(url: string) {
-    invoke('open_url', { url }).catch((error) => toastStore.add(userError(error), 'error'));
+  async function emailFeedback() {
+    try {
+      await invoke('open_feedback_email');
+    } catch (err) {
+      const message = userError(err, 'emailUnavailable');
+      toastStore.add(i18n.format(message, { email: feedbackEmail }), 'error');
+    }
   }
 
-  function openLocal(command: 'open_log_folder' | 'open_licenses' | 'open_feedback_email') {
+  function openLocal(command: 'open_log_folder' | 'open_licenses') {
     invoke(command).catch((error) => toastStore.add(userError(error, 'operationFailed'), 'error'));
   }
 </script>
 
-{#snippet webLink(label: string, url: string, showIcon = false)}
-  <button
-    type="button"
-    {@attach highlight(label)}
-    class="inline-flex min-h-6 items-center gap-1 hover:text-foreground hover:underline"
-    onclick={() => openUrl(url)}
-  >
-    {label}
-    {#if showIcon}<ExternalLink class="size-3 shrink-0" aria-hidden="true" />{/if}
-  </button>
+{#snippet text(title: string, description: string)}
+  <div class="min-w-32 flex-1 space-y-0.5">
+    <span class="block text-sm font-medium leading-snug text-foreground">{title}</span>
+    <p class="text-xs leading-relaxed text-muted-foreground">{description}</p>
+  </div>
 {/snippet}
 
 <div class="settings-sections">
@@ -297,13 +288,7 @@
       {/if}
     </div>
     <WhatsNew {highlight} onOpen={onOpenFeature} />
-  </section>
-
-  <section>
-    <h3 class="text-muted-foreground" {@attach highlight(labels.preferences)}>
-      {labels.preferences}
-    </h3>
-    <div class="settings-rows divide-y divide-border">
+    <div class="settings-rows divide-y divide-border border-t border-border">
       <label
         {@attach highlight(t.autoCheckUpdates)}
         class="flex cursor-pointer items-center justify-between gap-4"
@@ -340,93 +325,90 @@
           bind:checked={() => settings.shareUsageStats, (value) => save({ shareUsageStats: value })}
         />
       </label>
-    </div>
-  </section>
 
-  <section aria-labelledby="about-help">
-    <h3 id="about-help" class="text-muted-foreground" {@attach highlight(labels.help)}>
-      {labels.help}
-    </h3>
-    <div class="flex flex-wrap items-center gap-x-6 gap-y-1 pt-1 pb-3 text-[13px]">
-      {@render webLink(labels.userGuide, website + 'guide/', true)}
-      {@render webLink(labels.syncGuide, website + 'sync/', true)}
-      {@render webLink(labels.backupGuide, website + 'backup/', true)}
-    </div>
-    <div class="flex flex-wrap items-center gap-x-6 gap-y-1 pb-3 text-[13px]">
-      <div class="flex flex-wrap items-center gap-x-2">
-        <button
-          type="button"
-          {@attach highlight(labels.emailFeedback)}
-          class="inline-flex min-h-7 items-center gap-1.5 hover:underline"
-          onclick={() => openLocal('open_feedback_email')}
+      <div {@attach highlight(labels.userGuide)} class="flex items-center justify-between gap-4">
+        <span class="text-sm font-medium leading-snug text-foreground">{labels.userGuide}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          class="shrink-0 rounded-lg"
+          aria-label={labels.openGuide}
+          onclick={() => openUrl(websiteUrl('guide/'))}
         >
-          <Mail class="size-3.5" aria-hidden="true" />
-          {labels.emailFeedback}
-        </button>
-        <span class="cursor-text select-all text-xs text-muted-foreground">me@rustypiano.com</span>
+          {labels.open}
+        </Button>
       </div>
-      <button
-        type="button"
-        class="inline-flex min-h-7 items-center gap-1 hover:underline"
-        {@attach highlight(labels.feedback)}
-        onclick={reportIssue}
-        data-tip={labels.feedbackHint}
+      <div
+        {@attach highlight(labels.reportProblem)}
+        class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
       >
-        {labels.feedback}<ExternalLink class="size-3" aria-hidden="true" />
-      </button>
-    </div>
-
-    <Disclosure
-      label={t.diagnostics}
-      {highlight}
-      class="border-t border-border"
-      buttonClass="text-sm font-medium"
-    >
-      <div class="space-y-2">
-        <p class="text-xs leading-relaxed text-muted-foreground">{t.diagnosticsDesc}</p>
-        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-2">
+        {@render text(labels.reportProblem, labels.feedbackHint)}
+        <div class="flex shrink-0 items-center gap-2">
           <Button
             variant="outline"
             size="sm"
-            class="gap-1.5 rounded-lg"
-            {@attach highlight(t.copyDiagnostics)}
-            onclick={copyDiagnostics}
+            class="rounded-lg"
+            {@attach highlight(labels.emailFeedback)}
+            aria-label={labels.emailFeedback}
+            data-tip={feedbackEmail}
+            onclick={emailFeedback}
           >
-            <ClipboardCopy class="h-3.5 w-3.5" aria-hidden="true" />{t.copyDiagnostics}
+            {labels.email}
           </Button>
           <Button
             variant="outline"
             size="sm"
-            class="gap-1.5 rounded-lg"
-            {@attach highlight(t.openLogs)}
-            onclick={() => openLocal('open_log_folder')}
+            class="rounded-lg"
+            {@attach highlight(labels.feedback)}
+            aria-label={labels.feedback}
+            onclick={reportIssue}
           >
-            <FolderOpen class="h-3.5 w-3.5" aria-hidden="true" />{t.openLogs}
+            GitHub
           </Button>
         </div>
       </div>
-    </Disclosure>
+      <div
+        {@attach highlight(t.diagnostics)}
+        class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+      >
+        {@render text(t.diagnostics, t.diagnosticsDesc)}
+        <div class="flex shrink-0 items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            class="rounded-lg"
+            {@attach highlight(t.copyDiagnostics)}
+            onclick={copyDiagnostics}
+          >
+            {t.copyDiagnostics}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            class="rounded-lg"
+            {@attach highlight(t.openLogs)}
+            onclick={() => openLocal('open_log_folder')}
+          >
+            {t.openLogs}
+          </Button>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <footer
-    class="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 border-t border-border pt-2.5 text-xs text-muted-foreground"
-  >
-    <div class="flex flex-wrap items-center gap-x-4">
-      {@render webLink(labels.website, website)}
-      {@render webLink('GitHub', github)}
-      {@render webLink(labels.supportProject, website + 'support/')}
-    </div>
-    <div class="flex flex-wrap items-center gap-x-4">
-      {@render webLink(labels.privacyPolicy, website + 'privacy/')}
-      {@render webLink(labels.serviceTerms, website + 'terms/')}
-      <button
-        type="button"
-        {@attach highlight(labels.licenses)}
-        class="min-h-6 hover:text-foreground hover:underline"
-        onclick={() => openLocal('open_licenses')}
-      >
-        {labels.licenses}
-      </button>
-    </div>
+  <footer class="flex flex-wrap items-center gap-x-4 border-t border-border pt-2.5">
+    <WebLink label={labels.website} url={websiteUrl()} {highlight} />
+    <WebLink label="GitHub" url={github} {highlight} />
+    <WebLink label={labels.supportProject} url={websiteUrl('support/')} {highlight} />
+    <WebLink label={labels.privacyPolicy} url={websiteUrl('privacy/')} {highlight} />
+    <WebLink label={labels.serviceTerms} url={websiteUrl('terms/')} {highlight} />
+    <button
+      type="button"
+      {@attach highlight(labels.licenses)}
+      class="min-h-6 text-xs text-muted-foreground hover:text-foreground hover:underline"
+      onclick={() => openLocal('open_licenses')}
+    >
+      {labels.licenses}
+    </button>
   </footer>
 </div>

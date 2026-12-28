@@ -170,7 +170,7 @@
     label={labels.whatsNew}
     {highlight}
     class="border-t border-border"
-    buttonClass="text-sm font-medium"
+    buttonClass="py-4 text-sm font-medium"
   >
     <div class="pb-2">
       <div class="mb-4">{@render features()}</div>

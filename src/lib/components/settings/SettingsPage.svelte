@@ -246,6 +246,7 @@
 
         '导出 导入 备份 backup import export',
       ],
+      [labels.backupGuide, '备份与恢复 备份指南 backup and restore guide'],
     ],
     phone: [
       [
@@ -268,6 +269,7 @@
       [devices.syncFavorites, devices.favoritesMergeHint, '收藏 favorites'],
       [devices.add, devices.emptyTitle, devices.intro, '配对 pair'],
       [devices.enter],
+      [labels.syncGuide, '同步教程 sync guide'],
       [devices.computers, devices.rename, devices.leave, devices.remove],
       [
         labels.computers,
@@ -281,11 +283,9 @@
       [labels.website, '官网 官方网站 website clipleaf.app'],
       ['GitHub', '源码 source code'],
       [labels.supportProject, '赞赏 打赏 赞助 donate sponsor'],
-      [labels.preferences, '偏好 preferences'],
-      [labels.help, '使用帮助 help'],
-      [labels.userGuide, '使用指南 user guide'],
-      [labels.syncGuide, '同步教程 sync guide'],
-      [labels.backupGuide, '备份与恢复 backup restore'],
+      [labels.userGuide, labels.openGuide, '使用指南 使用帮助 user guide help'],
+      [t.diagnostics, t.diagnosticsDesc, '诊断'],
+      [labels.reportProblem, labels.feedbackHint, '反馈问题 feedback report an issue'],
       [labels.emailFeedback, '邮件 邮箱 email me@rustypiano.com'],
       [labels.privacyPolicy, '隐私政策 privacy policy'],
       [labels.serviceTerms, '在线服务条款 online service terms'],
@@ -304,8 +304,7 @@
       [guide[i18n.locale].whatsNew],
       [t.copyDiagnostics],
       [t.openLogs, '日志 log'],
-      [labels.feedback, labels.feedbackHint, '反馈问题 feedback report an issue'],
-      [t.diagnostics, t.diagnosticsDesc, '诊断'],
+      [labels.feedback],
     ],
   });
   const tabs = $derived(Object.keys(tabLabels) as SettingsTab[]);

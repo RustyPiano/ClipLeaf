@@ -6,9 +6,11 @@
   import { AlertCircle, KeyRound, Laptop, Loader2, Lock, Plus } from 'lucide-svelte';
   import { i18n } from '$lib/i18n';
   import { deviceText } from '$lib/i18n/devices';
+  import { settingsText } from '$lib/i18n/settings';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { userError } from '$lib/utils/user-error';
+  import { websiteUrl } from '$lib/utils/website';
   import { RequestSequencer } from '$lib/utils/request-sequencer';
   import type { HighlightSetting, SyncDevice, SyncStatus } from '$lib/types';
   import Button from '$lib/components/ui/Button.svelte';
@@ -18,6 +20,7 @@
   import Switch from '$lib/components/ui/Switch.svelte';
   import DeviceRow from './DeviceRow.svelte';
   import PairingDialog from './PairingDialog.svelte';
+  import WebLink from './WebLink.svelte';
 
   let { highlight }: { highlight: HighlightSetting } = $props();
   const labels = $derived(deviceText[i18n.locale]);
@@ -202,6 +205,10 @@
     }
   }
 </script>
+
+{#snippet guide()}
+  <WebLink label={settingsText[i18n.locale].syncGuide} url={websiteUrl('sync/')} {highlight} icon />
+{/snippet}
 
 {#snippet kept(boxed: boolean, enabled: boolean)}
   {#if status && status.keptFavorites > 0}
@@ -480,6 +487,7 @@
           <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
           {labels.enter}
         </Button>
+        {@render guide()}
       </div>
     {:else}
       <div
@@ -521,6 +529,7 @@
                 <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
                 {labels.enter}
               </Button>
+              {@render guide()}
             </div>
           </div>
         </div>

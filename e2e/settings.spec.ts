@@ -89,6 +89,7 @@ useTauriMock('main', () => {
       return w.path ?? '/qa/data';
     }
     if (cmd === 'open_folder' && w.failOpenFolder) throw new Error('folder unavailable');
+    if (cmd === 'open_feedback_email' && w.failEmail) throw new Error('no email client');
     if (cmd === 'choose_settings_path')
       return args.purpose === 'location' ? '/qa/new-data' : '/qa/favorites.json';
     if (cmd === 'export_favorites') return { exported: 3, skipped: 2 };
@@ -1134,7 +1135,7 @@ test('About shares usage statistics by default and saves only that preference', 
     .toEqual([{ cmd: 'update_settings', args: { settings: { shareUsageStats: false } } }]);
 });
 
-test('About keeps updates beside the version and collapses diagnostic tools', async ({ page }) => {
+test('About keeps updates beside the version and lists help in rows', async ({ page }) => {
   await openSettings(page);
   await page.getByRole('button', { name: 'About', exact: true }).click();
   const row = page.locator('.settings-shell main div:has(> img)').filter({ hasText: 'v2.5.3' });
@@ -1146,20 +1147,15 @@ test('About keeps updates beside the version and collapses diagnostic tools', as
   await expect(row.getByRole('button', { name: 'Checking' })).toBeDisabled();
   await page.evaluate(() => (window as any).finishCheck());
   await expect(row.getByText('You are on the latest version')).toBeVisible();
-  const help = page.getByRole('region', { name: 'Help and feedback' });
+  const help = page.locator('.settings-sheet .settings-rows').last();
   await expect(help.getByRole('button', { name: 'Email feedback' })).toBeVisible();
   await expect(help.getByRole('button', { name: 'Report on GitHub' })).toBeVisible();
-  const toggle = help.getByRole('button', { name: 'Diagnostics', exact: true });
+  await expect(help.getByRole('button', { name: 'Copy diagnostics' })).toBeVisible();
   const logs = help.getByRole('button', { name: 'Open log folder' });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(logs).toBeHidden();
   await page.getByPlaceholder('Search settings').fill('Open log folder');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(logs).toBeInViewport();
   await logs.click();
   expect(await calls(page, 'open_log_folder')).toHaveLength(1);
-  await toggle.click();
-  await expect(logs).toBeHidden();
   expect(await calls(page, 'open_url')).toEqual([
     { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf' } },
   ]);
@@ -1173,33 +1169,43 @@ async function switchToChinese(page: Page) {
   });
 }
 
-test('About switches help and support links with the language and keeps email private', async ({
-  page,
-}) => {
+test('Guides and support links follow the language and email stays private', async ({ page }) => {
   await page.setViewportSize({ width: 510, height: 600 });
   await openSettings(page);
-  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const pages = [
+    ['Devices', '同步电脑', [['How to sync', '同步教程', 'sync/']]],
+    ['Storage', '存储', [['How to back up', '备份教程', 'backup/']]],
+    [
+      'About',
+      '关于',
+      [
+        ['Website', '官网', ''],
+        ['Support ClipLeaf', '支持 ClipLeaf', 'support/'],
+        ['Open user guide', '打开使用指南', 'guide/'],
+        ['Privacy', '隐私政策', 'privacy/'],
+        ['Terms', '服务条款', 'terms/'],
+      ],
+    ],
+  ] as const;
   for (const locale of ['en', 'zh'] as const) {
     if (locale === 'zh') await switchToChinese(page);
-    const base = locale === 'zh' ? 'https://clipleaf.app/' : 'https://clipleaf.app/en/';
-    const links = [
-      ['Website', '官网', ''],
-      ['Support ClipLeaf', '支持 ClipLeaf', 'support/'],
-      ['User guide', '使用指南', 'guide/'],
-      ['How to sync', '同步教程', 'sync/'],
-      ['Backup and restore', '备份与恢复', 'backup/'],
-      ['Privacy', '隐私政策', 'privacy/'],
-      ['Terms', '服务条款', 'terms/'],
-    ];
-    for (const [en, zh, path] of links) {
-      await page.getByRole('button', { name: locale === 'zh' ? zh : en, exact: true }).click();
-      expect((await calls(page, 'open_url')).at(-1)?.args.url).toBe(base + path);
+    const chinese = locale === 'zh';
+    const base = chinese ? 'https://clipleaf.app/' : 'https://clipleaf.app/en/';
+    for (const [tab, tabZh, links] of pages) {
+      await page.getByRole('button', { name: chinese ? tabZh : tab, exact: true }).click();
+      for (const [en, zh, path] of links) {
+        await page.getByRole('button', { name: chinese ? zh : en, exact: true }).click();
+        expect((await calls(page, 'open_url')).at(-1)?.args.url).toBe(base + path);
+      }
     }
-    await expect(page.getByText('me@rustypiano.com')).toBeVisible();
-    const name = locale === 'zh' ? '邮件反馈' : 'Email feedback';
+    await expect(page.getByText('me@rustypiano.com')).toHaveCount(0);
+    const name = chinese ? '邮件反馈' : 'Email feedback';
     await page.getByRole('button', { name, exact: true }).click();
   }
   expect(await calls(page, 'open_feedback_email')).toHaveLength(2);
+  await page.evaluate(() => ((window as any).failEmail = true));
+  await page.getByRole('button', { name: '邮件反馈', exact: true }).click();
+  await expect(page.getByText('没能打开邮件应用，请写信到 me@rustypiano.com')).toBeVisible();
   expect(await calls(page, 'get_diagnostics', 'copy_plain_text')).toEqual([]);
 });
 
@@ -1223,7 +1229,6 @@ test('About opens the localized issue form with diagnostics without copying', as
   await switchToChinese(page);
   await checkForm('GitHub 反馈', 'bug-zh.yml');
   expect(await calls(page, 'copy_plain_text')).toEqual([]);
-  await page.getByRole('button', { name: '诊断信息', exact: true }).click();
   await page.getByRole('button', { name: '复制诊断信息' }).click();
   expect(await calls(page, 'copy_plain_text')).toEqual([
     { cmd: 'copy_plain_text', args: { text: diagnostics } },
