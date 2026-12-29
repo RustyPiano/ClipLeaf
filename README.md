@@ -61,7 +61,7 @@ Install via Homebrew:
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-You can also download a DMG from [clipleaf.app](https://clipleaf.app/en/#get). For the stable release, choose `ClipLeaf_3.0.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_3.0.0_x64.dmg` (Intel) on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+You can also download a DMG from [clipleaf.app](https://clipleaf.app/en/#get). For the stable release, choose `ClipLeaf_2.10.5_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.5_x64.dmg` (Intel) on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > **First launch and auto-paste on macOS**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
@@ -69,12 +69,12 @@ You can also download a DMG from [clipleaf.app](https://clipleaf.app/en/#get). F
 
 ### Windows (Windows 10 / 11, 64-bit)
 
-- Download the EXE installer from [clipleaf.app](https://clipleaf.app/en/#get). For the MSI installer, download `ClipLeaf_3.0.0_x64_en-US.msi` from the stable release on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the EXE installer from [clipleaf.app](https://clipleaf.app/en/#get). For the MSI installer, download `ClipLeaf_2.10.5_x64_en-US.msi` from the stable release on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 - **WinGet:** [Submission under review](https://github.com/microsoft/winget-pkgs/pull/495870).
 
 ### Linux (x86_64, X11 / XWayland)
 
-- Download the AppImage from [clipleaf.app](https://clipleaf.app/en/#get) or get the stable version, `ClipLeaf_3.0.0_amd64.AppImage`, from [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the AppImage from [clipleaf.app](https://clipleaf.app/en/#get) or get the stable version, `ClipLeaf_2.10.5_amd64.AppImage`, from [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > *Upgrading from ClipMan?* ClipLeaf automatically migrates your history, favorites, and settings (and resumes if interrupted).
 

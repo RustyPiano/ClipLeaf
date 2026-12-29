@@ -61,7 +61,7 @@
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-也可从[官网](https://clipleaf.app/#get)下载 DMG。[GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 提供稳定版 `ClipLeaf_3.0.0_aarch64.dmg`（Apple 芯片）和 `ClipLeaf_3.0.0_x64.dmg`（Intel）。
+也可从[官网](https://clipleaf.app/#get)下载 DMG。[GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 提供稳定版 `ClipLeaf_2.10.5_aarch64.dmg`（Apple 芯片）和 `ClipLeaf_2.10.5_x64.dmg`（Intel）。
 
 > **macOS 首次打开与自动粘贴权限说明**
 > - **首次打开：** Mac 版使用自签名证书，尚未通过 Apple 公证。若系统拦截，请到「系统设置 → 隐私与安全性」点「仍要打开」。
@@ -69,12 +69,12 @@ brew install --cask rustypiano/tap/clipleaf
 
 ### Windows（Windows 10 / 11，64 位）
 
-- 从[官网](https://clipleaf.app/#get)下载 EXE 安装包。如需 MSI，请到 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载稳定版 `ClipLeaf_3.0.0_x64_en-US.msi`。
+- 从[官网](https://clipleaf.app/#get)下载 EXE 安装包。如需 MSI，请到 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载稳定版 `ClipLeaf_2.10.5_x64_en-US.msi`。
 - **WinGet：** [软件包正在审核中](https://github.com/microsoft/winget-pkgs/pull/495870)。
 
 ### Linux（x86_64，X11 / XWayland）
 
-- 从[官网](https://clipleaf.app/#get)下载 AppImage，或从 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载稳定版 `ClipLeaf_3.0.0_amd64.AppImage`。
+- 从[官网](https://clipleaf.app/#get)下载 AppImage，或从 [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest) 下载稳定版 `ClipLeaf_2.10.5_amd64.AppImage`。
 
 > *从旧版 ClipMan 升级？* ClipLeaf 会自动迁移你的历史记录、收藏和设置，中断后下次启动也会继续完成。
 
