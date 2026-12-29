@@ -10,11 +10,9 @@ You need Bun 1.3+ and the Rust version pinned in `rust-toolchain.toml`. On Linux
 
 ```bash
 bun install
-bun tauri dev --config src-tauri/tauri.preview.conf.json
-bun tauri build --config src-tauri/tauri.preview.conf.json
+bun tauri dev
+bun tauri build
 ```
-
-On the `3.0` branch, use the preview configuration. It keeps development data separate from an installed ClipLeaf.
 
 | Directory | Contents |
 | --- | --- |

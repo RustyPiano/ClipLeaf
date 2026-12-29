@@ -61,7 +61,7 @@ Install via Homebrew:
 brew install --cask rustypiano/tap/clipleaf
 ```
 
-You can also download a DMG from [clipleaf.app](https://clipleaf.app/en/#get). For the stable release, choose `ClipLeaf_2.10.5_aarch64.dmg` (Apple silicon) or `ClipLeaf_2.10.5_x64.dmg` (Intel) on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+You can also download a DMG from [clipleaf.app](https://clipleaf.app/en/#get). For the stable release, choose `ClipLeaf_3.0.0_aarch64.dmg` (Apple silicon) or `ClipLeaf_3.0.0_x64.dmg` (Intel) on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > **First launch and auto-paste on macOS**
 > - **First launch:** The Mac build is self-signed and has not been notarized by Apple. If macOS blocks it, choose **Open Anyway** in **System Settings → Privacy & Security**.
@@ -69,12 +69,12 @@ You can also download a DMG from [clipleaf.app](https://clipleaf.app/en/#get). F
 
 ### Windows (Windows 10 / 11, 64-bit)
 
-- Download the EXE installer from [clipleaf.app](https://clipleaf.app/en/#get). For the MSI installer, download `ClipLeaf_2.10.5_x64_en-US.msi` from the stable release on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the EXE installer from [clipleaf.app](https://clipleaf.app/en/#get). For the MSI installer, download `ClipLeaf_3.0.0_x64_en-US.msi` from the stable release on [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 - **WinGet:** [Submission under review](https://github.com/microsoft/winget-pkgs/pull/495870).
 
 ### Linux (x86_64, X11 / XWayland)
 
-- Download the AppImage from [clipleaf.app](https://clipleaf.app/en/#get) or get the stable version, `ClipLeaf_2.10.5_amd64.AppImage`, from [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
+- Download the AppImage from [clipleaf.app](https://clipleaf.app/en/#get) or get the stable version, `ClipLeaf_3.0.0_amd64.AppImage`, from [GitHub Releases](https://github.com/RustyPiano/ClipLeaf/releases/latest).
 
 > *Upgrading from ClipMan?* ClipLeaf automatically migrates your history, favorites, and settings (and resumes if interrupted).
 
@@ -114,14 +114,12 @@ ClipLeaf uses the system webview. The Mac installer is about 13–14 MB, the Win
 - **Requirements:** Bun 1.3+, Rust 1.96.0 (pinned in `rust-toolchain.toml`), Windows 10+ (WebView2 111+) / macOS 13.3+ / Linux (WebKitGTK 4.1)
 
 ```bash
-git clone --branch 3.0 https://github.com/RustyPiano/ClipLeaf.git
+git clone https://github.com/RustyPiano/ClipLeaf.git
 cd ClipLeaf
 bun install
-bun tauri dev --config src-tauri/tauri.preview.conf.json
-bun tauri build --config src-tauri/tauri.preview.conf.json
+bun tauri dev    # development
+bun tauri build  # production build
 ```
-
-Use the preview configuration on `3.0` to keep development data separate from your installed version. Opening a 2.x database with 3.0 upgrades it permanently.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and conventions, and [docs/adr/](docs/adr/) for design decisions.
 
