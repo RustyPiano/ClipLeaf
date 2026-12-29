@@ -24,25 +24,30 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    outputs:
+      installers: ${{ steps.verify.outputs.installers }}
+      superseded: ${{ steps.channel.outputs.superseded }}
     steps:
       - name: Require a release tag
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: Install signature verifier
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends minisign
       - name: Verify published release
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -B scripts/verify-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --public
           cp src-tauri/target/release-verification/*/*-latest.json "$RUNNER_TEMP/latest.json"
       - name: Advance beta channel
+        id: channel
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -67,8 +72,25 @@ jobs:
             newer=$(python3 -B scripts/verify-release.py --tag "$TAG" --newer-than "$current")
             if [ "$newer" = false ]; then
               echo "Keeping beta-channel at $current"
+              if [ "${current#v}" != "${TAG#v}" ]; then
+                echo "superseded=true" >> "$GITHUB_OUTPUT"
+              fi
               exit 0
             fi
             test "$newer" = true
           fi
           gh release upload beta-channel "$manifest" --clobber
+
+  downloads:
+    needs: update
+    if: contains(github.event.release.tag_name || inputs.tag, '-beta.') && needs.update.outputs.superseded != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/mirror-downloads.yml
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+      installers: ${{ needs.update.outputs.installers }}
+    secrets:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}

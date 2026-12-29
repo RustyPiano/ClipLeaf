@@ -1,6 +1,8 @@
 import argparse
 import base64
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -9,7 +11,7 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "src-tauri" / "target" / "release-verification"
-VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?")
 
 def require(condition, message):
     if not condition:
@@ -30,14 +32,20 @@ def decode_tauri(value):
     require(bool(decoded), "签名或公钥解码后不能为空")
     return decoded
 
+def version_key(tag):
+    match = VERSION.fullmatch(tag)
+    require(match, f"标签必须为 vX.Y.Z 或 vX.Y.Z-beta.N：{tag}")
+    major, minor, patch, beta = match.groups()
+    return int(major), int(minor), int(patch), beta is None, int(beta or 0)
+
 def previous_release(releases, tag):
-    target = tuple(map(int, VERSION.fullmatch(tag).groups()))
+    target = version_key(tag)
     candidates = []
     for release in releases:
         match = VERSION.fullmatch(release["tag_name"])
-        if release["draft"] or release["prerelease"] or not match:
+        if release["draft"] or release["prerelease"] or not match or match[4]:
             continue
-        version = tuple(map(int, match.groups()))
+        version = version_key(release["tag_name"])
         if version < target:
             candidates.append((version, release))
     return max(candidates, key=lambda item: item[0])[1] if candidates else None
@@ -71,7 +79,9 @@ def find_release(releases, tag):
         f"未找到唯一的 {tag} Release；请检查仓库、标签和认证权限。"
         "读取草稿需要仓库 push 权限，Actions token 需要 contents:write。",
     )
-    return matches[0]
+    release = matches[0]
+    require(release["prerelease"] == ("-beta." in tag), "Release 的预发布标记与版本号不一致")
+    return release
 
 def asset_index(assets):
     by_name = {}
@@ -95,18 +105,20 @@ def platform_formats(config):
     patterns = {
         "darwin-aarch64-app": prefix + r"(?:aarch64|arm64)\.app\.tar\.gz",
         "darwin-x86_64-app": prefix + r"(?:x64|x86_64)\.app\.tar\.gz",
-        "windows-x86_64-msi": prefix + r"(?:x64|x86_64)(?:_[A-Za-z0-9-]+)?\.msi",
         "windows-x86_64-nsis": prefix + r"(?:x64|x86_64)-setup\.exe",
         "linux-x86_64-appimage": prefix + r"(?:amd64|x86_64)\.AppImage",
-        "linux-x86_64-deb": prefix + r"(?:amd64|x86_64)\.deb",
-        "linux-x86_64-rpm": rf"{product}-{re.escape(version)}-[0-9]+\.x86_64\.rpm",
     }
     defaults = {
         "darwin-aarch64": ("darwin-aarch64-app",),
         "darwin-x86_64": ("darwin-x86_64-app",),
-        "windows-x86_64": ("windows-x86_64-msi", "windows-x86_64-nsis"),
+        "windows-x86_64": ("windows-x86_64-nsis",),
         "linux-x86_64": ("linux-x86_64-appimage",),
     }
+    if "-beta." not in version:
+        patterns["windows-x86_64-msi"] = prefix + r"(?:x64|x86_64)(?:_[A-Za-z0-9-]+)?\.msi"
+        patterns["linux-x86_64-deb"] = prefix + r"(?:amd64|x86_64)\.deb"
+        patterns["linux-x86_64-rpm"] = rf"{product}-{re.escape(version)}-[0-9]+\.x86_64\.rpm"
+        defaults["windows-x86_64"] = ("windows-x86_64-msi", "windows-x86_64-nsis")
     return prefix, patterns, defaults
 
 def build_manifest(config, release, assets, read_signature):
@@ -204,19 +216,35 @@ def verify_signature(minisign, artifact, signature_file, public_key_file):
         f"公钥：{public_key_file.name}。{result.stderr.strip()}",
     )
 
+def export_installer_hashes(paths, output):
+    hashes = {}
+    for name, path in paths.items():
+        if name.endswith((".dmg", ".exe", ".AppImage")):
+            with path.open("rb") as stream:
+                hashes[name] = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+    with Path(output).open("a", encoding="utf-8") as stream:
+        print("installers=" + json.dumps(hashes), file=stream)
+
 def main():
     parser = argparse.ArgumentParser(description="校验 ClipLeaf Release 产物及 updater 公钥")
-    parser.add_argument("--repo", required=True)
+    parser.add_argument("--repo")
     parser.add_argument("--tag", required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-key-only", action="store_true")
     mode.add_argument("--generate-manifest", action="store_true")
     mode.add_argument("--public", action="store_true")
+    mode.add_argument("--newer-than", metavar="VERSION")
     parser.add_argument("--minisign", default="minisign")
     args = parser.parse_args()
+    target = version_key(args.tag)
+    if args.newer_than is not None:
+        current = version_key("v" + args.newer_than.removeprefix("v"))
+        print("true" if target > current else "false")
+        return
+    if not args.repo:
+        parser.error("--repo is required for release verification")
     require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo), "仓库名称应为 owner/repo")
     require(all(part not in (".", "..") for part in args.repo.split("/")), "仓库名称不合法")
-    require(VERSION.fullmatch(args.tag), "标签必须为 vX.Y.Z")
     if args.public:
         config = release_config(args.repo, args.tag)
     else:
@@ -230,7 +258,6 @@ def main():
     minisign = shutil.which(args.minisign)
     require(minisign is not None, "未找到 minisign，请安装或通过 --minisign 指定路径")
     release = find_release(releases, args.tag)
-    require(not release["prerelease"], "常规发布不能标记为预发布版本")
     assets = [asset for page in gh_json(
         f"repos/{args.repo}/releases/{release['id']}/assets?per_page=100",
         "--paginate", "--slurp",
@@ -256,6 +283,7 @@ def main():
     public_key_file = directory / "updater.pub"
     public_key_file.write_bytes(decode_tauri(public_key))
     verified = 0
+    downloads = {}
     for asset, expected_signature in signed_assets:
         artifact = download_asset(args.repo, asset, directory)
         signature_asset = by_name[asset["name"] + ".sig"]
@@ -267,10 +295,13 @@ def main():
         decoded_signature = directory / f"{asset['id']}.minisig"
         decoded_signature.write_bytes(expected_signature)
         verify_signature(minisign, artifact, decoded_signature, public_key_file)
+        downloads[asset["name"]] = artifact
         print(f"签名通过：{asset['name']}", flush=True)
         verified += 1
     for installer in installers:
-        download_asset(args.repo, installer, directory)
+        downloads[installer["name"]] = download_asset(args.repo, installer, directory)
+    if args.public and os.environ.get("GITHUB_OUTPUT"):
+        export_installer_hashes(downloads, os.environ["GITHUB_OUTPUT"])
     if args.generate_manifest:
         output = directory / "latest.json"
         output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")

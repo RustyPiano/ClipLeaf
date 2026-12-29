@@ -33,7 +33,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends minisign
 
       - name: release verification tests
-        run: python3 -B -m unittest discover -s scripts -p 'test_verify_release.py' -v
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
 
   frontend:
     runs-on: ubuntu-latest
