@@ -226,7 +226,8 @@ for (const trigger of ['More', 'Right click']) {
     );
     const modes = { menu: 'smooth', header: 'smooth', list: 'smooth', star: 'smooth' } as const;
     expectMotion(opening, { ...modes, preview: 'still' });
-    expect(opening.frames[10].menu.opacity).toBeGreaterThan(0.25);
+    const start = opening.frames.findIndex(({ list }) => list.opacity < 1);
+    expect(opening.frames[start + 10].menu.opacity).toBeGreaterThan(0.25);
     const cursor = { highlight: '#menu-entries .indicator' };
     const move = await record(page, cursor, () => page.keyboard.press('ArrowDown'));
     expectMotion(move, { highlight: 'smooth' });
