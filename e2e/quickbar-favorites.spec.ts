@@ -268,3 +268,15 @@ test('keyboard reordering animates changed rows for 200 ms and honors reduced mo
   await expect(page.getByRole('row').first()).toHaveAttribute('id', 'clip-item-clip-1');
   expect(await page.evaluate(() => (window as any).moves)).toEqual([]);
 });
+
+test('All returns from favorites to history', async ({ page }) => {
+  await openFavorites(page);
+  const favorites = page.getByRole('button', { name: /^Favorites/ }).first();
+  await page.getByRole('button', { name: 'Images', exact: true }).click();
+  await expect(favorites).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(favorites).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(favorites).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#clip-item-clip-0')).toBeVisible();
+});

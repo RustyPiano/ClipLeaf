@@ -828,7 +828,7 @@ test('only hovering the glyph shows the selection circle and footer shortcuts ar
   await expect(row.locator('.clip-check')).toBeVisible();
   await expect(row.locator('.clip-check')).toHaveCSS('width', '20px');
   await expect(row.locator('.clip-check svg')).toHaveCount(0);
-  await expect(row.locator('.clip-glyph')).toHaveCSS('width', '42px');
+  await expect(row.locator('.clip-glyph')).toHaveCSS('width', '36px');
   await page.keyboard.press('Control+Shift+i');
   const hints = page.locator('.qb-hints');
   await expect(hints).toContainText('More actions');
@@ -1293,3 +1293,20 @@ test.describe('preview motion', () => {
     await expect(page.locator('aside svg[role=img]')).toBeVisible();
   });
 });
+
+for (const preview of [true, false]) {
+  test(`menu fits and keeps the clip in view with preview ${preview ? 'on' : 'off'}`, async ({
+    page,
+  }) => {
+    if (!preview) await page.keyboard.press('ControlOrMeta+Shift+i');
+    await page.getByRole('combobox').press('ControlOrMeta+k');
+    await expect(page.locator('#action-delete')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.qb-body > aside [data-select-text]')).toContainText(
+      'Keep common actions close to the content.'
+    );
+    await expect(page.locator('[data-actions-menu] footer .qb-go')).toContainText('Paste');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-actions-menu]')).toHaveCount(0);
+    await expect(page.locator('.qb-body > aside')).toHaveCount(preview ? 1 : 0);
+  });
+}

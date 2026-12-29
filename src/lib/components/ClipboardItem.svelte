@@ -535,17 +535,16 @@
                 {/if}
               {:else}
                 <span class="two" class:code={clip.kind === 'code'}>
-                  {@render highlighted(text, marks?.title)}
+                  <span class="lines">{@render highlighted(text, marks?.title)}</span>
                 </span>
               {/if}
             </span>
             {#if !showActions && !transfer && sending === undefined}
               <span class="row-meta">
                 <span class="at">
-                  {clock}
                   {#if item.isPinned && (clipboardStore.displayPanel !== 'pinned' || history)}
                     <span
-                      class="qb-pin-text animate-pin-pop ml-auto block w-fit"
+                      class="qb-pin-text animate-pin-pop"
                       data-pin-badge
                       data-tip={t.pinnedBadge}
                       aria-label={t.pinnedBadge}
@@ -553,6 +552,7 @@
                       <Star size={11} class="fill-current" />
                     </span>
                   {/if}
+                  {clock}
                 </span>
                 {#if slotLabel}
                   <span class="slot-hint" aria-hidden="true" data-tip={slotLabel}>
@@ -723,7 +723,7 @@
   .tile {
     display: grid;
     place-items: center;
-    width: 42px;
+    width: 36px;
     height: 40px;
     position: relative;
     color: var(--muted-foreground);
@@ -731,18 +731,20 @@
   }
 
   .tile {
+    width: 32px;
+    height: 32px;
     transition: opacity var(--motion-fast);
   }
   .app {
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
   }
   .tile :global(.file-badge) {
-    width: 26px;
-    height: 31px;
+    width: 24px;
+    height: 28px;
   }
   .shot {
-    width: 40px;
+    width: 32px;
     max-width: none;
     height: 32px;
     object-fit: cover;
@@ -760,22 +762,18 @@
     display: grid;
     place-items: center;
   }
-  .badge {
-    right: -3px;
-  }
   .device {
-    right: 0;
-    bottom: 0;
+    right: -5px;
+    bottom: -4px;
   }
   .device.overlay {
-    right: -2px;
-    bottom: -1px;
     border-radius: 5px;
     background: var(--qb-surface);
     color: var(--foreground);
   }
   .annotated {
-    left: -2px;
+    left: -4px;
+    bottom: -4px;
     color: var(--primary-foreground);
     background: var(--primary);
     border-radius: 50%;
@@ -850,7 +848,7 @@
   }
   .summary.compact {
     gap: 11px;
-    height: 100%;
+    align-items: flex-start;
   }
   .summary.transferring {
     padding-right: 26px;
@@ -862,6 +860,13 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  .lines {
+    display: block;
+    color: var(--muted-foreground);
+  }
+  .lines::first-line {
+    color: var(--foreground);
   }
   .two.code {
     font-family: var(--font-mono);
@@ -881,8 +886,6 @@
   .summary > .row-meta {
     position: relative;
     flex: none;
-    align-self: flex-start;
-    margin-top: 9px;
     min-width: 24px;
     text-align: right;
     font-size: 11.5px;
@@ -894,6 +897,12 @@
   .photo-slot {
     display: block;
     transition: opacity var(--motion-fast);
+  }
+  .at {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
   }
   .slot-hint {
     position: absolute;

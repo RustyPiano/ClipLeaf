@@ -60,17 +60,6 @@ export function textParts(text: string, sentences: boolean) {
   return parts;
 }
 
-export function textSize(text: string) {
-  if (text.length > 200) return '';
-  const lines = text.split('\n').length;
-  let size = 0;
-  for (const char of text) size += char.charCodeAt(0) > 255 ? 1 : 0.55;
-  if (size > 110 || lines > 5) return '';
-  if (size <= 14 && lines === 1) return 'short';
-  if (size <= 44 && lines <= 2) return 'medium';
-  return 'excerpt';
-}
-
 export function colorInk(hex: string) {
   const [r, g, b] = [1, 3, 5].map((index) => {
     const value = parseInt(hex.slice(index, index + 2), 16) / 255;

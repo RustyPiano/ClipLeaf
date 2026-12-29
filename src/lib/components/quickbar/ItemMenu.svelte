@@ -492,7 +492,7 @@
     </div>
   </div>
   {#if !narrow}
-    <aside class="qb-preview flex min-w-0 flex-col overflow-hidden">
+    <aside class="qb-preview flex min-w-0 flex-col overflow-hidden" class:through={!result}>
       {#if result}
         {#key result.id + subjectKey}
           <ActionResult
@@ -506,17 +506,7 @@
           />
         {/key}
       {:else if active}
-        {@const Icon = actionIcons[active.id]}
-        <div
-          class="qb-fade-enter flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-8 text-center"
-        >
-          {#if Icon}<Icon size={36} class="text-muted-foreground" />{/if}
-          <strong class="max-w-full truncate text-base font-semibold">{active.label}</strong>
-          <p class="line-clamp-4 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-            {subject}
-          </p>
-        </div>
-        <footer class="qb-takebar">
+        <footer class="qb-takebar mt-auto">
           <button
             type="button"
             class="qb-go ml-auto"
@@ -532,16 +522,20 @@
 </div>
 
 <style>
+  .through {
+    background: none;
+    box-shadow: none;
+  }
   .op {
     position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
     width: 100%;
-    height: 40px;
+    height: 32px;
     padding: 0 12px;
-    border-radius: 10px;
-    font-size: 14px;
+    border-radius: 8px;
+    font-size: 13.5px;
   }
   .op kbd {
     color: var(--muted-foreground);
@@ -554,7 +548,7 @@
     position: absolute;
     overflow-anchor: none;
     inset: 0 8px auto;
-    border-radius: 10px;
+    border-radius: 8px;
     background: var(--qb-preview-surface);
     box-shadow:
       0 1px 3px rgb(0 0 0 / 0.1),

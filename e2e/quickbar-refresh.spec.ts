@@ -121,7 +121,10 @@ test('last loaded row returns on undo at the bottom', async ({ page }) => {
   await expect(row).toHaveCount(0);
   await expect(page.locator('#clip-item-clip-999')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Meta+z');
-  await expect(page.locator('.qb-count')).toHaveText('1001 items');
+  await expect(page.locator('#quickbar-search')).toHaveAttribute(
+    'placeholder',
+    'Search 1001 items'
+  );
   expect(
     (await calls(page, 'get_recent_clips')).filter((call) => !call.args.beforeId).at(-1)?.args.limit
   ).toBe(1001);
@@ -132,14 +135,14 @@ test('last loaded row returns on undo at the bottom', async ({ page }) => {
 
 test('capped search refills the last match after deletion', async ({ page }) => {
   await page.getByRole('combobox').fill('many');
-  await expect(page.locator('.qb-count')).toHaveText('1000+ items');
+  await expect(page.locator('.qb-count')).toContainText('first 1000 results');
   const gate = await hold(page, 'search_clips');
   await page.locator('aside button[aria-label="Delete"]').click();
   await gate.waiting();
-  await expect(page.locator('.qb-count')).toHaveText('1000+ items');
+  await expect(page.locator('.qb-count')).toContainText('first 1000 results');
   await expect(page.locator('#clip-item-clip-0')).toBeVisible();
   await gate.release();
-  await expect(page.locator('.qb-count')).toHaveText('1000 items');
+  await expect(page.locator('.qb-count')).toHaveText('1000 results');
   await page.getByRole('grid').evaluate((node) => (node.scrollTop = node.scrollHeight));
   await expect(page.locator('#clip-item-clip-1000')).toBeVisible();
 });
@@ -154,7 +157,10 @@ test('relevance search omits day headings but keeps row times', async ({ page })
       timestamp: Date.now() / 1000 - 86400,
     });
   });
-  await expect(page.locator('.qb-count')).toHaveText('1002 items');
+  await expect(page.locator('#quickbar-search')).toHaveAttribute(
+    'placeholder',
+    'Search 1002 items'
+  );
   await page.getByRole('combobox').fill('many');
   await expect(page.getByRole('grid')).toHaveAttribute('aria-rowcount', '1000');
   await expect(page.locator('#clip-item-old')).toBeVisible();
@@ -180,7 +186,10 @@ async function capture(page: Page) {
       content: 'New',
     });
   });
-  await expect(page.locator('.qb-count')).toHaveText('1002 items');
+  await expect(page.locator('#quickbar-search')).toHaveAttribute(
+    'placeholder',
+    'Search 1002 items'
+  );
 }
 
 test('capture preserves picked lines, format and scroll position', async ({ page }) => {

@@ -383,7 +383,7 @@
         <pre
           class="m-0 whitespace-pre-wrap {code
             ? CODE_PREVIEW_CLASS
-            : 'font-sans text-base leading-[1.8]'}">{result.slice(0, previewLimit)}</pre>
+            : 'font-sans text-[15px] leading-[1.7]'}">{result.slice(0, previewLimit)}</pre>
         {#if result.length > previewLimit}<p class="mt-2 text-xs text-muted-foreground">
             {t.previewTruncated}
           </p>{/if}

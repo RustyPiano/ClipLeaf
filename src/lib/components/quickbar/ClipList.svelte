@@ -728,14 +728,21 @@
     <div style:height={trailingSpace + 'px'} aria-hidden="true"></div>
   </div>
 {/if}
-{#if !history && clipboardStore.searchHasMore}
-  <p class="px-3 py-1 text-xs text-muted-foreground" role="status">{t.searchLimit}</p>
+{#if clipboardStore.displayQuery && displayItems.length}
+  <p class="qb-count px-3 py-1 text-xs tabular-nums text-muted-foreground" role="status">
+    {#if clipboardStore.searchHasMore}
+      {t.searchLimit}
+    {:else}
+      {displayItems.length}
+      {i18n.locale === 'zh-CN' ? '条结果' : displayItems.length === 1 ? 'result' : 'results'}
+    {/if}
+  </p>
 {/if}
 
 <style>
   #clipboard-results {
     margin-bottom: 4px;
-    padding-block: var(--list-inset);
+    padding-block: var(--list-inset) 44px;
     scrollbar-width: none;
   }
   #clipboard-results.gallery {
@@ -777,7 +784,7 @@
     gap: 11px;
     height: 44px;
     margin-inline: 8px;
-    padding: 0 20px;
+    padding: 0 19px;
     border-radius: 11px;
     color: var(--muted-foreground);
     font-size: 13.5px;

@@ -219,8 +219,7 @@
   }
 
   .favorites[aria-pressed='true'] {
-    color: var(--foreground);
-    background: var(--qb-selection);
+    color: var(--pin-accent);
   }
 
   @container (width < 315px) {

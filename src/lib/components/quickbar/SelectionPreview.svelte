@@ -297,7 +297,7 @@
       {/if}
       <div class="min-h-0 flex-1 [container-type:inline-size]">
         <div
-          class="-mr-[22px] h-full overflow-auto text-[14.5px] leading-[1.75] whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+          class="-mr-[22px] h-full overflow-auto text-[15px] leading-[1.7] whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
           aria-busy={selectionOutput.pending}
         >
           <div class="h-full w-[100cqw]">

@@ -212,13 +212,17 @@ test('scrolling down never moves the list back up', async ({ page }) => {
 
 for (const trigger of ['More', 'Right click']) {
   test(trigger + ' opens and closes actions and switches submenus', async ({ page }) => {
-    const targets = { menu: '[data-actions-menu]', list: '#clipboard-results' };
+    const targets = {
+      menu: '[data-actions-menu]',
+      list: '#clipboard-results',
+      preview: '.qb-body > aside [data-select-text]',
+    };
     const opening = await record(page, targets, () =>
       trigger === 'More'
         ? page.locator(footer.more).click()
         : page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' })
     );
-    expectMotion(opening, { menu: 'smooth', list: 'smooth' });
+    expectMotion(opening, { menu: 'smooth', list: 'smooth', preview: 'still' });
     const cursor = { highlight: '#menu-entries .indicator' };
     const move = await record(page, cursor, () => page.keyboard.press('ArrowDown'));
     expectMotion(move, { highlight: 'smooth' });
@@ -230,10 +234,22 @@ for (const trigger of ['More', 'Right click']) {
     expectMotion(back, { items: 'still', first: 'instant' });
     await expect(page.locator('#action-transform')).toBeVisible();
     const closing = await record(page, targets, () => page.keyboard.press('Escape'));
-    expectMotion(closing, { menu: 'smooth', list: 'smooth' });
+    expectMotion(closing, { menu: 'smooth', list: 'smooth', preview: 'still' });
     await expect(page.locator(targets.menu)).toHaveCount(0);
   });
 }
+
+test('actions fade the preview in and out when it is hidden', async ({ page }) => {
+  await page.getByRole('button', { name: 'Toggle preview' }).click();
+  await waitForMotion(page);
+  await expect(page.locator('.qb-body > aside')).toHaveCount(0);
+  const targets = { menu: '[data-actions-menu]', preview: '.qb-body > aside' };
+  const opening = await record(page, targets, () => page.keyboard.press('ControlOrMeta+k'));
+  expectMotion(opening, { menu: 'smooth', preview: 'smooth' });
+  const closing = await record(page, targets, () => page.keyboard.press('Escape'));
+  expectMotion(closing, { menu: 'smooth', preview: 'smooth' });
+  await expect(page.locator(targets.preview)).toHaveCount(0);
+});
 
 test('device menu opens and closes smoothly', async ({ page }) => {
   await page.evaluate(() => {
@@ -484,7 +500,7 @@ test.describe('Motion continuity', () => {
   test('search count changes leave Clear in place', async ({ page }) => {
     const input = page.getByRole('combobox');
     await input.fill('m');
-    await expect(page.locator('.qb-count')).toHaveText('1 item');
+    await expect(page.locator('.qb-count')).toHaveText('1 result');
     await waitForMotion(page);
     const film = await record(
       page,

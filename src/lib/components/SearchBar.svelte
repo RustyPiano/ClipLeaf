@@ -27,6 +27,12 @@
   const source = $derived(clipboardStore.sourceApp);
   const icon = $derived(source && appIconStore.get(source));
 
+  const placeholder = $derived.by(() => {
+    const count = source ? 0 : clipboardStore.displayCount;
+    if (i18n.locale === 'zh-CN') return count ? `搜索 ${count} 条` : '搜索';
+    return count ? `Search ${count} ${count === 1 ? 'item' : 'items'}` : 'Search';
+  });
+
   let slow = $state(false);
   $effect(() => {
     if (!clipboardStore.interactionPending) return;
@@ -173,14 +179,14 @@
         aria-expanded={expanded}
         aria-activedescendant={activeId ? `clip-item-${activeId}` : undefined}
         aria-autocomplete="list"
-        placeholder={i18n.locale === 'en' ? 'Search' : '搜索'}
+        {placeholder}
         spellcheck={false}
         autocomplete="off"
         value={clipboardStore.searchQuery}
         oninput={handleInput}
         oncompositionstart={handleCompositionStart}
         oncompositionend={handleCompositionEnd}
-        class="qb-search h-full min-w-0 flex-1 text-[16px]"
+        class="qb-search h-full min-w-0 flex-1 text-[16px] placeholder-shown:text-ellipsis"
       />
 
       {#if clipboardStore.searchQuery}

@@ -1629,10 +1629,23 @@ test('row content preserves full width before and during hover', async ({ page }
   const content = row.locator('[role=gridcell]').nth(1);
   const rowWidth = await row.evaluate((node) => node.clientWidth);
   const before = await content.evaluate((node) => node.clientWidth);
-  expect(before).toBe(rowWidth - 9 - 42 - 11 - 11);
+  expect(before).toBe(rowWidth - 9 - 36 - 11 - 11);
   await row.hover();
   expect(await content.evaluate((node) => node.clientWidth)).toBe(before);
   await expect(row.locator('.row-actions')).toHaveCount(0);
+});
+
+test('row times line up with the first line of the title', async ({ page }) => {
+  for (const [id, title] of [
+    ['clip-0', '.lines'],
+    ['clip-1', '.line'],
+    ['clip-7', '.truncate'],
+  ]) {
+    const row = page.locator('#clip-item-' + id);
+    const top = (await row.locator(title).first().boundingBox())!.y;
+    const time = (await row.locator('.at').boundingBox())!.y;
+    expect(Math.abs(time - top)).toBeLessThanOrEqual(1);
+  }
 });
 
 test('file rows show basenames with +N badge and Windows paths split correctly', async ({

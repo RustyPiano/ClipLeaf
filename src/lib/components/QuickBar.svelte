@@ -70,7 +70,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import SettingsPage from './settings/SettingsPage.svelte';
   import SelectionPreview from './quickbar/SelectionPreview.svelte';
-  import { ArrowDownCircle, PanelRight, Pin, Settings, Smartphone, Sparkles } from 'lucide-svelte';
+  import { ArrowDownCircle, PanelRight, Pin, Settings, Smartphone, Gift } from 'lucide-svelte';
 
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted && !practice.open);
@@ -663,7 +663,8 @@
   });
 
   function previewFade(node: HTMLElement) {
-    return narrow && quickbarOpen ? fade(node, { speed: 'fast' }) : { duration: 0 };
+    const covering = narrow || (!showPreview && !resizing);
+    return covering && quickbarOpen ? fade(node, { speed: 'fast' }) : { duration: 0 };
   }
 
   function finishResize(body: HTMLElement) {
@@ -1443,20 +1444,6 @@
     {/if}
   </div>
   {#snippet controls()}
-    {#if (displayItems.length || clipboardStore.searchQuery) && !history && !clipboardStore.sourceApp}
-      <span
-        class="qb-count shrink-0 text-right text-[11.5px] tabular-nums text-muted-foreground"
-        class:invisible={!displayItems.length}
-        style:min-width={clipboardStore.searchQuery
-          ? i18n.locale === 'zh-CN'
-            ? '5em'
-            : '6.5em'
-          : undefined}
-      >
-        {clipboardStore.displayCount}{clipboardStore.searchHasMore ? '+' : ''}
-        {i18n.locale === 'zh-CN' ? '条' : clipboardStore.displayCount === 1 ? 'item' : 'items'}
-      </span>
-    {/if}
     <div class="flex shrink-0 items-center text-[12px]">
       {#if clipboardStore.update?.latestVersion}
         <button
@@ -1478,7 +1465,7 @@
           data-tip={guideText.whatsNew}
           onclick={() => (view = { kind: 'news', content })}
         >
-          <Sparkles class="size-4" />
+          <Gift class="size-4" />
         </button>
       {/if}
       {#if phoneLink.connected || phoneLink.reconnecting}
@@ -1565,8 +1552,10 @@
           onMoreActions={() => openMenu(selectedIndex, 'preview')}
           onMerge={() => void useSelection()}
           onFilter={(filter) => {
-            if (filter === clipboardStore.filter) list?.scrollToTop();
-            else clipboardStore.setFilter(filter);
+            if (filter !== clipboardStore.filter) clipboardStore.setFilter(filter);
+            else if (filter === 'all' && selectionStore.panel === 'pinned')
+              resetPanel('recent', false, true);
+            else list?.scrollToTop();
           }}
         />
       {/if}
@@ -1687,12 +1676,14 @@
     {/if}
 
     {#key narrow && !quickbarOpen}
-      {#if showPreview}
+      {#if showPreview || (menu && !narrow)}
         <aside
           transition:previewFade
           class="qb-preview min-w-0 overflow-hidden {narrow
             ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-3'
-            : 'col-start-2 row-span-2'}"
+            : showPreview
+              ? 'col-start-2 row-span-2'
+              : 'absolute inset-y-0 right-0 left-[var(--list-width)]'}"
         >
           <div bind:this={pane} class="relative h-full">
             {#if form}
