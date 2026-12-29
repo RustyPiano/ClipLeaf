@@ -59,8 +59,11 @@
     let disposed = false;
     const subscriptions = [
       listen<UpdateInfo>('update-status', (event) => {
-        status = event.payload;
-        message = '';
+        const next = event.payload;
+        if (next.latestVersion !== status?.latestVersion || next.progress || next.readyToRestart) {
+          message = '';
+        }
+        status = next;
       }),
       listen<UpdateProgress>('update-progress', (event) => {
         if (status?.progress != null) status.progress = event.payload;

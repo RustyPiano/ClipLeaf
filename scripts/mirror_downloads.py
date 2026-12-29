@@ -10,12 +10,11 @@ import time
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener, urlopen
 
+from release_formats import VERSION, platform_formats, version_key
+
 REPO = "RustyPiano/ClipLeaf"
 BUCKET = "clipleaf-beta-downloads"
 MIRROR = "https://download.clipleaf.app"
-SUFFIXES = ("aarch64.dmg", "x64.dmg", "x64-setup.exe", "amd64.AppImage")
-NUMBER = r"(?:0|[1-9][0-9]*)"
-TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-beta\.[1-9][0-9]*)?")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -24,21 +23,22 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def installers(tag, release):
-    if not TAG.fullmatch(tag) or release["tag_name"] != tag:
+    if not VERSION.fullmatch(tag) or release["tag_name"] != tag:
         raise ValueError("发布标签无效或与 Release 不符")
     beta = "-beta." in tag
     if release["draft"] is not False or release["prerelease"] is not beta:
         raise ValueError("必须是对应通道的公开 Release")
     selected = []
-    for suffix in SUFFIXES:
-        name = f"ClipLeaf_{tag[1:]}_{suffix}"
-        matches = [item for item in release["assets"] if item["name"] == name]
+    prefix, formats, _ = platform_formats({"productName": "ClipLeaf", "version": tag[1:]})
+    patterns = [prefix + r"aarch64\.dmg", prefix + r"x64\.dmg", *formats.values(), r"latest\.json"]
+    for pattern in patterns:
+        matches = [item for item in release["assets"] if re.fullmatch(pattern, item["name"])]
         if len(matches) != 1:
-            raise ValueError(f"安装包缺失或重复：{name}")
+            raise ValueError(f"发布附件缺失或重复：{pattern}")
         asset = matches[0]
         if (asset["state"] != "uploaded" or asset["size"] <= 0
                 or not re.fullmatch(r"sha256:[a-f0-9]{64}", asset.get("digest") or "")):
-            raise ValueError(f"安装包不完整或缺少 SHA-256：{name}")
+            raise ValueError(f"发布附件不完整或缺少 SHA-256：{asset['name']}")
         selected.append(asset)
     return selected
 
@@ -68,8 +68,12 @@ def verify_mirror(tag, asset):
             time.sleep(delay)
         try:
             with opener.open(url, timeout=60) as response:
-                if (response.status != 200 or response.headers.get_filename() != name
-                        or response.headers.get("Content-Length") != str(asset["size"])):
+                if name == "latest.json":
+                    valid = response.headers.get_content_type() == "application/json"
+                else:
+                    valid = (response.headers.get_filename() == name
+                             and response.headers.get("Content-Length") == str(asset["size"]))
+                if response.status != 200 or not valid:
                     raise ValueError(f"镜像下载响应不符：{name}")
                 verify_bytes(response, asset)
                 print(f"镜像验证通过：{url}", flush=True)
@@ -97,6 +101,29 @@ def r2(endpoint, operation, *args):
     ], env={**os.environ, "AWS_REQUEST_CHECKSUM_CALCULATION": "when_required"})
 
 
+def publish_manifest(endpoint, tag, channel, asset, directory):
+    prefix = f"updates/{channel}"
+    key = f"{prefix}/latest.json"
+    listing = json.loads(r2(endpoint, "list-objects-v2", "--prefix", key))
+    condition = ("--if-none-match", "*")
+    for item in listing.get("Contents", []):
+        if item["Key"] != key:
+            continue
+        condition = ("--if-match", item["ETag"])
+        current = directory / "current.json"
+        r2(endpoint, "get-object", "--key", key, *condition, str(current))
+        version = json.loads(current.read_bytes())["version"].removeprefix("v")
+        if version_key("v" + version) > version_key(tag):
+            print(f"保留较新的 {channel} 清单：{version}", flush=True)
+            return
+        if "v" + version == tag:
+            verify_mirror(prefix, asset)
+            return
+    r2(endpoint, "put-object", "--key", key, "--body", str(directory / asset["name"]),
+       *condition, "--content-type", "application/json", "--cache-control", "no-store")
+    verify_mirror(prefix, asset)
+
+
 def sync(tag, release, directory, upload=False):
     files = installers(tag, release)
     if upload:
@@ -112,6 +139,12 @@ def sync(tag, release, directory, upload=False):
         print(f"GitHub 验证通过：{name}", flush=True)
     if not upload:
         return
+
+    manifest = next(asset for asset in files if asset["name"] == "latest.json")
+    files.remove(manifest)
+    version = json.loads((directory / manifest["name"]).read_bytes())["version"]
+    if "v" + version.removeprefix("v") != tag:
+        raise ValueError("更新清单版本与标签不符")
 
     # 直接查 R2，避免上传前通过下载域名查询而缓存 404。
     listing = json.loads(r2(endpoint, "list-objects-v2", "--prefix", tag + "/"))
@@ -129,6 +162,9 @@ def sync(tag, release, directory, upload=False):
         print(f"已上传：{key}", flush=True)
     for asset in files:
         verify_mirror(tag, asset)
+    if not release["prerelease"]:
+        publish_manifest(endpoint, tag, "stable", manifest, directory)
+    publish_manifest(endpoint, tag, "beta", manifest, directory)
 
 
 def main():
@@ -136,7 +172,7 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--upload", action="store_true", help="补齐 R2 中缺少的安装包并验证公开下载")
     args = parser.parse_args()
-    if not TAG.fullmatch(args.tag):
+    if not VERSION.fullmatch(args.tag):
         parser.error("请指定 vX.Y.Z 或 vX.Y.Z-beta.N")
     if args.upload and os.environ.get("GITHUB_REPOSITORY") != REPO:
         parser.error("自动上传仅适用于 ClipLeaf 发布仓库")

@@ -9,10 +9,10 @@ import shutil
 import subprocess
 from urllib.parse import quote
 
+from release_formats import VERSION, platform_formats, version_key
+
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "src-tauri" / "target" / "release-verification"
-VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?")
-
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -31,12 +31,6 @@ def decode_tauri(value):
     decoded = base64.b64decode(value.strip(), validate=True)
     require(bool(decoded), "签名或公钥解码后不能为空")
     return decoded
-
-def version_key(tag):
-    match = VERSION.fullmatch(tag)
-    require(match, f"标签必须为 vX.Y.Z 或 vX.Y.Z-beta.N：{tag}")
-    major, minor, patch, beta = match.groups()
-    return int(major), int(minor), int(patch), beta is None, int(beta or 0)
 
 def previous_release(releases, tag):
     target = version_key(tag)
@@ -97,29 +91,6 @@ def asset_index(assets):
 def resolve_asset(url, by_url):
     require(url in by_url, f"更新地址不属于当前 Release：{url}")
     return by_url[url]
-
-def platform_formats(config):
-    version = config["version"]
-    product = re.escape(config["productName"])
-    prefix = rf"{product}_{re.escape(version)}_"
-    patterns = {
-        "darwin-aarch64-app": prefix + r"(?:aarch64|arm64)\.app\.tar\.gz",
-        "darwin-x86_64-app": prefix + r"(?:x64|x86_64)\.app\.tar\.gz",
-        "windows-x86_64-nsis": prefix + r"(?:x64|x86_64)-setup\.exe",
-        "linux-x86_64-appimage": prefix + r"(?:amd64|x86_64)\.AppImage",
-    }
-    defaults = {
-        "darwin-aarch64": ("darwin-aarch64-app",),
-        "darwin-x86_64": ("darwin-x86_64-app",),
-        "windows-x86_64": ("windows-x86_64-nsis",),
-        "linux-x86_64": ("linux-x86_64-appimage",),
-    }
-    if "-beta." not in version:
-        patterns["windows-x86_64-msi"] = prefix + r"(?:x64|x86_64)(?:_[A-Za-z0-9-]+)?\.msi"
-        patterns["linux-x86_64-deb"] = prefix + r"(?:amd64|x86_64)\.deb"
-        patterns["linux-x86_64-rpm"] = rf"{product}-{re.escape(version)}-[0-9]+\.x86_64\.rpm"
-        defaults["windows-x86_64"] = ("windows-x86_64-msi", "windows-x86_64-nsis")
-    return prefix, patterns, defaults
 
 def build_manifest(config, release, assets, read_signature):
     require(release["draft"], "只能为草稿生成更新清单")
@@ -219,7 +190,7 @@ def verify_signature(minisign, artifact, signature_file, public_key_file):
 def export_installer_hashes(paths, output):
     hashes = {}
     for name, path in paths.items():
-        if name.endswith((".dmg", ".exe", ".AppImage")):
+        if not name.endswith(".sig"):
             with path.open("rb") as stream:
                 hashes[name] = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
     with Path(output).open("a", encoding="utf-8") as stream:
@@ -275,7 +246,8 @@ def main():
         )
     else:
         require("latest.json" in by_name, "Release 缺少 latest.json")
-        manifest = json.loads(download_asset(args.repo, by_name["latest.json"], directory).read_text())
+        manifest_file = download_asset(args.repo, by_name["latest.json"], directory)
+        manifest = json.loads(manifest_file.read_text())
     signed_assets, installers = plan_assets(config, args.tag, manifest, assets)
     if args.public:
         require(not release["draft"], "目标 Release 尚未公开")
@@ -301,6 +273,7 @@ def main():
     for installer in installers:
         downloads[installer["name"]] = download_asset(args.repo, installer, directory)
     if args.public and os.environ.get("GITHUB_OUTPUT"):
+        downloads["latest.json"] = manifest_file
         export_installer_hashes(downloads, os.environ["GITHUB_OUTPUT"])
     if args.generate_manifest:
         output = directory / "latest.json"

@@ -35,12 +35,12 @@ class MirrorTests(unittest.TestCase):
 
     def release_for(self, version):
         self.tag = "v" + version
-        _, _, assets = release_fixture(version)
+        _, manifest, assets = release_fixture(version)
         self.release = dict(tag_name=self.tag, draft=False, prerelease="-beta." in version, assets=assets)
         self.files = {}
         for item in assets:
             name = item["name"]
-            data = name.encode()
+            data = json.dumps(manifest).encode() if name == "latest.json" else name.encode()
             item.update(size=len(data), digest="sha256:" + hashlib.sha256(data).hexdigest())
             path = self.directory / ("verified-" + name)
             path.write_bytes(data)
@@ -48,22 +48,26 @@ class MirrorTests(unittest.TestCase):
         output = self.directory / version
         VERIFY.export_installer_hashes(self.files, output)
         os.environ["VERIFIED_INSTALLERS"] = output.read_text().strip().removeprefix("installers=")
-        self.source.side_effect = lambda url, timeout: io.BytesIO(url.split("/")[-1].encode())
+        self.source.side_effect = lambda url, timeout: io.BytesIO(self.files[url.split("/")[-1]].read_bytes())
         self.public.side_effect = self.response
 
     def response(self, url, timeout):
         name = url.split("/")[-1]
-        response = io.BytesIO(name.encode())
+        data = self.files[name].read_bytes()
+        response = io.BytesIO(data)
         response.status = 200
         response.headers = Message()
-        response.headers["Content-Length"] = str(len(name))
-        response.headers["Content-Disposition"] = f'attachment; filename="{name}"'
+        response.headers["Content-Length"] = str(len(data))
+        if name == "latest.json":
+            response.headers["Content-Type"] = "application/json"
+        else:
+            response.headers["Content-Disposition"] = f'attachment; filename="{name}"'
         return response
 
     def sync(self):
         mirror.sync(self.tag, self.release, self.directory, upload=True)
 
-    def test_both_channels_only_publish_site_installers_after_verification(self):
+    def test_both_channels_publish_verified_packages_before_manifests(self):
         for version in ("3.0.0-beta.8", "3.0.0"):
             with self.subTest(version=version):
                 self.release_for(version)
@@ -73,15 +77,19 @@ class MirrorTests(unittest.TestCase):
                 self.sync()
                 self.assertIn(("User-Agent", "ClipLeaf-Release-Check/1.0"), self.opener.addheaders)
                 commands = [call.args[0] for call in self.aws.call_args_list]
-                self.assertEqual([cmd[2] for cmd in commands], ["list-objects-v2"] + ["put-object"] * 4)
+                channels = ["beta"] if "-beta." in version else ["stable", "beta"]
+                packages = 6 if "-beta." in version else 9
+                self.assertEqual([cmd[2] for cmd in commands], ["list-objects-v2"] + ["put-object"] * packages
+                                 + ["list-objects-v2", "put-object"] * len(channels))
                 self.assertIn(self.tag + "/", commands[0])
-                suffixes = ["aarch64.dmg", "x64.dmg", "x64-setup.exe", "amd64.AppImage"]
-                for index, suffix in enumerate(suffixes):
-                    name = f"ClipLeaf_{version}_{suffix}"
+                published = []
+                for index in range(packages):
+                    cmd = commands[index + 1]
+                    name = Path(cmd[cmd.index("--body") + 1]).name
+                    published.append(name)
                     key = self.tag + "/" + name
                     self.assertEqual(self.source.call_args_list[index].args[0], f"https://github.com/RustyPiano/ClipLeaf/releases/download/{key}")
                     self.assertEqual(self.public.call_args_list[index].args[0], f"https://download.clipleaf.app/{key}")
-                    cmd = commands[index + 1]
                     for flag, expected in {
                         "--endpoint-url": "https://" + "1" * 32 + ".r2.cloudflarestorage.com",
                         "--key": key,
@@ -93,16 +101,40 @@ class MirrorTests(unittest.TestCase):
                     }.items():
                         self.assertEqual(cmd[cmd.index(flag) + 1], expected)
                     self.assertEqual(Path(cmd[cmd.index("--body") + 1]).read_bytes(), name.encode())
+                self.assertCountEqual(published, [name for name in self.files if not name.endswith((".sig", ".json"))])
+                for index, channel in enumerate(channels):
+                    cmd = commands[packages + 2 + index * 2]
+                    self.assertIn(f"updates/{channel}/latest.json", cmd)
+                    self.assertIn("--if-none-match", cmd)
+                    self.assertIn("no-store", cmd)
+                    self.assertIn("application/json", cmd)
+                    self.assertEqual(Path(cmd[cmd.index("--body") + 1]).read_bytes(), self.files["latest.json"].read_bytes())
+
+    def test_channel_can_only_advance_from_the_verified_revision(self):
+        key = "updates/beta/latest.json"
+        asset = next(item for item in self.release["assets"] if item["name"] == "latest.json")
+        for current, advance in [("3.0.0-beta.10", False), ("3.0.0-beta.7", False), ("3.0.0-beta.6", True)]:
+            with self.subTest(current=current):
+                (self.directory / "current.json").write_text(json.dumps({"version": current}))
+                self.aws.reset_mock()
+                self.aws.return_value = json.dumps({"Contents": [{"Key": key, "ETag": "revision"}]})
+                mirror.publish_manifest("endpoint", self.tag, "beta", asset, self.directory)
+                commands = [call.args[0] for call in self.aws.call_args_list]
+                self.assertEqual(commands[1][2], "get-object")
+                self.assertEqual(len(commands), 3 if advance else 2)
+                if advance:
+                    self.assertEqual(commands[-1][2], "put-object")
+                    self.assertEqual(commands[-1][commands[-1].index("--if-match") + 1], "revision")
 
     def test_dry_run_never_accesses_storage(self):
         with patch.dict(os.environ, {"RUNNER_TEMP": str(self.directory)}, clear=True):
             self.source.side_effect = [
                 io.BytesIO(json.dumps(self.release).encode()),
-                *(io.BytesIO(asset["name"].encode()) for asset in mirror.installers(self.tag, self.release)),
+                *(io.BytesIO(self.files[asset["name"]].read_bytes()) for asset in mirror.installers(self.tag, self.release)),
             ]
             with patch("sys.argv", ["mirror_downloads.py", "--tag", self.tag]):
                 mirror.main()
-        self.assertEqual(self.source.call_count, 5)
+        self.assertEqual(self.source.call_count, 8)
         self.assertEqual(self.source.call_args_list[0].args[0],
                          "https://api.github.com/repos/RustyPiano/ClipLeaf/releases/tags/" + self.tag)
         self.public.assert_not_called()
@@ -143,7 +175,7 @@ class MirrorTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             self.sync()
-        self.assertEqual(self.source.call_count, 4)
+        self.assertEqual(self.source.call_count, 6)
         self.aws.assert_not_called()
 
     def test_missing_verification_or_configuration_fails_before_downloading(self):
@@ -157,8 +189,8 @@ class MirrorTests(unittest.TestCase):
         existing = [{"Key": self.tag + "/" + name} for name in json.loads(os.environ["VERIFIED_INSTALLERS"])]
         with patch.object(mirror, "r2", return_value=json.dumps({"Contents": existing[:3]})) as r2:
             self.sync()
-            self.assertEqual(r2.call_count, 2)
-            self.assertEqual(self.public.call_count, 4)
+            self.assertEqual(r2.call_count, 6)
+            self.assertEqual(self.public.call_count, 7)
         with patch.object(mirror, "r2", return_value=json.dumps({"Contents": existing})) as r2:
             asset = mirror.installers(self.tag, self.release)[0]
             response = self.response(mirror.MIRROR + "/" + self.tag + "/" + asset["name"], 60)

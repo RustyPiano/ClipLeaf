@@ -6,6 +6,8 @@ export const MERGE_LIMIT_ERROR = 'Merge exceeds the 50 MB content limit';
 type MessageKey = keyof typeof i18n.t;
 
 function errorKey(message: string, fallback: MessageKey): MessageKey {
+  if (message.startsWith('Failed to download the update:')) return 'downloadUpdateFailed';
+  if (message.startsWith('Failed to verify the update:')) return 'verifyUpdateFailed';
   if (message === 'Failed to remove photo location') return 'photoCopyFailed';
   if (message === 'Image exceeds pixel limit') return 'imageTooLarge';
   if (message === 'Merge paste had no text or file clips to merge') return 'mergeUnavailable';

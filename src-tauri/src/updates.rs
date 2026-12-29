@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error as UpdateError, Update, UpdaterExt};
 
 use crate::AppState;
 
@@ -13,6 +13,7 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
 const BETA_ENDPOINT: &str =
     "https://github.com/RustyPiano/ClipLeaf/releases/download/beta-channel/latest.json";
+const MIRROR: &str = "https://download.clipleaf.app";
 
 #[derive(Default)]
 pub struct UpdateState {
@@ -85,25 +86,44 @@ pub fn status(app: &AppHandle) -> UpdateInfo {
     info(app, pending.as_ref())
 }
 
-pub async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
-    if is_busy(app) {
-        return Ok(status(app));
-    }
-    let mut builder = app.updater_builder();
-    if app.package_info().version.pre.starts_with("beta") {
-        builder = builder
-            .endpoints(vec![BETA_ENDPOINT.parse().unwrap()])
-            .map_err(|e| format!("Failed to set beta update endpoint: {e}"))?;
+async fn check_source(
+    app: &AppHandle,
+    endpoint: Option<&str>,
+) -> tauri_plugin_updater::Result<Option<Update>> {
+    let mut builder = app.updater_builder().configure_client(|client| {
+        client
+            .connect_timeout(Duration::from_secs(6))
+            .read_timeout(Duration::from_secs(30))
+    });
+    if let Some(url) = endpoint {
+        builder = builder.endpoints(vec![url.parse()?])?;
     }
     if app.config().identifier != crate::identity::RELEASE_IDENTIFIER {
         builder = builder.version_comparator(|_, _| false);
     }
-    let update = builder
-        .build()
-        .map_err(|e| format!("Failed to get updater: {e}"))?
-        .check()
+    let updater = builder.build()?;
+    tokio::time::timeout(Duration::from_secs(10), updater.check())
         .await
-        .map_err(|e| format!("Failed to check for updates: {e}"))?;
+        .map_err(|_| UpdateError::Network("Update check timed out".into()))?
+}
+
+pub async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
+    if is_busy(app) {
+        return Ok(status(app));
+    }
+    let beta = app.package_info().version.pre.starts_with("beta");
+    let update = match check_source(app, beta.then_some(BETA_ENDPOINT)).await {
+        Ok(update) => update,
+        Err(error) => {
+            log::warn!("GitHub update check failed: {error}; trying mirror");
+            let channel = if beta { "beta" } else { "stable" };
+            let endpoint = format!("{MIRROR}/updates/{channel}/latest.json");
+            check_source(app, Some(&endpoint)).await.map_err(|e| {
+                log::warn!("Mirror update check failed: {e}");
+                format!("Failed to check for updates: {e}")
+            })?
+        }
+    };
 
     let result;
     let changed = {
@@ -131,6 +151,61 @@ pub async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
     Ok(result)
 }
 
+fn mirror_url(url: &tauri::Url, version: &str) -> Option<tauri::Url> {
+    let prefix = format!("https://github.com/RustyPiano/ClipLeaf/releases/download/v{version}/");
+    let name = url.as_str().strip_prefix(&prefix)?;
+    if !name.starts_with("ClipLeaf")
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return None;
+    }
+    format!("{MIRROR}/v{version}/{name}").parse().ok()
+}
+
+async fn download(app: &AppHandle, update: &Update) -> tauri_plugin_updater::Result<Vec<u8>> {
+    let mut downloaded: u64 = 0;
+    let mut reported: u64 = 0;
+    update
+        .download(
+            |chunk_length, total| {
+                downloaded += chunk_length as u64;
+                if downloaded - reported >= PROGRESS_STEP_BYTES || Some(downloaded) == total {
+                    reported = downloaded;
+                    let next = UpdateProgress { downloaded, total };
+                    *app.state::<UpdateState>().progress.lock().unwrap() = Some(next.clone());
+                    let _ = app.emit("update-progress", next);
+                }
+            },
+            || log::info!("Update download finished"),
+        )
+        .await
+}
+
+async fn download_update(
+    app: &AppHandle,
+    update: &Update,
+) -> tauri_plugin_updater::Result<Vec<u8>> {
+    if let Some(url) = mirror_url(&update.download_url, &update.version) {
+        let mut mirror = update.clone();
+        mirror.download_url = url;
+        match download(app, &mirror).await {
+            Err(e @ (UpdateError::Network(_) | UpdateError::Reqwest(_))) => {
+                log::warn!("Mirror download failed: {e}; trying GitHub");
+                let progress = UpdateProgress {
+                    downloaded: 0,
+                    total: None,
+                };
+                *app.state::<UpdateState>().progress.lock().unwrap() = Some(progress.clone());
+                let _ = app.emit("update-progress", progress);
+            }
+            result => return result,
+        }
+    }
+    download(app, update).await
+}
+
 pub async fn install(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<UpdateState>();
     let update = {
@@ -153,27 +228,25 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     };
     let _ = app.emit("update-status", status(app));
     log::info!("Downloading and installing update {}", update.version);
-    let mut downloaded: u64 = 0;
-    let mut reported: u64 = 0;
-    let progress_app = app.clone();
-    let result = update
-        .download_and_install(
-            |chunk_length, total| {
-                downloaded += chunk_length as u64;
-                if downloaded - reported >= PROGRESS_STEP_BYTES || Some(downloaded) == total {
-                    reported = downloaded;
-                    let next = UpdateProgress { downloaded, total };
-                    *progress_app.state::<UpdateState>().progress.lock().unwrap() =
-                        Some(next.clone());
-                    let _ = progress_app.emit("update-progress", next);
-                }
-            },
-            || log::info!("Update download finished"),
-        )
+    let result = download_update(app, &update)
         .await
-        .map_err(|e| format!("Failed to download or install the update: {e}"));
+        .map_err(|error| match error {
+            UpdateError::Minisign(_)
+            | UpdateError::Base64(_)
+            | UpdateError::SignatureUtf8(_)
+            | UpdateError::SignedVersionMismatch { .. }
+            | UpdateError::MissingSignedVersion => format!("Failed to verify the update: {error}"),
+            _ => format!("Failed to download the update: {error}"),
+        })
+        .and_then(|bytes| {
+            update
+                .install(bytes)
+                .map_err(|e| format!("Failed to install the update: {e}"))
+        });
 
-    if result.is_ok() {
+    if let Err(error) = &result {
+        log::warn!("{error}");
+    } else {
         state.ready_to_restart.store(true, Ordering::SeqCst);
     }
     *state.progress.lock().unwrap() = None;
@@ -261,4 +334,30 @@ pub fn spawn_periodic_checks(app: AppHandle) {
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirror_only_maps_official_packages_for_the_selected_version() {
+        let name = "ClipLeaf_3.0.0-beta.9_x64-setup.exe";
+        let base = "https://github.com/RustyPiano/ClipLeaf/releases/download/v3.0.0-beta.9";
+        let url = format!("{base}/{name}").parse().unwrap();
+        let version = "3.0.0-beta.9";
+        assert_eq!(
+            mirror_url(&url, version).unwrap().as_str(),
+            format!("{MIRROR}/v{version}/{name}")
+        );
+        assert!(mirror_url(&url, "3.0.0").is_none());
+        for invalid in [
+            format!("{base}/other/{name}"),
+            format!("{base}/{name}?redirect=1"),
+            format!("{base}/{name}%2fmore"),
+            format!("{base}/{name}").replace("github.com", "github.com.example"),
+        ] {
+            assert!(mirror_url(&invalid.parse().unwrap(), version).is_none());
+        }
+    }
 }
