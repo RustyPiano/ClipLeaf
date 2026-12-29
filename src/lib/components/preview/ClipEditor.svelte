@@ -104,7 +104,7 @@
   <textarea
     bind:this={editor}
     aria-label={t.editContent}
-    class="min-h-0 flex-1 resize-none bg-transparent px-[22px] pt-1 pb-5 text-[15px] leading-[1.7] text-foreground caret-[var(--pin-accent)] focus-visible:outline-none"
+    class="min-h-0 flex-1 resize-none bg-transparent px-[22px] pt-1 pb-5 text-[15px] leading-[1.7] text-foreground caret-[var(--pin-accent)] focus-visible:outline-none!"
     value={contentDraft}
     oninput={(event) => {
       clipboardStore.setContentDraft(itemId, event.currentTarget.value);

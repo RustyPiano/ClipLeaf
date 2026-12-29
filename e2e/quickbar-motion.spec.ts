@@ -216,13 +216,14 @@ for (const trigger of ['More', 'Right click']) {
       menu: '[data-actions-menu]',
       list: '#clipboard-results',
       preview: '.qb-body > aside [data-select-text]',
+      star: '.qb-body > aside header .preview-icon-btn',
     };
     const opening = await record(page, targets, () =>
       trigger === 'More'
         ? page.locator(footer.more).click()
         : page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' })
     );
-    expectMotion(opening, { menu: 'smooth', list: 'smooth', preview: 'still' });
+    expectMotion(opening, { menu: 'smooth', list: 'smooth', preview: 'still', star: 'smooth' });
     const cursor = { highlight: '#menu-entries .indicator' };
     const move = await record(page, cursor, () => page.keyboard.press('ArrowDown'));
     expectMotion(move, { highlight: 'smooth' });
@@ -234,7 +235,7 @@ for (const trigger of ['More', 'Right click']) {
     expectMotion(back, { items: 'still', first: 'instant' });
     await expect(page.locator('#action-transform')).toBeVisible();
     const closing = await record(page, targets, () => page.keyboard.press('Escape'));
-    expectMotion(closing, { menu: 'smooth', list: 'smooth', preview: 'still' });
+    expectMotion(closing, { menu: 'smooth', list: 'smooth', preview: 'still', star: 'smooth' });
     await expect(page.locator(targets.menu)).toHaveCount(0);
   });
 }
@@ -511,6 +512,17 @@ test.describe('Motion continuity', () => {
       }
     );
     expectMotion(film, { clear: 'still', input: 'still' });
+  });
+
+  test('search count fades out under a toast', async ({ page }) => {
+    await page.getByRole('combobox').fill('many');
+    await expect(page.locator('.qb-count')).toContainText('1000');
+    await waitForMotion(page);
+    const film = await record(page, { count: '.qb-count' }, () =>
+      page.locator('.qb-body > aside header').getByRole('button', { name: 'Delete' }).click()
+    );
+    expectMotion(film, { count: 'smooth' });
+    await expect(page.locator('.qb-count')).toHaveCSS('opacity', '0');
   });
 
   test('closing the favorite form expands the list without overshoot', async ({ page }) => {

@@ -286,7 +286,16 @@ html.quickbar-window body {
   --qb-status-danger-bg: color-mix(in srgb, var(--destructive) 6.5%, transparent);
 
   background: var(--qb-surface);
+}
+
+.quickbar-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  border-radius: inherit;
   box-shadow: inset 0 0 0 0.5px var(--quickbar-border);
+  pointer-events: none;
 }
 
 .dark {
@@ -944,7 +953,7 @@ html.switching-theme::view-transition-new(root) {
 }
 
 .qb-body.side > .qb-hint-slot,
-.qb-body.side .qb-preview :is(.preview-icon-btn, header > .qb-action, .qb-takebar) {
+.qb-body.side .qb-preview :is(.preview-icon-btn, header > .qb-action, .remove, .qb-takebar) {
   opacity: 0;
 }
 
@@ -952,6 +961,14 @@ html.switching-theme::view-transition-new(root) {
   .qb-hint-slot,
   .qb-preview .qb-takebar {
     transition: opacity var(--motion-fast);
+  }
+
+  .qb-preview :is(.preview-icon-btn, header > .qb-action, .remove) {
+    transition:
+      opacity var(--motion-fast),
+      background-color var(--motion-fast),
+      color var(--motion-fast),
+      scale var(--motion-fast);
   }
 
   .qb-body > main > :is(.qb-filter-bar, #clipboard-results) {

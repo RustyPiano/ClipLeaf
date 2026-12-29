@@ -5,7 +5,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { tick, untrack } from 'svelte';
-  import { ClipboardList, Loader2, Plus, Search } from 'lucide-svelte';
+  import { ClipboardList, Loader2, Plus, Search, Star } from 'lucide-svelte';
   import { ROW_HEIGHT_REM } from '$lib/constants';
   import type { Action } from '$lib/actions';
   import type { ClipItem } from '$lib/types';
@@ -579,8 +579,12 @@
   <div
     class="flex flex-1 flex-col items-center justify-center gap-2.5 p-5 text-center text-sm text-muted-foreground"
   >
-    {#if !displayError && !clipboardStore.hasFilter && !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
-      <ClipboardList class="h-7 w-7 opacity-60" />
+    {#if !displayError && !clipboardStore.hasFilter && !clipboardStore.activeSearchQuery}
+      {#if selectionStore.panel === 'recent'}
+        <ClipboardList class="h-7 w-7 opacity-60" />
+      {:else}
+        <Star class="h-7 w-7 opacity-60" />
+      {/if}
     {:else}
       <Search class="h-7 w-7 opacity-60" />
     {/if}
@@ -729,7 +733,13 @@
   </div>
 {/if}
 {#if clipboardStore.displayQuery && displayItems.length}
-  <p class="qb-count px-3 py-1 text-xs tabular-nums text-muted-foreground" role="status">
+  <p
+    class="qb-count px-4 pt-1 text-xs tabular-nums text-muted-foreground {showPreview
+      ? 'pb-2.5'
+      : 'pb-1'}"
+    class:opacity-0={toastStore.toasts.length}
+    role="status"
+  >
     {#if clipboardStore.searchHasMore}
       {t.searchLimit}
     {:else}
@@ -777,11 +787,14 @@
   .day.covering {
     background: linear-gradient(var(--qb-surface) 22px, transparent 22px);
   }
+  .qb-count {
+    transition: opacity var(--motion-fast);
+  }
   .new-favorite {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 11px;
+    gap: 21px;
     height: 44px;
     margin-inline: 8px;
     padding: 0 19px;

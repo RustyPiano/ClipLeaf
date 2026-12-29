@@ -535,7 +535,7 @@
                 {/if}
               {:else}
                 <span class="two" class:code={clip.kind === 'code'}>
-                  <span class="lines">{@render highlighted(text, marks?.title)}</span>
+                  {@render highlighted(text, marks?.title)}
                 </span>
               {/if}
             </span>
@@ -763,13 +763,21 @@
     place-items: center;
   }
   .device {
-    right: -5px;
+    right: -4px;
     bottom: -4px;
   }
   .device.overlay {
+    right: -8px;
+    bottom: -5px;
     border-radius: 5px;
     background: var(--qb-surface);
     color: var(--foreground);
+  }
+  .clip-row[data-active='true'] .device.overlay {
+    background: var(--qb-preview-surface);
+  }
+  :global(.dark) .clip-row[data-active='true'] .device.overlay {
+    background: #303034;
   }
   .annotated {
     left: -4px;
@@ -860,13 +868,6 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-  }
-  .lines {
-    display: block;
-    color: var(--muted-foreground);
-  }
-  .lines::first-line {
-    color: var(--foreground);
   }
   .two.code {
     font-family: var(--font-mono);

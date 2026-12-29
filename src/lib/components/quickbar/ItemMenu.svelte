@@ -524,7 +524,7 @@
 <style>
   .through {
     background: none;
-    box-shadow: none;
+    box-shadow: -0.5px 0 0 var(--border);
   }
   .op {
     position: relative;

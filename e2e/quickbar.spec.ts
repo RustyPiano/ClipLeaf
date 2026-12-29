@@ -1637,7 +1637,7 @@ test('row content preserves full width before and during hover', async ({ page }
 
 test('row times line up with the first line of the title', async ({ page }) => {
   for (const [id, title] of [
-    ['clip-0', '.lines'],
+    ['clip-0', '.two'],
     ['clip-1', '.line'],
     ['clip-7', '.truncate'],
   ]) {

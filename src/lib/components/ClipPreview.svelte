@@ -1216,7 +1216,9 @@
   .tinted {
     background: var(--tint);
     --foreground: rgb(var(--ink));
-    --muted-foreground: rgb(var(--ink)/0.74);
+    --muted-foreground: rgb(var(--ink)/0.86);
+    --color-foreground: var(--foreground);
+    --color-muted-foreground: var(--muted-foreground);
     --pin-accent: var(--foreground);
     --qb-hover: rgb(var(--ink)/0.1);
     --qb-pick: rgb(var(--ink)/0.18);
