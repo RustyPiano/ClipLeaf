@@ -953,17 +953,19 @@ html.switching-theme::view-transition-new(root) {
 }
 
 .qb-body.side > .qb-hint-slot,
-.qb-body.side .qb-preview :is(.preview-icon-btn, header > .qb-action, .remove, .qb-takebar) {
+.qb-body.side
+  .qb-preview
+  :is(.preview-icon-btn:not(.group *), header > .qb-action, .remove, .qb-takebar) {
   opacity: 0;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .qb-hint-slot,
+  .qb-body:not(.split, .resizing) > .qb-hint-slot,
   .qb-preview .qb-takebar {
     transition: opacity var(--motion-fast);
   }
 
-  .qb-preview :is(.preview-icon-btn, header > .qb-action, .remove) {
+  .qb-preview :is(.preview-icon-btn:not(.group *), header > .qb-action, .remove) {
     transition:
       opacity var(--motion-fast),
       background-color var(--motion-fast),

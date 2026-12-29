@@ -252,6 +252,18 @@ test('actions fade the preview in and out when it is hidden', async ({ page }) =
   await expect(page.locator(targets.preview)).toHaveCount(0);
 });
 
+test('file buttons in the preview respond to hover instantly', async ({ page }) => {
+  await page.locator('#clip-item-clip-4').hover();
+  const file = page.locator('.qb-body > aside li').first();
+  await expect(file).toContainText('report.pdf');
+  await waitForMotion(page);
+  const film = await record(page, { copy: '.qb-body > aside li .preview-icon-btn' }, () =>
+    file.hover()
+  );
+  expectMotion(film, { copy: 'instant' });
+  expect(film.frames.at(-1)!.copy.opacity).toBeGreaterThan(film.frames[0].copy.opacity);
+});
+
 test('device menu opens and closes smoothly', async ({ page }) => {
   await page.evaluate(() => {
     const w = window as any;
