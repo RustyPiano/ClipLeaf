@@ -429,6 +429,8 @@
   }
 
   function collapse(row: HTMLElement) {
+    const duration = motionDuration('base');
+    if (!duration) return;
     const copy = row.cloneNode(true) as HTMLElement;
     copy.removeAttribute('id');
     copy.removeAttribute('role');
@@ -448,7 +450,7 @@
         { height: rowHeight + 'px', opacity: 1 },
         { height: '0px', opacity: 0 },
       ],
-      { duration: motionDuration('base'), easing: motionEasing() }
+      { duration, easing: motionEasing() }
     );
     animation.oncancel = animation.onfinish = () => copy.remove();
   }
@@ -484,15 +486,14 @@
         if (before && Math.abs(before.top - after.top) > viewportHeight + rowHeight) continue;
         const moved = before && after.height === before.height;
         if (moved && before.top === after.top && before.left === after.left) continue;
+        const duration = motionDuration(!deleting && moved ? 'slow' : 'base');
+        if (!duration) continue;
         const from = moved
           ? {
               transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`,
             }
           : { opacity: before ? 0.35 : 0 };
-        const timing = {
-          duration: motionDuration(!deleting && moved ? 'slow' : 'base'),
-          easing: motionEasing(),
-        };
+        const timing = { duration, easing: motionEasing() };
         row.animate([from, {}], timing);
         if (!deleting && moved && row.matches('[data-active=true]')) {
           const indicator = resultsScroller.querySelector('.row-indicator');
