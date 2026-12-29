@@ -61,6 +61,7 @@ def verify_mirror(tag, asset):
     name = asset["name"]
     url = f"{MIRROR}/{tag}/{name}"
     opener = build_opener(NoRedirect)
+    opener.addheaders = [("User-Agent", "ClipLeaf-Release-Check/1.0")]
     delays = (0, 5, 15, 30, 60, 90)
     for attempt, delay in enumerate(delays, 1):
         if delay:

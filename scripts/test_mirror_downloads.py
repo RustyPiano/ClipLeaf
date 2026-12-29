@@ -28,7 +28,8 @@ class MirrorTests(unittest.TestCase):
         self.enterContext(redirect_stdout(io.StringIO()))
         self.aws = self.enterContext(patch.object(subprocess, "check_output", return_value=b"{}"))
         self.source = self.enterContext(patch.object(mirror, "urlopen"))
-        self.public = self.enterContext(patch.object(mirror, "build_opener")).return_value.open
+        self.opener = self.enterContext(patch.object(mirror, "build_opener")).return_value
+        self.public = self.opener.open
         self.sleep = self.enterContext(patch.object(mirror.time, "sleep"))
         self.release_for("3.0.0-beta.7")
 
@@ -70,6 +71,7 @@ class MirrorTests(unittest.TestCase):
                 self.public.reset_mock()
                 self.source.reset_mock()
                 self.sync()
+                self.assertIn(("User-Agent", "ClipLeaf-Release-Check/1.0"), self.opener.addheaders)
                 commands = [call.args[0] for call in self.aws.call_args_list]
                 self.assertEqual([cmd[2] for cmd in commands], ["list-objects-v2"] + ["put-object"] * 4)
                 self.assertIn(self.tag + "/", commands[0])
