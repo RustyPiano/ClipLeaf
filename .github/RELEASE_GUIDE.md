@@ -84,8 +84,8 @@ git push --atomic origin "HEAD:$BRANCH" "refs/tags/v${VERSION}"
 5. 可选: 添加截图或演示 GIF
 6. 核对工作流已按版本自动设置 “Set as a pre-release”。测试版勾选，正式版不勾选。
 7. 点击 “Publish release”。公开后，对应通道的已安装用户会收到更新。
-8. **检查 Beta channel**。工作流用发布标签的代码校验公开直链和签名。若版本更高，核对 [测试版清单](https://github.com/RustyPiano/ClipLeaf/releases/download/beta-channel/latest.json) 的版本和下载地址。失败时重跑该作业，或在 Actions → Beta channel → Run workflow 填入完整标签。测试版跳过第 9、10 项，直接进入第 5 节。
-9. **检查官网下载版本**。在仓库 Actions secrets 中配置 `VERCEL_DEPLOY_HOOK`，值为 Vercel 项目 `clipleaf-page` 的 Deploy Hook。官网代码不在本仓库，`clipleaf-page` 从官网仓库的 `main` 构建。公开检查通过后 `website` 作业请求重建。未配置时工作流会发出警告，可用 `vercel redeploy <URL> --target production` 重建官网。部署完成后核对中英文下载区的版本和四个链接。
+8. **检查 Beta channel**。工作流用默认分支的脚本读取发布标签中的配置，校验公开直链和更新签名。若版本更高，核对[测试版清单](https://github.com/RustyPiano/ClipLeaf/releases/download/beta-channel/latest.json)的版本和下载地址。
+9. **检查官网下载**。测试版在 Beta channel 中检查镜像任务，正式版在 Homebrew tap 中检查。确认 Vercel 部署完成，再核对中英文下载区的版本和链接。配置和重试方法见[官网下载镜像](#官网下载镜像)。测试版跳过第 10 项。
 10. **Homebrew tap 自动同步**：Release 公开后，`homebrew-tap.yml` 从 GitHub API 读取两个 DMG 的 sha256，更新 `RustyPiano/homebrew-tap` 的 `Casks/clipleaf.rb` 并推送。推送使用 secret `HOMEBREW_TAP_TOKEN`（只授权 `homebrew-tap` 仓库 Contents 读写的 fine-grained token）。预发布版本跳过；标签不是最新正式版时作业失败，避免降级。失败后在 Actions → **Homebrew tap** → Run workflow 填入标签重跑。
 
 `verify-release` 的通过记录是公开草稿前的必要检查。GitHub 的手动发布按钮不会自动受到工作流结果限制。
@@ -120,7 +120,33 @@ codesign --verify --strict /Applications/ClipLeaf.app
 - [ ] 如已通过[远程配置](../config/README.md)邀请 2.x 用户试用 Beta，转正前撤下邀请
 - [ ] 已知 bug 已在团队当前的跟踪渠道登记
 
-正式版公开并通过 `verify-public` 后，在官网仓库运行 `bun run website:mirror-stable --dry-run` 核对下载文件，再用 `bun run website:mirror-stable` 同步到镜像。若官网已提前重建，镜像就绪后重新部署，检查中英文首页的四个主下载链接和 GitHub 备用链接。
+## 官网下载镜像
+
+GitHub Release 公开后，测试版由 `Beta channel` 更新清单，最新正式版由 `Homebrew tap` 校验。两条流程都在公开校验通过后调用 [Mirror downloads](workflows/mirror-downloads.yml)。推送代码、创建标签、生成草稿和更新 `beta-channel` 占位版本都不会触发镜像上传。旧版本不会覆盖新版本。
+
+### 首次启用
+
+1. 客户端默认分支 `main` 和打标签的分支都要包含 `beta-channel.yml`、`homebrew-tap.yml` 和 `mirror-downloads.yml`。默认分支还要有支持 Beta 和安装包摘要输出的 `scripts/verify-release.py` 及 `scripts/mirror_downloads.py`。若 `main` 仍维护 2.x，单独同步发布工具，保留该分支的草稿生成方式。官网构建脚本放入官网仓库的 `main`。
+2. 在 [Cloudflare R2 概览](https://dash.cloudflare.com/?to=/:account/r2/overview) → Account Details → API Tokens → Manage 选择账户级 R2 API 令牌。按 [R2 权限说明](https://developers.cloudflare.com/r2/api/tokens/) 将 **Object Read & Write** 仅授予 `clipleaf-beta-downloads` 桶，用于列举和上传对象。保存 S3 的 Access Key ID 和 Secret Access Key。无需管理存储桶、域名或缓存。
+3. 在 `RustyPiano/ClipLeaf` → Settings → Secrets and variables → Actions 配置下表。使用仓库级配置，避免放进网站代码、构建日志或客户端。
+
+| 位置 | 名称 | 值 |
+| --- | --- | --- |
+| [Variables](https://github.com/RustyPiano/ClipLeaf/settings/variables/actions) | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 的 32 位账户 ID |
+| [Secrets](https://github.com/RustyPiano/ClipLeaf/settings/secrets/actions) | `R2_ACCESS_KEY_ID` | R2 的 Access Key ID |
+| Secrets | `R2_SECRET_ACCESS_KEY` | R2 的 Secret Access Key |
+| Secrets | `VERCEL_DEPLOY_HOOK` | 复用 Vercel 项目 `clipleaf-page` → Settings → Git → Deploy Hooks 中指向官网 `main` 的地址 |
+
+镜像任务只用 GitHub 内置令牌的 `contents: read`。测试版清单仍用原有的 `contents: write`，Homebrew 独立更新。镜像无需 GitHub 个人令牌、Wrangler 登录或 Vercel 管理令牌。R2 密钥只传给同步步骤，Deploy Hook 只传给重建步骤。
+
+### 校验和重试
+
+- 同步脚本按标签下载两份 macOS DMG、Windows EXE 和 Linux AppImage。四个文件的大小、SHA-256 和公开校验时记录的摘要必须全部相符，才会写入 `<标签>/<文件名>`。只补缺失文件，不覆盖或删除已有文件。随后从 `https://download.clipleaf.app` 下载并核验。
+- 同步成功或失败后，工作流都会请求 Vercel 重建。同步失败会在 Actions 中标红。若缺少 Deploy Hook，工作流会发出警告，需在 Vercel 手动部署。请求成功仅表示已触发构建，部署结果以 Vercel 为准。
+- 官网构建时核对四个镜像文件的响应头、大小和 SHA-256。全部通过才使用镜像并保留 GitHub 备用链接。任一文件校验失败或 GitHub 附件信息不可用时，四个主链接都指向 GitHub。客户端自动更新仍走 GitHub。
+- 临时故障修复后，在对应 Actions 运行中重跑失败的作业。也可在 `Beta channel` 或 `Homebrew tap` 手动输入当前完整标签重跑。手动重跑整条流程也会检查并按需更新测试版清单或 Homebrew。若已有同名文件损坏，先核实并单独处理该对象。无需重新发布版本。
+
+离线测试在客户端仓库使用 Python 3.11 以上和 minisign 运行 `python3 -B -m unittest discover -s scripts -p 'test_*.py' -v`，在官网仓库运行 `bun test website/scripts/downloads.test.ts`。两组测试均不需要云端密钥。
 
 ## 本地发布构建
 
@@ -207,6 +233,8 @@ A:
 | `scripts/third-party-licenses.sh`       | 重新生成随安装包分发的第三方许可，依赖变化后运行并提交。加 `phone` 参数时生成手机网页的许可，由 `phone.yml` 调用                             |
 | `scripts/version-utils.sh`             | 共享版本格式、顺序和已有标签检查                                                  |
 | `scripts/verify-release.py`            | 校验历史公钥、平台附件、更新清单及更新包签名                                      |
+| `scripts/mirror_downloads.py` | 按标签校验公开安装包，指定 `--upload` 后补齐并核验 R2 镜像 |
+| `.github/workflows/mirror-downloads.yml` | 供两个发布通道复用，先同步镜像再请求重建官网 |
 | `.github/workflows/prepare-release.yml` | 检查输入、同步版本、原子推送提交与标签（需 `RELEASE_PAT`）                         |
 | `.github/workflows/ci.yml`              | push/PR 与 Release 共用的前端、发布脚本及 macOS/Linux/Windows Rust 检查           |
 | `.github/workflows/release.yml`         | 校验发布输入和公钥、调用 CI、构建签名与草稿、统一验证产物                         |

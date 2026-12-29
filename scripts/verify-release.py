@@ -1,6 +1,8 @@
 import argparse
 import base64
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -214,6 +216,15 @@ def verify_signature(minisign, artifact, signature_file, public_key_file):
         f"公钥：{public_key_file.name}。{result.stderr.strip()}",
     )
 
+def export_installer_hashes(paths, output):
+    hashes = {}
+    for name, path in paths.items():
+        if name.endswith((".dmg", ".exe", ".AppImage")):
+            with path.open("rb") as stream:
+                hashes[name] = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+    with Path(output).open("a", encoding="utf-8") as stream:
+        print("installers=" + json.dumps(hashes), file=stream)
+
 def main():
     parser = argparse.ArgumentParser(description="校验 ClipLeaf Release 产物及 updater 公钥")
     parser.add_argument("--repo")
@@ -272,6 +283,7 @@ def main():
     public_key_file = directory / "updater.pub"
     public_key_file.write_bytes(decode_tauri(public_key))
     verified = 0
+    downloads = {}
     for asset, expected_signature in signed_assets:
         artifact = download_asset(args.repo, asset, directory)
         signature_asset = by_name[asset["name"] + ".sig"]
@@ -283,10 +295,13 @@ def main():
         decoded_signature = directory / f"{asset['id']}.minisig"
         decoded_signature.write_bytes(expected_signature)
         verify_signature(minisign, artifact, decoded_signature, public_key_file)
+        downloads[asset["name"]] = artifact
         print(f"签名通过：{asset['name']}", flush=True)
         verified += 1
     for installer in installers:
-        download_asset(args.repo, installer, directory)
+        downloads[installer["name"]] = download_asset(args.repo, installer, directory)
+    if args.public and os.environ.get("GITHUB_OUTPUT"):
+        export_installer_hashes(downloads, os.environ["GITHUB_OUTPUT"])
     if args.generate_manifest:
         output = directory / "latest.json"
         output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
