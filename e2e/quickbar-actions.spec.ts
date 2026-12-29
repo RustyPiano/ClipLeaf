@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { calls } from './tauri-mock';
+import { calls, hold } from './tauri-mock';
 import { expectMotion, record } from './motion';
 import { useQuickbarMock, expectMenu, take, save, organize } from './quickbar-fixture';
 
@@ -264,6 +264,7 @@ test('hover keeps the parent menu until ArrowRight opens the submenu', async ({ 
 });
 
 test('moving diagonally from the menu to its result keeps the current action', async ({ page }) => {
+  await page.clock.install();
   await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
   await page.locator('#action-transform').click();
   const upper = page.locator('#action-upper');
@@ -275,7 +276,7 @@ test('moving diagonally from the menu to its result keeps the current action', a
   await page.mouse.move(x, y);
   await page.mouse.move(x + 100, y + 90, { steps: 10 });
   await expect(page.locator('[data-result=upper]')).toBeVisible();
-  await page.waitForTimeout(200);
+  await page.clock.runFor(200);
   await expect(upper).toHaveAttribute('data-active', 'true');
 });
 
@@ -974,7 +975,19 @@ test('hidden selection loads only when requested and keeps filters available', a
   const input = page.getByRole('combobox');
   await input.press('Control+Shift+i');
   await expect(page.locator('aside')).toHaveCount(0);
-  for (let i = 0; i < 99; i++) await input.press('Shift+ArrowDown');
+  await input.evaluate(async (node) => {
+    for (let i = 0; i < 99; i++) {
+      node.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'ArrowDown',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await Promise.resolve();
+    }
+  });
   await expect(page.locator('.selection')).toContainText('100 selected');
   await expect(page.locator('.qb-hints')).toContainText('6 files');
   expect(await calls(page, 'preview_table_cells')).toEqual([]);
@@ -996,11 +1009,13 @@ test('selection reads each text once while extending and reordering with no sepa
   const panel = page.locator('[data-selection]');
   const field = panel.getByRole('textbox', { name: 'Name' });
   await field.fill('Jay');
-  await page.evaluate(() => ((window as any).delayCells = 220));
+  const read = await hold(page, 'preview_table_cells');
   for (const id of [0, 1]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  await read.waiting();
   await panel.getByRole('button', { name: 'None', exact: true }).click();
   await panel.locator('.grip').first().press('ArrowDown');
   await panel.locator('.grip').nth(1).press('ArrowDown');
+  await read.release();
   await expect(field).toHaveValue('Jay');
   expect((await calls(page, 'preview_table_cells')).flatMap((call) => call.args.ids)).toEqual([
     'template',
@@ -1223,6 +1238,7 @@ for (const action of ['copy', 'copyFile', 'column', 'sequence', 'change'])
   });
 
 test('menu copy of selected images shares the preview request', async ({ page }) => {
+  await page.clock.install();
   for (const id of [2, 9]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
   await page.getByRole('combobox').press('Control+k');
   const query = page.getByPlaceholder('Search actions');
@@ -1232,7 +1248,7 @@ test('menu copy of selected images shares the preview request', async ({ page })
   const before = (await calls(page, 'prepare_stitch')).length;
   await query.press('Control+c');
   await page.waitForFunction(() => !!(window as any).finishStitch);
-  await page.waitForTimeout(180);
+  await page.clock.runFor(180);
   expect(await calls(page, 'prepare_stitch')).toHaveLength(before + 1);
   await page.evaluate(() => (window as any).finishStitch());
   await expect.poll(async () => (await calls(page, 'use_image_result'))[0]?.args.mode).toBe('copy');

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { calls } from './tauri-mock';
+import { calls, hold } from './tauri-mock';
 import {
   useQuickbarMock,
   editRowLabel,
@@ -146,7 +146,7 @@ test('capped search refills the last match after deletion', async ({ page }) => 
 
 test('relevance search omits day headings but keeps row times', async ({ page }) => {
   await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     (window as any).capture({
       ...clipboardStore.recentItems[0],
@@ -162,23 +162,6 @@ test('relevance search omits day headings but keeps row times', async ({ page })
   await expect(page.locator('#clip-item-clip-0')).toContainText(/Just now/i);
 });
 
-async function hold(page: Page, command: string) {
-  await page.evaluate((command) => {
-    const w = window as any;
-    const invoke = w.__TAURI_INTERNALS__.invoke;
-    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
-      const result = await invoke(cmd, args);
-      if (cmd === command && !w.resumeRead)
-        await new Promise<void>((resolve) => (w.resumeRead = resolve));
-      return result;
-    };
-  }, command);
-  return {
-    waiting: () => page.waitForFunction(() => !!(window as any).resumeRead),
-    release: () => page.evaluate(() => (window as any).resumeRead()),
-  };
-}
-
 async function sync(page: Page) {
   await page.evaluate(() =>
     (window as any).emitTestEvent('clips-used', { changed: 1, removed: [] })
@@ -188,7 +171,7 @@ async function sync(page: Page) {
 async function capture(page: Page) {
   await page.evaluate(async () => {
     const w = window as any;
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     w.capture({
       ...clipboardStore.recentItems[0],

@@ -8,7 +8,7 @@ test('repeating or evicting an unloaded item keeps the total accurate', async ({
   const count = page.locator('.qb-count');
   await expect(count).toHaveText('1001 items');
   await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     const item = { ...clipboardStore.recentItems[0], id: 'clip-400', timestamp: Date.now() / 1000 };
     (window as any).capture(item);

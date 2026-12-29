@@ -383,6 +383,7 @@
       cached = undefined;
     }
     clipDetails.current = cached ?? null;
+    if (cached && stale?.id === id) clipDetails.stale = null;
     if (!visible && download) return;
     const textOnly = !visible && image;
     if (cached && !textOnly) return;

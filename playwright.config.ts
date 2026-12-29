@@ -14,7 +14,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'bun run dev --host 127.0.0.1 --port 4175',
+    command: 'bun scripts/serve-ui.js',
     url: 'http://127.0.0.1:4175',
     reuseExistingServer: false,
   },

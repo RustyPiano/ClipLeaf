@@ -12,6 +12,7 @@ struct Mock {
     sequence: AtomicU64,
     text: Mutex<Vec<u8>>,
     failures: Mutex<Vec<String>>,
+    refreshed: tokio::sync::Notify,
     writing: Mutex<Option<WriteGate>>,
     offsets: Mutex<Vec<u64>>,
     hold: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
@@ -36,10 +37,12 @@ impl Host for Mock {
         self.offsets.lock().unwrap().push(offset);
         let hold = self.hold.lock().unwrap().take();
         if let Some(rx) = hold {
-            let _ = rx.recv_timeout(Duration::from_secs(5));
+            rx.recv().unwrap();
         }
     }
-    fn refresh(&self, _: usize, _: Vec<String>) {}
+    fn refresh(&self, _: usize, _: Vec<String>) {
+        self.refreshed.notify_one();
+    }
     fn status(&self, _: SyncStatus) {}
     fn paired(&self, result: Finished) {
         if let Finished::Failure { error } = result {
@@ -50,7 +53,7 @@ impl Host for Mock {
         let writing = self.writing.lock().unwrap().take();
         if let Some((started, hold)) = writing {
             let _ = started.send(());
-            hold.recv_timeout(Duration::from_secs(4)).unwrap();
+            hold.recv().unwrap();
         }
         let conditions = Conditions {
             origin: (job.peer.device.clone(), job.seq),
@@ -118,6 +121,7 @@ impl Node {
             sequence: AtomicU64::new(1),
             text: Mutex::new(vec![]),
             failures: Default::default(),
+            refreshed: Default::default(),
             writing: Default::default(),
             offsets: Default::default(),
             hold: Default::default(),
@@ -152,6 +156,21 @@ impl Node {
         let mut db = self.db.lock().unwrap();
         db.save_group(g, joining).unwrap();
         db.set_sync_clipboard(false, true).unwrap();
+    }
+
+    fn remember_history_start(&self, peer: &Node) {
+        let since = peer
+            .db
+            .lock()
+            .unwrap()
+            .sync_options()
+            .unwrap()
+            .history_since;
+        self.db
+            .lock()
+            .unwrap()
+            .save_peer_have(&peer.identity.device, &Have::new(), false, since)
+            .unwrap();
     }
 
     fn copy(&self, text: &str) {
@@ -235,12 +254,13 @@ impl Node {
 
     async fn confirmed(&self, author: String) -> bool {
         self.inspect(move |e| {
-            e.peers.values().all(|s| {
-                s.remote
-                    .as_ref()
-                    .and_then(|h| h.get(&author))
-                    .is_some_and(|r| r.contains(2))
-            })
+            !e.peers.is_empty()
+                && e.peers.values().all(|s| {
+                    s.remote
+                        .as_ref()
+                        .and_then(|h| h.get(&author))
+                        .is_some_and(|r| r.contains(2))
+                })
         })
         .await
     }
@@ -276,21 +296,20 @@ fn roster(nodes: &[&Node]) -> Group {
 
 #[tokio::test]
 async fn pair_both_directions_favorite_choices_and_leave() {
+    let mut a = Node::new("A").await;
+    let mut b = Node::new("B").await;
+    a.connect(&[&b]);
+    b.connect(&[&a]);
+    a.db.lock()
+        .unwrap()
+        .create_pinned_text("private-a", None)
+        .unwrap();
+    b.db.lock()
+        .unwrap()
+        .create_pinned_text("private-b", None)
+        .unwrap();
+    let (left, right) = pairing::tests::loopback_pair(a.identity.clone(), b.identity.clone()).await;
     timeout(Duration::from_secs(10), async {
-        let mut a = Node::new("A").await;
-        let mut b = Node::new("B").await;
-        a.connect(&[&b]);
-        b.connect(&[&a]);
-        a.db.lock()
-            .unwrap()
-            .create_pinned_text("private-a", None)
-            .unwrap();
-        b.db.lock()
-            .unwrap()
-            .create_pinned_text("private-b", None)
-            .unwrap();
-        let (left, right) =
-            pairing::tests::loopback_pair(a.identity.clone(), b.identity.clone()).await;
         a.engine.as_mut().unwrap().paired(left, true).await.unwrap();
         b.engine
             .as_mut()
@@ -318,10 +337,12 @@ async fn pair_both_directions_favorite_choices_and_leave() {
             a.choices(x).await;
             b.choices(y).await;
             while !a
-                .inspect(move |e| e.peers.values().all(|p| p.favorites == y))
+                .inspect(move |e| e.peers.len() == 1 && e.peers.values().all(|p| p.favorites == y))
                 .await
                 || !b
-                    .inspect(move |e| e.peers.values().all(|p| p.favorites == x))
+                    .inspect(move |e| {
+                        e.peers.len() == 1 && e.peers.values().all(|p| p.favorites == x)
+                    })
                     .await
             {
                 tokio::task::yield_now().await;
@@ -512,8 +533,9 @@ async fn interrupted_image_does_not_block_text_or_confirm_the_batch() {
         let mut a = Node::new("A").await;
         let mut b = Node::new("B").await;
         let group = roster(&[&a, &b]);
-        b.group(&group, false);
         a.group(&group, false);
+        b.group(&group, false);
+        a.remember_history_start(&b);
         a.connect(&[&b]);
         b.connect(&[&a]);
         a.db.lock().unwrap().insert(&shared_photo(), 100).unwrap();
@@ -550,9 +572,10 @@ async fn shared_image_retries_on_the_same_surviving_connection_before_confirming
         b.connect(&[&c]);
         c.connect(&[&a, &b]);
         let photo = shared_photo();
-        for node in [&c, &b, &a] {
+        for node in [&a, &b, &c] {
             node.group(&group, false);
         }
+        a.remember_history_start(&c);
         let (tx, mut first) = mpsc::unbounded_channel();
         a.engine.as_mut().unwrap().requests = tx;
         let (tx, mut second) = mpsc::unbounded_channel();
@@ -665,7 +688,7 @@ async fn live_clipboard_keeps_local_history_without_backfill_or_shared_deletions
             .is_some());
         a.options(true, true, false).await;
         while !b
-            .inspect(|e| e.peers.values().all(|s| s.history_since.is_some()))
+            .inspect(|e| e.peers.len() == 1 && e.peers.values().all(|s| s.history_since.is_some()))
             .await
         {
             tokio::task::yield_now().await;
@@ -727,7 +750,9 @@ async fn live_clipboard_skips_a_racing_local_write_and_favorites_can_sync_alone(
         }
         for node in [&a, &b] {
             while !node
-                .inspect(|e| e.peers.values().all(|s| s.favorites && !s.clipboard))
+                .inspect(|e| {
+                    e.peers.len() == 1 && e.peers.values().all(|s| s.favorites && !s.clipboard)
+                })
                 .await
             {
                 tokio::task::yield_now().await;
@@ -783,8 +808,11 @@ async fn recopy_shares_history_and_favorite_content_without_sharing_favorites() 
         a.recopy("history");
         until(|| *b.host.text.lock().unwrap() == b"history").await;
         assert_eq!(b.count(), 2);
+        let offset = Duration::from_secs(1);
         for node in [&a, &b] {
-            *node.host.time.lock().unwrap() = Time::now();
+            let mut now = node.host.time.lock().unwrap();
+            now.mono += offset;
+            now.wall += offset;
         }
         b.recopy(&remote.id);
         until(|| *a.host.text.lock().unwrap() == b"favorite").await;

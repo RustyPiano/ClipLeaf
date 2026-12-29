@@ -1121,8 +1121,8 @@ fn unsyncable_file_names_stay_local_on_pairing_and_recapture() {
     assert!(metadata::pending(&db.conn).unwrap().is_empty());
 }
 
-#[test]
-fn file_metadata_is_committed_only_for_the_same_copy() {
+#[tokio::test]
+async fn file_metadata_is_committed_only_for_the_same_copy() {
     let [a, b] = devices::<2>();
     let paths = encode_file_paths(&["gone".into()]);
     let mut item = test_item("files", paths.as_bytes(), 1, true, Some(1));
@@ -1136,30 +1136,32 @@ fn file_metadata_is_committed_only_for_the_same_copy() {
     a.insert(&item, 100).unwrap();
     job.read().commit(&a.conn).unwrap();
     assert!(record(&a, "files").files.is_empty());
-    finish_metadata(&a);
+    finish_metadata(&a).await;
     transfer(&a, &b);
     assert_eq!(record(&b, &only(&b)).files.len(), 1);
 }
 
-fn finish_metadata(db: &ClipStorage) {
+async fn finish_metadata(db: &ClipStorage) {
     let signal = std::sync::Arc::new(tokio::sync::Notify::new());
-    db.watch_sync(signal).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        db.take_sync_keys().unwrap();
-        if snapshots(db)
-            .iter()
-            .all(|r| r.content_type != ContentType::Files || !r.files.is_empty())
-        {
-            break;
+    db.watch_sync(signal.clone()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            db.take_sync_keys().unwrap();
+            if snapshots(db)
+                .iter()
+                .all(|r| r.content_type != ContentType::Files || !r.files.is_empty())
+            {
+                return;
+            }
+            signal.notified().await;
         }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    })
+    .await
+    .expect("metadata worker did not finish");
 }
 
-#[test]
-fn unavailable_file_does_not_block_initial_or_imported_favorites() {
+#[tokio::test]
+async fn unavailable_file_does_not_block_initial_or_imported_favorites() {
     let mut a = empty();
     let paths = encode_file_paths(&["x".repeat(5000)]);
     let mut item = test_item("old", paths.as_bytes(), 1, true, Some(1));
@@ -1182,7 +1184,7 @@ fn unavailable_file_does_not_block_initial_or_imported_favorites() {
             1
         );
         db.take_sync_keys().unwrap();
-        finish_metadata(db);
+        finish_metadata(db).await;
         let changes = db.export_changes(&Have::new(), true, true).unwrap();
         assert_eq!(changes.records.len(), 2);
         let file = changes
@@ -1194,8 +1196,8 @@ fn unavailable_file_does_not_block_initial_or_imported_favorites() {
     }
 }
 
-#[test]
-fn inaccessible_top_level_files_keep_their_positions() {
+#[tokio::test]
+async fn inaccessible_top_level_files_keep_their_positions() {
     let [a, b] = devices::<2>();
     let names = vec!["first".to_owned(), "x".repeat(5000), "last".to_owned()];
     let mut item = test_item(
@@ -1207,7 +1209,7 @@ fn inaccessible_top_level_files_keep_their_positions() {
     );
     item.content_type = ContentType::Files;
     a.insert(&item, 100).unwrap();
-    finish_metadata(&a);
+    finish_metadata(&a).await;
     transfer(&a, &b);
     let files = record(&b, &only(&b)).files;
     assert_eq!(
@@ -1220,8 +1222,8 @@ fn inaccessible_top_level_files_keep_their_positions() {
     );
 }
 
-#[test]
-fn remote_files_never_become_paths_even_after_leave_or_undo() {
+#[tokio::test]
+async fn remote_files_never_become_paths_even_after_leave_or_undo() {
     let [a, mut b, c] = devices::<3>();
     let path = temp_db_path("source");
     std::fs::write(&path, b"123").unwrap();
@@ -1240,8 +1242,8 @@ fn remote_files_never_become_paths_even_after_leave_or_undo() {
     item.content_type = ContentType::Files;
     a.insert(&item, 100).unwrap();
     c.insert(&item, 100).unwrap();
-    finish_metadata(&a);
-    finish_metadata(&c);
+    finish_metadata(&a).await;
+    finish_metadata(&c).await;
     std::fs::remove_file(&path).unwrap();
     let r = record(&a, "files");
     assert_ne!(record(&c, "files").key, r.key);

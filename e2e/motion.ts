@@ -16,6 +16,7 @@ type Mode = 'smooth' | 'instant' | 'still';
 type Options = {
   settle?: number;
   timeout?: number;
+  frameMs?: number;
   reverse?: { target: string; height: number; click: string };
 };
 
@@ -23,10 +24,10 @@ export async function record(
   page: Page,
   targets: Record<string, string>,
   action: () => Promise<unknown>,
-  { settle = 200, timeout = 10000, reverse }: Options = {}
+  { settle = 200, timeout = 10000, frameMs = 4, reverse }: Options = {}
 ): Promise<Film> {
   const session = await page.evaluateHandle(
-    async ({ targets, settle, timeout, reverse }) => {
+    async ({ targets, settle, timeout, frameMs, reverse }) => {
       const frames: Frame[] = [];
       const held = new Set<Animation>();
       const seen = new WeakSet<Animation>();
@@ -49,14 +50,13 @@ export async function record(
         return animation;
       };
       const mutations = new MutationObserver(holdNew);
-      const timer = setTimeout(
-        () =>
-          stop(
-            `Motion recording timed out after ${timeout}ms at frame ${frames.length}, pending: ` +
-              (document.getAnimations().filter(finite).map(describe).join('; ') || 'none')
-          ),
-        timeout
-      );
+      function stalled() {
+        stop(
+          `Motion recording stalled for ${timeout}ms at frame ${frames.length}, pending: ` +
+            (document.getAnimations().filter(finite).map(describe).join('; ') || 'none')
+        );
+      }
+      let timer = setTimeout(stalled, timeout);
 
       function stop(error?: string) {
         clearTimeout(timer);
@@ -98,14 +98,22 @@ export async function record(
           if (!seen.has(animation)) hold(animation, 0);
       }
 
+      function delayLeft(animation: Animation) {
+        return (animation.effect?.getTiming().delay ?? 0) - Number(animation.currentTime);
+      }
+
       function advance() {
         const active = new Set(document.getAnimations().filter(finite));
         for (const animation of held) {
-          if (!active.has(animation)) {
+          if (active.has(animation)) continue;
+          if (animation.playState !== 'idle' && delayLeft(animation) > 0) {
+            active.add(animation);
+          } else {
             animation.playbackRate = 1;
             held.delete(animation);
           }
         }
+        const delta = Math.max(frameMs, Math.min(...Array.from(active, delayLeft)));
         for (const animation of active) {
           const time = Number(animation.currentTime);
           if (!held.has(animation)) {
@@ -113,8 +121,8 @@ export async function record(
             continue;
           }
           const end = Number(animation.effect!.getComputedTiming().endTime);
-          if (time + 4 < end) {
-            animation.currentTime = time + 4;
+          if (time + delta < end) {
+            animation.currentTime = time + delta;
           } else {
             held.delete(animation);
             animation.currentTime = end - 0.01;
@@ -183,6 +191,10 @@ export async function record(
             begin();
           }
           const state = JSON.stringify(frame);
+          if (state !== previous) {
+            clearTimeout(timer);
+            timer = setTimeout(stalled, timeout);
+          }
           stable = state === previous && !held.size ? stable + 1 : 0;
           previous = state;
           if (reverse && turn === null && frame[reverse.target].height >= reverse.height) {
@@ -229,7 +241,7 @@ export async function record(
         },
       };
     },
-    { targets, settle, timeout, reverse }
+    { targets, settle, timeout, frameMs, reverse }
   );
   try {
     const done = session.evaluate((s) => s.done());

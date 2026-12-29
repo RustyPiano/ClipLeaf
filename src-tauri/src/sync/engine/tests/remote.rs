@@ -82,7 +82,7 @@ impl Pair {
                     }
                 }
             }
-            tokio::task::yield_now().await;
+            self.b.host.refreshed.notified().await;
         }
     }
 
@@ -242,12 +242,16 @@ async fn tree_names_links_migration_leave_and_cleanup() {
 
 #[tokio::test]
 async fn reconnect_cancel_and_text_while_receiving() {
+    let pair = timeout(net::HANDSHAKE, Pair::new())
+        .await
+        .expect("connect peers");
+    let path = pair.root.join("large");
+    let content = vec![23; 1024 * 1024];
+    fs::write(&path, &content).unwrap();
+    let id = timeout(net::HANDSHAKE, pair.copy(&[&path]))
+        .await
+        .expect("share file");
     timeout(Duration::from_secs(6), async {
-        let pair = Pair::new().await;
-        let path = pair.root.join("large");
-        let content = vec![23; 1024 * 1024];
-        fs::write(&path, &content).unwrap();
-        let id = pair.copy(&[&path]).await;
         let hold = pair.hold();
         let first = pair.b.fetch(&id);
         let second = pair.b.fetch(&id);
@@ -263,8 +267,12 @@ async fn reconnect_cancel_and_text_while_receiving() {
         for waiting in [first, second] {
             assert_eq!(waiting.await.unwrap().unwrap_err(), "remote_cancelled");
         }
-        drop(hold);
+        hold.send(()).unwrap();
         assert_eq!(pair.b.status_for(&id).await.unwrap().received, 65536);
+    })
+    .await
+    .expect("cancel both readers after the first chunk");
+    timeout(net::HANDSHAKE, async {
         let hold = pair.hold();
         let next = pair.b.fetch(&id);
         until(|| pair.a.host.offsets.lock().unwrap().len() == 2).await;
@@ -277,9 +285,13 @@ async fn reconnect_cancel_and_text_while_receiving() {
         pair.b
             .inspect(|e| e.peers.values().next().unwrap().link.close())
             .await;
-        drop(hold);
+        hold.send(()).unwrap();
         next.await.unwrap().unwrap();
         assert_eq!(*pair.a.host.offsets.lock().unwrap(), [0, 65536, 131072]);
+    })
+    .await
+    .expect("resume the transfer after reconnecting");
+    timeout(Duration::from_secs(6), async {
         let received = pair.paths(&id);
         assert_eq!(fs::read(&received[0]).unwrap(), content);
         fs::write(&path, b"recopied").unwrap();
@@ -298,7 +310,7 @@ async fn reconnect_cancel_and_text_while_receiving() {
         fs::remove_dir_all(pair.root).unwrap();
     })
     .await
-    .unwrap()
+    .expect("clean up the previous copy and detect the offline source")
 }
 
 #[tokio::test]
@@ -312,7 +324,7 @@ async fn changing_and_deleting_a_source_during_a_read() {
         let fetch = pair.b.fetch(&id);
         pair.partial(&id).await;
         fs::write(&path, b"replacement").unwrap();
-        drop(hold);
+        hold.send(()).unwrap();
         fetch.await.unwrap().unwrap();
         let received = pair.paths(&id);
         assert_eq!(fs::read(&received[0]).unwrap(), b"replacement");
@@ -328,7 +340,7 @@ async fn changing_and_deleting_a_source_during_a_read() {
         let fetch = pair.b.fetch(&id);
         pair.partial(&id).await;
         fs::remove_file(&path).unwrap();
-        drop(hold);
+        hold.send(()).unwrap();
         assert_eq!(fetch.await.unwrap().unwrap_err(), "remote_file_missing");
         assert_eq!(
             pair.b.status_for(&id).await.unwrap_err(),

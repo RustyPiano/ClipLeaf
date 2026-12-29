@@ -55,12 +55,22 @@ test('screenshots cover 4K export at original resolution without selection handl
     track();
     return widths;
   });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  const requested = page.waitForRequest('**/clip/image/clip-2?*');
   await page.route('**/clip/image/clip-2?*', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await pending;
     await route.fallback();
   });
-  await page.keyboard.press('Control+s');
-  await expect(editor(page)).toHaveCount(0);
+  try {
+    await page.keyboard.press('Control+s');
+    await requested;
+    await expect(editor(page)).toHaveCount(0);
+    await expect(image).toHaveJSProperty('naturalWidth', 3840);
+    await expect(image).toHaveAttribute('src', previous);
+  } finally {
+    release();
+  }
   await expect(image).not.toHaveAttribute('src', previous);
   expect(await shown.evaluate((widths) => [...new Set(widths)])).toEqual([3840]);
   expect(
@@ -135,7 +145,7 @@ test.describe('image annotation', () => {
 
   async function practiceAnnotation(page: Page) {
     await page.evaluate(async () => {
-      const path = '/src/lib/stores/clipboard.svelte.ts';
+      const path = '/clipboard.js';
       const { clipboardStore } = await import(path);
       clipboardStore.onboardingCompleted = false;
     });

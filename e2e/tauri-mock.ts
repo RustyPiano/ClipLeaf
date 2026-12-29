@@ -245,6 +245,29 @@ export function useTauriMock(label: string, createHandler: () => CommandHandler)
   });
 }
 
+export async function hold(page: Page, command: string) {
+  const gate = await page.evaluateHandle((command) => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    const state = { waiting: false, release };
+    api.invoke = async (cmd: string, ...args: unknown[]) => {
+      if (cmd !== command) return invoke(cmd, ...args);
+      api.invoke = invoke;
+      const result = await invoke(cmd, ...args);
+      state.waiting = true;
+      await pending;
+      return result;
+    };
+    return state;
+  }, command);
+  return {
+    waiting: () => page.waitForFunction((state) => state.waiting, gate),
+    release: () => gate.evaluate((state) => state.release()),
+  };
+}
+
 export async function expectFixedWindow(page: Page) {
   for (const root of [page.locator('html'), page.locator('body')]) {
     await expect(root).toHaveCSS('overflow', 'hidden');

@@ -84,7 +84,7 @@ for (const method of ['keyboard', 'drag']) {
     }
     await expect(rows.first()).toHaveId('clip-item-clip-2');
     await page.evaluate(async () => {
-      const path = '/src/lib/stores/clipboard.svelte.ts';
+      const path = '/clipboard.js';
       const { clipboardStore } = await import(path);
       await clipboardStore.loadHistory();
     });
@@ -159,9 +159,11 @@ test('dragging near the bottom scrolls past virtual rows and leaving the window 
   );
   const list = page.locator('#clipboard-results');
   const bounds = (await list.boundingBox())!;
+  await page.clock.install();
   const { x } = await pressCenter(page, page.locator('#clip-item-clip-0 .clip-hit'));
   await page.mouse.move(x, bounds.y + bounds.height - 2, { steps: 4 });
-  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(600);
+  await page.clock.runFor(1200);
+  expect(await list.evaluate((node) => node.scrollTop)).toBeGreaterThan(600);
   await expect(page.locator('#clip-item-clip-0.reordering')).toBeInViewport();
   await page.mouse.move(-10, bounds.y + 20);
   await expect.poll(async () => (await calls(page, 'drag_clips'))[0]?.args.sourceId).toBe('clip-0');
@@ -209,7 +211,7 @@ test('reorder discovery requires two favorites and stops after dismissal', async
   await page.clock.fastForward(1000);
   await expect(hint).toHaveCount(0);
   await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     await clipboardStore.togglePin('clip-3');
   });
@@ -228,7 +230,7 @@ test('a nonmatching capture removes an evicted link from the filtered view', asy
   await page.getByRole('button', { name: 'Links', exact: true }).click();
   await expect(page.getByRole('row')).toHaveCount(1);
   await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     const link = clipboardStore.recentItems[0];
     const w = window as any;

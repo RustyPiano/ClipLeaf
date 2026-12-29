@@ -6,7 +6,7 @@ useQuickbarMock();
 
 test('device badges follow the sender in rows, preview and the image grid', async ({ page }) => {
   await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     const items = clipboardStore.recentItems;
     for (const [index, sourceDevice, fromPhone] of [
@@ -55,7 +55,7 @@ test('preview metadata keeps labels for screen readers and puts the full time in
   await expect(metadata.locator('dt:not(.sr-only)')).toHaveCount(0);
   const url = 'https://www.example.org/source';
   await page.evaluate(async (sourceUrl) => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     (window as any).capture({
       ...clipboardStore.recentItems[0],
@@ -158,7 +158,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
     const active = page.locator('[data-active=true]');
     const from = Number(await active.getAttribute('aria-rowindex'));
     const to = await page.evaluate(async (id) => {
-      const path = '/src/lib/stores/clipboard.svelte.ts';
+      const path = '/clipboard.js';
       const { clipboardStore } = await import(path);
       return clipboardStore.panelItems.findIndex((item: { id: string }) => item.id === id) + 1;
     }, id);
@@ -219,7 +219,7 @@ test('screenshots cover preview metadata for links, text, images and files', asy
 
   const longName = 'A Very Long Source Application Name That Forces Metadata Truncation';
   await page.evaluate(async (sourceApp) => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     (window as any).capture({
       ...clipboardStore.recentItems.find((item: { id: string }) => item.id === 'meta-notes'),

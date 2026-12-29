@@ -44,27 +44,39 @@ async function settings(page: Page, tab: string) {
 test.describe('Settings disclosures', () => {
   test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' });
   for (const tab of ['General', 'Clipboard', 'About']) {
-    test(tab + ' opens and closes without moving the pressed title', async ({ page }) => {
-      await settings(page, tab);
-      const panels = page.locator('.settings-sheet .panel');
-      await expect(panels.first()).toBeAttached();
-      for (const node of await panels.all()) {
-        const id = await node.getAttribute('id');
-        const panel = '#' + id;
-        const button = 'button[aria-controls="' + id + '"]';
-        const title = button + ' span';
-        const below = 'div:has(> ' + panel + ') + *';
-        await expect(page.locator(below)).toBeVisible();
-        for (const expanded of [true, false]) {
+    for (const expanded of [true, false]) {
+      const action = expanded ? 'opens' : 'closes';
+      test(`${tab} ${action} without moving the pressed title`, async ({ page }) => {
+        await settings(page, tab);
+        const panels = page.locator('.settings-sheet .panel');
+        await expect(panels.first()).toBeAttached();
+        for (const node of await panels.all()) {
+          const id = await node.getAttribute('id');
+          const panel = '#' + id;
+          const button = 'button[aria-controls="' + id + '"]';
+          const title = button + ' span';
+          const below = 'div:has(> ' + panel + ') + *';
+          await expect(page.locator(below)).toBeVisible();
+          if (!expanded) {
+            await page.locator(button).click();
+            await expect(page.locator(button)).toHaveAttribute('aria-expanded', 'true');
+            await waitForMotion(page);
+          }
           await page.locator(button).hover();
           expectMotion(await record(page, { title }, () => page.mouse.down()), { title: 'still' });
-          const film = await record(page, { panel, below, title }, () => page.mouse.up());
+          const film = await record(page, { panel, below, title }, () => page.mouse.up(), {
+            frameMs: 1000 / 120,
+          });
           expectMotion(film, { panel: 'smooth', below: 'smooth', title: 'still' });
           await expect(page.locator(button)).toHaveAttribute('aria-expanded', String(expanded));
           expect(film.frames.at(-1)!.panel.height > 0).toBe(expanded);
+          if (expanded) {
+            await page.locator(button).click();
+            await waitForMotion(page);
+          }
         }
-      }
-    });
+      });
+    }
   }
 });
 
@@ -164,29 +176,26 @@ test('the selection glides on a single step and snaps on repeat without moving r
     first: '#clip-item-clip-0',
     second: '#clip-item-clip-1',
   };
-  await page.waitForTimeout(110);
-  const slow = await record(page, targets, () => page.keyboard.press('ArrowDown'));
+  await page.getByRole('button', { name: 'Toggle preview' }).click();
+  await expect(page.locator('.qb-body')).not.toHaveClass(/resizing/);
+  await page.locator('#quickbar-search').focus();
+  await waitForMotion(page);
+  const clock = await page.evaluateHandle(() => {
+    let now = performance.now() + 150;
+    performance.now = () => now;
+    return { step: () => (now += 30) };
+  });
+  const slow = await record(page, targets, () => page.keyboard.press('ArrowDown'), { settle: 0 });
   expectMotion(slow, { highlight: 'smooth', first: 'still', second: 'still' });
-  const fast = await record(page, targets, () =>
-    page.locator('#quickbar-search').evaluate(async (input) => {
-      for (let i = 0; i < 3; i++) {
-        input.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'ArrowDown',
-            repeat: i > 0,
-            bubbles: true,
-            cancelable: true,
-          })
-        );
-        await Promise.resolve();
-      }
-    })
-  );
-  expectMotion(fast, { highlight: 'instant', first: 'still', second: 'still' });
-  await expect(page.locator('#clip-item-clip-4')).toHaveAttribute('data-active', 'true');
-  expect(fast.frames.at(-1)!.highlight.y).toBe(
-    (await page.locator('#clip-item-clip-4').boundingBox())!.y
-  );
+  for (let i = 2; i <= 4; i++) {
+    await clock.evaluate((c) => c.step());
+    const fast = await record(page, targets, () => page.keyboard.down('ArrowDown'), { settle: 0 });
+    expectMotion(fast, { highlight: 'instant', first: 'still', second: 'still' });
+    const selected = page.locator('#clip-item-clip-' + i);
+    await expect(selected).toHaveAttribute('data-active', 'true');
+    expect(fast.frames.at(-1)!.highlight.y).toBe((await selected.boundingBox())!.y);
+  }
+  await page.keyboard.up('ArrowDown');
 });
 
 test('scrolling down never moves the list back up', async ({ page }) => {

@@ -161,6 +161,7 @@ useTauriMock('main', () => {
         w.finishCheck = () => resolve(w.update);
       });
     if (cmd === 'install_update') {
+      if (w.updateError) throw new Error(w.updateError);
       w.update = { ...w.update, progress: null, readyToRestart: true };
       return null;
     }
@@ -508,25 +509,43 @@ test('settings refresh keeps an unfinished number and updates other controls', a
     .toEqual([{ cmd: 'update_settings', args: { settings: { maxImageDimension: 1234 } } }]);
 });
 
-test('tray disclosure stays still on press and reverses from its current height', async ({
-  page,
-}) => {
+async function trayDisclosure(page: Page) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await openSettings(page);
   const toggle = page.getByRole('button', { name: /^(Menu bar icon|Tray menu)$/ });
   const id = await toggle.getAttribute('aria-controls');
-  const panel = '#' + id;
-  const button = `button[aria-controls="${id}"]`;
+  return { toggle, panel: '#' + id, button: `button[aria-controls="${id}"]` };
+}
+
+test('tray disclosure stays still on press and opens and closes smoothly', async ({ page }) => {
+  const { toggle, panel, button } = await trayDisclosure(page);
+  const motion = { frameMs: 1000 / 120 };
   await toggle.hover();
   const press = await record(page, { title: button + ' span' }, () => page.mouse.down());
   expectMotion(press, { title: 'still' });
-  const opening = await record(page, { panel }, () => page.mouse.up());
+  const opening = await record(page, { panel }, () => page.mouse.up(), motion);
   expectMotion(opening, { panel: 'smooth' });
   const full = opening.frames.at(-1)!.panel.height;
   expect(opening.frames.some(({ panel }) => panel.height > 0 && panel.height < full)).toBe(true);
-  expectMotion(await record(page, { panel }, () => toggle.click()), { panel: 'smooth' });
+  expectMotion(await record(page, { panel }, () => toggle.click(), motion), { panel: 'smooth' });
   await expect(page.locator('#tray-text-length')).toBeHidden();
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(
+    await toggle.evaluate(async (button: HTMLButtonElement) => {
+      const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+      button.click();
+      await Promise.resolve();
+      return panel.getBoundingClientRect().height;
+    })
+  ).toBe(full);
+});
+
+test('tray disclosure reverses from its current height and stays inert', async ({ page }) => {
+  const { toggle, panel, button } = await trayDisclosure(page);
+  const full = await page.locator(panel + ' > .body').evaluate((node) => node.scrollHeight);
   const reversed = await record(page, { panel }, () => toggle.click(), {
+    frameMs: 1000 / 120,
     reverse: { target: 'panel', height: full / 2, click: button },
   });
   expectMotion(reversed, { panel: 'smooth' });
@@ -548,16 +567,6 @@ test('tray disclosure stays still on press and reverses from its current height'
       return panel.inert && !panel.contains(document.activeElement);
     })
   ).toBe(true);
-
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(
-    await toggle.evaluate(async (button: HTMLButtonElement) => {
-      const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
-      button.click();
-      await Promise.resolve();
-      return panel.getBoundingClientRect().height;
-    })
-  ).toBe(full);
 });
 
 test('tray slider previews input and saves on change', async ({ page }) => {
@@ -955,7 +964,7 @@ test('a closing dialog releases focus and input while it fades out', async ({ pa
       .evaluate(async (button: HTMLButtonElement) => {
         const dialog = button.closest('dialog')!;
         button.click();
-        await new Promise((resolve) => setTimeout(resolve));
+        await new Promise(requestAnimationFrame);
         const box = dialog.getBoundingClientRect();
         return {
           open: dialog.open,
@@ -1295,6 +1304,34 @@ for (const width of [510, 820]) {
     expectMotion(film, { below: 'smooth' });
   });
 }
+
+test('update failures stay visible when the final status arrives after the error', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.update = { ...w.update, available: true, latestVersion: '2.6.0' };
+    w.updateError = 'Failed to download the update: timeout';
+  });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const install = page.getByRole('button', { name: 'Install update', exact: true });
+  await install.click();
+  const failure = page.getByText('Download failed. Check your connection and try again.');
+  await expect(failure).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitTestEvent('update-status', { ...w.update, body: 'Final status received' });
+    w.updateError = 'Failed to verify the update: signature';
+  });
+  await expect(page.getByText('Final status received')).toBeVisible();
+  await expect(failure).toBeVisible();
+  await install.click();
+  await expect(
+    page.getByText('Update signature verification failed. Installation stopped.')
+  ).toBeVisible();
+  await expect(failure).toHaveCount(0);
+});
 
 test('an installed update keeps the restart button after switching tabs', async ({ page }) => {
   await page.addInitScript(() => {

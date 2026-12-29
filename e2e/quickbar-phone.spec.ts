@@ -407,9 +407,7 @@ test.describe('phone', () => {
     ).toHaveCount(0);
   });
 
-  test('screenshots cover the QR code in light, dark and Chinese, and the header phone', async ({
-    page,
-  }, info) => {
+  test('screenshots cover the QR code in light and dark themes', async ({ page }, info) => {
     const dialog = await openPhoneLink(page);
     await page.screenshot({ path: info.outputPath('phone-qr-light.png'), animations: 'disabled' });
     await page.evaluate(() => {
@@ -423,11 +421,17 @@ test.describe('phone', () => {
     await page.evaluate(() => {
       localStorage.setItem('theme', 'light');
       window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: 'light' }));
+    });
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
+  });
+
+  test('Chinese QR code, connected phone and settings', async ({ page }, info) => {
+    await page.evaluate(() => {
       const w = window as any;
       w.locale = 'zh-CN';
       w.emitTestEvent('settings-changed');
     });
-    await expect(page.locator('html')).not.toHaveClass(/dark/);
+    await expect(page.locator('#quickbar-search')).toHaveAttribute('placeholder', /搜索/);
     await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
     await page.getByRole('menuitem', { name: '发到手机' }).click();
     const zh = page.getByRole('dialog', { name: '连接手机' });

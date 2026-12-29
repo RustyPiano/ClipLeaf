@@ -38,6 +38,16 @@ async function touch(page: Page, ...fingers: Point[][]) {
   }, fingers);
 }
 
+async function doubleTap(page: Page) {
+  await picture(page).evaluate((node) => {
+    for (const pointerId of [1, 2]) {
+      const tap = { bubbles: true, pointerId, pointerType: 'touch', clientX: 200, clientY: 400 };
+      node.dispatchEvent(new PointerEvent('pointerdown', tap));
+      node.dispatchEvent(new PointerEvent('pointerup', tap));
+    }
+  });
+}
+
 function line(from: Point, to: Point, steps = 8): Point[] {
   return Array.from({ length: steps + 1 }, (_, step) => [
     from[0] + ((to[0] - from[0]) * step) / steps,
@@ -149,14 +159,11 @@ test('swiping turns pages within the group and swiping down closes', async ({ pa
 
 test('double tap and pinch zoom without closing', async ({ page }) => {
   await openPhotos(page);
-  await touch(page, [[200, 400]]);
-  await touch(page, [[200, 400]]);
+  await doubleTap(page);
   await expect.poll(() => scale(page)).toBe(2);
   await touch(page, line([200, 300], [205, 600]));
   await expect(viewer(page)).toBeVisible();
-  await page.waitForTimeout(350);
-  await touch(page, [[200, 400]]);
-  await touch(page, [[200, 400]]);
+  await doubleTap(page);
   await expect.poll(() => scale(page)).toBe(1);
   await touch(page, line([180, 400], [80, 400]), line([220, 400], [320, 400]));
   await expect.poll(() => scale(page)).toBeGreaterThan(2);

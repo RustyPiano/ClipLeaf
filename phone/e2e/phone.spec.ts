@@ -435,8 +435,10 @@ test('pinching the page keeps its layout', async ({ page }) => {
   await fakeViewport(page);
   await page.goto('/#mock=connected');
   const box = await page.locator('footer').boundingBox();
-  await page.evaluate(() => (window as unknown as TestWindow).pinch(2));
-  await page.waitForTimeout(50);
+  await page.evaluate(async () => {
+    (window as unknown as TestWindow).pinch(2);
+    await new Promise(requestAnimationFrame);
+  });
   expect(await page.locator('footer').boundingBox()).toEqual(box);
 });
 

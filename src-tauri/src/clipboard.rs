@@ -2258,19 +2258,31 @@ mod tests {
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    fn wait_for_x11_copy(previous: u64) -> u64 {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let sequence = x11_clipboard_sequence().unwrap();
+            if sequence > previous {
+                return sequence;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "X11 sequence stayed at {previous}"
+            );
+            std::thread::yield_now();
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
     #[ignore = "needs an X11 display"]
     fn x11_sequence_counts_each_copy_from_the_same_owner() {
-        let settle = || std::thread::sleep(std::time::Duration::from_millis(200));
         let mut clipboard = Clipboard::new().unwrap();
         let start = x11_clipboard_sequence().unwrap();
         clipboard.set_text("first").unwrap();
-        settle();
-        let first = x11_clipboard_sequence().unwrap();
+        let first = wait_for_x11_copy(start);
         clipboard.set_text("second").unwrap();
-        settle();
-        let second = x11_clipboard_sequence().unwrap();
-        assert!(start < first && first < second, "{start} {first} {second}");
+        wait_for_x11_copy(first);
     }
 
     #[cfg(target_os = "linux")]
@@ -2293,8 +2305,9 @@ mod tests {
                         return CallbackResult::Stop;
                     }
                     handled = Some(started);
+                    let first = x11_clipboard_sequence().unwrap();
                     clipboard.set_text("second").unwrap();
-                    std::thread::sleep(Duration::from_millis(50));
+                    wait_for_x11_copy(first);
                     CallbackResult::Next
                 })
                 .unwrap()

@@ -35,7 +35,7 @@ export async function checkHtmlTables(page: Page) {
     },
   ];
   const results = await page.evaluate(async (inputs) => {
-    const path = '/src/lib/split/model.ts';
+    const path = '/split.js';
     const { splitContent } = await import(path);
     return inputs.map(({ text, html }) => {
       const content: Content = splitContent(text, html);
