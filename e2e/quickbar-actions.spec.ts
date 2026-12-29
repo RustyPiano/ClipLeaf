@@ -1312,6 +1312,26 @@ test.describe('preview motion', () => {
   });
 });
 
+test('the temporary menu preview loads original images and photo thumbnails', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.fileInfo = { 'clip-8': [{ bytes: 2048, thumbnail: w.readImage('thumb', 'clip-9') }] };
+  });
+  await page.keyboard.press('ControlOrMeta+Shift+i');
+  const pane = page.locator('.quickbar-panel > .qb-body > aside');
+  await expect(pane).toHaveCount(0);
+  await page.locator('#clip-item-clip-2 .clip-hit').click({ button: 'right' });
+  await expect(pane.locator('.img-checkerboard img:visible')).toHaveAttribute(
+    'src',
+    /\/image\/clip-2\?v=original$/
+  );
+  await expect(pane).toContainText('https://clipleaf.app/');
+  await page.keyboard.press('Escape');
+  await expect(pane).toHaveCount(0);
+  await page.locator('#clip-item-clip-8 .clip-hit').click({ button: 'right' });
+  await expect(pane.locator('img.photo')).toBeVisible();
+});
+
 test('actions hide every preview control that cannot be clicked', async ({ page }) => {
   for (const id of ['clip-0', 'clip-2', 'clip-4']) {
     await page.locator('#clip-item-' + id + ' .clip-hit').click({ button: 'right' });
