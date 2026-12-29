@@ -12,6 +12,7 @@
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { themeStore } from '$lib/stores/theme.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Checkbox from '$lib/components/ui/Checkbox.svelte';
@@ -258,14 +259,8 @@
       ],
     ],
     devices: [
-      [
-        devices.pasteHere,
-        devices.pasteHereDesc,
-        devices.receive,
-        devices.clipboard,
-        devices.history,
-        '共享',
-      ],
+      [devices.pasteHere, devices.pasteHereDesc, '共享'],
+      [devices.syncHistory, devices.historyDesc, '历史 history'],
       [devices.syncFavorites, devices.favoritesMergeHint, '收藏 favorites'],
       [devices.add, devices.emptyTitle, devices.intro, '配对 pair'],
       [devices.enter],
@@ -488,7 +483,12 @@
           i18n.setLocale(settings.locale);
         }
         if (result.warning) toastStore.add(t.historyCleanupFailed, 'info');
-        if (!changes) toastStore.add(t.saved, 'success');
+        if (!changes) {
+          if (themeStore.current !== 'system') {
+            themeStore.setTheme('system', window.innerWidth / 2, window.innerHeight / 2);
+          }
+          toastStore.add(t.saved, 'success');
+        }
       } catch (error) {
         toastStore.add(userError(error, 'saveSettingsFailed'), 'error');
         void refreshSettings();

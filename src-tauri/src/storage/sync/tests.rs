@@ -19,13 +19,23 @@ fn sharing_requires_a_sync_record_and_another_member() {
     let mut private = test_item("private", b"local", 3, false, None);
     private.local_only = Some(true);
     db.insert(&private, 100).unwrap();
+    assert!(db
+        .recopy("private", &hash_bytes(b"local"), None, false)
+        .unwrap()
+        .is_none());
     assert!(!db.shares_clip("private").unwrap());
     pin(&db, &old, true);
     db.set_sync_favorites(true).unwrap();
-    db.save_peer_have("1", &Have::new(), false).unwrap();
+    db.save_peer_have("1", &Have::new(), false, Some(0))
+        .unwrap();
     assert!(!db.shares_clip(&old).unwrap());
-    db.save_peer_have("1", &Have::new(), true).unwrap();
+    db.save_peer_have("1", &Have::new(), true, Some(0)).unwrap();
     assert!(db.shares_clip(&old).unwrap());
+    db.save_peer_have("1", &Have::new(), true, None).unwrap();
+    assert!(!db.shares_clip(&recent).unwrap());
+    assert!(db.shares_clip(&old).unwrap());
+    db.set_sync_clipboard(true, false).unwrap();
+    assert!(!db.shares_clip(&recent).unwrap());
     group.members[1].removed = true;
     db.merge_group(&group).unwrap();
     assert!(!db.shares_clip(&recent).unwrap());
@@ -57,6 +67,7 @@ fn join(db: &mut ClipStorage, i: usize, group: &Group) {
     db.sync_secret(&i.to_string(), "app").unwrap();
     db.save_device_id(&i.to_string()).unwrap();
     db.merge_group(group).unwrap();
+    db.set_sync_clipboard(false, true).unwrap();
 }
 
 fn devices<const N: usize>() -> [ClipStorage; N] {
@@ -97,6 +108,7 @@ fn send(from: &ClipStorage, to: &ClipStorage, limit: usize, settings: &Settings)
         &device(&to.conn).unwrap(),
         &have,
         favorites(&to.conn).unwrap(),
+        to.sync_options().unwrap().history_since,
     )
     .unwrap();
     let changes = from
@@ -175,12 +187,12 @@ fn excessive_remote_numbers_do_not_change_the_clock_or_history() {
         assert!(b.apply_record(&bad, None, &Settings::default()).is_err());
         let ranges: Ranges = parse(&format!("[[1,{n}]]")).unwrap();
         let have = Have::from([("1".into(), ranges.clone())]);
-        assert!(b.save_peer_have("0", &have, true).is_err());
+        assert!(b.save_peer_have("0", &have, true, Some(0)).is_err());
         assert!(b.adopt_have(&have).is_err());
         assert!(b.confirm_received("0", &ranges).is_err());
     }
     let too_high = Have::from([("1".into(), Ranges::up_to(MAX_SEQUENCE))]);
-    assert!(b.save_peer_have("0", &too_high, true).is_err());
+    assert!(b.save_peer_have("0", &too_high, true, Some(0)).is_err());
     let mut bad = original.clone();
     bad.copy.as_mut().unwrap().value.copied_at = f64::MAX;
     assert!(b.apply_record(&bad, None, &Settings::default()).is_err());
@@ -247,6 +259,19 @@ fn exhausted_local_counters_roll_back_and_do_not_prevent_leaving() {
         .unwrap();
     assert!(b.create_pinned_text("blocked", None).is_err());
     assert!(ids(&b).is_empty());
+}
+
+#[test]
+fn deleting_history_does_not_wait_for_a_clipboard_only_peer() {
+    let [mut a, _b] = devices::<2>();
+    let id = copy(&a, "local", 1);
+    a.delete(&id).unwrap();
+    a.save_peer_have("1", &Have::new(), false, None).unwrap();
+    assert!(deletions(&a.conn).unwrap().is_empty());
+    a.set_sync_clipboard(true, false).unwrap();
+    let id = copy(&a, "private", 2);
+    a.delete(&id).unwrap();
+    assert!(deletions(&a.conn).unwrap().is_empty());
 }
 
 #[test]
@@ -360,6 +385,44 @@ fn secret_labels_stay_local_on_create_edit_import_and_pairing() {
 }
 
 #[test]
+fn recopy_checks_the_written_content_and_respects_plain_text() {
+    let [a, b] = devices::<2>();
+    let mut item = test_item("rich", b"hello", 1, false, None);
+    item.html = Some("<b>hello</b>".into());
+    a.insert(&item, 100).unwrap();
+    let before = record(&a, &item.id);
+    assert!(a
+        .recopy(&item.id, &hash_bytes(b"old"), None, true)
+        .unwrap()
+        .is_none());
+    assert!(a
+        .recopy(&item.id, &before.hash, None, false)
+        .unwrap()
+        .is_none());
+    assert_eq!(record(&a, &item.id), before);
+    a.recopy(&item.id, &before.hash, item.html.as_deref(), true)
+        .unwrap()
+        .unwrap();
+    let plain = record(&a, &item.id);
+    let content = plain.inline.unwrap();
+    assert!(content.html.is_none());
+    assert_eq!(
+        a.sync_payload(&plain.key, &plain.hash, false).unwrap(),
+        Payload::Text(content)
+    );
+    transfer(&a, &b);
+    assert!(b.get_by_id(&only(&b)).unwrap().unwrap().html.is_none());
+    let local = a.get_by_id(&item.id).unwrap().unwrap();
+    assert_eq!(local.html, item.html);
+    assert_eq!(local.copied_at, item.copied_at);
+    a.recopy(&item.id, &before.hash, item.html.as_deref(), false)
+        .unwrap()
+        .unwrap();
+    transfer(&a, &b);
+    assert_eq!(b.get_by_id(&only(&b)).unwrap().unwrap().html, item.html);
+}
+
+#[test]
 fn local_annotation_and_use_do_not_publish_edits_or_change_the_copy_stamp() {
     let [a, b] = devices::<2>();
     let original = crate::qr::tests::qr_png("original", false);
@@ -372,6 +435,10 @@ fn local_annotation_and_use_do_not_publish_edits_or_change_the_copy_stamp() {
     a.update_annotation("image", Some(&annotation)).unwrap();
     a.touch_timestamps(std::slice::from_ref(&item.id), 2.)
         .unwrap();
+    assert!(a
+        .recopy("image", &before.hash, None, false)
+        .unwrap()
+        .is_none());
     assert_eq!(record(&a, "image"), before);
     assert_eq!(
         a.sync_payload(&before.key, &before.hash, true).unwrap(),
@@ -467,15 +534,38 @@ fn oversized_images_skip_only_the_image_even_with_a_delete() {
 }
 
 #[test]
+fn upgrading_an_existing_pair_preserves_history_until_disabled() {
+    let [db, _other] = devices::<2>();
+    let before = copy(&db, "before", 1);
+    db.conn
+        .execute_batch(
+            "
+        ALTER TABLE sync_identity DROP COLUMN history_since;
+        ALTER TABLE sync_peers DROP COLUMN history_since;
+    ",
+        )
+        .unwrap();
+    initialize(&db.conn).unwrap();
+    assert_eq!(db.sync_options().unwrap().history_since, Some(0));
+    assert!(db.shares_clip(&before).unwrap());
+    db.set_sync_clipboard(true, false).unwrap();
+    let private = copy(&db, "private", 2);
+    db.set_sync_clipboard(true, true).unwrap();
+    assert!(!db.shares_clip(&private).unwrap());
+    assert!(db.shares_clip(&copy(&db, "after", 3)).unwrap());
+}
+
+#[test]
 fn restart_identity_clock_options_and_machine_change() {
     let path = temp_db_path("sync");
     let mut db = ClipStorage::new(&path).unwrap();
     let old = copy(&db, "pre-pair", 1);
     assert!(db.sync_record(&old, true).unwrap().is_none());
     let secret = db.sync_secret("0", "app").unwrap();
-    join(&mut db, 0, &roster(2));
+    db.save_device_id("0").unwrap();
+    db.merge_group(&roster(2)).unwrap();
     assert_eq!(db.sync_options().unwrap(), SyncOptions::default());
-    db.set_sync_clipboard(false).unwrap();
+    db.set_sync_clipboard(false, false).unwrap();
     db.set_sync_favorites(true).unwrap();
     let id = copy(&db, "new", 2);
     let first = record(&db, &id).copy.unwrap().stamp;
@@ -488,6 +578,7 @@ fn restart_identity_clock_options_and_machine_change() {
         db.sync_options().unwrap(),
         SyncOptions {
             clipboard: Some(false),
+            history_since: None,
             favorites: Some(true)
         }
     );
@@ -661,11 +752,11 @@ fn independent_fields_delete_undo_and_stale_replay() {
     assert!(ids(&a).is_empty());
     transfer(&a, &b);
     assert!(ids(&b).is_empty());
-    a.save_peer_have("1", &b.sync_have().unwrap(), true)
+    a.save_peer_have("1", &b.sync_have().unwrap(), true, Some(0))
         .unwrap();
     assert_eq!(deletions(&a.conn).unwrap().len(), 1);
     transfer(&a, &c);
-    a.save_peer_have("2", &c.sync_have().unwrap(), true)
+    a.save_peer_have("2", &c.sync_have().unwrap(), true, Some(0))
         .unwrap();
     assert!(deletions(&a.conn).unwrap().is_empty());
     assert_eq!(apply(&a, &r), Applied::Ignored);
@@ -1212,7 +1303,7 @@ fn restore_renumbers_local_changes_and_preserves_unknown_intervals() {
     let before = record(&a, &first);
     let mut have = Have::new();
     have.insert("0".into(), Ranges::up_to(50));
-    a.save_peer_have("1", &have, true).unwrap();
+    a.save_peer_have("1", &have, true, Some(0)).unwrap();
     let after = record(&a, &first);
     assert_eq!(
         stamp(&before.copy).unwrap().time,

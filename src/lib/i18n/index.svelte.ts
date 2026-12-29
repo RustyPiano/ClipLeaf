@@ -156,7 +156,7 @@ const zh = {
   releaseNotes: '更新内容',
 
   confirmClearHistory: '所有未收藏的历史记录都将被删除，删除后无法恢复。',
-  confirmResetSettings: '确定要重置所有设置吗？这将恢复默认配置。',
+  confirmResetSettings: '恢复默认设置？历史记录、收藏、数据位置和已配对的设备都会保留。',
 
   loadSettingsFailed: '加载设置失败',
   saveSettingsFailed: '保存失败',
@@ -307,7 +307,7 @@ const zh = {
   downloadProgress: '正在下载 {percent}%',
   restartNow: '立即重启',
   resetSettings: '恢复默认设置',
-  resetSettingsDesc: `快捷键、粘贴、隐私和${isMac ? '菜单栏图标' : '托盘'}设置恢复为默认值，不影响历史记录、收藏和数据位置。`,
+  resetSettingsDesc: '保留历史记录数量上限、排除的应用和网站，以及使用统计偏好。',
   storageUsage: '占用空间',
   usageSummary: '{count} 条记录，其中 {pinned} 条收藏、{images} 张图片',
   favoritesBackup: '收藏备份',
@@ -522,7 +522,8 @@ const en: Translations = {
   releaseNotes: 'Release Notes',
 
   confirmClearHistory: 'All history except your favorites will be deleted. This cannot be undone.',
-  confirmResetSettings: 'Are you sure you want to reset all settings to defaults?',
+  confirmResetSettings:
+    'Restore defaults? Your history, favorites, data location, and paired devices will be kept.',
 
   loadSettingsFailed: 'Failed to load settings',
   saveSettingsFailed: 'Failed to save',
@@ -681,7 +682,8 @@ const en: Translations = {
   downloadProgress: 'Downloading {percent}%',
   restartNow: 'Restart now',
   resetSettings: 'Restore defaults',
-  resetSettingsDesc: `Resets shortcuts, paste, privacy, and ${isMac ? 'menu bar icon' : 'tray'} settings. History, favorites, and the data location are kept.`,
+  resetSettingsDesc:
+    'Keeps your history limit, excluded apps and sites, and usage statistics preference.',
   storageUsage: 'Storage used',
   usageSummary:
     '{count} item{count:s}, including {pinned} favorite{pinned:s} and {images} image{images:s}',

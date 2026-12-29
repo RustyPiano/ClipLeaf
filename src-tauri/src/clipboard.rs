@@ -1017,6 +1017,10 @@ fn downscale_if_oversized(image: DynamicImage, max_dimension: u32) -> DynamicIma
     )
 }
 
+pub(crate) fn can_record_own_copy(settings: &Settings) -> bool {
+    !settings.capture_paused && !app_name_matches_ignore_list("ClipLeaf", &settings.ignored_apps)
+}
+
 #[tauri::command]
 pub async fn copy_example(
     app: AppHandle,
@@ -1032,9 +1036,7 @@ pub async fn copy_example(
     let generation = state.capture_generation.load(Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let settings = app.state::<AppState>().settings.get();
-        if settings.capture_paused
-            || app_name_matches_ignore_list("ClipLeaf", &settings.ignored_apps)
-        {
+        if !can_record_own_copy(&settings) {
             return Err("Recording disabled".into());
         }
         let source = CaptureSource {

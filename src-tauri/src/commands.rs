@@ -944,12 +944,17 @@ pub fn restart_app(app: AppHandle) {
 }
 
 #[tauri::command]
-pub async fn complete_onboarding(app: AppHandle, auto_paste: bool) -> Result<(), String> {
+pub async fn complete_onboarding(
+    app: AppHandle,
+    auto_paste: bool,
+    enable_autostart: Option<bool>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::settings_update::complete_onboarding(
             &app,
             app.state::<AppState>().inner(),
             auto_paste,
+            enable_autostart,
         )
     })
     .await

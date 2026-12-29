@@ -1,7 +1,7 @@
 export const deviceText = {
   'zh-CN': {
     emptyTitle: '配对其他电脑',
-    intro: '新复制的文字、链接和图片会自动同步。一台生成配对码，另一台输入。',
+    intro: '一台电脑生成配对码，另一台输入。配对后可选择同步内容。',
     add: '添加电脑',
     enter: '输入配对码',
     code: '配对码',
@@ -17,23 +17,16 @@ export const deviceText = {
     paired: '已与「{name}」配对',
     favoritesNotice: '新电脑开启收藏同步后，本机的收藏也会同步过去。',
     left: '「{name}」已退出同步。',
-    pairedSubtitle: '新复制的内容已开始同步。',
-    setupTitle: '同步设置',
-    setupBothHint: '选好之前，新内容只存到历史，收藏留在本机。',
-    setupReceiveHint: '选好之前，新内容只存到历史。',
-    setupFavoritesHint: '选好之前，收藏留在本机。',
-    receive: '其他电脑复制新内容时',
-    history: '只存到历史记录',
-    clipboard: '同时放进剪贴板',
+    pairedSubtitle: '选择这台电脑要同步的内容。',
     favorites: (n: number) => (n > 0 ? `这台电脑的 ${n} 条收藏` : '这台电脑的收藏'),
-    favoritesMergeHint: '两台电脑都选同步，收藏才会合并。',
-    sync: '同步',
-    local: '留在本机',
+    favoritesMergeHint: '两台电脑都开启后，同步收藏、标签和顺序。',
     kept: (n: number) => `有 ${n} 条收藏可能含有密钥，将留在本机。`,
     decideLater: '稍后设置',
     done: '完成',
     pasteHere: '共享剪贴板',
-    pasteHereDesc: '其他电脑复制的内容，可以直接在这里粘贴',
+    pasteHereDesc: '在线时，其他电脑复制的内容可直接粘贴，也会保存在本机历史记录中。',
+    syncHistory: '同步历史记录',
+    historyDesc: '两台电脑都开启后，重连时补齐历史记录，编辑和删除也会同步。',
     syncFavorites: '同步收藏',
     computers: '我的电脑',
     thisComputer: '这台电脑',
@@ -64,7 +57,7 @@ export const deviceText = {
   en: {
     emptyTitle: 'Pair another computer',
     intro:
-      'New text, links, and images sync automatically. Show a code on one computer and enter it on the other.',
+      'Show a code on one computer and enter it on the other. Choose what to sync after pairing.',
     add: 'Add computer',
     enter: 'Enter pairing code',
     code: 'Pairing code',
@@ -80,23 +73,14 @@ export const deviceText = {
     paired: 'Paired with {name}',
     favoritesNotice: 'Favorites will also sync when enabled on the new computer.',
     left: '{name} left the group.',
-    pairedSubtitle: 'New copies are syncing now.',
-    setupTitle: 'Sync setup',
-    setupBothHint: 'Until you choose, new items save to history only and favorites stay local.',
-    setupReceiveHint: 'Until you choose, new items save to history only.',
-    setupFavoritesHint: 'Until you choose, favorites stay local.',
-    receive: 'When another computer copies something',
-    history: 'Save to history only',
-    clipboard: 'Also put it on the clipboard',
+    pairedSubtitle: 'Choose what to sync on this computer.',
     favorites: (n: number) =>
       n === 0
         ? 'Favorites on this computer'
         : n === 1
           ? '1 favorite on this computer'
           : `${n} favorites on this computer`,
-    favoritesMergeHint: 'Favorites merge only when both computers choose Sync.',
-    sync: 'Sync',
-    local: 'Keep on this computer',
+    favoritesMergeHint: 'Sync favorites, labels, and order when both computers opt in.',
     kept: (n: number) =>
       n === 1
         ? '1 favorite may contain a secret key and will stay local.'
@@ -104,7 +88,11 @@ export const deviceText = {
     decideLater: 'Set up later',
     done: 'Done',
     pasteHere: 'Shared clipboard',
-    pasteHereDesc: 'Paste what you copy on your other computers.',
+    pasteHereDesc:
+      'While online, paste what you copy on other computers and keep it in local history.',
+    syncHistory: 'Sync history',
+    historyDesc:
+      'When both computers opt in, sync edits and deletions and catch up after reconnecting.',
     syncFavorites: 'Sync favorites',
     computers: 'My computers',
     thisComputer: 'This computer',

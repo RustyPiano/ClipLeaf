@@ -4,7 +4,8 @@ use std::path::Path;
 
 use super::maintenance::backup_connection;
 use super::{
-    io_to_rusqlite_error, is_corrupt_database_error, string_to_rusqlite_error, ClipStorage,
+    io_to_rusqlite_error, is_corrupt_database_error, string_to_rusqlite_error, ClipFilter,
+    ClipStorage,
 };
 
 pub(super) fn create_output_view(conn: &Connection) -> Result<()> {
@@ -219,6 +220,19 @@ impl ClipStorage {
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_recent_unpinned_ts_id
              ON clips(is_pinned, timestamp DESC, id DESC)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_recent_type
+             ON clips(is_pinned, content_type, timestamp DESC, id DESC)",
+            [],
+        )?;
+        conn.execute(
+            &format!(
+                "CREATE INDEX IF NOT EXISTS idx_recent_link
+                 ON clips(is_pinned, content_type, timestamp DESC, id DESC) WHERE {}",
+                ClipFilter::Link.sql_clause()
+            ),
             [],
         )?;
         let stable_order: bool = conn.query_row(

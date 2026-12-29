@@ -502,6 +502,8 @@ async fn early_history_waits_for_control_without_blocking_it() {
         .unwrap();
     let have = Message::Have {
         have: Default::default(),
+        history_since: Some(0),
+        clipboard: false,
         favorites: false,
         all_favorites: false,
     };

@@ -5,7 +5,7 @@
 ## 决定
 
 - `settings.onboarding_completed` 记录是否看过欢迎页。`settings.json` 不存在或为空、默认数据目录里也没有历史数据库（`clipleaf.db` 或 `clipman.db`）时才是首次启动，取值为 `false`，并立即写入 `settings.json`，用户没点“开始使用”就退出时下次仍显示欢迎页。旧版本一直使用默认设置时不会写 `settings.json`，所以要同时看数据库；旧版本保存的设置缺少这个字段时也按已完成处理，升级用户不会看到欢迎页。`Settings::default()` 取 `true`，恢复默认设置不会重新触发引导。这个字段只由 `complete_onboarding` 修改，`update_settings` 和重置都保留现值。
-- 欢迎页叠在 QuickBar 上（`Onboarding.svelte`），页面加载后自己调用 `show_quickbar`。macOS 首次打开和授权后返回都通过[非激活面板](0014-quickbar-macos-window.md)接收键盘输入。用户点击“开始使用”或选择“仅使用复制”后完成引导。按 Esc 只隐藏窗口，下次打开仍显示欢迎页。欢迎页背后的控件设为 `inert`。“更改快捷键”在同一窗口打开快捷键录入框，返回时恢复欢迎页和开始按钮的焦点。
+- 欢迎页叠在 QuickBar 上（`Onboarding.svelte`），页面加载后自己调用 `show_quickbar`。macOS 首次打开和授权后返回都通过[非激活面板](0014-quickbar-macos-window.md)接收键盘输入。欢迎页默认勾选“开机自启动”，用户可以取消勾选。点击“开始使用”或“仅使用复制”后，ClipLeaf 才按选择设置自启动并保存引导状态。保存失败时撤销自启动变更，保留欢迎页。按 Esc 只隐藏窗口，下次打开仍显示欢迎页。欢迎页背后的控件设为 `inert`。“更改快捷键”在同一窗口打开快捷键录入框，返回时恢复欢迎页和开始按钮的焦点。
 - macOS 的欢迎页、权限提示条、“常规”页和粘贴失败弹窗共用 `request_access`。后端按系统版本选择权限名称。26 及更早为“辅助功能”，可拖入当前应用包。27.0–27.2 为“设备控制和数据访问”，可打开开关或点 + 添加。27.3 起为“系统与 App 保护覆盖”，从 + 添加后选“覆盖系统保护”。三个版本都通过 `Privacy_Accessibility` 打开系统设置。
 - 按 macOS 27.4 SDK 的 `AXUIElement.h`，用 `dlsym` 读取 `kAXTrustedCheckOptionTargetBundleIdentifier` 和 `kAXTrustedCheckTargetAllApplications`。任一常量不可用时沿用 `AXIsProcessTrusted`，申请时保持静默。两个常量可用时，[AXIsProcessTrustedWithOptions](https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions) 检查全部应用，只有主动申请时设置 `prompt = true`，让 ClipLeaf 短暂出现在“最近请求”中。升级后已有授权仍有效。
 - 全部应用检查失败时，`AXIsProcessTrusted` 为真表示部分授权，为假表示未授权。授权结果不缓存。[自动粘贴](0012-copy-and-paste.md)按目标检查。部分授权可以开始使用，设置页和提示条说明可用范围，仅复制模式不提示。

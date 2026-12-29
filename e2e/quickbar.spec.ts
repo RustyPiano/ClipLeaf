@@ -2203,7 +2203,8 @@ test('filter waits for Enter, and Escape clears a filter with a single history l
   const before = await calls(page, 'get_recent_clips', 'get_pinned_clips');
   await page.keyboard.press('Escape');
   await expect(page.locator('#clip-item-clip-0')).toBeVisible();
-  expect(await calls(page, 'get_recent_clips', 'get_pinned_clips')).toHaveLength(before.length + 2);
+  const after = await calls(page, 'get_recent_clips', 'get_pinned_clips');
+  expect(after.slice(before.length).map((call) => call.cmd)).toEqual(['get_recent_clips']);
 });
 
 test('clearing a search waits for history under the current filter before pasting', async ({

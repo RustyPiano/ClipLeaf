@@ -358,7 +358,10 @@ test('rapid changes submit only the edited field and keep both values', async ({
 test('reset delegates defaults to backend and keeps the saved value on failure', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await openSettings(page);
+  const theme = page.getByRole('radiogroup', { name: 'Theme' });
+  await theme.getByText('Dark', { exact: true }).click();
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const shortcut = page.getByRole('group', { name: 'Open favorites' });
   await shortcut.getByRole('button').click();
@@ -372,6 +375,7 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(page.getByText('Failed to save', { exact: true })).toBeVisible();
+  await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked();
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await expect(shortcut.getByText('F', { exact: true })).toBeVisible();
   await page.evaluate(() => {
@@ -381,6 +385,7 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked();
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await expect(shortcut.getByText('Not set')).toBeVisible();
   expect((await calls(page, 'update_settings'))[0].args.settings.pinnedShortcut).toMatch(
@@ -1470,6 +1475,7 @@ test.describe('Devices', () => {
       Object.assign(w.syncStatus, {
         devices: [{ ...w.peer, id: 'home', name: 'Home' }],
         receiveToClipboard: false,
+        syncHistory: true,
         syncFavorites: true,
       });
       w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
@@ -1482,8 +1488,9 @@ test.describe('Devices', () => {
     await expect(dialog).toContainText('ABCD 2345 EFGH');
     await expect(dialog).toContainText('Favorites will also sync');
     await page.evaluate(() => (window as any).finishPairing());
-    await expect(dialog.getByLabel('Save to history only')).toBeChecked();
-    await expect(dialog.getByLabel('Sync', { exact: true })).toBeChecked();
+    await expect(dialog.getByRole('switch', { name: 'Shared clipboard' })).not.toBeChecked();
+    await expect(dialog.getByRole('switch', { name: 'Sync history' })).toBeChecked();
+    await expect(dialog.getByRole('switch', { name: 'Sync favorites' })).toBeChecked();
     await expect(dialog.getByText('Set up later')).toHaveCount(0);
     await dialog.getByText('Done').click();
     await expect(dialog).toBeHidden();
@@ -1496,8 +1503,8 @@ test.describe('Devices', () => {
     await expect(dialog).toContainText('ABCD 2345 EFGH');
     await page.evaluate(() => (window as any).finishPairing());
     await expect(dialog).toContainText('Paired with Office PC');
-    await dialog.getByLabel('Save to history only').check();
-    await dialog.getByLabel('Sync', { exact: true }).check();
+    await dialog.getByRole('switch', { name: 'Sync history' }).check();
+    await dialog.getByRole('switch', { name: 'Sync favorites' }).check();
     await page.evaluate(() => {
       const w = window as any;
       w.syncStatus.devices[0].name = 'Study';
@@ -1618,7 +1625,7 @@ test.describe('Devices', () => {
     await expect.poll(() => calls(page, 'cancel_pairing')).toHaveLength(2);
   });
 
-  test('Chinese settings resume only the unanswered question and keep the saved choice', async ({
+  test('Chinese sync settings keep the clipboard choice when enabling favorites', async ({
     page,
   }) => {
     await page.getByRole('button', { name: 'General', exact: true }).click();
@@ -1634,49 +1641,69 @@ test.describe('Devices', () => {
       });
     });
     await page.getByRole('button', { name: '同步电脑', exact: true }).click();
-    await expect(page.getByRole('radio')).toHaveCount(2);
-    await expect(page.getByText('这台电脑的 8 条收藏')).toBeVisible();
-    await page.getByRole('radio', { name: '同步', exact: true }).check();
+    await expect(page.getByRole('switch', { name: '同步历史记录' })).not.toBeChecked();
+    await page.getByRole('switch', { name: '同步收藏' }).check();
     await expect(page.getByText('有 1 条收藏可能含有密钥，将留在本机。')).toBeVisible();
-    await page.getByRole('button', { name: '完成' }).click();
     await expect(page.getByRole('switch', { checked: true })).toHaveCount(2);
     await expect(
       page.getByRole('switch', { name: '共享剪贴板', exact: true })
-    ).toHaveAccessibleDescription('其他电脑复制的内容，可以直接在这里粘贴');
+    ).toHaveAccessibleDescription(
+      '在线时，其他电脑复制的内容可直接粘贴，也会保存在本机历史记录中。'
+    );
     await expect(page.getByRole('button', { name: '连接手机' })).toBeVisible();
   });
 
-  test('the host answers both questions even with no favorites, or returns later', async ({
-    page,
-  }) => {
+  test('first pairing starts live clipboard only after confirmation', async ({ page }) => {
+    await page.getByText('Add computer').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await page.evaluate(() => (window as any).finishPairing());
+    await expect(dialog.getByRole('switch', { name: 'Shared clipboard' })).toBeChecked();
+    await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(1);
+    expect(await calls(page, 'set_sync_choices')).toEqual([]);
+    await dialog.getByText('Done').click();
+    await expect(dialog).toBeHidden();
+    expect(await calls(page, 'set_sync_choices')).toEqual([
+      {
+        cmd: 'set_sync_choices',
+        args: { receiveToClipboard: true, syncHistory: false, syncFavorites: false },
+      },
+    ]);
+  });
+
+  test('the host can set up live clipboard only after dismissing pairing', async ({ page }) => {
     await page.getByText('Add computer').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('ABCD 2345 EFGH');
     await page.evaluate(() => (window as any).finishPairing());
     await expect(dialog).toContainText('Paired with Office PC');
-    await expect(dialog).toContainText('Favorites on this computer');
+    await expect(dialog.getByRole('switch', { name: 'Sync favorites' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Set up later' })).toBeVisible();
-    await expect(dialog.getByRole('radio')).toHaveCount(4);
-    await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
-    await expect(dialog.getByRole('radio').first()).toBeFocused();
-    await expect(dialog.getByText('Done')).toBeDisabled();
+    await expect(dialog.getByRole('switch')).toHaveCount(3);
+    await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(1);
+    await expect(dialog.getByRole('switch').first()).toBeFocused();
+    await dialog.getByRole('switch', { name: 'Sync history' }).check();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     expect(await calls(page, 'cancel_pairing', 'set_sync_choices')).toEqual([]);
     await page.getByRole('button', { name: 'General', exact: true }).click();
     await page.getByRole('button', { name: 'Devices' }).click();
-    await page.getByLabel('Save to history only').check();
-    await expect(page.getByText('Done')).toBeDisabled();
-    await page.getByLabel('Keep on this computer').check();
-    await page.getByText('Done').click();
-    await expect(page.getByRole('switch')).toHaveCount(2);
+    await expect(page.getByRole('switch')).toHaveCount(3);
     await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
-    expect(await calls(page, 'set_sync_choices')).toEqual([
-      { cmd: 'set_sync_choices', args: { receiveToClipboard: false, syncFavorites: false } },
-    ]);
+    await page.getByRole('switch', { name: 'Shared clipboard' }).check();
+    await expect
+      .poll(() => calls(page, 'set_sync_choices'))
+      .toEqual([
+        {
+          cmd: 'set_sync_choices',
+          args: { receiveToClipboard: true, syncHistory: false, syncFavorites: false },
+        },
+      ]);
   });
 
-  test('joining normalizes pasted codes and preserves both explicit choices', async ({ page }) => {
+  test('joining normalizes pasted codes and saves the three switches independently', async ({
+    page,
+  }) => {
     await page.evaluate(() => {
       const w = window as any;
       w.holdPairing = true;
@@ -1700,32 +1727,36 @@ test.describe('Devices', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Paired with Office PC');
     await expect(dialog).toContainText('128 favorites on this computer');
-    await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
-    await dialog.getByLabel('Sync', { exact: true }).check();
+    await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(1);
+    await expect(dialog.getByRole('switch', { name: 'Shared clipboard' })).toBeChecked();
+    await dialog.getByRole('switch', { name: 'Sync favorites' }).check();
     await expect(dialog).toContainText(/3 favorites.*secret keys/);
-    await expect(dialog.getByText('Done')).toBeDisabled();
-    await dialog.getByLabel('Also put it on the clipboard').check();
+    await dialog.getByRole('switch', { name: 'Sync history' }).check();
     await dialog.getByText('Done').click();
     await expect(enter).toBeFocused();
-    await expect(page.getByRole('switch', { checked: true })).toHaveCount(2);
+    await expect(page.getByRole('switch', { checked: true })).toHaveCount(3);
     await page.getByRole('switch', { name: 'Sync favorites' }).uncheck();
     await expect(page.getByText(/secret keys/)).toHaveCount(0);
+    const history = page.getByRole('switch', { name: 'Sync history' });
+    await history.uncheck();
     const shared = page.getByRole('switch', { name: 'Shared clipboard', exact: true });
+    await expect(shared).toBeChecked();
     await expect(shared).toHaveAccessibleDescription(
-      'Paste what you copy on your other computers.'
+      'While online, paste what you copy on other computers and keep it in local history.'
     );
     await shared.uncheck();
     await expect
       .poll(async () => (await calls(page, 'set_sync_choices')).map((call) => call.args))
       .toEqual([
-        { receiveToClipboard: true, syncFavorites: true },
-        { receiveToClipboard: true, syncFavorites: false },
-        { receiveToClipboard: false, syncFavorites: false },
+        { receiveToClipboard: true, syncHistory: true, syncFavorites: true },
+        { receiveToClipboard: true, syncHistory: true, syncFavorites: false },
+        { receiveToClipboard: true, syncHistory: false, syncFavorites: false },
+        { receiveToClipboard: false, syncHistory: false, syncFavorites: false },
       ]);
     await page.evaluate(() => {
       (window as any).failChoices = true;
     });
-    await page.getByRole('switch', { name: 'Sync favorites' }).click();
+    await history.click();
     await expect(page.getByRole('alert')).toContainText('Operation failed');
     await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   });

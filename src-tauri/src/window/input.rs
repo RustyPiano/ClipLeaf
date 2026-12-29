@@ -916,7 +916,7 @@ pub fn end_session(keep_target: bool) {
 }
 
 pub fn mark_focus_taken() {
-    if SESSION_ACTIVE.load(SeqCst) {
+    if SESSION_ACTIVE.load(SeqCst) && super::win_focus::foreground() == PANEL.load(SeqCst) {
         FOCUS_TAKEN.store(true, SeqCst);
         request_mouse_hook(false);
     }

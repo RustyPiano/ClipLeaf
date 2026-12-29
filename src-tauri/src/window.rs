@@ -407,12 +407,12 @@ fn show_quickbar_internal(
                 && input::available()
                 && target == Some(foreground)
                 && win_focus::can_open_without_focus(foreground, panel_hwnd);
+            win_focus::no_activate(panel_hwnd, no_focus)?;
             if no_focus {
-                win_focus::show_no_activate(panel_hwnd)?;
+                win_focus::set_visible_no_activate(panel_hwnd, true)?;
                 input::begin_session(foreground);
             } else {
                 input::direct_show();
-                win_focus::no_activate(panel_hwnd, false)?;
                 quickbar.show().map_err(to_string)?;
                 focus_quickbar(&quickbar)?;
             }
@@ -617,18 +617,24 @@ fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bo
         }
         session.transition(false);
     }
-    #[cfg(windows)]
-    {
-        input::end_session(reason == HideReason::Use);
-        if let Ok(hwnd) = webview_hwnd(window) {
-            if let Err(error) = win_focus::no_activate(hwnd.0 as isize, false) {
-                log::warn!("Failed to clear QuickBar activation style: {error}");
-            }
-        }
-    }
     crate::shortcuts::hold::cancel();
     window.state::<crate::AppState>().sequence.discard_paused();
     placement::remember_drag(window);
+    #[cfg(windows)]
+    {
+        let shown_without_focus = input::session_active();
+        input::end_session(reason == HideReason::Use);
+        if shown_without_focus {
+            let panel = webview_hwnd(window)?.0 as isize;
+            win_focus::set_visible_no_activate(panel, false)?;
+            if let Err(error) = win_focus::no_activate(panel, false) {
+                log::warn!("Failed to clear QuickBar activation style: {error}");
+            }
+        } else {
+            window.hide().map_err(to_string)?;
+        }
+    }
+    #[cfg(not(windows))]
     window.hide().map_err(to_string)?;
     WINDOW_PINNED.store(false, Ordering::SeqCst);
     set_window_held(false);

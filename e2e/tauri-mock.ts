@@ -17,6 +17,7 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
     device: { id: 'local', name: 'MacBook Pro', platform: 'macos' },
     devices: [],
     receiveToClipboard: null,
+    syncHistory: false,
     syncFavorites: null,
     favorites: 0,
     keptFavorites: 0,
@@ -204,6 +205,7 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
       if (cmd === 'set_sync_choices') {
         if (w.failChoices) throw new Error('Save failed');
         status.receiveToClipboard = args.receiveToClipboard;
+        status.syncHistory = args.syncHistory;
         status.syncFavorites = args.syncFavorites;
         publish();
         return structuredClone(status);
@@ -221,6 +223,7 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
           cmd === 'leave_sync_group' ? [] : status.devices.filter((d) => d.id !== args.id);
         if (!status.devices.length) {
           status.receiveToClipboard = null;
+          status.syncHistory = false;
           status.syncFavorites = null;
         }
         publish();

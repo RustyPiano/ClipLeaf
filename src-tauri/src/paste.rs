@@ -19,6 +19,7 @@ use crate::{
         encode_file_paths, join_file_paths, split_file_paths, ClipItem, ClipStorage, ContentType,
         CopyMarker, PreviousCandidate,
     },
+    sync::clipboard::{Recopy, Time},
     tray::update_tray_menu,
     window::QuickBarSession,
     AppState,
@@ -357,7 +358,10 @@ async fn use_previous(app: &AppHandle, session: QuickBarSession) -> Result<(), S
             hide,
             target,
             PasteGuard::new(&state, PasteSource::Previous, Some(session)),
-            vec![id],
+            UsedClips {
+                ids: vec![id],
+                recopy: None,
+            },
         )
         .await?;
     }
@@ -473,6 +477,11 @@ impl PasteGuard {
     }
 }
 
+struct UsedClips {
+    ids: Vec<String>,
+    recopy: Option<Recopy>,
+}
+
 async fn use_if_current(
     app: &AppHandle,
     state: &AppState,
@@ -504,16 +513,20 @@ async fn use_if_current(
     }
     let writer = ClipboardWriter::new(state, session);
     let merge = matches!(action, ClipAction::Merge(..) | ClipAction::Files(_));
+    let share_copy = !simulate
+        && action == ClipAction::Single
+        && crate::clipboard::can_record_own_copy(&state.settings.get());
     let mut items = load_items(state.storage.clone(), ids, merge).await?;
 
     let image = simulate && items.len() == 1 && items[0].content_type == ContentType::Image;
     let rules = state.link_rules.lock().unwrap().clone();
     let output = state.file_output.lock().unwrap().clone();
-    let Some(ids) = tauri::async_runtime::spawn_blocking(move || {
+    let Some(used) = tauri::async_runtime::spawn_blocking(move || {
         if !merge && items.len() != 1 {
             return Err("A single copy requires exactly one clip".into());
         }
         let item = &items[0];
+        let mut recopy = None;
         match action {
             ClipAction::Merge(layout, separator) => {
                 if let Some(layout) = layout {
@@ -546,7 +559,21 @@ async fn use_if_current(
                 writer.text(&cleaned)?;
             }
             ClipAction::Single | ClipAction::Next(_) if item.content_type != ContentType::Files => {
-                writer.clip(PreparedClip::new(item)?, plain)?;
+                let prepared = PreparedClip::new(item)?;
+                let share =
+                    share_copy && item.annotation.is_none() && item.local_only != Some(true);
+                let hash = share.then(|| match &prepared {
+                    PreparedClip::Text(_, _, marker) => marker.hash.clone(),
+                    PreparedClip::Image(..) => crate::storage::hash_bytes(&item.content),
+                });
+                let time = Time::now();
+                writer.clip(prepared, plain)?;
+                recopy = hash.map(|hash| Recopy {
+                    time,
+                    hash,
+                    html: items[0].html.take(),
+                    plain,
+                });
             }
             ClipAction::Files(_) | ClipAction::Single | ClipAction::Next(_) => {
                 let indices = match &action {
@@ -559,9 +586,10 @@ async fn use_if_current(
                 }
             }
         }
-        Ok::<_, String>(Some(
-            items.into_iter().map(|item| item.id).collect::<Vec<_>>(),
-        ))
+        Ok::<_, String>(Some(UsedClips {
+            ids: items.into_iter().map(|item| item.id).collect(),
+            recopy,
+        }))
     })
     .await
     .map_err(|error| error.to_string())??
@@ -576,7 +604,7 @@ async fn use_if_current(
         hide,
         foreground,
         PasteGuard::new(state, source, session),
-        ids,
+        used,
     )
     .await?;
     if image && outcome == UseOutcome::PasteRequested {
@@ -592,17 +620,27 @@ async fn finish_use(
     hide: bool,
     foreground: Option<isize>,
     guard: PasteGuard,
-    ids: Vec<String>,
+    used: UsedClips,
 ) -> Result<UseOutcome, String> {
     let outcome = finish_copy(app, state, simulate, hide, foreground, guard).await?;
     let storage = state.storage.clone();
+    let tracker = state.sync.tracker.clone();
     let timestamp = crate::storage::current_timestamp();
     match tauri::async_runtime::spawn_blocking(move || {
-        storage
-            .lock()
-            .unwrap()
-            .touch_timestamps(&ids, timestamp)
-            .map_err(|e| e.to_string())
+        let storage = storage.lock().unwrap();
+        storage.touch_timestamps(&used.ids, timestamp)?;
+        if let Some(copy) = used.recopy {
+            if let Err(error) = tracker.recopy(
+                &storage,
+                &used.ids[0],
+                copy,
+                guard.sequence,
+                clipboard_sequence,
+            ) {
+                log::warn!("Failed to sync copied clip: {error}");
+            }
+        }
+        Ok::<_, rusqlite::Error>(())
     })
     .await
     {

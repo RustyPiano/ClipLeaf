@@ -45,10 +45,11 @@ pub trait Host: Send + Sync + 'static {
     fn now(&self) -> Time {
         Time::now()
     }
-    fn install(&self, item: ClipItem, job: &Install) -> Result<(), String>;
+    fn install(&self, item: &ClipItem, job: &Install) -> Result<bool, String>;
 }
 
 pub struct Install {
+    pub live: Option<Arc<ClipItem>>,
     pub key: String,
     pub seq: i64,
     pub question: Question,
@@ -66,7 +67,7 @@ pub enum Command {
     FetchFiles(String, Reply<()>),
     CancelFiles(String, Reply<()>),
     Status(Reply<SyncStatus>),
-    Choices(bool, bool, Reply<SyncStatus>),
+    Choices(bool, bool, bool, Reply<SyncStatus>),
     Rename(Option<String>, String, Reply<()>),
     Remove(String, Reply<()>),
     Leave(Reply<()>),
@@ -85,6 +86,11 @@ struct Batch {
     finish: bool,
 }
 
+struct Asked {
+    question: Question,
+    live: Option<Arc<ClipItem>>,
+}
+
 struct Session {
     peer: Peer,
     link: Link,
@@ -97,12 +103,15 @@ struct Session {
     catalog: super::files::Catalog,
     hello: bool,
     remote: Option<Have>,
+    notified: i64,
+    history_since: Option<i64>,
+    clipboard: bool,
     favorites: bool,
     sent: Option<(Have, bool)>,
     requests: VecDeque<bool>,
     batch: u64,
     batches: BTreeMap<u64, Batch>,
-    questions: BTreeMap<(String, i64), Question>,
+    questions: BTreeMap<(String, i64), Asked>,
 }
 
 impl Session {
@@ -121,6 +130,7 @@ struct Pending {
     peer: Peer,
     record: Record,
     batch: Option<u64>,
+    live_only: bool,
 }
 
 type Body = (bool, String, Option<String>);
@@ -169,7 +179,6 @@ pub struct Engine {
     slots: Arc<Semaphore>,
     pending: BTreeMap<Body, Vec<Pending>>,
     forward: BTreeSet<String>,
-    notified: i64,
     announce_at: Option<Instant>,
     forward_at: Option<Instant>,
     refresh_at: Option<Instant>,
@@ -241,7 +250,6 @@ impl Engine {
                 slots: Arc::new(Semaphore::new(4)),
                 pending: BTreeMap::new(),
                 forward: BTreeSet::new(),
-                notified: 0,
                 announce_at: None,
                 forward_at: None,
                 refresh_at: None,
@@ -320,6 +328,7 @@ impl Engine {
             device,
             devices,
             receive_to_clipboard: options.clipboard,
+            sync_history: options.history_since.is_some(),
             sync_favorites: options.favorites,
             favorites,
             kept_favorites,
@@ -380,7 +389,6 @@ impl Engine {
         self.transfers = JoinSet::new();
         self.pending.clear();
         self.forward.clear();
-        self.notified = 0;
         self.announce_at = None;
         self.forward_at = None;
     }
@@ -650,11 +658,19 @@ impl Engine {
         }
     }
 
-    fn choices(&mut self, clipboard: bool, favorites: bool) -> Result<SyncStatus, String> {
+    fn choices(
+        &mut self,
+        clipboard: bool,
+        history: bool,
+        favorites: bool,
+    ) -> Result<SyncStatus, String> {
         if self.group.is_none() {
             return Err("Missing sync group".into());
         }
         let changed = self.favorites != favorites;
+        let history_changed = self.options.history_since.is_some() != history;
+        let clipboard_changed = self.options.clipboard != Some(clipboard);
+        let notify = changed || history_changed || clipboard_changed;
         self.store(|db| {
             if favorites {
                 if changed {
@@ -663,11 +679,20 @@ impl Engine {
             } else {
                 db.set_sync_favorites(false)?;
             }
-            db.set_sync_clipboard(clipboard)
+            db.set_sync_clipboard(clipboard, history)
         })?;
+        if history_changed {
+            self.clipboard = None;
+        }
         self.reload()?;
         for s in self.peers.values_mut() {
-            if !clipboard {
+            if notify {
+                s.sent = None;
+            }
+            if history_changed || clipboard_changed {
+                s.skip_current_copy(self.host.tracker());
+            }
+            if !clipboard || history_changed {
                 s.questions.clear();
             }
             if !favorites {
@@ -679,7 +704,7 @@ impl Engine {
                 }
             }
         }
-        if changed {
+        if notify {
             self.announce()?;
         }
         self.publish()
@@ -805,8 +830,8 @@ impl Engine {
             Command::Status(reply) => {
                 let _ = reply.send(self.status());
             }
-            Command::Choices(c, f, reply) => {
-                let _ = reply.send(self.choices(c, f));
+            Command::Choices(clipboard, history, favorites, reply) => {
+                let _ = reply.send(self.choices(clipboard, history, favorites));
             }
             Command::Rename(id, name, reply) => {
                 let _ = reply.send(self.edit(id, Some(name)).await);
@@ -896,6 +921,9 @@ impl Engine {
                     catalog: Default::default(),
                     hello: false,
                     remote: None,
+                    notified: 0,
+                    history_since: Some(0),
+                    clipboard: false,
                     favorites: false,
                     sent: None,
                     requests: VecDeque::new(),
@@ -977,10 +1005,19 @@ impl Engine {
             Message::Group { group } => self.merge(&group, false).await?,
             Message::Have {
                 have,
+                history_since,
+                clipboard,
                 favorites,
                 all_favorites,
             } => {
-                self.receive_have(peer, have, favorites, all_favorites)?;
+                self.receive_have(
+                    peer,
+                    have,
+                    history_since,
+                    clipboard,
+                    favorites,
+                    all_favorites,
+                )?;
                 let waiting = std::mem::take(&mut self.waiting);
                 for q in waiting {
                     self.serve(q);
@@ -994,11 +1031,12 @@ impl Engine {
                 covers,
                 favorites_complete,
             } => self.receive_batch(peer, records, covers, favorites_complete)?,
-            Message::Copied { record } => self.apply(
+            Message::Copied { record, live_only } => self.apply(
                 Pending {
                     peer: peer.clone(),
                     record: *record,
                     batch: None,
+                    live_only,
                 },
                 None,
             )?,
@@ -1019,10 +1057,11 @@ impl Engine {
                     .unwrap()
                     .questions
                     .remove(&(key.clone(), seq));
-                if let (Some(question), Some(age), Some(enabled)) =
+                if let (Some(Asked { question, live }), Some(age), Some(enabled)) =
                     (question, millis, &self.clipboard)
                 {
                     let job = Install {
+                        live,
                         key,
                         seq,
                         question,
@@ -1036,13 +1075,26 @@ impl Engine {
                     let db = self.db.clone();
                     self.installs.spawn_blocking(move || {
                         if host.sequence() == Some(job.question.sequence) && job.link.current() {
-                            let item = db
-                                .lock()
-                                .unwrap()
-                                .copied_item(&job.key, &job.peer.device, job.seq)
-                                .map_err(error)?;
-                            if let Some(item) = item {
-                                host.install(item, &job)?;
+                            if let Some(item) = &job.live {
+                                if host.install(item, &job)? {
+                                    let limit = host.settings().max_history_items;
+                                    let (id, trimmed) = db
+                                        .lock()
+                                        .unwrap()
+                                        .save_live_copy(item, &job.peer.device, limit)
+                                        .map_err(error)?;
+                                    host.tracker().saved_live(&item.id, id);
+                                    host.refresh(1, trimmed);
+                                }
+                            } else {
+                                let item = db
+                                    .lock()
+                                    .unwrap()
+                                    .copied_item(&job.key, &job.peer.device, job.seq)
+                                    .map_err(error)?;
+                                if let Some(item) = item {
+                                    host.install(&item, &job)?;
+                                }
                             }
                         }
                         Ok(job)
@@ -1075,9 +1127,12 @@ impl Engine {
         };
         s.questions.insert(
             (job.key.clone(), job.seq),
-            Question {
-                sequence,
-                time: self.host.now(),
+            Asked {
+                question: Question {
+                    sequence,
+                    time: self.host.now(),
+                },
+                live: job.live,
             },
         );
         s.send(Message::AskAge {
@@ -1099,6 +1154,33 @@ impl Engine {
             return;
         };
         use super::wire::FetchRequest;
+        let scope = s.scope(&self.options);
+        if scope.since != Some(0) {
+            let key = match &q.request {
+                FetchRequest::Content { key, .. }
+                | FetchRequest::FileList { key, .. }
+                | FetchRequest::File { key, .. } => key,
+            };
+            let allowed = self.store(|db| db.transfer_record(key)).and_then(|record| {
+                if record.is_some_and(|r| {
+                    r.copy.as_ref().is_some_and(|c| scope.history(c.stamp.time))
+                        || (scope.favorites && r.pin.as_ref().is_some_and(|p| p.value.is_some()))
+                        || (s.accepts_live(&self.options)
+                            && self
+                                .host
+                                .tracker()
+                                .fresh(&r, self.host.sequence(), self.host.now()))
+                }) {
+                    Ok(())
+                } else {
+                    Err("Item is outside the shared history".into())
+                }
+            });
+            if let Err(e) = allowed {
+                let _ = q.reply.send(Err(net::Error::Endpoint(e)));
+                return;
+            }
+        }
         let payload = match q.request {
             FetchRequest::Content { key, hash } => self
                 .store(|db| db.sync_reader())

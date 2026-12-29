@@ -30,20 +30,20 @@ Share between computers and your phone · Copy and search text in images · Past
 - **Favorites with blanks to fill in** — Save prompts, commands, and replies, add blanks such as `{{name}}`, and fill them in when you paste. You can also edit a copy and choose “Paste once” to keep the original intact.
 - **Paste multiple clips** — Select clips to merge them, or choose “Paste in order” and press `⌘V` or `Ctrl+V` in each field. Split a table or several lines of text to paste one cell or line at a time.
 - **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links or shows them as QR codes, reads QR codes in images, reveals files in Finder/Explorer, and displays source-app icons on macOS and Windows—click one to see only what that app copied.
-- **Three crafted themes & tray access** — Paper (light), Ink (dark), and Petal themes that follow your system, compact single-column or split preview layouts, plus a menu bar / tray menu for quick copy-only access. You can also set a click on the icon to open QuickBar.
+- **Three crafted themes & tray access** — Paper (light), Ink (dark), and Petal themes that follow your system, compact single-column or split preview layouts, plus a menu bar / tray menu for quick copy-only access. On Windows, left-click the tray icon to open QuickBar and right-click it for the menu.
 - **No account, history on your own computer** — Clips leave your computer only when you set up sync or connect a phone, and transfers are encrypted. ClipLeaf skips clips marked as sensitive and filters common private keys and API tokens. Photos can be copied without their location, and copied links can have tracking parameters removed. See the [privacy policy](https://clipleaf.app/en/privacy/) for updates and usage statistics.
 
 <details>
 <summary>More built-in conveniences</summary>
 
-- Copy sample text on first launch. On macOS, choose Copy only if you prefer to enable auto-paste later.
+- On first launch, try copying sample text. **Launch at startup** is checked by default. You can uncheck it before you finish setup. On macOS, choose Copy only if you prefer to enable auto-paste later.
 - Missed tips can appear again until you use the feature or choose **Got it**, up to three times each. After an upgrade, open **What’s new** in QuickBar or About to see what changed since your previous version.
 - Right-click a clip to edit its label or text. Depending on the clip, you can also copy paths, show a QR code, or clean links.
 - Hide recent clips in the tray. The labels-only option hides unlabeled favorites and image thumbnails.
 - Background update checks with download progress (you decide when to restart)
 - Undo a single deletion within eight seconds. New installations keep 5,000 non-favorites by default. Upgrades preserve your limit. You can set non-favorites to expire after 24 hours, 7 days, 1 month, or 1 year.
 - Custom storage directory, disk usage view, favorites export/import, and old backup cleanup
-- Launch at startup and instant auto-saved settings
+- Settings save automatically. Anonymous usage and error statistics are on by default. You can turn them off in About.
 - English and Chinese UI (auto-detects system language)
 - Diagnostics and logs without clipboard contents for bug reports
 
@@ -97,7 +97,7 @@ You can also download a DMG from [clipleaf.app](https://clipleaf.app/en/#get). F
 ## FAQ
 
 **Does ClipLeaf support cross-device sync?**
-Yes. Pair your computers with a code under **Settings → Devices**. macOS, Windows, and Linux can sync with each other, and each computer needs version 3.0 or later. Everything is end-to-end encrypted. Computers connect directly when they can. Otherwise a relay forwards the data without storing it.
+Yes. Pair your computers with a code under **Settings → Devices**. The first pairing preselects only **Shared clipboard**. Click **Done** on both computers to share text and images while online. You can enable history and favorites separately. macOS, Windows, and Linux can sync with each other, and each computer needs version 3.0 or later. Everything is end-to-end encrypted. Computers connect directly when they can. Otherwise a relay forwards the data without storing it.
 
 **What should I know before upgrading from 2.x?**
 ClipLeaf 3.0 backs up and upgrades your history database on first launch. Going back to 2.x requires restoring the backup. It won't include clips added after the upgrade. Read the [backup and restore guide](https://clipleaf.app/en/backup/) before upgrading.

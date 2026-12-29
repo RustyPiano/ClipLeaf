@@ -42,6 +42,7 @@ pub struct SyncStatus {
     pub device: Computer,
     pub devices: Vec<SyncDevice>,
     pub receive_to_clipboard: Option<bool>,
+    pub sync_history: bool,
     pub sync_favorites: Option<bool>,
     pub favorites: usize,
     pub kept_favorites: usize,

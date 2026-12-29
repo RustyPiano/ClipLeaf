@@ -94,6 +94,10 @@ pub struct Group {
 
 pub type Have = BTreeMap<String, Ranges>;
 
+fn default_history() -> Option<i64> {
+    Some(0)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Age {
     pub min: u64,
@@ -116,6 +120,10 @@ pub enum Message {
     },
     Have {
         have: Have,
+        #[serde(default = "default_history")]
+        history_since: Option<i64>,
+        #[serde(default)]
+        clipboard: bool,
         favorites: bool,
         all_favorites: bool,
     },
@@ -126,6 +134,8 @@ pub enum Message {
     },
     Copied {
         record: Box<Record>,
+        #[serde(default)]
+        live_only: bool,
     },
     AskAge {
         key: String,

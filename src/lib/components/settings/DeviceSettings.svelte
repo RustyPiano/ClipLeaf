@@ -16,7 +16,6 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Dialog from '$lib/components/ui/Dialog.svelte';
-  import Radio from '$lib/components/ui/Radio.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import DeviceRow from './DeviceRow.svelte';
   import PairingDialog from './PairingDialog.svelte';
@@ -36,10 +35,17 @@
   let renaming = $state<{ id: string | null; name: string; saving: boolean; error: string } | null>(
     null
   );
-  let receive = $state<boolean | null>(null);
-  let sync = $state<boolean | null>(null);
-  let receiveSwitch = $derived(status?.receiveToClipboard === true);
-  let syncSwitch = $derived(status?.syncFavorites === true);
+  type Choices = { receiveToClipboard: boolean; syncHistory: boolean; syncFavorites: boolean };
+  let draft = $state.raw<Choices | null>(null);
+  let pending = $state.raw<Choices | null>(null);
+
+  function saved(current: SyncStatus): Choices {
+    return {
+      receiveToClipboard: current.receiveToClipboard === true,
+      syncHistory: current.syncHistory,
+      syncFavorites: current.syncFavorites === true,
+    };
+  }
 
   function update(next: SyncStatus) {
     reads.next();
@@ -49,10 +55,6 @@
     if (pairing && peer) {
       pairing.peer = next.devices.find((device) => device.id === peer.id);
       if (!pairing.peer) departed(peer);
-    }
-    if (!next.devices.length) {
-      receive = null;
-      sync = null;
     }
   }
 
@@ -89,8 +91,6 @@
   }
 
   function departed(device: SyncDevice) {
-    receive = null;
-    sync = null;
     void close();
     toastStore.add(i18n.format(labels.left, { name: device.name }));
   }
@@ -102,8 +102,14 @@
     if (loadError) return close();
     dialog.peer = status.devices.find((other) => other.id === device.id);
     if (!dialog.peer) return departed(device);
-    receive = status.receiveToClipboard;
-    sync = status.syncFavorites;
+    draft = saved(status);
+    if (
+      status.receiveToClipboard === null &&
+      status.syncFavorites === null &&
+      !status.syncHistory
+    ) {
+      draft = { ...draft, receiveToClipboard: true };
+    }
   }
 
   async function close() {
@@ -111,40 +117,33 @@
     const hasPending =
       !!status?.devices.length &&
       (status.receiveToClipboard === null || status.syncFavorites === null);
+    draft = null;
     pairing = null;
     failure = '';
     await tick();
     document.getElementById(targetId)?.focus({ preventScroll: hasPending });
   }
 
-  async function save(receiveToClipboard: boolean, syncFavorites: boolean) {
+  async function save(choices: Choices) {
     const dialog = pairing;
-    if (
-      dialog &&
-      status?.receiveToClipboard === receiveToClipboard &&
-      status.syncFavorites === syncFavorites
-    )
-      return close();
+    const matches = () =>
+      status?.receiveToClipboard === choices.receiveToClipboard &&
+      status.syncHistory === choices.syncHistory &&
+      status.syncFavorites === choices.syncFavorites;
+    if (dialog && matches()) return close();
     saving = true;
     failure = '';
+    pending = choices;
     const request = reads.next();
     try {
-      const next = await invoke<SyncStatus>('set_sync_choices', {
-        receiveToClipboard,
-        syncFavorites,
-      });
+      const next = await invoke<SyncStatus>('set_sync_choices', choices);
       if (reads.isCurrent(request)) update(next);
-      else if (
-        status?.receiveToClipboard !== receiveToClipboard ||
-        status.syncFavorites !== syncFavorites
-      )
-        await refresh();
+      else if (!matches()) await refresh();
       if (dialog && pairing === dialog) void close();
     } catch (error) {
-      receiveSwitch = status?.receiveToClipboard === true;
-      syncSwitch = status?.syncFavorites === true;
       if (pairing === dialog) failure = userError(error);
     } finally {
+      pending = null;
       saving = false;
     }
   }
@@ -228,101 +227,67 @@
   {/if}
 {/snippet}
 
-{#snippet questions(current: SyncStatus, inDialog: boolean)}
-  {@const first = inDialog ? receive : (current.receiveToClipboard ?? receive)}
-  {@const second = inDialog ? sync : (current.syncFavorites ?? sync)}
-  <div class="space-y-3">
-    {#if inDialog || current.receiveToClipboard === null}
-      <fieldset disabled={saving}>
-        <legend class="mb-1.5 text-sm font-medium text-foreground">{labels.receive}</legend>
-        <div class="space-y-1.5">
-          <label
-            class={[
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
-              receive === false
-                ? 'border-primary/70 bg-primary/[0.04]'
-                : 'border-border bg-background/40 hover:bg-accent/50',
-            ]}
-          >
-            <Radio name="receive" bind:group={receive} value={false} />
-            <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
-              {labels.history}
+{#snippet choices(current: SyncStatus, inDialog: boolean)}
+  {@const selected = (inDialog ? draft : pending) ?? saved(current)}
+  {@const rows = [
+    ['receiveToClipboard', labels.pasteHere, labels.pasteHereDesc],
+    ['syncHistory', labels.syncHistory, labels.historyDesc],
+    ['syncFavorites', labels.syncFavorites, labels.favoritesMergeHint],
+  ] as const}
+  <div class={['divide-y divide-border', inDialog ? '[&>div]:py-3' : 'settings-rows']}>
+    {#each rows as [key, title, description] (key)}
+      {@const id = (inDialog ? 'pair-' : 'sync-') + key}
+      <div {@attach highlight(title)}>
+        <label
+          class={[
+            'flex items-center justify-between gap-4',
+            saving ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
+          ]}
+        >
+          <div class="min-w-0 space-y-0.5">
+            <span {id} class="block text-sm font-medium leading-snug text-foreground">
+              {title}
             </span>
-          </label>
-          <label
-            class={[
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
-              receive === true
-                ? 'border-primary/70 bg-primary/[0.04]'
-                : 'border-border bg-background/40 hover:bg-accent/50',
-            ]}
-          >
-            <Radio name="receive" bind:group={receive} value={true} />
-            <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
-              {labels.clipboard}
-            </span>
-          </label>
-        </div>
-      </fieldset>
-    {/if}
-    {#if inDialog || current.syncFavorites === null}
-      <fieldset disabled={saving}>
-        <legend class="mb-0.5 text-sm font-medium text-foreground">
-          {labels.favorites(current.favorites)}
-        </legend>
-        <p class="mb-2 text-xs leading-snug text-muted-foreground">
-          {labels.favoritesMergeHint}
-        </p>
-        <div class="space-y-1.5">
-          <label
-            class={[
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
-              sync === true
-                ? 'border-primary/70 bg-primary/[0.04]'
-                : 'border-border bg-background/40 hover:bg-accent/50',
-            ]}
-          >
-            <Radio name="favorites" bind:group={sync} value={true} />
-            <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
-              {labels.sync}
-            </span>
-          </label>
-          <label
-            class={[
-              'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
-              sync === false
-                ? 'border-primary/70 bg-primary/[0.04]'
-                : 'border-border bg-background/40 hover:bg-accent/50',
-            ]}
-          >
-            <Radio name="favorites" bind:group={sync} value={false} />
-            <span class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
-              {labels.local}
-            </span>
-          </label>
-        </div>
-        {@render kept(true, !!sync)}
-      </fieldset>
-    {/if}
-    {#if failure}
-      <p
-        transition:expand
-        role="alert"
-        class="flex items-start gap-2.5 rounded-lg border border-destructive/25 bg-destructive/8 px-3.5 py-2.5 text-sm text-destructive"
-      >
-        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <span class="leading-relaxed">{failure}</span>
-      </p>
-    {/if}
-    <div
-      class={[
-        'flex flex-wrap justify-end gap-2.5',
-        inDialog
-          ? 'sticky bottom-0 -mx-5 border-t border-border bg-card px-5 py-3 sm:-mx-6 sm:px-6'
-          : 'pt-1',
-      ]}
+            <p id={id + '-desc'} class="text-xs leading-relaxed text-muted-foreground">
+              {#if key === 'syncFavorites' && inDialog && current.favorites}
+                {labels.favorites(current.favorites)} ·
+              {/if}
+              {description}
+            </p>
+          </div>
+          <Switch
+            aria-labelledby={id}
+            aria-describedby={id + '-desc'}
+            disabled={saving}
+            checked={selected[key]}
+            onchange={(event) => {
+              const next = { ...selected, [key]: event.currentTarget.checked };
+              if (inDialog) draft = next;
+              else void save(next);
+            }}
+          />
+        </label>
+        {#if key === 'syncFavorites'}
+          {@render kept(inDialog, selected.syncFavorites)}
+        {/if}
+      </div>
+    {/each}
+  </div>
+  {#if failure && inDialog === !!pairing}
+    <p
+      transition:expand
+      role="alert"
+      class="flex items-start gap-2.5 py-2 text-sm text-destructive"
     >
-      {#if inDialog && (current.receiveToClipboard === null || current.syncFavorites === null)}
+      <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <span class="leading-relaxed">{failure}</span>
+    </p>
+  {/if}
+  {#if inDialog}
+    <div
+      class="sticky bottom-0 -mx-5 flex flex-wrap justify-end gap-2.5 border-t border-border bg-card px-5 py-3 sm:-mx-6 sm:px-6"
+    >
+      {#if current.receiveToClipboard === null || current.syncFavorites === null}
         <Button variant="outline" size="sm" class="rounded-lg" disabled={saving} onclick={close}>
           {labels.decideLater}
         </Button>
@@ -330,17 +295,14 @@
       <Button
         size="sm"
         pending={saving}
-        disabled={saving || first === null || second === null}
+        disabled={saving || !pairing?.peer}
         class="gap-1.5 rounded-lg"
-        onclick={() => {
-          if (inDialog && !pairing?.peer) return;
-          if (first !== null && second !== null) void save(first, second);
-        }}
+        onclick={() => save(selected)}
       >
         {labels.done}
       </Button>
     </div>
-  </div>
+  {/if}
 {/snippet}
 
 <div class="settings-sections">
@@ -357,90 +319,7 @@
   {:else if status}
     {@const current = status}
     {#if current.devices.length}
-      {#if current.receiveToClipboard === null || current.syncFavorites === null}
-        {#if !pairing}
-          <div {@attach highlight(labels.pasteHere, labels.syncFavorites)} class="space-y-4 py-5">
-            <div class="space-y-1">
-              <h3 class="text-sm font-semibold text-foreground">{labels.setupTitle}</h3>
-              <p class="text-xs leading-relaxed text-muted-foreground">
-                {current.receiveToClipboard === null && current.syncFavorites === null
-                  ? labels.setupBothHint
-                  : current.receiveToClipboard === null
-                    ? labels.setupReceiveHint
-                    : labels.setupFavoritesHint}
-              </p>
-            </div>
-            {@render questions(current, false)}
-          </div>
-        {/if}
-      {:else}
-        <div class="settings-rows divide-y divide-border">
-          <label
-            {@attach highlight(labels.pasteHere)}
-            class={[
-              'flex items-center justify-between gap-4 ',
-              saving ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
-            ]}
-          >
-            <div class="min-w-0 space-y-0.5">
-              <span
-                id="shared-clipboard-label"
-                class="block text-sm font-medium leading-snug text-foreground"
-              >
-                {labels.pasteHere}
-              </span>
-              <p id="shared-clipboard-desc" class="text-xs leading-relaxed text-muted-foreground">
-                {labels.pasteHereDesc}
-              </p>
-            </div>
-            <Switch
-              aria-labelledby="shared-clipboard-label"
-              aria-describedby="shared-clipboard-desc"
-              disabled={saving}
-              bind:checked={receiveSwitch}
-              onchange={(event) => save(event.currentTarget.checked, syncSwitch)}
-            />
-          </label>
-          <div {@attach highlight(labels.syncFavorites)}>
-            <label
-              class={[
-                'flex items-center justify-between gap-4',
-                saving ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
-              ]}
-            >
-              <div class="min-w-0 space-y-0.5">
-                <span
-                  id="sync-favorites-label"
-                  class="block text-sm font-medium leading-snug text-foreground"
-                >
-                  {labels.syncFavorites}
-                </span>
-                <p id="sync-favorites-desc" class="text-xs leading-relaxed text-muted-foreground">
-                  {labels.favoritesMergeHint}
-                </p>
-              </div>
-              <Switch
-                aria-labelledby="sync-favorites-label"
-                aria-describedby="sync-favorites-desc"
-                disabled={saving}
-                bind:checked={syncSwitch}
-                onchange={(event) => save(receiveSwitch, event.currentTarget.checked)}
-              />
-            </label>
-            {@render kept(false, syncSwitch)}
-          </div>
-          {#if failure && !pairing}
-            <p
-              transition:expand
-              role="alert"
-              class="flex items-start gap-2.5 text-sm text-destructive"
-            >
-              <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span class="leading-relaxed">{failure}</span>
-            </p>
-          {/if}
-        </div>
-      {/if}
+      {@render choices(current, false)}
       <section class="space-y-2">
         <h3 {@attach highlight(labels.computers)} class="text-muted-foreground">
           {labels.computers}
@@ -491,7 +370,12 @@
       </div>
     {:else}
       <div
-        {@attach highlight(labels.computers, labels.pasteHere, labels.syncFavorites)}
+        {@attach highlight(
+          labels.computers,
+          labels.pasteHere,
+          labels.syncHistory,
+          labels.syncFavorites
+        )}
         class="py-5"
       >
         <div class="flex flex-col gap-3.5 sm:flex-row sm:items-start">
@@ -556,7 +440,7 @@
       {close}
       {paired}
     >
-      {@render questions(current, true)}
+      {@render choices(current, true)}
     </PairingDialog>
   {/key}
 {/if}
