@@ -512,8 +512,8 @@ async fn interrupted_image_does_not_block_text_or_confirm_the_batch() {
         let mut a = Node::new("A").await;
         let mut b = Node::new("B").await;
         let group = roster(&[&a, &b]);
-        a.group(&group, false);
         b.group(&group, false);
+        a.group(&group, false);
         a.connect(&[&b]);
         b.connect(&[&a]);
         a.db.lock().unwrap().insert(&shared_photo(), 100).unwrap();
@@ -550,7 +550,7 @@ async fn shared_image_retries_on_the_same_surviving_connection_before_confirming
         b.connect(&[&c]);
         c.connect(&[&a, &b]);
         let photo = shared_photo();
-        for node in [&a, &b, &c] {
+        for node in [&c, &b, &a] {
             node.group(&group, false);
         }
         let (tx, mut first) = mpsc::unbounded_channel();
