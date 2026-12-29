@@ -1746,14 +1746,16 @@
 
   {#key quickbarOpen}
     {#if menu && (selectedItem || selectedClips.length)}
-      <ItemMenu
-        selected={selectedClips}
-        item={selectedItem ?? selectedClips[0]}
-        close={closeContent}
-        {copySelection}
-        {host}
-        {narrow}
-      />
+      <div class="pointer-events-none absolute inset-0 overflow-clip">
+        <ItemMenu
+          selected={selectedClips}
+          item={selectedItem ?? selectedClips[0]}
+          close={closeContent}
+          {copySelection}
+          {host}
+          {narrow}
+        />
+      </div>
     {/if}
     {#if view.kind === 'settings'}
       <SettingsPage

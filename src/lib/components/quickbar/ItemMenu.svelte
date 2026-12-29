@@ -392,7 +392,7 @@
 <div
   bind:this={layer}
   data-actions-menu
-  class="qb-body absolute inset-0 z-40 grid"
+  class="qb-body pointer-events-auto absolute inset-0 z-40 grid"
   class:split={!narrow}
   onoutrostart={() => layer.inert && hide()}
   onintrostart={restore}
