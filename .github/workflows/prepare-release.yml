@@ -18,7 +18,8 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     permissions:
-      contents: write
+      contents: read
+      actions: read
     steps:
       - name: require release token
         env:
@@ -29,18 +30,18 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-          token: ${{ secrets.RELEASE_PAT }}
-
-      - name: require main branch
+      - name: require release branch
         run: |
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "::error::Prepare Release must run from main, not ${GITHUB_REF#refs/heads/}" >&2
+          if [[ "$GITHUB_REF" != refs/heads/main && !( "$GITHUB_REF" == refs/heads/3.0 && "$VERSION" == *-beta.* ) ]]; then
+            echo "::error::Select main for releases or 3.0 for betas" >&2
             exit 1
           fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PAT }}
 
       - name: require release notes to exist
         run: |
@@ -53,7 +54,9 @@ jobs:
       - name: bump manifests + README
         run: bash scripts/release.sh "$VERSION"
 
-      - name: commit, tag & push
+      - name: commit and publish tag after CI
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -64,6 +67,5 @@ jobs:
           else
             git commit -m "release: v${VERSION}"
           fi
-          git tag "v${VERSION}"
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/v${VERSION}"
+          bash scripts/push-release.sh "$VERSION"
           echo "::notice::Pushed tag v${VERSION}; the Release build is now running."

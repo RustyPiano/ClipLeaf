@@ -35,7 +35,7 @@ git status            # 工作区应干净
 
 脚本接收 `X.Y.Z` 或 `X.Y.Z-beta.N`，各段都不带前导零，N 从 1 起。脚本在修改文件前检查格式、版本顺序和已有标签。没有打标签时可重复准备同一版本。发布 `X.Y.Z` 后不能退回同版本的测试版。
 
-**路径 A —— 本地脚本（需要 Bash 和 Git，无需 Rust/Bun）**
+**路径 A · 本地脚本**（需要 Bash、Git、jq 和已登录的 GitHub CLI）
 
 ```bash
 VERSION=3.0.0-beta.1
@@ -45,14 +45,15 @@ $EDITOR ".github/release-notes/${VERSION}.md"
 git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock \
   README.md README_ZH.md ".github/release-notes/${VERSION}.md"
 git commit -m "release: v${VERSION}"
-git tag "v${VERSION}"
-git push --atomic origin "HEAD:$BRANCH" "refs/tags/v${VERSION}"
+bash scripts/push-release.sh "$VERSION"
 ```
 
-**路径 B —— GitHub「Prepare Release」工作流（仅限 `main`）**
+脚本先推送分支，等该提交通过 CI，再推送标签。分支有新提交时，脚本会停止。CI 失败或取消时，分支保留版本提交，标签仍可用。修复并提交后重新执行最后一行即可。如果只需重跑 CI 中失败的作业，等它们通过后执行最后一行。
 
-1. 先把填好的 `.github/release-notes/<版本号>.md` 提交到 `main`（工作流不会替你生成，避免发出空说明）。
-2. Actions → **Prepare Release** → 从 `main` 运行 → 填入不带 `v` 的版本号。流程检查输入后同步版本，仅暂存发布相关文件，在本地创建提交和标签，再一次性推送两者；任一推送被拒绝时，远端两者都保持原状。同一时间只运行一个发布准备任务。
+**路径 B · GitHub「Prepare Release」工作流**
+
+1. 先把填好的 `.github/release-notes/<版本号>.md` 提交到发布分支。`3.0` 只发布测试版，`main` 支持两种版本。
+2. 在 Actions 的 **Prepare Release** 中选择发布分支，填入不带 `v` 的版本号。工作流只提交发布相关文件，并调用与路径 A 相同的脚本。同一时间只运行一个发布准备任务。
 3. **前置条件：** 必须配置 `RELEASE_PAT` secret（具有仓库 `contents: write` 权限的 Personal Access Token）。内置 `GITHUB_TOKEN` 推送标签不会触发下游 Release 工作流；没有 PAT 时，Prepare Release 在修改仓库前停止。
 4. 已有标签的版本直接在对应 **Release** 运行中重试。构建或上传失败时使用 **Re-run failed jobs**；最终检查发现附件或更新清单不完整时使用 **Re-run all jobs**，重新生成并验证产物。需要修改源码或配置时使用新版本号。Prepare Release 会拒绝再次修改已有标签的版本。
 
@@ -62,8 +63,8 @@ git push --atomic origin "HEAD:$BRANCH" "refs/tags/v${VERSION}"
 
 1. 访问 GitHub Actions: `https://github.com/RustyPiano/ClipLeaf/actions`
 2. 查看 "Release" workflow 运行状态
-3. `preflight` 核对版本、发布说明和上一个公开正式版的更新公钥。`draft-release` 为该标签创建或复用唯一的草稿 Release。
-4. `quality` 调用 CI，与四个打包任务同时运行。打包只上传到草稿；`verify-release` 要等 `quality` 和打包都通过才运行。
+3. `preflight` 核对标签所指提交的分支 CI、版本、发布说明和上一个公开正式版的更新公钥。只有本仓库 `main` 或 `3.0` 的推送检查通过才继续。
+4. `draft-release` 为该标签创建或复用唯一的草稿 Release。四个打包任务并行运行，只上传到草稿。
 5. 等待 `verify-release` 通过。该作业用 `--generate-manifest` 生成带公开直链的 `latest.json`，验签后上传到草稿并重新下载核验。失败时保留草稿，排除原因后重新运行 Release。
 
 构建产物（具体的 updater 压缩包/签名后缀随 Tauri 版本变化，以 Draft Release 为准）：
@@ -126,7 +127,7 @@ GitHub Release 公开后，测试版由 `Beta channel` 更新清单，最新正�
 
 ### 首次启用
 
-1. 客户端默认分支 `main` 和打标签的分支都要包含 `beta-channel.yml`、`homebrew-tap.yml` 和 `mirror-downloads.yml`。默认分支还要有支持 Beta 和安装包摘要输出的 `scripts/verify-release.py` 及 `scripts/mirror_downloads.py`。若 `main` 仍维护 2.x，单独同步发布工具，保留该分支的草稿生成方式。官网构建脚本放入官网仓库的 `main`。
+1. 默认分支和发布分支都要包含 `beta-channel.yml`、`homebrew-tap.yml` 和 `mirror-downloads.yml`。校验和镜像脚本使用工作流对应的提交。手动补传时选择包含当前脚本的可信分支，输入已公开的标签。官网构建脚本放入官网仓库的 `main`。
 2. 在 [Cloudflare R2 概览](https://dash.cloudflare.com/?to=/:account/r2/overview) → Account Details → API Tokens → Manage 选择账户级 R2 API 令牌。按 [R2 权限说明](https://developers.cloudflare.com/r2/api/tokens/) 将 **Object Read & Write** 仅授予 `clipleaf-beta-downloads` 桶，用于列举和上传对象。保存 S3 的 Access Key ID 和 Secret Access Key。无需管理存储桶、域名或缓存。
 3. 在 `RustyPiano/ClipLeaf` → Settings → Secrets and variables → Actions 配置下表。使用仓库级配置，避免放进网站代码、构建日志或客户端。
 
@@ -141,9 +142,11 @@ GitHub Release 公开后，测试版由 `Beta channel` 更新清单，最新正�
 
 ### 校验和重试
 
-- 同步脚本按标签下载两份 macOS DMG、Windows EXE 和 Linux AppImage。四个文件的大小、SHA-256 和公开校验时记录的摘要必须全部相符，才会写入 `<标签>/<文件名>`。只补缺失文件，不覆盖或删除已有文件。随后从 `https://download.clipleaf.app` 下载并核验。
+- 同步脚本按标签下载两份 macOS DMG、所有已验签的更新包和 `latest.json`。大小和 SHA-256 必须与公开校验时相符。安装包按 `<标签>/<文件名>` 补齐，已有文件不覆盖。
+- 从 `https://download.clipleaf.app` 逐一核验下载后，测试版更新 `updates/beta/latest.json`，正式版同时更新 `updates/stable/latest.json` 和测试版清单。若已有更新的版本则保留。更新清单不缓存，上传时核对已有对象的 ETag，避免并发写入覆盖新版本。
 - 同步成功或失败后，工作流都会请求 Vercel 重建。同步失败会在 Actions 中标红。若缺少 Deploy Hook，工作流会发出警告，需在 Vercel 手动部署。请求成功仅表示已触发构建，部署结果以 Vercel 为准。
-- 官网构建时核对四个镜像文件的响应头、大小和 SHA-256。全部通过才使用镜像并保留 GitHub 备用链接。任一文件校验失败或 GitHub 附件信息不可用时，四个主链接都指向 GitHub。客户端自动更新仍走 GitHub。
+- 官网构建时核对四个镜像文件的响应头、大小和 SHA-256。全部通过才使用镜像并保留 GitHub 备用链接。任一文件校验失败或 GitHub 附件信息不可用时，四个主链接都指向 GitHub。
+- 客户端优先从 GitHub 检查更新，失败时改查对应通道的镜像清单。安装包优先从官网镜像下载，遇到网络错误再从 GitHub 下载。两条路径都必须通过 Tauri 签名校验。
 - 临时故障修复后，在对应 Actions 运行中重跑失败的作业。也可在 `Beta channel` 或 `Homebrew tap` 手动输入当前完整标签重跑。手动重跑整条流程也会检查并按需更新测试版清单或 Homebrew。若已有同名文件损坏，先核实并单独处理该对象。无需重新发布版本。
 
 离线测试在客户端仓库使用 Python 3.11 以上和 minisign 运行 `python3 -B -m unittest discover -s scripts -p 'test_*.py' -v`，在官网仓库运行 `bun test website/scripts/downloads.test.ts`。两组测试均不需要云端密钥。
@@ -235,9 +238,10 @@ A:
 | `scripts/verify-release.py`            | 校验历史公钥、平台附件、更新清单及更新包签名                                      |
 | `scripts/mirror_downloads.py` | 按标签校验公开安装包，指定 `--upload` 后补齐并核验 R2 镜像 |
 | `.github/workflows/mirror-downloads.yml` | 供两个发布通道复用，先同步镜像再请求重建官网 |
-| `.github/workflows/prepare-release.yml` | 检查输入、同步版本、原子推送提交与标签（需 `RELEASE_PAT`）                         |
+| `scripts/push-release.sh`、`scripts/require-ci.sh` | 推送发布分支，核对指定提交的分支 CI，通过后推送标签 |
+| `.github/workflows/prepare-release.yml` | 检查输入、同步版本、等待检查并推送标签（需 `RELEASE_PAT`） |
 | `.github/workflows/ci.yml`              | push/PR 与 Release 共用的前端、发布脚本及 macOS/Linux/Windows Rust 检查           |
-| `.github/workflows/release.yml`         | 校验发布输入和公钥、调用 CI、构建签名与草稿、统一验证产物                         |
+| `.github/workflows/release.yml`         | 核对分支 CI、发布输入和公钥，构建、签名并验证草稿产物 |
 | `.github/workflows/beta-channel.yml`    | 校验已公开的测试版和正式版，仅向前更新测试版清单 |
 | `.github/workflows/homebrew-tap.yml`    | Release 公开后更新 Homebrew tap 的版本号和 sha256                                  |
 | `.github/workflows/release-cache.yml`   | 在 main 上预编译四个打包平台的 release 依赖，供标签构建恢复缓存                     |

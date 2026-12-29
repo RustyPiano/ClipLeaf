@@ -7,27 +7,33 @@ import { spawnSync } from 'node:child_process';
 
 const project = fileURLToPath(new URL('..', import.meta.url));
 const temporaryRoot = join(project, 'src-tauri/target');
+const gitIntegrationTimeout = 20_000;
 const workspaces = [];
 const workflow = YAML.parse(
   readFileSync(join(project, '.github/workflows/prepare-release.yml'), 'utf8')
 );
 const commitStep = workflow.jobs.prepare.steps.find(
-  (step) => step.name === 'commit, tag & push'
+  (step) => step.name === 'commit and publish tag after CI'
 ).run;
 
 function command(cwd, args, version = '1.2.4') {
-  return spawnSync(args[0], args.slice(1), {
+  const result = spawnSync(args[0], args.slice(1), {
     cwd,
+    timeout: 10_000,
     encoding: 'utf8',
     env: {
       ...process.env,
       TMPDIR: cwd,
+      PATH: join(cwd, '..', 'bin') + ':' + process.env.PATH,
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_TERMINAL_PROMPT: '0',
       VERSION: version,
     },
   });
+  if (result.error) throw result.error;
+  if (result.signal) throw new Error(`${args.join(' ')} stopped by ${result.signal}`);
+  return result;
 }
 
 function succeeds(cwd, args, version) {
@@ -43,7 +49,13 @@ function fixture(version = '1.2.3') {
   const repository = join(root, 'repository');
   mkdirSync(join(repository, 'scripts'), { recursive: true });
   mkdirSync(join(repository, 'src-tauri'));
-  for (const script of ['release.sh', 'check-versions.sh', 'version-utils.sh']) {
+  for (const script of [
+    'release.sh',
+    'check-versions.sh',
+    'version-utils.sh',
+    'push-release.sh',
+    'require-ci.sh',
+  ]) {
     cpSync(join(project, 'scripts', script), join(repository, 'scripts', script));
   }
   for (const file of ['package.json', 'src-tauri/tauri.conf.json']) {
@@ -74,6 +86,20 @@ function fixture(version = '1.2.3') {
 }
 
 function remoteFor(root, repository) {
+  mkdirSync(join(root, 'bin'));
+  writeFileSync(
+    join(root, 'bin', 'gh'),
+    `#!/usr/bin/env bash
+set -eu
+[[ "$1" == api && "$2" == *"/actions/workflows/ci.yml/runs?event=push&head_sha=$(git rev-parse HEAD)" ]]
+if [[ -f ../ci.json ]]; then
+  cat ../ci.json
+else
+  echo '{"workflow_runs":[{"id":1,"event":"push","head_sha":"'"$(git rev-parse HEAD)"'","head_branch":"main","repository":{"full_name":"test/repo"},"head_repository":{"full_name":"test/repo"},"status":"completed","conclusion":"success","html_url":"https://example.invalid/run"}]}'
+fi
+`,
+    { mode: 0o755 }
+  );
   const remote = join(root, 'remote.git');
   succeeds(root, ['git', 'init', '--bare', remote]);
   succeeds(repository, ['git', 'remote', 'add', 'origin', remote]);
@@ -143,9 +169,9 @@ test('prepare pushes one release commit and tag without staging unrelated files'
   expect(succeeds(repository, ['git', 'status', '--porcelain'])).toBe('?? unrelated.txt');
   expect(command(repository, ['bash', 'scripts/release.sh', '1.2.4']).status).not.toBe(0);
   expect(workflow.concurrency).toEqual({ group: 'prepare-release', 'cancel-in-progress': false });
-});
+}, gitIntegrationTimeout);
 
-test('a competing remote tag rejects the entire atomic push', () => {
+test('a competing remote tag prevents the release commit from being pushed', () => {
   const { root, repository } = fixture();
   const remote = remoteFor(root, repository);
   const original = succeeds(remote, ['git', 'rev-parse', 'refs/heads/main']);
@@ -155,3 +181,56 @@ test('a competing remote tag rejects the entire atomic push', () => {
   expect(succeeds(remote, ['git', 'rev-parse', 'refs/heads/main'])).toBe(original);
   expect(succeeds(remote, ['git', 'rev-parse', 'refs/tags/v1.2.4'])).toBe(original);
 });
+
+function reportCI(root, sha, change) {
+  const run = {
+    id: 2,
+    event: 'push',
+    head_sha: sha,
+    head_branch: 'main',
+    repository: { full_name: 'test/repo' },
+    head_repository: { full_name: 'test/repo' },
+    status: 'completed',
+    conclusion: 'success',
+    html_url: 'https://example.invalid/run',
+    ...change,
+  };
+  writeFileSync(join(root, 'ci.json'), JSON.stringify({ workflow_runs: [run] }));
+}
+
+test('release requires completed push CI for the exact commit and a trusted branch', () => {
+  const { root, repository } = fixture();
+  remoteFor(root, repository);
+  const sha = succeeds(repository, ['git', 'rev-parse', 'HEAD']);
+  for (const change of [
+    { head_sha: 'different' },
+    { event: 'pull_request' },
+    { head_branch: 'feature' },
+    { head_repository: { full_name: 'fork/repo' } },
+    { status: 'in_progress', conclusion: null },
+  ]) {
+    reportCI(root, sha, change);
+    expect(command(repository, ['bash', 'scripts/require-ci.sh', sha]).status).toBe(1);
+  }
+});
+
+for (const conclusion of ['failure', 'cancelled']) {
+  test(`CI ${conclusion} blocks the tag until this commit passes`, () => {
+    const { root, repository } = fixture();
+    const remote = remoteFor(root, repository);
+    succeeds(repository, ['bash', 'scripts/release.sh', '1.2.4']);
+    succeeds(repository, ['git', 'commit', '-am', 'release']);
+    const sha = succeeds(repository, ['git', 'rev-parse', 'HEAD']);
+    reportCI(root, sha, { conclusion });
+    const push = ['bash', 'scripts/push-release.sh', '1.2.4'];
+    const rejected = command(repository, push);
+    expect(rejected.status).toBe(1);
+    expect(rejected.stdout).toContain(`CI ${conclusion}`);
+    expect(succeeds(remote, ['git', 'rev-parse', 'refs/heads/main'])).toBe(sha);
+    expect(succeeds(remote, ['git', 'tag'])).toBe('');
+    expect(succeeds(repository, ['git', 'tag'])).toBe('');
+    reportCI(root, sha, { conclusion: 'success' });
+    succeeds(repository, push);
+    expect(succeeds(remote, ['git', 'rev-parse', 'refs/tags/v1.2.4'])).toBe(sha);
+  }, gitIntegrationTimeout);
+}

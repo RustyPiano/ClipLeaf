@@ -12,7 +12,6 @@ if [ "$#" -ne 1 ]; then
 fi
 validate_version "$VERSION"
 require_unused_release_tag "$VERSION"
-BRANCH=$(git symbolic-ref --short HEAD)
 
 sedi() { if sed --version >/dev/null 2>&1; then sed -i "$@"; else sed -i '' "$@"; fi; }
 
@@ -77,5 +76,4 @@ echo "Done. Next:"
 echo "  1. edit $NOTES"
 echo "  2. git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock README.md README_ZH.md $NOTES"
 echo "     git commit -m \"release: v${VERSION}\""
-echo "  3. git tag v${VERSION}"
-echo "     git push --atomic origin HEAD:$BRANCH refs/tags/v${VERSION}"
+echo "  3. bash scripts/push-release.sh ${VERSION}"

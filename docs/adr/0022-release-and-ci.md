@@ -7,7 +7,7 @@
 ### 测试版通道
 
 - 测试版 `X.Y.Z-beta.N`（N 从 1 起，无前导零）和正式版 `X.Y.Z` 共用 `app.clipleaf.desktop` 和数据目录。用户手动安装测试版后，应用按当前版本选择更新地址，无需另存通道选项。版本按 SemVer 排序，`beta.2` 早于 `beta.10`，同版本的正式版排在所有测试版之后。转正后自动回到正式版通道。
-- GitHub 的 `releases/latest` 不包含预发布版本。测试版只读固定预发布 Release `beta-channel` 的 `latest.json`，这样可以沿用 GitHub 托管和现有验签流程，无需新增服务或在客户端枚举版本。安装包仍在各自的版本标签下。正式版沿用配置中的地址。
+- GitHub 的 `releases/latest` 不包含预发布版本。测试版读取 `beta-channel`，正式版读取 `releases/latest`。检查失败时改读官网镜像对应通道的清单。清单保留 GitHub 直链，客户端只将本仓库、同一版本的安装包映射到镜像。镜像下载发生网络错误时改用原链接，验签失败立即终止。
 - 测试版和正式版公开后，`beta-channel.yml` 串行执行，用该标签下的脚本校验公开附件、直链、签名和公钥。公钥与更早的最近一个公开正式版比较。只有版本更高才替换频道清单，避免重跑或旧版修复导致回退。测试版不更新 Homebrew、官网和 README 下载文件名。
 - 测试版 Windows 只提供 NSIS，因为 MSI 不接受带字母的预发布号。Linux 只提供 AppImage，因为 deb 和 rpm 会把这种带连字符的测试版排在同版本正式版之后。macOS 仍提供两个架构的 DMG 和更新包。
 - Preview 和 QA 使用独立标识，保留检查请求，版本比较始终返回 false。`3.0.0-preview` 低于 `3.0.0`，按默认规则更新会把预览包替换为正式包，破坏数据隔离。
@@ -22,7 +22,7 @@
 - `releaseName` 只用版本号，保持 Tauri updater 兼容。
 - 草稿 Release 由 `draft-release` 作业在打包前创建一次（重跑时复用已有草稿，同一标签存在多个草稿则失败），四个打包作业通过 `releaseId` 上传到同一草稿。各作业各自用 `tagName` 查找或创建草稿时，几乎同时完成的作业会各建一个草稿（v2.5.1 出现过），附件和 `latest.json` 被拆散。
 - Prepare Release 用 `RELEASE_PAT` 推送：内置 `GITHUB_TOKEN` 推送的标签不会触发 Release 工作流。没有 PAT 时在修改仓库前停止。发布说明必须事先提交，工作流不生成模板，避免发出空说明。
-- Release 工作流里 `quality`（调用 CI）与打包并行，不再串行等待。打包只上传到草稿，`verify-release` 同时依赖 `quality` 和打包，检查没通过时草稿不会被标记为可发布。
+- 发布脚本等待版本提交通过分支 CI 后推送标签。检查失败时可以继续修复同一版本。Release 只接受本仓库 `main` 或 `3.0` 上同一提交的成功推送检查，避免重复运行 CI。四个打包任务完成后，`verify-release` 统一校验草稿产物。
 - Windows 的两个窗口使用 `src-tauri/capabilities/default.json` 声明权限。Tauri 打包时按静态权限清单裁剪插件命令。如需从前端新增插件调用，应在对应窗口的权限清单中声明。应用自己的 IPC 命令由 `invoke_handler` 注册。Windows 发布与缓存预热使用 16 个代码生成单元，关闭 LTO，用 LLVM 的 `lld-link` 链接，保留 `opt-level = "z"`。MSI 和 NSIS 压缩前端资源，更新器使用系统 Schannel。[同机冷构建实验](https://github.com/RustyPiano/ClipLeaf/actions/runs/47469815096)记录了两种安装包的大小和 Cargo 计时。
 - Windows 构建输入推送到 `main` 后，独立的 Windows package 工作流生成 MSI 和 NSIS，按完整提交 SHA 保存 14 天。`scripts/windows-package.py` 查找成功工作流的工件，未命中时等待已有作业或通过 Release cache 请求打包。`--verify` 在内存中核对 GitHub 归档摘要、清单中的提交和两个文件的 SHA-256。正式版继续从发布工作流签名和验签。
 - `preview-package.yml` 在两个系统上都关闭 LTO，使用 16 个代码生成单元，包体积比正式版大。macOS 和 Linux 发布保留 fat LTO 和单个代码生成单元。此前本机的 ThinLTO 实验使构建时间减半，可执行文件从 6.3 MB 增至 8.7 MB，gzip 后从 3.5 MB 增至 4.4 MB。

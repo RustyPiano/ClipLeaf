@@ -6,7 +6,6 @@ on:
       - main
       - '3.0'
   pull_request:
-  workflow_call:
 
 permissions:
   contents: read
@@ -16,8 +15,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   versions:
@@ -55,7 +54,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
@@ -97,7 +96,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
@@ -116,7 +115,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
@@ -164,7 +163,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
@@ -198,7 +197,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile

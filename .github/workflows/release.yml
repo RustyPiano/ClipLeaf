@@ -16,8 +16,16 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+
+      - name: require successful branch CI for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/require-ci.sh "$(git rev-parse HEAD)"
 
       - name: manifest versions match the tag
         run: bash scripts/check-versions.sh "$GITHUB_REF_NAME"
@@ -35,10 +43,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/verify-release.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --check-key-only
-
-  quality:
-    needs: preflight
-    uses: ./.github/workflows/ci.yml
 
   draft-release:
     needs: preflight
@@ -186,7 +190,7 @@ jobs:
             src-tauri/target/release/bundle/rpm/*.rpm
 
   verify-release:
-    needs: [publish-tauri, quality]
+    needs: publish-tauri
     runs-on: ubuntu-latest
     permissions:
       contents: write
