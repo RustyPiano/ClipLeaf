@@ -1,4 +1,5 @@
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -9,6 +10,8 @@ import sys
 import time
 from urllib.parse import quote
 from zipfile import ZipFile
+
+from release_formats import platform_formats
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "RustyPiano/ClipLeaf")
 PACKAGE = ".github/workflows/windows-package.yml"
@@ -67,12 +70,24 @@ def verify(item, sha):
                                    f"repos/{REPO}/actions/artifacts/{item['id']}/zip"])
     if "sha256:" + hashlib.sha256(data).hexdigest() != item["digest"]:
         raise SystemExit("GitHub 工件校验失败。")
+    source = api(f"contents/src-tauri/tauri.conf.json?ref={sha}")
+    config = json.loads(base64.b64decode(source["content"]))
+    verify_archive(data, sha, config)
+
+
+def verify_archive(data, sha, config):
+    _, patterns, defaults = platform_formats(config)
+    expected = defaults["windows-x86_64"]
     with ZipFile(io.BytesIO(data)) as archive:
         manifest = json.loads(archive.read("manifest.json").decode("utf-8-sig"))
         files = manifest["files"]
-        if (manifest["source"] != sha or sorted(f["name"].rsplit(".", 1)[-1] for f in files) != ["exe", "msi"]
-                or sorted(archive.namelist()) != sorted(["manifest.json"] + [f["name"] for f in files])):
+        names = [f["name"] for f in files]
+        if (manifest["source"] != sha or len(names) != len(expected)
+                or sorted(archive.namelist()) != sorted(["manifest.json"] + names)):
             raise SystemExit("提交或安装包清单不匹配。")
+        for platform in expected:
+            if not any(re.fullmatch(patterns[platform], name) for name in names):
+                raise SystemExit(f"缺少 {config['version']} 的 {platform} 安装包。")
         for f in files:
             payload = archive.read(f["name"])
             if len(payload) != f["size"] or hashlib.sha256(payload).hexdigest() != f["sha256"].lower():
@@ -82,7 +97,7 @@ def verify(item, sha):
 def main():
     parser = argparse.ArgumentParser(description="获取指定远端分支或标签的 Windows 测试安装包。")
     parser.add_argument("ref", nargs="?", default="main")
-    parser.add_argument("--verify", action="store_true", help="在内存中下载并校验两个安装包")
+    parser.add_argument("--verify", action="store_true", help="在内存中下载并校验安装包，正式版还会校验 MSI")
     parser.add_argument("--lookup-sha", help=argparse.SUPPRESS)
     args = parser.parse_args()
     sha = args.lookup_sha or api("commits/" + quote(args.ref, safe=""))["sha"]
