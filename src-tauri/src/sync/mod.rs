@@ -6,7 +6,7 @@ pub(crate) mod machine;
 mod net;
 mod pacing;
 mod pairing;
-pub(crate) use pairing::phone_relay;
+pub(crate) use pairing::phone_relays;
 pub mod ranges;
 mod transfer;
 mod types;

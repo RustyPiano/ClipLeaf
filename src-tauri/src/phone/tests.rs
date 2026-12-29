@@ -256,16 +256,41 @@ fn history_downloads_and_output() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn qr_uses_the_first_online_relay_without_waiting_for_slow_probes() -> Result<()> {
+    let relays = crate::sync::phone_relays().map_err(anyhow::Error::msg)?;
+    let start = tokio::time::Instant::now();
+    let (_, primary) = first_online(|relay| {
+        assert_eq!(relay, relays[0]);
+        async { Ok(()) }
+    })
+    .await?;
+    assert_eq!(primary, relays[0]);
+    assert_eq!(start.elapsed(), Duration::ZERO);
+
+    let (endpoint, chosen) = first_online(|relay| async {
+        if relay != relays[2] {
+            std::future::pending::<()>().await;
+        }
+        Ok(relay)
+    })
+    .await?;
+    assert_eq!(endpoint, chosen);
+    assert_eq!(chosen, relays[2]);
+    assert_eq!(start.elapsed(), PRIMARY_RELAY_HEAD_START);
+    assert!(first_online(|_| std::future::pending::<Result<()>>())
+        .await
+        .is_err());
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore]
 async fn phone_test_host() -> Result<()> {
     let root = std::env::var("PHONE_DOWNLOADS")?;
     let store = history(Path::new(&root));
     let output = Arc::new(crate::photos::FileOutput::new(root.into()));
-    let relay = crate::sync::phone_relay()
-        .await
-        .map_err(anyhow::Error::msg)?;
-    let server = Server::start(store, "Phone Test Computer".into(), relay).await?;
+    let server = Server::start(store, "Phone Test Computer".into()).await?;
     println!("host {}", json!({"url":server.status().url}));
     let (tx, mut commands) = tokio::sync::mpsc::channel(8);
     std::thread::spawn(move || {

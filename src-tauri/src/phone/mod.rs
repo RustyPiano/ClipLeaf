@@ -10,6 +10,7 @@ use crate::AppState;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use content::History;
 use data_encoding::BASE64URL_NOPAD;
+use futures_util::future::select_ok;
 use iroh::{
     endpoint::{presets, Connection, ConnectionError, QuicTransportConfig},
     Endpoint, RelayMode, RelayUrl,
@@ -31,6 +32,7 @@ use ts_rs::TS;
 
 const IDLE: Duration = Duration::from_secs(3600);
 const CLOSING_GRACE: Duration = Duration::from_secs(10);
+const PRIMARY_RELAY_HEAD_START: Duration = Duration::from_millis(500);
 
 pub(crate) fn is_phone_name(name: &str) -> bool {
     matches!(name, "iPhone" | "iPad" | "Android" | "手机" | "Phone")
@@ -161,23 +163,57 @@ struct Server {
     direct: watch::Sender<u64>,
 }
 
+async fn first_online<T, F>(connect: impl Fn(RelayUrl) -> F) -> Result<(T, RelayUrl)>
+where
+    F: std::future::Future<Output = Result<T>>,
+{
+    let relays = crate::sync::phone_relays().map_err(anyhow::Error::msg)?;
+    let attempts = relays.into_iter().enumerate().map(|(index, relay)| {
+        let connect = &connect;
+        Box::pin(async move {
+            if index != 0 {
+                tokio::time::sleep(PRIMARY_RELAY_HEAD_START).await;
+            }
+            let endpoint = connect(relay.clone()).await?;
+            anyhow::Ok((endpoint, relay))
+        })
+    });
+    let (ready, _) = timeout(Duration::from_secs(8), select_ok(attempts))
+        .await
+        .context("Phone relay connection timed out")??;
+    Ok(ready)
+}
+
+async fn phone_endpoint(relay: RelayUrl) -> Result<Endpoint> {
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .clear_ip_transports()
+        .relay_mode(RelayMode::custom([relay]))
+        .alpns(vec![ALPN.to_vec()])
+        .transport_config(
+            QuicTransportConfig::builder()
+                .send_window(256 * 1024)
+                .build(),
+        )
+        .bind()
+        .await?;
+    endpoint.online().await;
+    Ok(endpoint)
+}
+
 impl Server {
-    async fn start(history: History, computer: String, relay: RelayUrl) -> Result<Arc<Self>> {
+    async fn start(history: History, computer: String) -> Result<Arc<Self>> {
+        let started = std::time::Instant::now();
+        let (endpoint, relay) = first_online(phone_endpoint).await.inspect_err(|e| {
+            log::warn!(
+                "Phone relay connection failed after {:?}: {e}",
+                started.elapsed()
+            );
+        })?;
+        log::info!("Phone relay {relay} online after {:?}", started.elapsed());
         let mut address = url::Url::from(relay.clone());
         if let Some(domain) = relay.domain().and_then(|s| s.strip_suffix('.')) {
             address.set_host(Some(domain))?;
         }
-        let endpoint = Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::custom([relay]))
-            .alpns(vec![ALPN.to_vec()])
-            .transport_config(
-                QuicTransportConfig::builder()
-                    .send_window(256 * 1024)
-                    .build(),
-            )
-            .bind()
-            .await?;
-        timeout(Duration::from_secs(15), endpoint.online()).await?;
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|e| anyhow!("{e}"))?;
         let hash = Invite::encode(endpoint.id(), address.as_str(), &random);
@@ -483,15 +519,12 @@ impl Service {
             crate::sync::machine::name().map_err(anyhow::Error::msg)
         })
         .await??;
-        let relay = crate::sync::phone_relay()
-            .await
-            .map_err(anyhow::Error::msg)?;
         let history = History {
             app: Some(app.clone()),
             db,
             downloads: dirs::download_dir(),
         };
-        let server = Server::start(history, computer, relay).await?;
+        let server = Server::start(history, computer).await?;
         *self.server.lock().unwrap() = Arc::downgrade(&server);
         if !enabled() {
             server.stop(ENDED, false);
