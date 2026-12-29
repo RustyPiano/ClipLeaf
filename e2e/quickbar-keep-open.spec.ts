@@ -38,11 +38,21 @@ test.describe('Keep open', () => {
 
   test('pin, drag regions, unpin and action search', async ({ page }) => {
     const header = page.locator('.qb-header');
+    const filters = page.locator('.qb-filter-bar');
     const previewHeader = page.locator('.qb-preview header');
     const drag = 'start_quickbar_drag';
     const search = page.getByRole('combobox');
-    await expect(header).toHaveCSS('cursor', 'grab');
-    await expect(search).not.toHaveCSS('cursor', 'grab');
+    for (const element of [
+      header,
+      filters,
+      previewHeader,
+      header.getByRole('button', { name: 'Settings', exact: true }),
+      header.getByRole('button', { name: 'Toggle preview' }),
+      filters.getByRole('button', { name: /^Favorites/ }),
+    ]) {
+      await expect(element).toHaveCSS('cursor', 'default');
+    }
+    await expect(search).toHaveCSS('cursor', /^(auto|text)$/);
     await search.click();
     await header.click({ button: 'right', position: { x: 24, y: 3 } });
     expect(await calls(page, drag)).toHaveLength(0);
@@ -61,7 +71,7 @@ test.describe('Keep open', () => {
       'aria-pressed',
       'false'
     );
-    await dragHeader(page.locator('.qb-filter-bar'), 4, 16);
+    await dragHeader(filters, 4, 16);
     expect(await calls(page, drag)).toHaveLength(5);
     expect(await calls(page, 'hide_quickbar', 'reset_quickbar_position')).toEqual([]);
     await search.press('Control+k');
