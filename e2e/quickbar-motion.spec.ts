@@ -213,7 +213,8 @@ test('scrolling down never moves the list back up', async ({ page }) => {
 for (const trigger of ['More', 'Right click']) {
   test(trigger + ' opens and closes actions and switches submenus', async ({ page }) => {
     const targets = {
-      menu: '[data-actions-menu]',
+      menu: '#menu-entries',
+      header: '.qb-body > main > .qb-header',
       list: '#clipboard-results',
       preview: '.qb-body > aside [data-select-text]',
       star: '.qb-body > aside header .preview-icon-btn',
@@ -223,7 +224,9 @@ for (const trigger of ['More', 'Right click']) {
         ? page.locator(footer.more).click()
         : page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' })
     );
-    expectMotion(opening, { menu: 'smooth', list: 'smooth', preview: 'still', star: 'smooth' });
+    const modes = { menu: 'smooth', header: 'smooth', list: 'smooth', star: 'smooth' } as const;
+    expectMotion(opening, { ...modes, preview: 'still' });
+    expect(opening.frames[10].menu.opacity).toBeGreaterThan(0.25);
     const cursor = { highlight: '#menu-entries .indicator' };
     const move = await record(page, cursor, () => page.keyboard.press('ArrowDown'));
     expectMotion(move, { highlight: 'smooth' });
@@ -235,7 +238,7 @@ for (const trigger of ['More', 'Right click']) {
     expectMotion(back, { items: 'still', first: 'instant' });
     await expect(page.locator('#action-transform')).toBeVisible();
     const closing = await record(page, targets, () => page.keyboard.press('Escape'));
-    expectMotion(closing, { menu: 'smooth', list: 'smooth', preview: 'still', star: 'smooth' });
+    expectMotion(closing, { ...modes, preview: 'still' });
     await expect(page.locator(targets.menu)).toHaveCount(0);
   });
 }
@@ -244,12 +247,59 @@ test('actions fade the preview in and out when it is hidden', async ({ page }) =
   await page.getByRole('button', { name: 'Toggle preview' }).click();
   await waitForMotion(page);
   await expect(page.locator('.qb-body > aside')).toHaveCount(0);
-  const targets = { menu: '[data-actions-menu]', preview: '.qb-body > aside' };
+  const targets = {
+    menu: '#menu-entries',
+    preview: '.qb-body > aside',
+    button: '[data-actions-menu] .qb-go',
+  };
   const opening = await record(page, targets, () => page.keyboard.press('ControlOrMeta+k'));
-  expectMotion(opening, { menu: 'smooth', preview: 'smooth' });
+  expectMotion(opening, { menu: 'smooth', preview: 'smooth', button: 'smooth' });
   const closing = await record(page, targets, () => page.keyboard.press('Escape'));
-  expectMotion(closing, { menu: 'smooth', preview: 'smooth' });
+  expectMotion(closing, { menu: 'smooth', preview: 'smooth', button: 'smooth' });
   await expect(page.locator(targets.preview)).toHaveCount(0);
+});
+
+test('the main button stays put while actions open and close', async ({ page }) => {
+  const button = page.locator('.qb-body > aside [data-tip].qb-go');
+  await expect(button).toContainText('Paste');
+  const before = (await button.boundingBox())!;
+  const label = await button.innerText();
+  await page.keyboard.press('ControlOrMeta+k');
+  const inMenu = page.locator('[data-actions-menu] .qb-go');
+  expect(await inMenu.innerText()).toBe(label);
+  expect(await inMenu.boundingBox()).toEqual(before);
+  await expect(button).toBeHidden();
+  await page.keyboard.press('ArrowDown');
+  await expect(inMenu).toContainText('Copy');
+  await waitForMotion(page);
+  const buttons = {
+    list: '.qb-body > aside [data-tip].qb-go',
+    menu: '[data-actions-menu] .qb-go',
+  };
+  const closing = await record(page, buttons, () => page.keyboard.press('Escape'));
+  for (const { list, menu } of closing.frames) expect(list.opacity + menu.opacity).toBe(1);
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.locator('#action-transform').click();
+  await expect(page.locator('[data-result]')).toBeVisible();
+  await waitForMotion(page);
+  const leaving = await record(page, buttons, () => page.keyboard.press('ControlOrMeta+k'));
+  for (const { list, menu } of leaving.frames) expect(list.opacity + menu.opacity).toBe(1);
+  await expect(inMenu).toBeHidden();
+  await expect(button).toBeVisible();
+});
+
+test('the copied check appears at once and fades back', async ({ page }) => {
+  await page.locator('#clip-item-clip-4').hover();
+  const file = page.locator('.qb-body > aside li').first();
+  await expect(file).toContainText('report.pdf');
+  await file.hover();
+  await waitForMotion(page);
+  const button = file.locator('.preview-icon-btn').first();
+  const film = await record(page, { check: '.qb-body > aside li .lucide-check' }, () =>
+    button.click()
+  );
+  expectMotion(film, { check: 'instant' });
 });
 
 test('file buttons in the preview respond to hover instantly', async ({ page }) => {
@@ -447,7 +497,7 @@ test.describe('Motion continuity', () => {
         toggle.click()
       );
       await expect(toggle).toHaveAttribute('aria-pressed', String(open));
-      expectMotion(film, open ? { list: 'smooth', pane: 'smooth' } : { list: 'smooth' });
+      expectMotion(film, { list: 'smooth', pane: 'smooth' });
       await expect(page.locator('.qb-body')).not.toHaveClass(/resizing/);
       const start = film.frames[0].list;
       const end = film.frames.at(-1)!.list;

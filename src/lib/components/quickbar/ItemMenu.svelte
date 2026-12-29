@@ -15,11 +15,12 @@
   import { matchesAction, type MenuEntry } from '$lib/actions';
   import ActionResult from './ActionResult.svelte';
   import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
-  import { motionDuration } from '$lib/motion';
+  import { fade, motionDuration } from '$lib/motion';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { selectionOutput } from '$lib/stores/selection-output.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { growButton } from './grow-button';
   import { userError } from '$lib/utils/user-error';
   import { i18n } from '$lib/i18n';
@@ -29,6 +30,8 @@
     item,
     selected,
     narrow,
+    showPreview,
+    pasteTarget,
     close: dismiss,
     copySelection,
     host,
@@ -36,6 +39,8 @@
     item: ClipItem;
     selected: ClipItem[];
     narrow: boolean;
+    showPreview: boolean;
+    pasteTarget: string | null;
     close: () => void;
     copySelection: () => void;
     host: ActionHost;
@@ -213,12 +218,26 @@
     return () => clearTimeout(hoverTimer);
   });
 
+  const appName = $derived(!multi && active?.id === 'paste' ? pasteTarget : null);
+  const appIcon = $derived(appName && appIconStore.get(appName));
+
+  function stay(node: HTMLElement) {
+    return { duration: motionDuration(node.inert ? 'fast' : 'base') };
+  }
+
   function side(node: HTMLElement) {
     return {
-      duration: motionDuration(node.inert ? 'base' : 'slow'),
-      css: (t: number) =>
-        `opacity:${Math.min(Math.max(t * 2 - 0.7, 0), 1)};translate:${22 * (1 - t) ** 3}px 0`,
+      ...stay(node),
+      css: (t: number) => {
+        const x = 22 * (1 - t) ** 3;
+        const opacity = node.inert ? Math.max(t * 1.5 - 0.5, 0) : Math.min(t * 1.5, 1);
+        return `opacity:${opacity};translate:${x}px 0;clip-path:inset(0 ${x}px 0 0)`;
+      },
     };
+  }
+
+  function pane(node: HTMLElement) {
+    return showPreview ? { duration: 0 } : fade(node, { speed: 'fast' });
   }
 
   function filter() {
@@ -261,7 +280,7 @@
       if (layer.inert || !row.matches(':hover')) return;
       selectedId = entry.id;
     };
-    if (event.movementX > 0 && event.movementX >= Math.abs(event.movementY) * 0.3)
+    if (event.movementX > 0 && event.movementX >= Math.abs(event.movementY) * 0.7)
       hoverTimer = setTimeout(choose, 140);
     else choose();
   }
@@ -396,9 +415,9 @@
   class:split={!narrow}
   onoutrostart={() => layer.inert && hide()}
   onintrostart={restore}
-  transition:side
+  transition:stay
 >
-  <div class="flex min-h-0 flex-col bg-[var(--qb-surface)]">
+  <div transition:side class="flex min-h-0 flex-col bg-[var(--qb-surface)]">
     <div class="flex h-[54px] shrink-0 items-center gap-2 px-3 pt-1">
       <button
         type="button"
@@ -492,7 +511,12 @@
     </div>
   </div>
   {#if !narrow}
-    <aside class="qb-preview flex min-w-0 flex-col overflow-hidden" class:through={!result}>
+    <aside
+      transition:pane|global
+      class="qb-preview flex min-w-0 flex-col overflow-hidden"
+      class:through={!result}
+      class:in-place={showPreview}
+    >
       {#if result}
         {#key result.id + subjectKey}
           <ActionResult
@@ -510,10 +534,13 @@
           <button
             type="button"
             class="qb-go ml-auto"
+            class:single={!multi}
             {@attach growButton}
             onclick={() => activate(active)}
           >
-            <span>{active.label}</span><kbd>{shortcutLabel('Enter')}</kbd>
+            {#if appIcon}<img src={appIcon} alt="" width="18" height="18" />{/if}
+            <span>{appName ? i18n.format(labels.pasteTo, { app: appName }) : active.label}</span>
+            <kbd>{shortcutLabel('Enter')}</kbd>
           </button>
         </footer>
       {/if}
@@ -525,6 +552,13 @@
   .through {
     background: none;
     box-shadow: -0.5px 0 0 var(--border);
+  }
+  .single {
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  .in-place:global([inert]) {
+    visibility: hidden;
   }
   .op {
     position: relative;

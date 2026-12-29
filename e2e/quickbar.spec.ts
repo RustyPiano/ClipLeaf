@@ -1910,6 +1910,28 @@ for (const [dwell, expected] of [
   });
 }
 
+test('hover follows a downward stroke that drifts toward the preview', async ({ page }) => {
+  const first = (await page.locator('#clip-item-clip-0').boundingBox())!;
+  await page.mouse.move(first.x + 80, first.y + 10);
+  await page.mouse.move(first.x + 80, first.y + 20);
+  await page.mouse.move(first.x + 160, first.y + 220, { steps: 40 });
+  const row = page.locator('.clip-row:hover');
+  await expect(row).not.toHaveId('clip-item-clip-0');
+  await expect(row).toHaveAttribute('data-active', 'true', { timeout: 100 });
+});
+
+test('keys typed right after Escape are not blocked', async ({ page }) => {
+  const prevented = await page.evaluate(() => {
+    const input = document.querySelector('#quickbar-search')!;
+    const press = (key: string) =>
+      !input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    press('Escape');
+    return press('a');
+  });
+  expect(prevented).toBe(false);
+  await expect.poll(() => calls(page, 'hide_quickbar')).toHaveLength(1);
+});
+
 test('multi-select body toggles and preview submits the entire selection', async ({ page }) => {
   await page.locator('#clip-item-clip-1 .clip-glyph').click();
   await page.locator('#clip-item-clip-2 .clip-hit').click();

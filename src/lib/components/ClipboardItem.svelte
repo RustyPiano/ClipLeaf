@@ -637,7 +637,7 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={takeAlternate}
         >
-          <SwapLabel value={copied}>
+          <SwapLabel value={copied} instant={copied}>
             {#if !clipboardStore.autoPaste}
               <ClipboardPaste class="h-4 w-4" />
             {:else if copied}

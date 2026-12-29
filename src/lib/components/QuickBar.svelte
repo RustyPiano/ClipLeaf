@@ -663,8 +663,8 @@
   });
 
   function previewFade(node: HTMLElement) {
-    const covering = narrow || (!showPreview && !resizing);
-    return covering && quickbarOpen ? fade(node, { speed: 'fast' }) : { duration: 0 };
+    if (!quickbarOpen || (showPreview && !narrow)) return { duration: 0 };
+    return fade(node, { speed: resizing ? 'base' : 'fast' });
   }
 
   function finishResize(body: HTMLElement) {
@@ -887,28 +887,9 @@
     }
   }
 
-  let closing = $state.raw<Animation>();
-
-  async function dismiss() {
-    if (closing) return;
+  function dismiss() {
     if (practice.open) return practice.close();
-    if (!prefersReducedMotion.current) {
-      const opacity = getComputedStyle(quickbar).opacity;
-      openAnimation?.cancel();
-      closing = quickbar.animate([{ opacity }, { opacity: 0 }], {
-        duration: motionDuration('fast'),
-        easing: 'ease-in',
-        fill: 'forwards',
-      });
-      const finished = await closing.finished.then(
-        () => true,
-        () => false
-      );
-      if (!finished) return;
-    }
-    await clipboardStore.hideQuickbar();
-    closing?.cancel();
-    closing = undefined;
+    void clipboardStore.hideQuickbar();
   }
 
   function handleEscape() {
@@ -922,7 +903,7 @@
       void clipboardStore.clearSearch();
       focusSearch();
     } else if (clipboardStore.hasFilter || selectionStore.panel === 'pinned') resetPanel('recent');
-    else void dismiss();
+    else dismiss();
   }
 
   let holdId = $state(0);
@@ -961,7 +942,6 @@
   }
 
   function handleKey(event: KeyboardEvent) {
-    if (closing) return event.preventDefault();
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return cancelHold();
     const { key, repeat, altKey, shiftKey } = event;
     if (!listActive) {
@@ -1287,8 +1267,6 @@
         (event) => {
           captureFailed = event.payload.captureFailed;
           cancelHold();
-          closing?.cancel();
-          closing = undefined;
           const opening = !quickbarOpen;
           pauseMotion(false);
           if (opening) {
@@ -1356,8 +1334,6 @@
         dismissSequence?.();
         dismissSequence = undefined;
         cancelHold();
-        closing?.cancel();
-        closing = undefined;
         practice.close();
         clipboardStore.quickbarOpen = false;
         settingsReturnFocus = null;
@@ -1421,7 +1397,7 @@
 <div
   bind:this={quickbar}
   style:opacity={quickbarOpen || isMac ? undefined : 0}
-  inert={editorOpen || !!closing}
+  inert={editorOpen}
   role="presentation"
   onpointerenter={hover.pointerEnter}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
@@ -1745,6 +1721,8 @@
           {copySelection}
           {host}
           {narrow}
+          {showPreview}
+          {pasteTarget}
         />
       </div>
     {/if}

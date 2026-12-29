@@ -64,7 +64,7 @@ export function createQuickbarHover(
       armed = { index, scrollTop };
       select(index);
     };
-    if (showPreview && directionX > 0 && directionX >= Math.abs(directionY) * 0.3) {
+    if (showPreview && directionX > 0 && directionX >= Math.abs(directionY) * 0.7) {
       hoverTimer = setTimeout(() => {
         if (list.scrollTop === scrollTop && row.matches(':hover')) choose();
       }, 140);

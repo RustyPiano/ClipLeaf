@@ -1170,6 +1170,7 @@
             >
               <SwapLabel
                 value={!clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
+                instant={copied === 'item'}
                 class="gap-1"
               >
                 {#if !clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
@@ -1193,6 +1194,7 @@
               {#if clipboardStore.keepOpen}
                 <SwapLabel
                   value={clipActions.feedback}
+                  instant={!!clipActions.feedback}
                   reserve={[primary === t.copied ? t.copy : primary, t.copied]}
                 >
                   <span>{clipActions.feedback || primary}</span>

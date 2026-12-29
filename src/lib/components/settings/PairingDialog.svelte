@@ -398,14 +398,14 @@
             {#if code && !expired}
               <span class="inline-flex" in:fade>
                 <Button size="sm" onclick={copyCode} class="gap-1.5 rounded-lg">
-                  <SwapLabel value={copied}>
+                  <SwapLabel value={copied} instant={copied}>
                     {#if copied}
                       <Check class="h-3.5 w-3.5" aria-hidden="true" />
                     {:else}
                       <Copy class="h-3.5 w-3.5" aria-hidden="true" />
                     {/if}
                   </SwapLabel>
-                  <SwapLabel value={copied} reserve={[t.copied, t.copy]}>
+                  <SwapLabel value={copied} instant={copied} reserve={[t.copied, t.copy]}>
                     {copied ? t.copied : t.copy}
                   </SwapLabel>
                 </Button>

@@ -44,7 +44,7 @@
         onmousedown={(event) => event.preventDefault()}
         onclick={() => onCopy(value, label)}
       >
-        <SwapLabel value={copied === label}>
+        <SwapLabel value={copied === label} instant={copied === label}>
           {#if copied === label}<Check size={15} />{:else}<Copy size={15} />{/if}
         </SwapLabel>
       </button>
