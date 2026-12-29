@@ -6,7 +6,7 @@
 
 **Free, open-source clipboard manager for macOS, Windows, and Linux.**
 
-Share between computers and your phone · Copy and search text in images · Paste clean text · Search thousands of clips instantly
+Share clips across devices · Copy and search text in images · Paste plain text · Search by app or date
 
 [![Latest release](https://img.shields.io/github/v/release/RustyPiano/ClipLeaf)](https://github.com/RustyPiano/ClipLeaf/releases/latest)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
@@ -23,10 +23,10 @@ Share between computers and your phone · Copy and search text in images · Past
 
 ## Why ClipLeaf?
 
-- **Copy here, paste there** — Copy on one computer and paste on another, with history and favorites in sync. Scan a code to exchange text, photos, and files with your phone in its browser. No phone app needed.
+- **Copy here, paste there** — Copy on one computer and paste on another. You can turn on history and favorites sync separately. Scan a code to exchange text, photos, and files with your phone in its browser. No phone app needed.
 - **Copy and search text in images** — Drag across text in an image preview, or find the image by the words in it (macOS and Windows). Add arrows and text, cover private details, compress, or stitch images before you paste.
-- **Clean plain-text paste for Word & slides** — Stop pasting messy web fonts, backgrounds, and links. Choose between keeping original formatting, stripping formatting when pasting from ClipLeaf, or converting copied rich text to plain text globally. Press `⌥Enter` anytime to flip the mode for a single paste, or rejoin lines broken by PDFs and web pages before copying.
-- **Instant search, zero IME misfires** — Combine words with spaces, search by pinyin, date, source app, or web address, and filter by text, image, file, or link. Pressing `Enter` to confirm Pinyin/CJK input candidates on macOS never triggers an accidental paste.
+- **Choose what to paste** — Keep the original formatting, remove it when pasting from QuickBar, or strip it as you copy. To switch formats for one paste, press `Option+Enter` on Mac or `Alt+Enter` on Windows and Linux. You can also join lines broken across a PDF or web page.
+- **Search by keyword or pinyin** — Separate words with spaces or search by date, source app, or web address. Filter results by text, image, file, or link. When typing in Pinyin on macOS, press `Enter` to confirm your input, then press it again to paste.
 - **Favorites with blanks to fill in** — Save prompts, commands, and replies, add blanks such as `{{name}}`, and fill them in when you paste. You can also edit a copy and choose “Paste once” to keep the original intact.
 - **Paste multiple clips** — Select clips to merge them, or choose “Paste in order” and press `⌘V` or `Ctrl+V` in each field. Split a table or several lines of text to paste one cell or line at a time.
 - **Rich preview at a glance** — Auto-detects colors with one-click `HEX` / `RGB` / `HSL` copy, shows transparent PNGs on a clear checkerboard, opens links or shows them as QR codes, reads QR codes in images, reveals files in Finder/Explorer, and displays source-app icons on macOS and Windows—click one to see only what that app copied.
@@ -37,7 +37,7 @@ Share between computers and your phone · Copy and search text in images · Past
 <summary>More built-in conveniences</summary>
 
 - On first launch, try copying sample text. **Launch at startup** is checked by default. You can uncheck it before you finish setup. On macOS, choose Copy only if you prefer to enable auto-paste later.
-- Missed tips can appear again until you use the feature or choose **Got it**, up to three times each. After an upgrade, open **What’s new** in QuickBar or About to see what changed since your previous version.
+- Each tip appears up to three times, until you use the feature or choose **Got it**. After an upgrade, open **What’s new** in QuickBar to explore ClipLeaf 3.0. You can revisit it in **About** and select **All release notes** for the full history.
 - Right-click a clip to edit its label or text. Depending on the clip, you can also copy paths, show a QR code, or clean links.
 - Hide recent clips in the tray. The labels-only option hides unlabeled favorites and image thumbnails.
 - Background update checks with download progress (you decide when to restart)

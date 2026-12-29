@@ -129,6 +129,7 @@
   const showPreview = $derived(
     !!form || !!result || !!selectionStore.pendingSelection || previewVisible
   );
+  const previewMounted = $derived(showPreview || (!!menu && !narrow));
   const listInert = $derived(layer === 'template' || (narrow && showPreview));
   $effect(() => {
     if (listInert) return;
@@ -352,7 +353,7 @@
   let lastPreviewAt = -Infinity;
   $effect.pre(() => {
     const item = selectedItem;
-    const visible = showPreview;
+    const visible = previewMounted;
     void clipDetails.revision;
     const stale = untrack(() => clipDetails.stale);
     if (stale && (item?.id !== stale.id || multiCount || !visible)) clipDetails.stale = null;
@@ -468,7 +469,7 @@
     void fileRefresh;
     void remoteReady;
     const signal = getAbortSignal();
-    const previewFile = showPreview && !multiCount && !result;
+    const previewFile = previewMounted && !multiCount && !result;
     const timer = setTimeout(() => void clipDetails.checkFiles(item, signal, previewFile), 80);
     return () => clearTimeout(timer);
   });
@@ -1657,7 +1658,7 @@
     {/if}
 
     {#key narrow && !quickbarOpen}
-      {#if showPreview || (menu && !narrow)}
+      {#if previewMounted}
         <aside
           transition:previewFade
           class="qb-preview min-w-0 overflow-hidden {narrow
