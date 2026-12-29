@@ -280,6 +280,24 @@ test('moving diagonally from the menu to its result keeps the current action', a
   await expect(upper).toHaveAttribute('data-active', 'true');
 });
 
+test('moving from any action to the main button keeps the action', async ({ page }) => {
+  await page.getByRole('combobox').press('ControlOrMeta+k');
+  const button = page.locator('[data-actions-menu] .qb-go');
+  const box = (await button.boundingBox())!;
+  for (const id of ['paste', 'copy', 'pin']) {
+    const action = page.locator('#action-' + id);
+    const row = (await action.boundingBox())!;
+    for (const from of [60, 300]) {
+      await page.mouse.move(from, row.y + row.height / 2 - 4);
+      await page.mouse.move(from, row.y + row.height / 2);
+      await expect(action).toHaveAttribute('data-active', 'true');
+      await page.waitForTimeout(100);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 40 });
+      await expect(action).toHaveAttribute('data-active', 'true');
+    }
+  }
+});
+
 test('late QR preview cannot take a result after canceling the result', async ({ page }) => {
   await page.evaluate(() => {
     const w = window as any;
@@ -1292,6 +1310,28 @@ test.describe('preview motion', () => {
     expectMotion(film, { preview: 'still' });
     await expect(page.locator('aside svg[role=img]')).toBeVisible();
   });
+});
+
+test('actions hide every preview control that cannot be clicked', async ({ page }) => {
+  for (const id of ['clip-0', 'clip-2', 'clip-4']) {
+    await page.locator('#clip-item-' + id + ' .clip-hit').click({ button: 'right' });
+    await expect(page.locator('#action-delete')).toBeVisible();
+    await expect
+      .poll(() =>
+        page.locator('.qb-body.side > aside').evaluate((aside) =>
+          [...aside.querySelectorAll('.preview-icon-btn, .qb-action, .qb-go, .zoom')]
+            .map((node) => (node.matches('.preview-icon-btn') ? node.firstElementChild! : node))
+            .filter((node) => {
+              const { opacity, visibility } = getComputedStyle(node);
+              return visibility === 'visible' && Number(opacity) > 0;
+            })
+            .map((node) => node.outerHTML.slice(0, 80))
+        )
+      )
+      .toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-actions-menu]')).toHaveCount(0);
+  }
 });
 
 for (const preview of [true, false]) {

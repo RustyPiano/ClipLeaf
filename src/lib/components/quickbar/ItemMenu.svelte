@@ -10,6 +10,7 @@
   import { ArrowLeft, ChevronRight } from 'lucide-svelte';
   import { actionIcons } from './action-icons';
   import { createHighlight } from './highlight';
+  import { createPointerAim } from '$lib/utils/pointer-aim';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { matchesAction, type MenuEntry } from '$lib/actions';
@@ -180,6 +181,7 @@
   let closing = false;
 
   let hoverTimer: ReturnType<typeof setTimeout>;
+  const aim = createPointerAim();
 
   function hide() {
     closing = true;
@@ -274,14 +276,15 @@
 
   function hover(entry: MenuEntry, event: PointerEvent & { currentTarget: HTMLElement }) {
     clearTimeout(hoverTimer);
+    const { right } = menu.getBoundingClientRect();
+    const aiming = aim.reaches(event, event.movementX, event.movementY, right);
     if (layer.inert || entry.disabled || event.buttons || event.pointerType !== 'mouse') return;
     const row = event.currentTarget;
     const choose = () => {
       if (layer.inert || !row.matches(':hover')) return;
       selectedId = entry.id;
     };
-    if (event.movementX > 0 && event.movementX >= Math.abs(event.movementY) * 0.7)
-      hoverTimer = setTimeout(choose, 140);
+    if (aiming && !narrow) hoverTimer = setTimeout(choose, 140);
     else choose();
   }
 

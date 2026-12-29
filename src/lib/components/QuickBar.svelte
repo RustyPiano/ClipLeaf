@@ -887,9 +887,13 @@
     }
   }
 
-  function dismiss() {
+  let hiding = false;
+
+  async function dismiss() {
     if (practice.open) return practice.close();
-    void clipboardStore.hideQuickbar();
+    hiding = true;
+    await clipboardStore.hideQuickbar();
+    hiding = false;
   }
 
   function handleEscape() {
@@ -903,7 +907,7 @@
       void clipboardStore.clearSearch();
       focusSearch();
     } else if (clipboardStore.hasFilter || selectionStore.panel === 'pinned') resetPanel('recent');
-    else dismiss();
+    else void dismiss();
   }
 
   let holdId = $state(0);
@@ -942,6 +946,7 @@
   }
 
   function handleKey(event: KeyboardEvent) {
+    if (hiding) return event.preventDefault();
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return cancelHold();
     const { key, repeat, altKey, shiftKey } = event;
     if (!listActive) {
@@ -1659,7 +1664,7 @@
             ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-3'
             : showPreview
               ? 'col-start-2 row-span-2'
-              : 'absolute inset-y-0 right-0 left-[var(--list-width)]'}"
+              : 'temporary absolute inset-y-0 right-0 left-[var(--list-width)]'}"
         >
           <div bind:this={pane} class="relative h-full">
             {#if form}

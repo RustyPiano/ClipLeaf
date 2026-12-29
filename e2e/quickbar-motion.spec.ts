@@ -217,7 +217,7 @@ for (const trigger of ['More', 'Right click']) {
       header: '.qb-body > main > .qb-header',
       list: '#clipboard-results',
       preview: '.qb-body > aside [data-select-text]',
-      star: '.qb-body > aside header .preview-icon-btn',
+      star: '.qb-body > aside header .preview-icon-btn svg',
     };
     const opening = await record(page, targets, () =>
       trigger === 'More'
@@ -252,11 +252,13 @@ test('actions fade the preview in and out when it is hidden', async ({ page }) =
     menu: '#menu-entries',
     preview: '.qb-body > aside',
     button: '[data-actions-menu] .qb-go',
+    below: '.qb-body > aside [data-tip].qb-go',
   };
   const opening = await record(page, targets, () => page.keyboard.press('ControlOrMeta+k'));
   expectMotion(opening, { menu: 'smooth', preview: 'smooth', button: 'smooth' });
   const closing = await record(page, targets, () => page.keyboard.press('Escape'));
   expectMotion(closing, { menu: 'smooth', preview: 'smooth', button: 'smooth' });
+  for (const { below } of [...opening.frames, ...closing.frames]) expect(below.opacity).toBe(0);
   await expect(page.locator(targets.preview)).toHaveCount(0);
 });
 

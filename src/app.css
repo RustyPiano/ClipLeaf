@@ -956,31 +956,30 @@ html.switching-theme::view-transition-new(root) {
 }
 
 .qb-body.side > .qb-hint-slot,
-.qb-body.side
-  .qb-preview
+:is(.qb-body.side .qb-preview, .qb-preview.temporary)
   :is(
-    .preview-icon-btn:not(.group *),
-    header > .qb-action,
+    .preview-icon-btn > *,
+    .qb-action,
     .remove,
-    .qb-takebar .qb-action,
+    .preview-expand,
+    .zoom,
     .qb-takebar > .qb-fade-enter
   ) {
   opacity: 0;
 }
 
-.qb-body.side .qb-preview .qb-takebar .qb-go {
+:is(.qb-body.side .qb-preview, .qb-preview.temporary) .qb-takebar .qb-go {
   visibility: hidden;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .qb-body:not(.split, .resizing) > .qb-hint-slot,
+  .qb-preview .preview-icon-btn > *,
   .qb-preview .qb-takebar > .qb-fade-enter {
     transition: opacity var(--motion-fast);
   }
 
-  .qb-body
-    .qb-preview
-    :is(.preview-icon-btn:not(.group *), header > .qb-action, .remove, .qb-takebar .qb-action) {
+  .qb-body .qb-preview :is(.qb-action, .remove, .preview-expand) {
     transition:
       opacity var(--motion-fast),
       background-color var(--motion-fast),

@@ -1920,17 +1920,53 @@ test('hover follows a downward stroke that drifts toward the preview', async ({ 
   await expect(row).toHaveAttribute('data-active', 'true', { timeout: 100 });
 });
 
-test('keys typed right after Escape are not blocked', async ({ page }) => {
-  const prevented = await page.evaluate(() => {
-    const input = document.querySelector('#quickbar-search')!;
-    const press = (key: string) =>
-      !input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+test('Escape hides at once and later keys leave the list alone', async ({ page }) => {
+  const animated = await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      const result = invoke(cmd, args);
+      if (cmd === 'hide_quickbar') await new Promise<void>((resolve) => (w.hidden = resolve));
+      return result;
+    };
+    const press = (key: string, ctrlKey = false) =>
+      document
+        .querySelector('#quickbar-search')!
+        .dispatchEvent(
+          new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true })
+        );
     press('Escape');
-    return press('a');
+    press('Backspace', true);
+    press('Enter');
+    return document.querySelector('.quickbar-panel')!.getAnimations().length;
   });
-  expect(prevented).toBe(false);
+  expect(animated).toBe(0);
   await expect.poll(() => calls(page, 'hide_quickbar')).toHaveLength(1);
+  expect(await calls(page, 'delete_clip', 'paste_clip')).toEqual([]);
+  await page.evaluate(() => (window as any).hidden());
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#clip-item-clip-1')).toHaveAttribute('data-active', 'true');
 });
+
+for (const from of [60, 176, 330]) {
+  test(`moving from ${from} px to any preview button keeps the clip`, async ({ page }) => {
+    const active = page.locator('.clip-row[data-active=true]');
+    const row = (await page.locator('#clip-item-clip-0').boundingBox())!;
+    const y = row.y + row.height / 2;
+    const buttons = page.locator('.qb-body > aside').locator('.qb-takebar button:visible');
+    for (const button of await buttons.all()) {
+      const box = (await button.boundingBox())!;
+      for (const steps of [12, 50]) {
+        await page.mouse.move(from, y - 8);
+        await page.mouse.move(from, y);
+        await expect(active).toHaveId('clip-item-clip-0');
+        await page.waitForTimeout(100);
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps });
+        await expect(active).toHaveId('clip-item-clip-0');
+      }
+    }
+  });
+}
 
 test('multi-select body toggles and preview submits the entire selection', async ({ page }) => {
   await page.locator('#clip-item-clip-1 .clip-glyph').click();
