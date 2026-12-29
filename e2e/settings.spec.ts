@@ -512,6 +512,9 @@ test('settings refresh keeps an unfinished number and updates other controls', a
 async function trayDisclosure(page: Page) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await openSettings(page);
+  await page.locator('.quickbar-panel').evaluate(async (panel) => {
+    await Promise.all(panel.getAnimations().map((animation) => animation.finished));
+  });
   const toggle = page.getByRole('button', { name: /^(Menu bar icon|Tray menu)$/ });
   const id = await toggle.getAttribute('aria-controls');
   return { toggle, panel: '#' + id, button: `button[aria-controls="${id}"]` };
