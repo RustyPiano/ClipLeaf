@@ -163,6 +163,7 @@
   }
 
   function press(event: PointerEvent) {
+    act({ type: 'touch' });
     const target = event.target as Element;
     if (event.button !== 0 || target.closest('button')) return;
     const item = target.closest<HTMLElement>('[data-entry]');
@@ -201,6 +202,7 @@
     inside = false;
     overPile = false;
     hovered = undefined;
+    act({ type: 'leave' });
   }
 
   function wheel(event: WheelEvent) {
@@ -237,7 +239,7 @@
       style:height="{frame.height}px"
       role="group"
       aria-label={title ? `${labels.name}, ${title}` : labels.name}
-      onpointerenter={() => act({ type: 'touch' })}
+      onpointerenter={() => act({ type: 'enter' })}
       onpointerdown={press}
       onpointermove={move}
       onpointerup={release}

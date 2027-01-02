@@ -2,25 +2,26 @@ use super::{
     data::{self, Incoming, Text},
     files::{Picture, TrackedFile},
 };
-use crate::pocket::view::{PocketEntry, PocketKind};
+use crate::pocket::{
+    cache::{self, inside},
+    view::{PocketEntry, PocketKind},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
 };
 use uuid::Uuid;
-
-const COPY_DAYS: u64 = 7;
 
 #[derive(Clone)]
 pub struct Cache {
     root: PathBuf,
+    copy_from: Vec<PathBuf>,
 }
 
 impl Cache {
-    pub fn new(root: PathBuf) -> Self {
-        Self { root }
+    pub fn new(root: PathBuf, copy_from: Vec<PathBuf>) -> Self {
+        Self { root, copy_from }
     }
 
     fn pocket(&self) -> PathBuf {
@@ -37,39 +38,12 @@ impl Cache {
         Ok(folder)
     }
 
-    pub fn clear_items(&self) {
-        let items = self.pocket().join("items");
-        if items.exists() {
-            if let Err(error) = fs::remove_dir_all(items) {
-                log::warn!("Pocket items cleanup: {error}");
-            }
-        }
+    pub fn is_temporary(&self, path: &Path) -> bool {
+        self.contains(path) || self.copy_from.iter().any(|folder| inside(path, folder))
     }
 
-    pub fn clear_copies(&self) -> std::io::Result<()> {
-        let copied = self.pocket().join("copied");
-        if !copied.exists() {
-            return Ok(());
-        }
-        let limit = Duration::from_secs(COPY_DAYS * 24 * 60 * 60);
-        for entry in fs::read_dir(copied)? {
-            let entry = entry?;
-            let age = SystemTime::now().duration_since(entry.metadata()?.modified()?);
-            if age.is_ok_and(|age| age > limit) {
-                fs::remove_dir_all(entry.path())?;
-            }
-        }
-        Ok(())
-    }
-}
-
-pub fn inside(path: &Path, folder: &Path) -> bool {
-    if path.starts_with(folder) {
-        return true;
-    }
-    match (fs::canonicalize(path), fs::canonicalize(folder)) {
-        (Ok(path), Ok(folder)) => path.starts_with(folder),
-        _ => false,
+    pub fn mark_taken(&self, files: &[PathBuf]) {
+        cache::mark_taken(&self.root, files);
     }
 }
 
@@ -84,6 +58,7 @@ pub struct Item {
     pub id: String,
     pub content: Content,
     pub received: bool,
+    pub movable: bool,
     pub photo: bool,
     pub folder: bool,
     pub picture: Option<Arc<Picture>>,
@@ -103,6 +78,7 @@ impl Item {
             id: Uuid::new_v4().to_string(),
             content,
             received,
+            movable: true,
             photo: false,
             folder,
             picture: None,
@@ -281,7 +257,7 @@ mod tests {
     #[test]
     fn texts_join_and_mixed_items_become_files() {
         let folder = tempfile::tempdir().unwrap();
-        let cache = Cache::new(folder.path().join("cache"));
+        let cache = Cache::new(folder.path().join("cache"), Vec::new());
         let original = folder.path().join("note.md");
         fs::write(&original, "note").unwrap();
 
@@ -316,7 +292,7 @@ mod tests {
     #[test]
     fn copies_outlive_the_pocket_and_received_pictures_stay_pictures() {
         let folder = tempfile::tempdir().unwrap();
-        let cache = Cache::new(folder.path().into());
+        let cache = Cache::new(folder.path().into(), Vec::new());
         let photo = cache.folder("items").unwrap().join("photo.png");
         image::RgbaImage::new(2, 2).save(&photo).unwrap();
         let received = Item::new(Incoming::Received(photo.clone()));
@@ -332,10 +308,11 @@ mod tests {
         else {
             panic!("mixed items are files");
         };
-        cache.clear_items();
+        cache::remove(cache::finished_items(
+            folder.path(),
+            std::time::SystemTime::now(),
+        ));
         assert!(!photo.exists());
-        assert!(paths.iter().all(|path| path.exists()));
-        cache.clear_copies().unwrap();
         assert!(paths.iter().all(|path| path.exists()));
     }
 }

@@ -649,7 +649,7 @@ fn main() {
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(any(target_os = "macos", windows))]
-                pocket::stop();
+                pocket::stop(app);
                 app.state::<phone::Service>().shutdown();
                 if let Some(state) = app.try_state::<AppState>() {
                     state.sync.shutdown();

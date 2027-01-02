@@ -1,3 +1,4 @@
+mod cache;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(any(windows, test))]
@@ -21,6 +22,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Mutex,
     },
+    time::SystemTime,
 };
 use tauri::{AppHandle, Manager};
 
@@ -34,16 +36,22 @@ struct Config {
     locale: String,
     phone: Option<String>,
     cache_dir: PathBuf,
+    copy_from: Vec<PathBuf>,
 }
 
 fn config(app: &AppHandle) -> tauri::Result<Config> {
     let settings = app.state::<AppState>().settings.get();
     let phone = PHONE.lock().unwrap().as_ref().map(|(_, name)| name.clone());
+    let data = match &settings.custom_data_path {
+        Some(path) => path.into(),
+        None => app.path().app_data_dir()?,
+    };
     Ok(Config {
         enabled: settings.pocket,
         locale: settings.locale,
         phone,
         cache_dir: app.path().app_cache_dir()?,
+        copy_from: vec![data.join("received"), std::env::temp_dir()],
     })
 }
 
@@ -58,7 +66,30 @@ fn set_recoverable(app: &AppHandle, count: usize) {
 }
 
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
-    platform::start(app, config(app)?)
+    let config = config(app)?;
+    let now = SystemTime::now();
+    let items = cache::finished_items(&config.cache_dir, now);
+    let copies = cache::expired_copies(&config.cache_dir, now);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        let copies = cache::unused_copies(copies, &state.storage.lock().unwrap());
+        cache::remove(items);
+        cache::remove(copies);
+    });
+    platform::start(app, config)
+}
+
+pub fn stop(app: &AppHandle) {
+    platform::stop();
+    match app.path().app_cache_dir() {
+        Ok(root) => cache::remove(cache::finished_items(&root, SystemTime::now())),
+        Err(error) => log::warn!("Pocket cleanup: {error}"),
+    }
+}
+
+pub fn written_text(app: &AppHandle, paths: &[String], limit: usize) -> Option<String> {
+    cache::written_text(&app.path().app_cache_dir().ok()?, paths, limit)
 }
 
 pub fn settings_changed(app: &AppHandle) {
@@ -82,4 +113,4 @@ fn send(app: &AppHandle, id: String, paths: Vec<String>, texts: Vec<String>) {
     }
 }
 
-pub use platform::{finished, progress, receive, recover, stop};
+pub use platform::{finished, progress, receive, recover};

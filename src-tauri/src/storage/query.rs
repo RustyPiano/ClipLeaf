@@ -81,6 +81,16 @@ impl ClipFilter {
 }
 
 impl ClipStorage {
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn mentions_file(&self, name: &str) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE content_type='files'
+                           AND instr(CAST(content AS TEXT),?1)>0)",
+            [name],
+            |row| row.get(0),
+        )
+    }
+
     pub fn recent_source_apps(&self) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT source_app FROM clips

@@ -20,7 +20,7 @@ const zh = {
   photosFrom: (phone: string, count: number) => `${phone}的 ${count} 张照片`,
   itemsFrom: (phone: string, count: number) => `${phone}发来 ${count} 项`,
   send: {
-    ready: (phone: string) => `发到 ${phone}`,
+    ready: (phone: string) => (phone === '手机' ? '发到手机' : `发到 ${phone}`),
     sending: () => '正在发送',
     done: () => '已发送',
     failed: () => '没能发出',

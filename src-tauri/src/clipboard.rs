@@ -29,9 +29,9 @@ struct Handler {
     front: std::cell::Cell<Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>>,
 }
 
-struct ProcessedClipboardImage {
-    content_png: Vec<u8>,
-    thumbnail_png: Vec<u8>,
+pub(crate) struct ProcessedClipboardImage {
+    pub(crate) content_png: Vec<u8>,
+    pub(crate) thumbnail_png: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -754,7 +754,11 @@ fn process_files_change(
         return;
     }
 
-    let Some(local_only) = source.local_only(&content, None, settings) else {
+    #[cfg(any(target_os = "macos", windows))]
+    let written = crate::pocket::written_text(app_handle, &paths, settings.max_text_bytes);
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let written: Option<String> = None;
+    let Some(local_only) = source.local_only(&content, written.as_deref(), settings) else {
         return;
     };
     let timestamp = source.timestamp();
@@ -942,7 +946,7 @@ fn save_to_storage(
     }
 }
 
-fn process_clipboard_image(
+pub(crate) fn process_clipboard_image(
     width: usize,
     height: usize,
     rgba_bytes: Vec<u8>,

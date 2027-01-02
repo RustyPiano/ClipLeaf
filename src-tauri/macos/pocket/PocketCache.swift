@@ -1,62 +1,32 @@
 import AppKit
+import ImageIO
 import UniformTypeIdentifiers
 
 struct PocketCache {
     static var current: PocketCache?
     let root: URL
+    var copyFrom: [URL] = []
     let work = DispatchQueue(label: "app.clipleaf.pocket", qos: .userInitiated)
     private var pocket: URL { root.appendingPathComponent("pocket", isDirectory: true) }
 
-    func contains(_ url: URL) -> Bool {
-        url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/")
-            || url.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/")
+    private static func inside(_ url: URL, _ folder: URL) -> Bool {
+        url.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/")
+            || url.resolvingSymlinksInPath().path.hasPrefix(folder.resolvingSymlinksInPath().path + "/")
     }
 
-    func clearItems() {
-        let items = pocket.appendingPathComponent("items")
-        guard FileManager.default.fileExists(atPath: items.path) else { return }
-        do {
-            try FileManager.default.removeItem(at: items)
-        } catch {
-            DispatchQueue.main.async { PocketLog.write("items cleanup failed") }
-        }
+    func contains(_ url: URL) -> Bool { Self.inside(url, root) }
+
+    func isTemporary(_ url: URL) -> Bool {
+        contains(url) || copyFrom.contains { Self.inside(url, $0) }
+            || (url.path.contains("/Library/Containers/") && url.path.contains("/Data/tmp/"))
     }
 
-    func start() {
-        let items = pocket.appendingPathComponent("items")
-        if FileManager.default.fileExists(atPath: items.path) {
-            let stale = pocket.appendingPathComponent("expired-" + UUID().uuidString)
-            do {
-                try FileManager.default.moveItem(at: items, to: stale)
-            } catch {
-                PocketLog.write("items cleanup failed")
-            }
-        }
-        work.async {
-            if FileManager.default.fileExists(atPath: pocket.path) {
-                do {
-                    for url in try FileManager.default.contentsOfDirectory(at: pocket, includingPropertiesForKeys: nil)
-                        where url.lastPathComponent.hasPrefix("expired-") {
-                        try FileManager.default.removeItem(at: url)
-                    }
-                } catch {
-                    DispatchQueue.main.async { PocketLog.write("items cleanup failed") }
-                }
-            }
-            let copied = pocket.appendingPathComponent("copied")
-            guard FileManager.default.fileExists(atPath: copied.path) else { return }
-            do {
-                let keys: Set<URLResourceKey> = [.isDirectoryKey, .contentModificationDateKey]
-                let cutoff = Date(timeIntervalSinceNow: -7 * 86400)
-                for url in try FileManager.default.contentsOfDirectory(at: copied, includingPropertiesForKeys: Array(keys)) {
-                    let values = try url.resourceValues(forKeys: keys)
-                    if values.isDirectory == true, let date = values.contentModificationDate, date < cutoff {
-                        try FileManager.default.removeItem(at: url)
-                    }
-                }
-            } catch {
-                DispatchQueue.main.async { PocketLog.write("copied cleanup failed") }
-            }
+    func markTaken(_ url: URL) {
+        let folder = url.deletingLastPathComponent()
+        let items = pocket.appendingPathComponent("items").resolvingSymlinksInPath().path
+        guard folder.deletingLastPathComponent().resolvingSymlinksInPath().path == items else { return }
+        if !FileManager.default.createFile(atPath: folder.appendingPathComponent(".taken").path, contents: nil) {
+            PocketLog.write("keep dragged file failed")
         }
     }
 
@@ -100,9 +70,20 @@ enum PocketOutput {
         }
     }
 
+    private static let pictures: [UTType] = [.png, .jpeg, .heic, .webP, .tiff]
+
     private static func png(_ bytes: Data) throws -> Data {
-        guard let bitmap = NSBitmapImageRep(data: bytes),
-              let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileReadCorruptFile) }
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int,
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+              ] as [CFString: Any] as CFDictionary),
+              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         return data
     }
 
@@ -126,7 +107,7 @@ enum PocketOutput {
             case .file(let url, let promised):
                 if forPhone { return entry }
                 if entries.count == 1, promised, let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType,
-                   type.conforms(to: .image) {
+                   pictures.contains(where: type.conforms(to:)) {
                     return .data([(.png, try png(Data(contentsOf: url)))])
                 }
                 if cache.contains(url) { return .file(try cache.clone(url, into: group), promised: false) }

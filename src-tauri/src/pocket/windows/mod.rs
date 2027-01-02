@@ -13,7 +13,7 @@ use super::{
     },
     Config,
 };
-use crate::{drag_out::watchdog, window, AppState};
+use crate::{drag_out::watchdog, paste::clipboard_sequence, window, AppState};
 use data::Incoming;
 use files::Picture;
 use items::{Cache, Content, Item, Output};
@@ -59,8 +59,11 @@ struct Pocket {
     shapes: u64,
     items: Vec<Item>,
     last: Vec<Item>,
+    last_arrived: bool,
+    direct: Vec<Item>,
     arrival_timer: u64,
     waiting: bool,
+    hovering: bool,
     send_id: Option<String>,
     sent: Vec<String>,
     phone_took: bool,
@@ -93,6 +96,7 @@ impl Pocket {
         self.state.send = PocketSend::Ready;
         self.state.progress = 0;
         self.sent.clear();
+        self.direct.clear();
         self.send_id.take().filter(|_| active)
     }
 
@@ -126,9 +130,14 @@ impl Pocket {
             .into_iter()
             .partition(|item| ids.contains(&item.id));
         self.items = staying;
-        self.last = leaving;
+        self.remember(leaving);
         self.state.source = None;
         self.items.is_empty()
+    }
+
+    fn remember(&mut self, items: Vec<Item>) {
+        self.last = items;
+        self.last_arrived = false;
     }
 
     fn untouched(&self) -> bool {
@@ -138,10 +147,6 @@ impl Pocket {
     fn touch(&mut self) {
         self.arrival_timer += 1;
         self.waiting = false;
-    }
-
-    fn recoverable(&self) -> usize {
-        self.last.iter().filter(|item| item.is_available()).count()
     }
 }
 
@@ -155,7 +160,7 @@ fn change<T>(action: impl FnOnce(&mut Pocket) -> T) -> Option<T> {
         (
             pocket.app.clone(),
             pocket.snapshot(),
-            pocket.recoverable(),
+            pocket.last.len(),
             result,
         )
     })?;
@@ -168,14 +173,7 @@ fn change<T>(action: impl FnOnce(&mut Pocket) -> T) -> Option<T> {
 
 pub(super) fn start(app: &AppHandle, config: Config) -> tauri::Result<()> {
     main_thread::prepare().map_err(|e| tauri::Error::Anyhow(e.into()))?;
-    let cache = Cache::new(config.cache_dir);
-    cache.clear_items();
-    let copies = cache.clone();
-    std::thread::spawn(move || {
-        if let Err(error) = copies.clear_copies() {
-            log::warn!("Pocket copies cleanup: {error}");
-        }
-    });
+    let cache = Cache::new(config.cache_dir.clone(), config.copy_from.clone());
     *POCKET.lock().unwrap() = Some(Pocket {
         app: app.clone(),
         cache,
@@ -188,8 +186,11 @@ pub(super) fn start(app: &AppHandle, config: Config) -> tauri::Result<()> {
         shapes: 0,
         items: Vec::new(),
         last: Vec::new(),
+        last_arrived: false,
+        direct: Vec::new(),
         arrival_timer: 0,
         waiting: false,
+        hovering: false,
         send_id: None,
         sent: Vec::new(),
         phone_took: false,
@@ -216,19 +217,26 @@ pub(super) fn start(app: &AppHandle, config: Config) -> tauri::Result<()> {
             progress: 0,
         },
     });
-    apply(config.enabled, config.locale, config.phone);
+    apply(config);
     Ok(())
 }
 
 pub(super) fn update(app: &AppHandle) {
     let app = app.clone();
     run(move || match super::config(&app) {
-        Ok(config) => apply(config.enabled, config.locale, config.phone),
+        Ok(config) => apply(config),
         Err(error) => log::error!("Pocket configuration: {error}"),
     });
 }
 
-fn apply(enabled: bool, locale: String, phone: Option<String>) {
+fn apply(config: Config) {
+    let Config {
+        enabled,
+        locale,
+        phone,
+        cache_dir,
+        copy_from,
+    } = config;
     let watching = with(|pocket| pocket.watcher.is_some()).unwrap_or(false);
     if enabled && !watching {
         match Watcher::start(|signal| run(move || drag_signal(signal))) {
@@ -245,6 +253,7 @@ fn apply(enabled: bool, locale: String, phone: Option<String>) {
     }
     let lost = change(|pocket| {
         let lost = pocket.state.phone.is_some() && phone.is_none();
+        pocket.cache = Cache::new(cache_dir, copy_from);
         pocket.state.locale = locale;
         pocket.state.phone = phone;
         (lost, pocket.send_id.clone(), pocket.items.is_empty())
@@ -262,10 +271,7 @@ fn apply(enabled: bool, locale: String, phone: Option<String>) {
 }
 
 pub fn stop() {
-    let Some(pocket) = POCKET.lock().unwrap().take() else {
-        return;
-    };
-    pocket.cache.clear_items();
+    POCKET.lock().unwrap().take();
 }
 
 fn pocket_window() -> Result<isize, String> {
@@ -281,6 +287,7 @@ fn pocket_window() -> Result<isize, String> {
     let handle = created.hwnd().map_err(|e| e.to_string())?.0;
     transfer::receive(HWND(handle), Rc::new(Drops))?;
     let handle = handle as isize;
+    place::float(handle);
     with(|pocket| pocket.window = Some(handle));
     Ok(handle)
 }
@@ -344,6 +351,7 @@ fn open_at(window: isize, card: (f64, f64), screen: &Screen, from_left: bool) {
         pocket.scale = screen.scale;
         pocket.state.shown = true;
         pocket.state.visit += 1;
+        pocket.hovering = false;
         pocket.state.from_left = from_left;
         pocket.state.area = area_in_window(screen, origin);
     });
@@ -473,21 +481,28 @@ fn say(notice: PocketNotice, count: usize) {
     });
 }
 
-fn receive_drop(data: &IDataObject) -> Result<Vec<Item>, String> {
-    let (cache, english) = with(|pocket| (pocket.cache.clone(), pocket.english()))
-        .ok_or_else(|| "Pocket is not running".to_string())?;
+fn receive_drop(data: &IDataObject, movable: bool) -> (Vec<Item>, usize) {
+    let Some((cache, english)) = with(|pocket| (pocket.cache.clone(), pocket.english())) else {
+        return (Vec::new(), 1);
+    };
     let name = if english { "Image.png" } else { "图片.png" };
-    let temporary = std::env::temp_dir();
-    let incoming = data::read(
+    let received = data::read(
         data,
         name,
-        |path| cache.contains(path) || items::inside(path, &temporary),
+        |path| cache.is_temporary(path),
         || cache.folder("items"),
-    )?;
-    if incoming.is_empty() {
-        return Err("Nothing to receive".into());
-    }
-    Ok(incoming.into_iter().map(Item::new).collect())
+    );
+    let items: Vec<Item> = received
+        .items
+        .into_iter()
+        .map(|incoming| {
+            let mut item = Item::new(incoming);
+            item.movable = item.received || movable;
+            item
+        })
+        .collect();
+    let failed = received.failed.max(usize::from(items.is_empty()));
+    (items, failed)
 }
 
 struct Drops;
@@ -517,10 +532,8 @@ impl Drops {
 
     fn set(target: PocketTarget) {
         if with(|pocket| pocket.state.target != target) == Some(true) {
-            change(|pocket| {
-                pocket.touch();
-                pocket.state.target = target;
-            });
+            change(|pocket| pocket.state.target = target);
+            hover(target != PocketTarget::None);
         }
     }
 }
@@ -536,7 +549,7 @@ impl Receiver for Drops {
         Self::set(PocketTarget::None);
     }
 
-    fn take(&self, point: POINT, data: &IDataObject) -> bool {
+    fn take(&self, point: POINT, data: &IDataObject, movable: bool) -> bool {
         let target = Self::target(point);
         if target == PocketTarget::Phone && OWN_DRAG.load(Ordering::SeqCst) {
             let chosen = with(|pocket| {
@@ -551,31 +564,34 @@ impl Receiver for Drops {
             });
             return send(chosen.unwrap_or_default(), true);
         }
-        let received = receive_drop(data);
-        if let Err(error) = &received {
-            log::warn!("Pocket drop: {error}");
+        if target == PocketTarget::None {
+            return false;
         }
-        match (target, received) {
-            (PocketTarget::Phone, Ok(items)) => send(items, false),
-            (PocketTarget::Phone, Err(_)) => send(Vec::new(), false),
-            (PocketTarget::Card, Ok(items)) => {
-                change(|pocket| {
-                    let arrival = pocket
-                        .window
-                        .map(|window| place::local(window, pocket.scale, point));
-                    pocket.add(items, arrival, None);
-                    if pocket.state.send == PocketSend::Ready {
-                        pocket.set_phone_shown(false);
-                    }
-                });
-                true
-            }
-            (PocketTarget::Card, Err(_)) => {
-                say(PocketNotice::ReceiveFailed, 1);
-                false
-            }
-            (PocketTarget::None, _) => false,
+        let (items, failed) = receive_drop(data, movable);
+        if target == PocketTarget::Phone && failed == 0 {
+            return send(items, false);
         }
+        let received = !items.is_empty();
+        change(|pocket| {
+            pocket.touch();
+            if !received {
+                return;
+            }
+            let arrival = pocket
+                .window
+                .map(|window| place::local(window, pocket.scale, point));
+            pocket.add(items, arrival, None);
+            if target == PocketTarget::Card && pocket.state.send == PocketSend::Ready {
+                pocket.set_phone_shown(false);
+            }
+        });
+        if target == PocketTarget::Phone {
+            send(Vec::new(), false);
+        }
+        if failed > 0 {
+            say(PocketNotice::ReceiveFailed, failed);
+        }
+        received
     }
 }
 
@@ -588,11 +604,13 @@ fn send(items: Vec<Item>, own: bool) -> bool {
         pocket.send_id = Some(id.clone());
         pocket.state.send = PocketSend::Sending;
         pocket.state.progress = 0;
-        pocket.sent = if own {
-            items.iter().map(|item| item.id.clone()).collect()
+        if own {
+            pocket.sent = items.iter().map(|item| item.id.clone()).collect();
+            pocket.direct.clear();
         } else {
-            Vec::new()
-        };
+            pocket.sent.clear();
+            pocket.direct.clone_from(&items);
+        }
         pocket.app.clone()
     });
     let Some(app) = app else { return false };
@@ -642,6 +660,10 @@ fn send_ended(id: &str, result: PocketSend) {
             let sent = std::mem::take(&mut pocket.sent);
             if result == PocketSend::Done && !sent.is_empty() {
                 pocket.take_out(&sent);
+            }
+            let direct = std::mem::take(&mut pocket.direct);
+            if result == PocketSend::Failed && !direct.is_empty() {
+                pocket.add(direct, None, None);
             }
             pocket.reset_send();
             pocket.set_phone_shown(false);
@@ -734,18 +756,38 @@ fn arrive(item: Item, phone: String) {
     let timer = change(|pocket| {
         let above = (HOME.x + SIDE / 2.0, HOME.y - 40.0);
         pocket.add(vec![item], Some(above), Some(phone));
-        untouched.then(|| {
-            pocket.arrival_timer += 1;
-            pocket.waiting = true;
-            pocket.arrival_timer
-        })
+        pocket.waiting = untouched;
+        untouched && !pocket.hovering
     });
-    let Some(timer) = timer.flatten() else { return };
+    if timer == Some(true) {
+        leave_later();
+    }
+}
+
+fn hover(on: bool) {
+    let waiting = with(|pocket| {
+        pocket.hovering = on;
+        pocket.arrival_timer += 1;
+        pocket.waiting && !on
+    });
+    if waiting == Some(true) {
+        leave_later();
+    }
+}
+
+fn leave_later() {
+    let Some(timer) = with(|pocket| {
+        pocket.arrival_timer += 1;
+        pocket.arrival_timer
+    }) else {
+        return;
+    };
     run_after(ARRIVAL_MS, move || {
         let expired = change(|pocket| {
             let expired = pocket.waiting && pocket.arrival_timer == timer;
-            if expired {
+            if expired && (pocket.last.is_empty() || pocket.last_arrived) {
                 pocket.last = pocket.items.clone();
+                pocket.last_arrived = true;
             }
             expired
         });
@@ -796,10 +838,14 @@ fn drag_items(ids: Vec<String>) {
     if chosen.is_empty() || !watchdog::left_pressed() {
         return;
     }
-    let data = items::output(&chosen, &cache, false, english).and_then(|output| match output {
-        Output::Text(text) => data::text_object(&text),
-        Output::Files(paths) => data::files_object(&paths),
-        Output::Image(path) => data::files_object(&[path]),
+    let mut files = Vec::new();
+    let data = items::output(&chosen, &cache, false, english).and_then(|output| {
+        files = match output {
+            Output::Text(text) => return data::text_object(&text),
+            Output::Files(paths) => paths,
+            Output::Image(path) => vec![path],
+        };
+        data::files_object(&files)
     });
     let (data, _watch) = match (data, watchdog::start()) {
         (Ok(data), Ok(watch)) => (data, watch),
@@ -813,8 +859,12 @@ fn drag_items(ids: Vec<String>) {
         pocket.state.dragged = ids.clone();
         pocket.set_phone_shown(true);
     });
-    let dropped = transfer::drag(&data, &drag_picture(&chosen, scale));
+    let movable = chosen.iter().all(|item| item.movable);
+    let dropped = transfer::drag(&data, &drag_picture(&chosen, scale), movable);
     OWN_DRAG.store(false, Ordering::SeqCst);
+    if dropped && with(|pocket| pocket.phone_took) == Some(false) {
+        cache.mark_taken(&files);
+    }
     let empty = change(|pocket| {
         pocket.state.dragged.clear();
         if pocket.state.send == PocketSend::Ready {
@@ -873,6 +923,7 @@ fn set_clipboard(output: Output) -> Result<(), String> {
 }
 
 fn copy(app: &AppHandle) -> Result<(), String> {
+    let sequence = clipboard_sequence();
     let (items, cache, english) =
         with(|pocket| (pocket.items.clone(), pocket.cache.clone(), pocket.english()))
             .ok_or_else(|| "Pocket is not running".to_string())?;
@@ -887,7 +938,13 @@ fn copy(app: &AppHandle) -> Result<(), String> {
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     run(move || {
-        let _ = sender.send(set_clipboard(output));
+        let current =
+            sequence == clipboard_sequence() && with(|pocket| pocket.copying).unwrap_or_default();
+        let _ = sender.send(if current {
+            set_clipboard(output)
+        } else {
+            Err("Clipboard changed while copying".into())
+        });
     });
     receiver.recv().map_err(|e| e.to_string())?
 }
@@ -949,18 +1006,21 @@ pub async fn pocket_layout(card: PocketRect, phone: Option<PocketRect>) -> Resul
 
 #[tauri::command]
 pub async fn pocket_picture(id: String) -> Result<Option<PocketPicture>, String> {
-    let path = with(|pocket| {
+    let file = with(|pocket| {
         let item = pocket.items.iter().find(|item| item.id == id)?;
         match &item.content {
-            Content::File(file) => file.current(),
+            Content::File(file) => Some(file.clone()),
             Content::Text(_) => None,
         }
     })
     .flatten();
-    let Some(path) = path else { return Ok(None) };
-    tauri::async_runtime::spawn_blocking(move || load_picture(&id, path))
-        .await
-        .map_err(|e| e.to_string())?
+    let Some(file) = file else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || match file.current() {
+        Some(path) => load_picture(&id, path),
+        None => Ok(None),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn load_picture(id: &str, path: PathBuf) -> Result<Option<PocketPicture>, String> {
@@ -990,11 +1050,16 @@ fn load_picture(id: &str, path: PathBuf) -> Result<Option<PocketPicture>, String
 pub async fn pocket_action(app: AppHandle, action: PocketAction) -> Result<(), String> {
     run(move || match action {
         PocketAction::Close => {
-            change(|pocket| pocket.last = pocket.items.clone());
+            change(|pocket| {
+                let items = pocket.items.clone();
+                pocket.remember(items);
+            });
             dismiss();
         }
         PocketAction::Copy => start_copy(app),
         PocketAction::Move => move_window(),
+        PocketAction::Enter => hover(true),
+        PocketAction::Leave => hover(false),
         PocketAction::Touch => {
             with(Pocket::touch);
         }

@@ -101,6 +101,8 @@ pub enum PocketAction {
     Close,
     Copy,
     Move,
+    Enter,
+    Leave,
     Touch,
     Remove(Vec<String>),
     Drag(Vec<String>),

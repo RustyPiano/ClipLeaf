@@ -33,6 +33,7 @@ final class Pocket {
     private var phoneConnected: Bool { strip.phone != nil }
     private var pending: [PocketItem] = []
     private var sent: [PocketItem] = []
+    private var direct: [PocketItem] = []
     private var prepared: [PocketOutput]?
     private var copyRequest: UUID?
     private var copyCount = 0
@@ -46,6 +47,9 @@ final class Pocket {
     private var target = NSRect.zero
     private var placed = NSRect.zero
     private var arrivalTimer: Timer?
+    private var isWaiting = false
+    private var isHovered = false
+    private var lastArrived = false
 
     private func reportCount() {
         PocketBridge.emit(["type": "recoverable", "count": recoverable])
@@ -62,11 +66,12 @@ final class Pocket {
         view.onReceived = { [weak self] in self?.reportCount() }
         view.onCopy = { [weak self] in self?.prepareCopy() }
         view.onClose = { [weak self] in self?.dismiss() }
-        view.onLeave = { [weak self] in self?.last = $0 }
+        view.onLeave = { [weak self] in self?.remember($0) }
         view.onResize = { [weak self] in self?.resize(to: $0) }
         view.onMove = { [weak self] origin in self.map { $0.jump(to: NSRect(origin: origin, size: $0.target.size)) } }
         PocketMotion.onRest = { [weak self] in self?.view.updateButtons() }
-        view.onTouch = { [weak self] in self?.arrivalTimer?.invalidate() }
+        view.onTouch = { [weak self] in self?.touch() }
+        view.onHover = { [weak self] in self?.hover($0) }
         view.onOwnDrag = { [weak self] active in
             guard let self else { return }
             self.watcher.isOwnDrag = active
@@ -86,8 +91,11 @@ final class Pocket {
         strip.onFinished = { [weak self] in
             guard let self else { return }
             let leaving = self.strip.phase == .done ? self.sent.filter { sent in self.view.items.contains { $0 === sent } } : []
+            let kept = self.strip.phase == .failed ? self.direct.filter { !$0.isReceiving } : []
             self.pending = []
             self.sent = []
+            self.direct = []
+            if !kept.isEmpty { self.view.add(kept, from: PocketView.stackCenter) }
             if !leaving.isEmpty { self.view.leave(leaving) }
             if self.view.items.isEmpty { self.dismiss() } else { self.setStrip(false) }
             self.strip.reset()
@@ -109,7 +117,7 @@ final class Pocket {
 
     func send(_ items: [PocketItem], own: Bool) -> Bool {
         guard strip.phase == .ready, phoneConnected else { return false }
-        arrivalTimer?.invalidate()
+        touch()
         let id = strip.begin()
         pending = items.filter { !$0.isFolder }
         guard !pending.isEmpty else {
@@ -119,6 +127,8 @@ final class Pocket {
         if own {
             view.phoneTook = true
             sent = pending
+        } else {
+            direct = pending
         }
         sendWhenReady(id)
         return true
@@ -191,14 +201,15 @@ final class Pocket {
         watcher.stop()
         copyRequest = nil
         prepared = nil
-        arrivalTimer?.invalidate()
+        touch()
         strip.reset()
         panel.orderOut(nil)
         stripPanel.orderOut(nil)
         isShown = false
         pending = []
         sent = []
-        last = []
+        direct = []
+        remember([])
         view.reset()
         PocketMotion.reset()
     }
@@ -218,7 +229,10 @@ final class Pocket {
     }
 
     private var stripRoom: CGFloat { phoneConnected ? PocketPhoneStrip.size.height + Self.stripGap : 0 }
-    private var area: NSRect { (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame }
+    private var area: NSRect {
+        let center = CGPoint(x: target.midX, y: target.midY)
+        return (NSScreen.screens.first { $0.frame.contains(center) } ?? panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+    }
 
     private func move(to frame: NSRect, duration: Double) {
         target = frame
@@ -265,7 +279,7 @@ final class Pocket {
 
     func summon(at point: CGPoint) {
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) else { return }
-        arrivalTimer?.invalidate()
+        touch()
         if isShown, panel.frame.insetBy(dx: -Self.gap, dy: -Self.gap).contains(point) { return }
         if !isShown, panel.alphaValue == 0 { view.reset() }
         let size = view.preferredSize
@@ -307,9 +321,10 @@ final class Pocket {
         strip.reset()
         pending = []
         sent = []
+        direct = []
         isShown = false
         isStripShown = false
-        arrivalTimer?.invalidate()
+        touch()
         for window in [panel, stripPanel] {
             PocketMotion.fade(window, to: 0, duration: 0.16) { [weak self] in
                 guard let self, !self.isShown else { return }
@@ -331,6 +346,7 @@ final class Pocket {
         guard let place = corner() else { return false }
         view.reset()
         view.hideHint()
+        isHovered = false
         appear(at: place.frame, from: place.start)
         return true
     }
@@ -340,22 +356,45 @@ final class Pocket {
     func recover() {
         let items = last.filter { $0.writer != nil }
         guard !items.isEmpty, open() else { reportCount(); return }
-        last = []
-        arrivalTimer?.invalidate()
+        remember([])
+        touch()
         view.add(items, from: CGPoint(x: PocketView.stackCenter.x, y: PocketView.stackCenter.y - 24))
         PocketLog.write("recovered \(items.count) items")
     }
 
     func receiveFromPhone(_ items: [PocketItem], phone: String) {
-        let untouched = !isShown || arrivalTimer?.isValid == true
+        let untouched = !isShown || isWaiting
         guard !items.isEmpty, open() else { return }
         view.add(items, from: CGPoint(x: PocketView.stackCenter.x, y: -40), source: phone)
         PocketLog.write("items arrived from phone")
         guard untouched else { return }
+        isWaiting = true
+        if !isHovered { leaveLater() }
+    }
+
+    private func remember(_ items: [PocketItem]) {
+        last = items
+        lastArrived = false
+    }
+
+    private func touch() {
+        isWaiting = false
+        arrivalTimer?.invalidate()
+    }
+
+    private func hover(_ on: Bool) {
+        isHovered = on
+        if on { arrivalTimer?.invalidate() } else if isWaiting { leaveLater() }
+    }
+
+    private func leaveLater() {
         arrivalTimer?.invalidate()
         arrivalTimer = Timer.scheduledTimer(withTimeInterval: Self.arrivalStay, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            self.last = self.view.items
+            guard let self, self.isWaiting else { return }
+            if self.recoverable == 0 || self.lastArrived {
+                self.last = self.view.items
+                self.lastArrived = true
+            }
             self.dismiss()
         }
     }

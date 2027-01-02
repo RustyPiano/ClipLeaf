@@ -1,22 +1,20 @@
 use super::watcher::scale_at;
-use crate::pocket::view::PocketRect;
+use crate::{drag_out::watchdog::left_pressed, pocket::view::PocketRect};
 use std::{
     mem::size_of,
     time::{Duration, Instant},
 };
 use windows::Win32::{
-    Foundation::{HWND, POINT, RECT},
+    Foundation::{BOOL, HWND, POINT, RECT},
     Graphics::Gdi::{
         CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn,
         MONITORINFO, MONITOR_DEFAULTTONEAREST, RGN_OR,
     },
-    UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
-        WindowsAndMessaging::{
-            GetCursorPos, GetSystemMetrics, GetWindowRect, SetWindowPos, ShowWindow, HWND_TOPMOST,
-            SM_SWAPBUTTON, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-            SWP_SHOWWINDOW, SW_HIDE,
-        },
+    UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HWND_TOPMOST, SPI_GETCLIENTAREAANIMATION,
+        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     },
 };
 
@@ -130,6 +128,14 @@ pub fn show(window: isize, at: POINT, scale: f64) {
     }
 }
 
+pub fn float(window: isize) {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd(window), GWL_EXSTYLE);
+        let style = style & !(WS_EX_APPWINDOW.0 as isize) | WS_EX_TOOLWINDOW.0 as isize;
+        SetWindowLongPtrW(hwnd(window), GWL_EXSTYLE, style);
+    }
+}
+
 pub fn hide(window: isize) {
     let _ = unsafe { ShowWindow(hwnd(window), SW_HIDE) };
 }
@@ -168,7 +174,23 @@ fn shift(window: isize, at: POINT) {
     };
 }
 
+fn animated() -> bool {
+    let mut on = BOOL(1);
+    let result = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    result.is_err() || on.as_bool()
+}
+
 pub fn glide(window: isize, to: POINT) {
+    if !animated() {
+        return shift(window, to);
+    }
     let from = origin(window);
     let start = Instant::now();
     loop {
@@ -190,13 +212,8 @@ pub fn glide(window: isize, to: POINT) {
 }
 
 pub fn follow_pointer(window: isize) {
-    let button = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } == 0 {
-        VK_LBUTTON
-    } else {
-        VK_RBUTTON
-    };
     let (from, start) = (origin(window), cursor());
-    while unsafe { GetAsyncKeyState(i32::from(button.0)) } < 0 {
+    while left_pressed() {
         let now = cursor();
         shift(
             window,

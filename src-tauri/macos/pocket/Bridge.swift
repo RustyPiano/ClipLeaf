@@ -25,6 +25,7 @@ enum PocketBridge {
         let locale: String
         let phone: String?
         let cacheDir: String
+        let copyFrom: [String]
     }
 
     struct Arrival: Decodable {
@@ -71,13 +72,13 @@ public func pocketStart(_ json: UnsafePointer<CChar>, _ callback: @escaping @con
     guard let config: PocketBridge.Config = PocketBridge.decode(json), config.cacheDir.hasPrefix("/") else { return }
     let cache = PocketCache(root: URL(fileURLWithPath: config.cacheDir, isDirectory: true))
     PocketCache.current = cache
-    cache.start()
     pocketUpdate(json)
 }
 
 @_cdecl("pocket_update")
 public func pocketUpdate(_ json: UnsafePointer<CChar>) {
     guard PocketCache.current != nil, let config: PocketBridge.Config = PocketBridge.decode(json) else { return }
+    PocketCache.current?.copyFrom = config.copyFrom.map { URL(fileURLWithPath: $0, isDirectory: true) }
     PocketTheme.choice = config.theme
     PocketBridge.english = config.locale == "en"
     guard config.enabled else {
@@ -131,6 +132,6 @@ public func pocketStop() {
     PocketBridge.pocket?.stop()
     PocketBridge.pocket = nil
     PocketBridge.callback = nil
-    if let cache = PocketCache.current { cache.work.sync { cache.clearItems() } }
+    PocketCache.current?.work.sync {}
     PocketCache.current = nil
 }

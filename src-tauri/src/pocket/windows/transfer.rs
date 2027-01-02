@@ -108,7 +108,7 @@ fn show_image(data: &IDataObject, picture: &Picture) -> windows::core::Result<()
     }
 }
 
-pub fn drag(data: &IDataObject, picture: &Picture) -> bool {
+pub fn drag(data: &IDataObject, picture: &Picture, movable: bool) -> bool {
     if let Err(error) = show_image(data, picture) {
         log::warn!("Pocket drag image: {error}");
     }
@@ -118,7 +118,10 @@ pub fn drag(data: &IDataObject, picture: &Picture) -> bool {
     }
     .into();
     let mut effect = DROPEFFECT_NONE;
-    let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    let mut allowed = DROPEFFECT_COPY | DROPEFFECT_LINK;
+    if movable {
+        allowed |= DROPEFFECT_MOVE;
+    }
     let result = unsafe { DoDragDrop(data, &source, allowed, &mut effect) };
     result == DRAGDROP_S_DROP && (effect != DROPEFFECT_NONE || last.get() != DROPEFFECT_NONE)
 }
@@ -126,7 +129,7 @@ pub fn drag(data: &IDataObject, picture: &Picture) -> bool {
 pub trait Receiver {
     fn over(&self, point: POINT) -> bool;
     fn leave(&self);
-    fn take(&self, point: POINT, data: &IDataObject) -> bool;
+    fn take(&self, point: POINT, data: &IDataObject, movable: bool) -> bool;
 }
 
 #[implement(IDropTarget)]
@@ -214,11 +217,12 @@ impl IDropTarget_Impl for Target_Impl {
         self.data.borrow_mut().take();
         let point = spot(point);
         unsafe {
+            let movable = (*effect).0 & DROPEFFECT_MOVE.0 != 0;
             *effect = self.effect(point, *effect);
             if let Some(helper) = &self.helper {
                 helper.Drop(data, &point, *effect)?;
             }
-            if *effect == DROPEFFECT_NONE || !self.receiver.take(point, data) {
+            if *effect == DROPEFFECT_NONE || !self.receiver.take(point, data, movable) {
                 *effect = DROPEFFECT_NONE;
             }
         }

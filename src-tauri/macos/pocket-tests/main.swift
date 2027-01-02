@@ -58,6 +58,22 @@ enum SelfTest {
         promised.promised = true
         try copy([promised])
         check(board.data(forType: .png) != nil && board.string(forType: .fileURL) == nil, "promised image is copied as data")
+        let turned = try cache.directory("items").appendingPathComponent("turned.jpg")
+        let writer = CGImageDestinationCreateWithURL(turned as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(writer, bitmap.cgImage!, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        check(CGImageDestinationFinalize(writer), "writes rotated photo")
+        let rotated = PocketItem(file: turned)
+        rotated.promised = true
+        try copy([rotated])
+        let upright = NSBitmapImageRep(data: board.data(forType: .png)!)!
+        check(upright.pixelsWide == 2 && upright.pixelsHigh == 3, "copies a photo upright")
+        let drawing = try cache.directory("items").appendingPathComponent("logo.svg")
+        try Data("<svg xmlns='http://www.w3.org/2000/svg'/>".utf8).write(to: drawing)
+        let vector = PocketItem(file: drawing)
+        vector.promised = true
+        try copy([vector])
+        check(board.string(forType: .fileURL) != nil && board.data(forType: .png) == nil, "drawing is copied as a file")
+        try copy([promised])
         let image = PocketItem.read(board) { _, _ in }[0]
         let payload = try PocketOutput.prepare([image], forPhone: true)
         let send = try PocketOutput.materialize(payload, cache: cache, forPhone: true, english: true)
@@ -73,14 +89,24 @@ enum SelfTest {
         try FileManager.default.removeItem(at: file)
         try copy([PocketItem(file: stored), items[0]])
         let paths = board.pasteboardItems!.map { URL(string: $0.string(forType: .fileURL)!)! }
-        cache.clearItems()
+        try FileManager.default.removeItem(at: stored)
         let strings = try paths.map { try String(contentsOf: $0, encoding: .utf8) }
-        check(strings == ["original", "第一段"], "mixed copy survives cleanup")
-        let expired = try cache.directory("copied")
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -8 * 86400)], ofItemAtPath: expired.path)
-        cache.start()
+        check(strings == ["original", "第一段"], "mixed copy keeps its own files")
+        cache.markTaken(photo)
+        check(FileManager.default.fileExists(atPath: photo.deletingLastPathComponent().appendingPathComponent(".taken").path), "keeps dragged out files")
+        cache.markTaken(paths[0])
+        check(!FileManager.default.fileExists(atPath: paths[0].deletingLastPathComponent().appendingPathComponent(".taken").path), "marks received files only")
+        let shared = cache.root.deletingLastPathComponent().appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let attachment = shared.appendingPathComponent("a.txt")
+        try Data("a".utf8).write(to: attachment)
+        PocketCache.current?.copyFrom = [shared]
+        var copied: URL?
+        _ = PocketItem.collect(attachment) { _, url in copied = url }
         cache.work.sync {}
-        check(!FileManager.default.fileExists(atPath: expired.path) && FileManager.default.fileExists(atPath: paths[0].path), "expires old copies only")
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        try FileManager.default.removeItem(at: attachment)
+        check(copied.map { cache.contains($0) && FileManager.default.fileExists(atPath: $0.path) } == true, "copies temporary files")
     }
 
     private static func check(_ condition: Bool, _ message: String) {
@@ -303,15 +329,13 @@ enum SelfTest {
         func json(_ value: [String: Any]) throws -> String {
             String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
         }
-        var config: [String: Any] = ["cacheDir": cache.root.path, "phone": "Phone", "enabled": true, "theme": "light", "locale": "zh-CN"]
-        let stale = try cache.directory("items")
+        var config: [String: Any] = ["cacheDir": cache.root.path, "copyFrom": [String](), "phone": "Phone", "enabled": true, "theme": "light", "locale": "zh-CN"]
         pocketStart(try json(config)) { raw in
             SelfTest.events.append(try! JSONSerialization.jsonObject(with: Data(bytes: raw, count: strlen(raw))) as! [String: Any])
         }
         defer { pocketStop() }
         let cache = PocketCache.current!
         let pocket = PocketBridge.pocket!
-        check(!FileManager.default.fileExists(atPath: stale.path), "cleans items on startup")
         let export = try cache.directory("exports").appendingPathComponent("photo.png")
         try FileManager.default.copyItem(at: samples[0], to: export)
         let arrival = try json(["phone": "Phone", "files": [["path": export.path, "image": true]]])
@@ -328,6 +352,13 @@ enum SelfTest {
         check(!pocket.send([PocketItem(file: cache.root)], own: false), "rejects folder")
         check(pocket.strip.phase == .folders, "explains folder rejection")
         settle(1)
+        let count = pocket.view.items.count
+        check(pocket.send([PocketItem(file: samples[2])], own: false), "sends directly")
+        pocketSendFinished(try json(["id": pocket.strip.sendID!, "error": "failed"]))
+        settle(1)
+        check(pocket.view.items.count == count + 1, "keeps what could not be sent")
+        pocket.view.leave([pocket.view.items.last!])
+        settle(0.5)
         check(pocket.send(pocket.view.items, own: true), "sends received files")
         cache.work.sync {}
         settle(0.1)

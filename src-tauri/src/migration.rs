@@ -382,6 +382,8 @@ pub fn migrate_data_location(
     if let Err(e) = tauri::Emitter::emit(app, "received-moved", ()) {
         log::error!("Notify data migration: {e}");
     }
+    #[cfg(any(target_os = "macos", windows))]
+    crate::pocket::settings_changed(app);
     update_tray_menu(app);
     Ok(warning)
 }

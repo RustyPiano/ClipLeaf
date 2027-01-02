@@ -11,8 +11,8 @@ use windows::Win32::{
             VK_XBUTTON1, VK_XBUTTON2,
         },
         WindowsAndMessaging::{
-            GetClassNameW, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW, GUITHREADINFO,
-            WM_KEYDOWN, WM_KEYUP,
+            GetClassNameW, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
+            PostMessageW, GUITHREADINFO, SM_SWAPBUTTON, WM_KEYDOWN, WM_KEYUP,
         },
     },
 };
@@ -22,7 +22,11 @@ fn held(key: VIRTUAL_KEY) -> bool {
 }
 
 pub(crate) fn left_pressed() -> bool {
-    held(VK_LBUTTON)
+    held(if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } == 0 {
+        VK_LBUTTON
+    } else {
+        VK_RBUTTON
+    })
 }
 
 fn stuck_capture(thread: u32) -> windows::core::Result<Option<HWND>> {

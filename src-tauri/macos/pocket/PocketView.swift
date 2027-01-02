@@ -165,6 +165,7 @@ final class PocketView: NSView, NSDraggingSource {
     var onClose: (() -> Void)?
     var onResize: ((NSSize) -> Void)?
     var onTouch: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
     var onMove: ((CGPoint) -> Void)?
     var onCopy: (() -> Void)?
     var phoneTook = false
@@ -579,9 +580,12 @@ final class PocketView: NSView, NSDraggingSource {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard !isOwn(sender) else { return [] }
+        let choice = operation(sender)
+        guard !choice.isEmpty else { return [] }
         setTargeted(true)
+        onHover?(true)
         if sender.numberOfValidItemsForDrop > 1 { sender.draggingFormation = .pile }
-        return operation(sender)
+        return choice
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { isOwn(sender) ? [] : operation(sender) }
@@ -592,8 +596,15 @@ final class PocketView: NSView, NSDraggingSource {
         return []
     }
 
-    override func draggingExited(_ sender: NSDraggingInfo?) { setTargeted(false) }
-    override func draggingEnded(_ sender: NSDraggingInfo) { setTargeted(false) }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        setTargeted(false)
+        onHover?(false)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        setTargeted(false)
+        onHover?(isInside)
+    }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         var frames: [CGRect] = []
@@ -601,17 +612,19 @@ final class PocketView: NSView, NSDraggingSource {
             let icon = item.imageComponents?.first { $0.key == .icon }?.frame ?? CGRect(origin: .zero, size: item.draggingFrame.size)
             frames.append(icon.offsetBy(dx: item.draggingFrame.minX - self.origin.x, dy: item.draggingFrame.minY - self.origin.y))
         }
-        return accept(sender.draggingPasteboard, at: convert(sender.draggingLocation, from: nil), frames: frames)
+        return accept(sender.draggingPasteboard, at: convert(sender.draggingLocation, from: nil), frames: frames,
+                      movable: !sender.draggingSourceOperationMask.isDisjoint(with: [.move, .generic]))
     }
 
     private func local(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
 
-    func accept(_ pasteboard: NSPasteboard, at point: CGPoint, frames: [CGRect] = []) -> Bool {
+    func accept(_ pasteboard: NSPasteboard, at point: CGPoint, frames: [CGRect] = [], movable: Bool = true) -> Bool {
         setTargeted(false)
         onTouch?()
         let incoming = PocketItem.read(pasteboard) { [weak self] item, url in self?.received(item, url) }
         PocketLog.write("drop into pocket: \(incoming.count) items")
         guard !incoming.isEmpty else { return false }
+        for item in incoming where !item.isReceiving { item.movable = movable }
         add(incoming, from: local(point), frames: frames.count == incoming.count ? frames : [])
         onAccept?()
         return true
@@ -680,7 +693,7 @@ final class PocketView: NSView, NSDraggingSource {
 
     override func mouseEntered(with event: NSEvent) {
         isInside = true
-        onTouch?()
+        onHover?(true)
         updateHover(convert(event.locationInWindow, from: nil))
     }
 
@@ -688,6 +701,7 @@ final class PocketView: NSView, NSDraggingSource {
 
     override func mouseExited(with event: NSEvent) {
         isInside = false
+        onHover?(false)
         hovered = nil
         setLabelHighlighted(false)
         setStackHovered(false)
@@ -784,7 +798,7 @@ final class PocketView: NSView, NSDraggingSource {
             say(localized("\(missing.count) 个文件已不在原处", "\(counted(missing.count, "file")) missing"))
             if ready.isEmpty { return }
         }
-        let entries = ready.reversed().compactMap { item -> NSDraggingItem? in
+        let entries = ready.compactMap { item -> NSDraggingItem? in
             guard let writer = item.writer else { return nil }
             let entry = NSDraggingItem(pasteboardWriter: writer)
             let scale = isExpanded ? Self.thumbSide / max(item.card.bounds.width, item.card.bounds.height) : 1
@@ -801,10 +815,11 @@ final class PocketView: NSView, NSDraggingSource {
         let session = beginDraggingSession(with: entries, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
         session.draggingFormation = ready.count > 1 ? .pile : .none
+        session.draggingLeaderIndex = entries.count - 1
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        [.copy, .move, .link, .generic]
+        dragged.allSatisfy(\.movable) ? [.copy, .move, .link, .generic] : [.copy, .link]
     }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
@@ -825,6 +840,7 @@ final class PocketView: NSView, NSDraggingSource {
             refreshLabel()
             updateButtons()
         } else {
+            taken.compactMap(\.fileURL).forEach { PocketCache.current?.markTaken($0) }
             leave(taken)
         }
     }

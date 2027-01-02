@@ -1,3 +1,4 @@
+use image::ImageDecoder;
 use std::{
     ffi::{c_void, OsString},
     fs::{self, File},
@@ -67,6 +68,28 @@ pub enum Incoming {
     File(PathBuf),
     Received(PathBuf),
     Text(Text),
+}
+
+#[derive(Debug, Default)]
+pub struct Received {
+    pub items: Vec<Incoming>,
+    pub failed: usize,
+}
+
+impl Received {
+    fn collect(results: impl Iterator<Item = Result<Incoming, String>>) -> Self {
+        let mut received = Self::default();
+        for result in results {
+            match result {
+                Ok(item) => received.items.push(item),
+                Err(error) => {
+                    log::warn!("Pocket item: {error}");
+                    received.failed += 1;
+                }
+            }
+        }
+        received
+    }
 }
 
 fn format(id: u16, index: i32, medium: i32) -> FORMATETC {
@@ -306,18 +329,15 @@ pub fn read(
     image_name: &str,
     temporary: impl Fn(&Path) -> bool,
     folder: impl Fn() -> Result<PathBuf, String>,
-) -> Result<Vec<Incoming>, String> {
+) -> Received {
     let files = paths(data);
     if !files.is_empty() {
-        return files
-            .into_iter()
-            .map(|path| {
-                if temporary(&path) {
-                    return clone_into(&path, &folder()?).map(Incoming::Received);
-                }
-                Ok(Incoming::File(path))
-            })
-            .collect();
+        return Received::collect(files.into_iter().map(|path| {
+            if temporary(&path) {
+                return clone_into(&path, &folder()?).map(Incoming::Received);
+            }
+            Ok(Incoming::File(path))
+        }));
     }
     let link = bytes(data, FORMATS.link)
         .map(|bytes| wide(&bytes))
@@ -326,28 +346,29 @@ pub fn read(
     let shortcut = |name: &str| name.to_lowercase().ends_with(".url");
     let only_link = link.is_some() && promised.iter().all(|(_, name, _)| shortcut(name));
     if !promised.is_empty() && !only_link {
-        return promised
-            .iter()
-            .map(|entry| save_virtual(data, entry, &folder()?).map(Incoming::Received))
-            .collect();
+        return Received::collect(
+            promised
+                .iter()
+                .map(|entry| save_virtual(data, entry, &folder()?).map(Incoming::Received)),
+        );
     }
     let plain = bytes(data, CF_UNICODETEXT.0)
         .map(|bytes| wide(&bytes))
         .filter(|text| !text.is_empty());
     if plain.is_some() || link.is_some() {
-        return Ok(vec![Incoming::Text(Text {
+        let text = Incoming::Text(Text {
             plain: plain.or_else(|| link.clone()).unwrap_or_default(),
             html: bytes(data, FORMATS.html).map(terminated),
             rtf: bytes(data, FORMATS.rtf).map(terminated),
             link,
-        })]);
+        });
+        return Received::collect(std::iter::once(Ok(text)));
     }
-    if let Some(png) = image_bytes(data) {
+    Received::collect(image_bytes(data).into_iter().map(|png| {
         let path = folder()?.join(image_name);
         fs::write(&path, png).map_err(|e| e.to_string())?;
-        return Ok(vec![Incoming::Received(path)]);
-    }
-    Ok(Vec::new())
+        Ok(Incoming::Received(path))
+    }))
 }
 
 struct IdList(*mut ITEMIDLIST);
@@ -421,12 +442,15 @@ pub fn text_object(text: &Text) -> Result<IDataObject, String> {
 }
 
 pub fn image_object(path: &Path) -> Result<IDataObject, String> {
-    let picture = image::ImageReader::open(path)
+    let mut decoder = image::ImageReader::open(path)
         .and_then(image::ImageReader::with_guessed_format)
         .map_err(|e| e.to_string())?
-        .decode()
-        .map_err(|e| e.to_string())?
-        .to_rgba8();
+        .into_decoder()
+        .map_err(|e| e.to_string())?;
+    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+    let mut picture = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    picture.apply_orientation(orientation);
+    let picture = picture.to_rgba8();
     let mut page =
         image::RgbaImage::from_pixel(picture.width(), picture.height(), image::Rgba([255; 4]));
     image::imageops::overlay(&mut page, &picture, 0, 0);
@@ -465,8 +489,8 @@ mod tests {
         };
         let data = text_object(&text).unwrap();
         assert!(accepts(&data));
-        let read = read(&data, "Image.png", |_| false, || Err("unused".into())).unwrap();
-        assert_eq!(read, [Incoming::Text(text)]);
+        let read = read(&data, "Image.png", |_| false, || Err("unused".into()));
+        assert_eq!(read.items, [Incoming::Text(text)]);
     }
 
     #[test]
@@ -482,7 +506,7 @@ mod tests {
             fs::write(path, "file").unwrap();
         }
         let data = files_object(&paths).unwrap();
-        let kept = read(&data, "Image.png", |_| false, || Err("unused".into())).unwrap();
+        let kept = read(&data, "Image.png", |_| false, || Err("unused".into())).items;
         assert_eq!(kept.len(), paths.len());
         for (item, path) in kept.iter().zip(&paths) {
             let Incoming::File(kept) = item else {
@@ -490,8 +514,9 @@ mod tests {
             };
             assert!(same_file::is_same_file(kept, path).unwrap());
         }
-        let read = read(&data, "Image.png", |_| true, || Ok(copies.path().into())).unwrap();
-        let names: Vec<_> = read
+        let received = read(&data, "Image.png", |_| true, || Ok(copies.path().into()));
+        let names: Vec<_> = received
+            .items
             .iter()
             .map(|item| match item {
                 Incoming::Received(path) => path.file_name().unwrap().to_str().unwrap(),
@@ -500,6 +525,26 @@ mod tests {
             .collect();
         assert_eq!(names, ["one.txt", "两个.txt"]);
         assert_eq!(fs::read_dir(copies.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn one_failed_file_does_not_lose_the_others() {
+        unsafe { OleInitialize(None) }.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let copies = tempfile::tempdir().unwrap();
+        let paths = ["one.txt", "two.txt"].map(|name| folder.path().join(name));
+        for path in &paths {
+            fs::write(path, "file").unwrap();
+        }
+        fs::write(copies.path().join("one.txt"), "taken").unwrap();
+        fs::create_dir(copies.path().join("two.txt")).unwrap();
+        let data = files_object(&paths).unwrap();
+        let received = read(&data, "Image.png", |_| true, || Ok(copies.path().into()));
+        assert_eq!(received.failed, 1);
+        assert_eq!(
+            received.items,
+            [Incoming::Received(copies.path().join("one.txt"))]
+        );
     }
 
     #[test]

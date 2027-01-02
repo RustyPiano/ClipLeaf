@@ -45,7 +45,7 @@ final class PocketPhoneStrip: NSView {
         phase = next
         let theme = PocketTheme.current
         let (symbol, text, tint): (String, String, NSColor) = switch next {
-        case .ready: ("iphone", localized("发到 ", "Send to ") + phoneName(phone ?? "Phone"), theme.foreground)
+        case .ready: ("iphone", localized(phoneName(phone ?? "Phone") == "手机" ? "发到" : "发到 ", "Send to ") + phoneName(phone ?? "Phone"), theme.foreground)
         case .sending: ("iphone", localized("正在发送", "Sending"), theme.foreground)
         case .done: ("checkmark", localized("已发送", "Sent"), theme.success)
         case .failed: ("exclamationmark.circle", localized("没能发出", "Couldn’t send"), theme.foreground)

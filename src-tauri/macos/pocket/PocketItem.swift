@@ -12,6 +12,7 @@ final class PocketItem {
     private var original: URL?
     var promised = false
     var photo = false
+    var movable = true
     var name: String
     var image: NSImage
     var isPaper: Bool
@@ -37,9 +38,9 @@ final class PocketItem {
         guard case .file(let url, let bookmark) = content else { return nil }
         if FileManager.default.fileExists(atPath: url.path) { return url }
         var stale = false
-        guard let bookmark, let moved = try? URL(resolvingBookmarkData: bookmark, options: .withoutUI,
+        guard let bookmark, let moved = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
                                                 bookmarkDataIsStale: &stale),
-              FileManager.default.fileExists(atPath: moved.path) else { return nil }
+              FileManager.default.fileExists(atPath: moved.path), !moved.path.contains("/.Trash/") else { return nil }
         return moved
     }
 
@@ -157,9 +158,10 @@ final class PocketItem {
     }
 
     static func collect(_ url: URL, received: @escaping (PocketItem, URL?) -> Void) -> PocketItem {
-        guard let cache = PocketCache.current, cache.contains(url) else { return PocketItem(file: url) }
+        guard let cache = PocketCache.current, cache.isTemporary(url) else { return PocketItem(file: url) }
         let item = pending()
         item.original = url
+        item.promised = true
         cache.work.async {
             let copy = try? cache.clone(url, into: "items")
             DispatchQueue.main.async { received(item, copy) }
