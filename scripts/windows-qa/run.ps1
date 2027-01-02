@@ -84,10 +84,7 @@ try {
   Start-Sleep 4
   Shot 'ready'
 
-  if ($env:QA_MODE -eq 'tall') { [Desktop]::Place('Pocket page', 500, 0, 520, 740); Start-Sleep 2 }
-  "plain $([Desktop]::Find('Plain words for a selection test', 15000))"
   $x, $y = Center ([Desktop]::Find('Plain words for a selection test', 15000))
-  if ($env:QA_MODE -eq 'skip') { $x, $y = 760, 30 }
   [Desktop]::Move($x, $y)
   [Desktop]::Press()
   [Desktop]::Shake($x, $y)
@@ -96,31 +93,6 @@ try {
   [Desktop]::Release()
 
   $front = [Desktop]::Foreground()
-  "file $([Desktop]::Find('drag-me', 15000)) picture $([Desktop]::Find('Pocket picture', 15000))"
-  if ($env:QA_TEXT -ne '100') {
-    [Desktop]::Place('Pocket page', 500, 0, 520, 740)
-    Start-Sleep 2
-    "front $([Desktop]::Foreground()) picture $([Desktop]::Find('Pocket picture', 15000))"
-    DragIn 'Pocket picture' 'Pocket, picture.png'
-    "one $([Desktop]::InPocket($id, $card, 5000))"
-    [Desktop]::List($id)
-    DragIn 'Pocket link' 'Pocket, 2 items'
-    $x, $y = Center ([Desktop]::InPocket($id, $card, 5000))
-    [Desktop]::Move($x, ($y - 10))
-    [Desktop]::Press()
-    [Desktop]::Release()
-    Start-Sleep -Milliseconds 900
-    "spread $([Desktop]::InPocket($id, $card, 5000))"
-    foreach ($button in 'Copy', 'Close') {
-      $x, $y = Center ([Desktop]::InPocket($id, $button, 5000))
-      [Desktop]::Move($x, $y)
-      [Desktop]::Press()
-      [Desktop]::Release()
-      if ($button -eq 'Copy') { $null = [Desktop]::InPocket($id, 'Pocket, Copied', 5000); Start-Sleep 2; 'ok: copied' }
-    }
-    Until { -not [Desktop]::PocketVisible($id) } 'the close button closes Pocket'
-    return
-  }
   DragIn 'drag-me' 'Pocket, drag-me.txt'
   DragIn 'Pocket picture' 'Pocket, 2 files'
   DragIn 'Pocket link' 'Pocket, 3 items'
@@ -133,8 +105,6 @@ try {
   Start-Sleep -Milliseconds 900
   $rect = [Desktop]::InPocket($id, $card, 5000)
   Shot 'expanded'
-  "card $rect"
-  [Desktop]::List($id)
   Check ($rect.Width -gt 250) 'clicking the pile spreads it out'
 
   $x, $y = Center ([Desktop]::InPocket($id, 'Copy', 5000))

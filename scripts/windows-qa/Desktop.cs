@@ -56,7 +56,7 @@ public static class Desktop
             Rect32 rect;
             GetWindowThreadProcessId(window, out owner);
             GetWindowRect(window, out rect);
-            return owner == process && rect.Right > rect.Left && Math.Abs((rect.Bottom - rect.Top) * PocketWidth - (rect.Right - rect.Left) * PocketHeight) < PocketHeight;
+            return owner == process && rect.Right - rect.Left == PocketWidth && rect.Bottom - rect.Top == PocketHeight;
         });
     }
 
