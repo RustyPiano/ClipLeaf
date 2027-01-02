@@ -203,6 +203,18 @@
     </div>
     <Switch id="pocket" bind:checked={() => settings.pocket, (value) => save({ pocket: value })} />
   </label>
+  {#if settings.pocket}
+    <label {@attach highlight(t.pocketPhone)} class="setting cursor-pointer">
+      <div class="min-w-0 space-y-0.5">
+        <span class="block text-sm font-medium leading-snug text-foreground">{t.pocketPhone}</span>
+        <p class="text-xs leading-snug text-muted-foreground">{t.pocketPhoneDesc}</p>
+      </div>
+      <Switch
+        id="pocket-phone"
+        bind:checked={() => settings.pocketPhone, (value) => save({ pocketPhone: value })}
+      />
+    </label>
+  {/if}
 {/if}
 
 <Disclosure

@@ -316,7 +316,8 @@ impl History {
     #[cfg(any(target_os = "macos", windows))]
     fn notify_pocket(&self, phone: &str, id: &str, name: &str, path: Option<String>) {
         let Some(app) = self.app.clone() else { return };
-        if !app.state::<AppState>().settings.get().pocket {
+        let settings = app.state::<AppState>().settings.get();
+        if !settings.pocket || !settings.pocket_phone {
             return;
         }
         let db = self.db.clone();
