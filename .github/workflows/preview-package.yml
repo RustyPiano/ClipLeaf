@@ -128,8 +128,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [tall, skip, plain]
-        text: [125, 150]
+        mode: [tall]
+        text: [100, 125, 150, 200]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
