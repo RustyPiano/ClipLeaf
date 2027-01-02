@@ -1155,7 +1155,7 @@ fn excluded(previous: [Option<&str>; 2], current: [Option<&str>; 2], ignored: &[
         .any(|id| app_name_matches_ignore_list(id, ignored))
 }
 
-fn app_name_matches_ignore_list(app_name: &str, ignored_apps: &[String]) -> bool {
+pub(crate) fn app_name_matches_ignore_list(app_name: &str, ignored_apps: &[String]) -> bool {
     let app_name = app_name.to_lowercase();
     ignored_apps
         .iter()

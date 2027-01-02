@@ -37,8 +37,23 @@ fn read(path: &Path) -> Result<Snapshot> {
     Snapshot::open(path, Vec::new(), &AtomicBool::new(false))?.context("No snapshot")
 }
 
-fn find(root: &Path, storage: &Mutex<ClipStorage>, settings: &Settings) -> Result<Candidate> {
+fn find(root: &Path, storage: &Mutex<ClipStorage>, settings: &Settings) -> Result<Sources> {
     select_source(root, root, storage, settings, &AtomicBool::new(false))?.context("No source")
+}
+
+impl Sources {
+    fn paths(&self) -> Vec<&Path> {
+        self.candidates
+            .iter()
+            .map(|source| source.path.as_path())
+            .collect()
+    }
+}
+
+impl EcoPasteResult {
+    fn skipped(&self) -> usize {
+        self.unreadable + self.secrets + self.ignored + self.expired + self.full
+    }
 }
 
 fn run(
@@ -86,11 +101,11 @@ fn legacy_favorites_promote_without_touching_times_or_overwriting_labels() -> Re
     assert!(info.limited);
     let result = run(&snapshot, &storage, &settings)?;
     assert_eq!(
-        (result.imported, result.existing, result.skipped),
+        (result.imported, result.existing, result.skipped()),
         (1, 2, 1)
     );
     let again = run(&snapshot, &storage, &settings)?;
-    assert_eq!((again.imported, again.existing, again.skipped), (0, 3, 1));
+    assert_eq!((again.imported, again.existing, again.skipped()), (0, 3, 1));
     let db = storage.lock().unwrap();
     let item = db.get_by_id("a")?.unwrap();
     assert_eq!((item.timestamp, item.copied_at), (1.0, Some(1.0)));
@@ -145,7 +160,7 @@ fn v1_reads_live_wal_and_preserves_full_text_and_favorite_order() -> Result<()> 
     }
     let source = find(dir.path(), &storage, &Settings::default())?;
     assert_eq!((source.info.favorites, source.info.recent), (2, 0));
-    let snapshot = read(&source.path)?;
+    let snapshot = read(&source.candidates[0].path)?;
     let result = run(&snapshot, &storage, &Settings::default())?;
     assert_eq!(result.imported, 2);
     let target = storage.lock().unwrap();
@@ -203,22 +218,19 @@ fn v2_converts_files_and_sharded_images_and_skips_missing_images() -> Result<()>
     fs::write(root.with_file_name("dev").join("db/clipboard.db"), b"dev")?;
     let storage = Mutex::new(memory());
     let mut settings = Settings::default();
-    assert_eq!(find(dir.path(), &storage, &settings)?.path, other);
-    settings.max_history_items = 3;
-    let source = find(dir.path(), &storage, &settings)?;
-    assert_eq!(source.path, path);
-    let info = source.info;
-    assert_eq!((info.total, info.favorites, info.recent), (3, 1, 2));
-    assert!(!info.limited);
+    let both = find(dir.path(), &storage, &settings)?;
+    assert_eq!(both.paths(), [&path, &other]);
+    let info = both.info;
+    assert_eq!((info.total, info.favorites, info.recent), (7, 1, 6));
+    assert!(!info.limited && !info.incomplete);
     settings.max_history_items = 1;
-    let limited = find(dir.path(), &storage, &settings)?;
-    assert_eq!(limited.path, path);
-    assert_eq!(limited.info.recent, 1);
-    assert!(limited.info.limited);
-    let snapshot = read(&source.path)?;
+    let limited = find(dir.path(), &storage, &settings)?.info;
+    assert_eq!(limited.recent, 1);
+    assert!(limited.limited);
+    let snapshot = read(&path)?;
     let result = run(&snapshot, &storage, &settings)?;
     assert_eq!(
-        (result.imported, result.unreadable, result.skipped),
+        (result.imported, result.unreadable, result.skipped()),
         (2, 1, 1)
     );
     let target = storage.lock().unwrap();
@@ -233,7 +245,9 @@ fn v2_converts_files_and_sharded_images_and_skips_missing_images() -> Result<()>
     );
     drop(target);
     db.execute_batch("PRAGMA user_version=3")?;
-    assert_eq!(find(dir.path(), &storage, &settings)?.path, other);
+    let remaining = find(dir.path(), &storage, &settings)?;
+    assert_eq!(remaining.paths(), [&other]);
+    assert!(remaining.info.incomplete);
     assert!(read(&path)
         .err()
         .unwrap()
@@ -293,11 +307,11 @@ fn discovery_skips_broken_databases_and_configs_but_reports_errors_without_a_sou
     db.execute_batch(
         "INSERT INTO history(type,value,favorite,createTime,note,width,height) VALUES ('text','ok',0,'2026-01-01 00:00:00',NULL,NULL,NULL)",
     )?;
-    assert_eq!(discover()?.unwrap().path, path);
+    assert_eq!(discover()?.unwrap().paths(), [&path]);
     fs::write(root.join(".store.json"), b"{")?;
     let source = discover()?.unwrap();
-    assert_eq!(source.path, path);
-    assert_eq!(run(&read(&source.path)?, &storage, &settings)?.imported, 1);
+    assert_eq!(source.paths(), [&path]);
+    assert_eq!(run(&read(&path)?, &storage, &settings)?.imported, 1);
     Ok(())
 }
 
@@ -362,10 +376,10 @@ fn expiry_exempts_favorites_and_secrets_follow_settings() -> Result<()> {
     assert_eq!((info.total, info.favorites, info.recent), (4, 3, 0));
     assert!(!info.limited);
     let first = run(&snapshot, &storage, &settings)?;
-    assert_eq!((first.imported, first.skipped), (1, 3));
+    assert_eq!((first.imported, first.skipped()), (1, 3));
     settings.skip_secrets = false;
     let next = run(&snapshot, &storage, &settings)?;
-    assert_eq!((next.imported, next.existing, next.skipped), (2, 1, 1));
+    assert_eq!((next.imported, next.existing, next.skipped()), (2, 1, 1));
     let target = storage.lock().unwrap();
     assert_eq!(
         target.conn.query_row(
@@ -394,7 +408,9 @@ fn legacy_rich_text_and_moved_images_are_readable() -> Result<()> {
     let png = crate::clipboard::encode_png(&image::DynamicImage::new_rgb8(3, 2)).unwrap();
     fs::write(moved.join("a.png"), &png)?;
     let storage = Mutex::new(memory());
-    let source = find(dir.path(), &storage, &Settings::default())?;
+    let source = find(dir.path(), &storage, &Settings::default())?
+        .candidates
+        .remove(0);
     let snapshot = Snapshot::open(&source.path, source.images, &AtomicBool::new(false))?
         .context("Snapshot")?;
     let result = run(&snapshot, &storage, &Settings::default())?;
@@ -426,7 +442,7 @@ fn sensitive_entries_follow_secret_rules_and_odd_times_are_clamped() -> Result<(
     let storage = Mutex::new(memory());
     let mut settings = Settings::default();
     let first = run(&snapshot, &storage, &settings)?;
-    assert_eq!((first.imported, first.skipped), (1, 1));
+    assert_eq!((first.imported, first.skipped()), (1, 1));
     settings.skip_secrets = false;
     assert_eq!(run(&snapshot, &storage, &settings)?.imported, 1);
     let target = storage.lock().unwrap();
@@ -439,5 +455,56 @@ fn sensitive_entries_follow_secret_rules_and_odd_times_are_clamped() -> Result<(
             assert!(item.timestamp <= Timestamp::now().as_second() as f64);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn both_generations_import_once_and_skips_say_why() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let current = modern(
+        &dir.path()
+            .join("com.ayangweb.eco-paste/prod/db/clipboard.db"),
+        Format::V2,
+    )?;
+    current.execute_batch(
+        "INSERT INTO clipboard_apps VALUES('vault','1Password');
+         INSERT INTO clipboard_items(kind,content,source_app_id,is_pinned,is_favorite,created_at,updated_at,is_sensitive) VALUES
+         ('text','shared','editor',0,0,'2026-08-01T00:00:00Z','2026-08-01T00:00:00Z',0),
+         ('text','hunter2','vault',0,1,'2026-08-01T00:00:00Z','2026-08-01T00:00:00Z',0),
+         ('text','masked','editor',0,1,'2026-08-01T00:00:00Z','2026-08-01T00:00:00Z',1),
+         ('image','gone.png',NULL,0,0,'2000-01-01T00:00:00Z','2000-01-01T00:00:00Z',0);",
+    )?;
+    legacy(&dir.path().join("EcoPaste/EcoPaste.db"))?.execute_batch(
+        "INSERT INTO history(type,value,search,favorite,createTime) VALUES
+         ('text','  shared\n',NULL,1,'2026-01-01 10:00:00'),
+         ('html','<i>old</i>','old',1,'2026-01-01 10:00:01'),
+         ('text','more',NULL,0,'2026-01-01 10:00:02');",
+    )?;
+    let storage = Mutex::new(memory());
+    let settings = Settings {
+        ignored_apps: vec!["1password".into()],
+        history_retention_days: 3650,
+        max_history_items: 1,
+        ..Default::default()
+    };
+    let snapshots = find(dir.path(), &storage, &settings)?
+        .candidates
+        .into_iter()
+        .map(|source| read(&source.path))
+        .collect::<Result<Vec<_>>>()?;
+    let mut steps = Vec::new();
+    let result = import_all(
+        &snapshots,
+        &storage,
+        || settings.clone(),
+        &AtomicBool::new(false),
+        |step| steps.push((step.completed, step.total)),
+    )?;
+    assert_eq!(steps, [(4, 7), (7, 7)]);
+    assert_eq!((result.imported, result.existing), (3, 1));
+    assert_eq!((result.ignored, result.secrets, result.expired), (1, 1, 1));
+    assert_eq!((result.unreadable, result.full), (0, 0));
+    let target = storage.lock().unwrap();
+    assert_eq!(target.get_pinned_clip_previews(10)?.len(), 2);
     Ok(())
 }

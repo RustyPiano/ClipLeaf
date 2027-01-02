@@ -14,7 +14,9 @@ use super::{
     encode_file_paths, hash_bytes, normalize_label, sync, ClipItem, ClipStorage, ContentType,
     MAX_IMAGE_BYTES,
 };
-use crate::clipboard::{process_clipboard_image, ProcessedClipboardImage};
+use crate::clipboard::{
+    app_name_matches_ignore_list, process_clipboard_image, ProcessedClipboardImage,
+};
 use crate::settings::Settings;
 use crate::AppState;
 
@@ -29,6 +31,7 @@ pub struct EcoPasteSource {
     favorites: usize,
     recent: usize,
     limited: bool,
+    incomplete: bool,
 }
 
 #[derive(Default, serde::Serialize, ts_rs::TS)]
@@ -37,9 +40,44 @@ pub struct EcoPasteSource {
 pub struct EcoPasteResult {
     imported: usize,
     existing: usize,
-    skipped: usize,
     unreadable: usize,
+    secrets: usize,
+    ignored: usize,
+    expired: usize,
+    full: usize,
     stopped: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Skip {
+    Unreadable,
+    Secret,
+    Ignored,
+    Expired,
+    Full,
+}
+
+impl EcoPasteResult {
+    fn skip(&mut self, reason: Skip) {
+        *match reason {
+            Skip::Unreadable => &mut self.unreadable,
+            Skip::Secret => &mut self.secrets,
+            Skip::Ignored => &mut self.ignored,
+            Skip::Expired => &mut self.expired,
+            Skip::Full => &mut self.full,
+        } += 1;
+    }
+
+    fn add(&mut self, other: Self) {
+        self.imported += other.imported;
+        self.existing += other.existing;
+        self.unreadable += other.unreadable;
+        self.secrets += other.secrets;
+        self.ignored += other.ignored;
+        self.expired += other.expired;
+        self.full += other.full;
+        self.stopped = other.stopped;
+    }
 }
 
 #[derive(Clone, serde::Serialize, ts_rs::TS)]
@@ -114,7 +152,9 @@ struct Candidate {
     path: PathBuf,
     images: Vec<PathBuf>,
     format: Format,
-    info: EcoPasteSource,
+    total: usize,
+    favorites: usize,
+    eligible: usize,
 }
 
 impl Candidate {
@@ -138,33 +178,32 @@ impl Candidate {
         };
         let mut stmt = db.prepare(sql)?;
         let mut rows = stmt.query([])?;
-        let mut info = EcoPasteSource::default();
-        let mut eligible = 0;
+        let (mut total, mut favorites, mut eligible) = (0, 0, 0);
         while let Some(row) = rows.next()? {
             if stop.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            info.total += 1;
+            total += 1;
             if row.get::<_, bool>(0)? {
-                info.favorites += 1;
+                favorites += 1;
             } else if eligible <= remaining
                 && cutoff.is_none_or(|min| row_time(row, 1, format).is_some_and(|time| time >= min))
             {
                 eligible += 1;
             }
         }
-        info.recent = remaining.min(eligible);
-        info.limited = eligible > remaining;
-        Ok((info.total > 0).then(|| Self {
+        Ok((total > 0).then(|| Self {
             path: path.to_owned(),
             images: Vec::new(),
             format,
-            info,
+            total,
+            favorites,
+            eligible,
         }))
     }
 
     fn rank(&self) -> (usize, Format) {
-        (self.info.favorites + self.info.recent, self.format)
+        (self.favorites + self.eligible, self.format)
     }
 }
 
@@ -366,9 +405,9 @@ impl Snapshot {
 
     fn batches(
         &self,
-        max_dimension: impl Fn() -> u32,
+        settings: impl Fn() -> Settings,
         stop: &AtomicBool,
-        mut process: impl FnMut(Vec<Option<Prepared>>, usize) -> Result<()>,
+        mut process: impl FnMut(Vec<Result<Prepared, Skip>>, usize) -> Result<()>,
     ) -> Result<()> {
         let mut stmt = self.db.prepare(self.format.content_sql())?;
         let mut batch = Vec::new();
@@ -377,23 +416,22 @@ impl Snapshot {
             if stop.load(Ordering::Relaxed) {
                 break;
             }
-            let item = stmt.query_row([entry.rowid], |row| {
-                Ok(self.convert(entry, row, max_dimension()))
-            })?;
-            batch.push(item.map(|item| {
-                bytes += item.content.len() + item.html.as_ref().map_or(0, String::len);
-                let hash = hash_bytes(&item.content);
-                let private_html = item
-                    .html
-                    .as_deref()
-                    .and_then(crate::secrets::detect_secret)
-                    .is_some();
-                Prepared {
-                    item,
-                    hash,
-                    private_html,
-                }
-            }));
+            let settings = settings();
+            let cutoff = ClipStorage::history_cutoff(settings.history_retention_days);
+            let expired = !entry.favorite
+                && cutoff.is_some_and(|min| entry.updated.is_some_and(|time| time < min));
+            batch.push(if expired {
+                Err(Skip::Expired)
+            } else {
+                stmt.query_row([entry.rowid], |row| {
+                    Ok(self.convert(entry, row, settings.max_image_dimension))
+                })?
+                .map(Prepared::new)
+                .ok_or(Skip::Unreadable)
+            });
+            if let Some(Ok(clip)) = batch.last() {
+                bytes += clip.item.content.len() + clip.item.html.as_ref().map_or(0, String::len);
+            }
             if batch.len() == 32 || bytes >= 2 * 1024 * 1024 || index + 1 == self.entries.len() {
                 if stop.load(Ordering::Relaxed) {
                     break;
@@ -413,69 +451,67 @@ impl Snapshot {
         mut progress: impl FnMut(EcoPasteProgress),
     ) -> Result<EcoPasteResult> {
         let mut result = EcoPasteResult::default();
-        self.batches(
-            || settings().max_image_dimension,
-            stop,
-            |batch, completed| {
-                {
-                    let storage = storage.lock().unwrap();
-                    if stop.load(Ordering::Relaxed) {
-                        return Ok(());
-                    }
-                    let settings = settings();
-                    let tx = storage.conn.unchecked_transaction()?;
-                    let mut count = history_count(&tx)?;
-                    let cutoff = ClipStorage::history_cutoff(settings.history_retention_days);
-                    for clip in batch {
-                        let Some(clip) = clip else {
-                            result.skipped += 1;
-                            result.unreadable += 1;
-                            continue;
-                        };
-                        if !clip.allowed(&settings, cutoff) {
-                            result.skipped += 1;
-                            continue;
-                        }
-                        let existing = clip.existing(&tx)?;
-                        let mut item = clip.item;
-                        if let Some((id, pinned)) = existing {
-                            if item.label.is_some() {
-                                storage.write_label(&tx, &id, item.label, None)?;
-                            }
-                            if item.is_pinned && !pinned {
-                                let order = storage.first_pin_position(&tx, 1, false)?;
-                                storage.pin_at(&tx, &id, order)?;
-                                count = count.saturating_sub(1);
-                            }
-                            result.existing += 1;
-                            continue;
-                        }
-                        if item.is_pinned {
-                            item.pin_order = Some(storage.first_pin_position(&tx, 1, false)?);
-                        } else if count >= settings.max_history_items {
-                            result.skipped += 1;
-                            continue;
-                        } else {
-                            count += 1;
-                        }
-                        if settings.skip_secrets && clip.private_html {
-                            item.html = None;
-                        }
-                        ClipStorage::insert_row(&tx, &item, &clip.hash)?;
-                        if item.is_pinned && storage.paired {
-                            sync::stamp_local(&tx, &item.id, sync::Change::Create)?;
-                        }
-                        result.imported += 1;
-                    }
-                    tx.commit()?;
+        self.batches(&settings, stop, |batch, completed| {
+            {
+                let storage = storage.lock().unwrap();
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(());
                 }
-                progress(EcoPasteProgress {
-                    completed,
-                    total: self.entries.len(),
-                });
-                Ok(())
-            },
-        )?;
+                let settings = settings();
+                let tx = storage.conn.unchecked_transaction()?;
+                let mut count = history_count(&tx)?;
+                let cutoff = ClipStorage::history_cutoff(settings.history_retention_days);
+                for clip in batch {
+                    let checked = clip.and_then(|clip| match clip.skip(&settings, cutoff) {
+                        Some(reason) => Err(reason),
+                        None => Ok(clip),
+                    });
+                    let clip = match checked {
+                        Ok(clip) => clip,
+                        Err(reason) => {
+                            result.skip(reason);
+                            continue;
+                        }
+                    };
+                    let existing = clip.existing(&tx, self.format)?;
+                    let mut item = clip.item;
+                    if let Some((id, pinned)) = existing {
+                        if item.label.is_some() {
+                            storage.write_label(&tx, &id, item.label, None)?;
+                        }
+                        if item.is_pinned && !pinned {
+                            let order = storage.first_pin_position(&tx, 1, false)?;
+                            storage.pin_at(&tx, &id, order)?;
+                            count = count.saturating_sub(1);
+                        }
+                        result.existing += 1;
+                        continue;
+                    }
+                    if item.is_pinned {
+                        item.pin_order = Some(storage.first_pin_position(&tx, 1, false)?);
+                    } else if count >= settings.max_history_items {
+                        result.skip(Skip::Full);
+                        continue;
+                    } else {
+                        count += 1;
+                    }
+                    if settings.skip_secrets && clip.private_html {
+                        item.html = None;
+                    }
+                    ClipStorage::insert_row(&tx, &item, &clip.hash)?;
+                    if item.is_pinned && storage.paired {
+                        sync::stamp_local(&tx, &item.id, sync::Change::Create)?;
+                    }
+                    result.imported += 1;
+                }
+                tx.commit()?;
+            }
+            progress(EcoPasteProgress {
+                completed,
+                total: self.entries.len(),
+            });
+            Ok(())
+        })?;
         result.stopped = stop.load(Ordering::Relaxed);
         Ok(result)
     }
@@ -494,16 +530,84 @@ struct Prepared {
 }
 
 impl Prepared {
-    fn existing(&self, db: &Connection) -> rusqlite::Result<Option<(String, bool)>> {
-        ClipStorage::find_duplicate(db, &self.item, &self.hash, None, |row| {
-            Ok((row.get("id")?, row.get("is_pinned")?))
-        })
+    fn new(item: ClipItem) -> Self {
+        let hash = hash_bytes(&item.content);
+        let private_html = item
+            .html
+            .as_deref()
+            .and_then(crate::secrets::detect_secret)
+            .is_some();
+        Self {
+            item,
+            hash,
+            private_html,
+        }
     }
 
-    fn allowed(&self, settings: &Settings, cutoff: Option<f64>) -> bool {
-        (!settings.skip_secrets || self.item.local_only != Some(true))
-            && (self.item.is_pinned || cutoff.is_none_or(|min| self.item.timestamp >= min))
+    fn existing(
+        &self,
+        db: &Connection,
+        format: Format,
+    ) -> rusqlite::Result<Option<(String, bool)>> {
+        let find = |hash: &str| {
+            ClipStorage::find_duplicate(db, &self.item, hash, None, |row| {
+                Ok((row.get("id")?, row.get("is_pinned")?))
+            })
+        };
+        let trimmed = self.item.content.trim_ascii();
+        let found = find(&self.hash)?;
+        if found.is_some()
+            || format != Format::Legacy
+            || self.item.content_type != ContentType::Text
+            || trimmed.len() == self.item.content.len()
+        {
+            return Ok(found);
+        }
+        find(&hash_bytes(trimmed))
     }
+
+    fn skip(&self, settings: &Settings, cutoff: Option<f64>) -> Option<Skip> {
+        let app = self.item.source_app.as_deref();
+        if app.is_some_and(|app| app_name_matches_ignore_list(app, &settings.ignored_apps)) {
+            Some(Skip::Ignored)
+        } else if settings.skip_secrets && self.item.local_only == Some(true) {
+            Some(Skip::Secret)
+        } else if !self.item.is_pinned && cutoff.is_some_and(|min| self.item.timestamp < min) {
+            Some(Skip::Expired)
+        } else {
+            None
+        }
+    }
+}
+
+fn import_all(
+    snapshots: &[Snapshot],
+    storage: &Mutex<ClipStorage>,
+    settings: impl Fn() -> Settings,
+    stop: &AtomicBool,
+    mut progress: impl FnMut(EcoPasteProgress),
+) -> Result<EcoPasteResult> {
+    let total = snapshots.iter().map(|source| source.entries.len()).sum();
+    let mut done = 0;
+    let mut result = EcoPasteResult::default();
+    for snapshot in snapshots {
+        result.add(snapshot.import(storage, &settings, stop, |step| {
+            progress(EcoPasteProgress {
+                completed: done + step.completed,
+                total,
+            });
+        })?);
+        if result.stopped {
+            break;
+        }
+        done += snapshot.entries.len();
+    }
+    Ok(result)
+}
+
+struct Sources {
+    candidates: Vec<Candidate>,
+    info: EcoPasteSource,
 }
 
 fn select_source(
@@ -512,7 +616,7 @@ fn select_source(
     storage: &Mutex<ClipStorage>,
     settings: &Settings,
     stop: &AtomicBool,
-) -> Result<Option<Candidate>> {
+) -> Result<Option<Sources>> {
     let mut error = None;
     let mut record_error = |path: &Path, err: anyhow::Error| {
         log::warn!("EcoPaste {}: {err:#}", path.display());
@@ -553,7 +657,8 @@ fn select_source(
     let count = history_count(&storage.lock().unwrap().conn)?;
     let remaining = settings.max_history_items.saturating_sub(count);
     let cutoff = ClipStorage::history_cutoff(settings.history_retention_days);
-    let mut best: Option<Candidate> = None;
+    let (mut current, mut legacy): (Option<Candidate>, Option<Candidate>) = (None, None);
+    let mut incomplete = false;
     for (index, path) in paths.iter().enumerate() {
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
@@ -562,30 +667,49 @@ fn select_source(
             continue;
         }
         match Candidate::inspect(path, remaining, cutoff, stop) {
-            Ok(Some(mut candidate))
+            Ok(Some(mut candidate)) => {
+                let best = if candidate.format == Format::Legacy {
+                    candidate.images.clone_from(&moved_images);
+                    &mut legacy
+                } else {
+                    &mut current
+                };
                 if best
                     .as_ref()
-                    .is_none_or(|old| candidate.rank() > old.rank()) =>
-            {
-                if candidate.format == Format::Legacy {
-                    candidate.images.clone_from(&moved_images);
+                    .is_none_or(|old| candidate.rank() > old.rank())
+                {
+                    *best = Some(candidate);
                 }
-                best = Some(candidate);
             }
-            Ok(_) => {}
-            Err(err) => record_error(path, err),
+            Ok(None) => {}
+            Err(err) => {
+                incomplete = true;
+                record_error(path, err);
+            }
         }
     }
     if stop.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    match (best, error) {
-        (None, Some(err)) => Err(err),
-        (source, _) => Ok(source),
+    let candidates: Vec<Candidate> = current.into_iter().chain(legacy).collect();
+    if candidates.is_empty() {
+        return error.map_or(Ok(None), Err);
     }
+    let sum = |count: fn(&Candidate) -> usize| candidates.iter().map(count).sum::<usize>();
+    let eligible = sum(|source| source.eligible);
+    Ok(Some(Sources {
+        info: EcoPasteSource {
+            total: sum(|source| source.total),
+            favorites: sum(|source| source.favorites),
+            recent: remaining.min(eligible),
+            limited: eligible > remaining,
+            incomplete,
+        },
+        candidates,
+    }))
 }
 
-fn discover(state: &AppState, stop: &AtomicBool) -> Result<Option<Candidate>> {
+fn discover(state: &AppState, stop: &AtomicBool) -> Result<Option<Sources>> {
     select_source(
         &dirs::data_dir().context("Missing data directory")?,
         &dirs::data_local_dir().context("Missing local directory")?,
@@ -599,7 +723,7 @@ fn discover(state: &AppState, stop: &AtomicBool) -> Result<Option<Candidate>> {
 pub async fn find_ecopaste(app: AppHandle) -> Result<Option<EcoPasteSource>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         discover(&app.state::<AppState>(), &AtomicBool::new(false))
-            .map(|source| source.map(|candidate| candidate.info))
+            .map(|source| source.map(|sources| sources.info))
             .map_err(|e| e.to_string())
     })
     .await
@@ -620,19 +744,24 @@ pub async fn import_ecopaste(app: AppHandle) -> Result<EcoPasteResult, String> {
     let worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<EcoPasteResult> {
         let state = worker.state::<AppState>();
-        let source = discover(&state, &stop)?;
-        let snapshot = match source {
-            Some(candidate) => Snapshot::open(&candidate.path, candidate.images, &stop)?,
-            None if stop.load(Ordering::Relaxed) => None,
+        let stopped = EcoPasteResult {
+            stopped: true,
+            ..Default::default()
+        };
+        let sources = match discover(&state, &stop)? {
+            Some(sources) => sources.candidates,
+            None if stop.load(Ordering::Relaxed) => return Ok(stopped),
             None => bail!("EcoPaste data no longer available"),
         };
-        let Some(snapshot) = snapshot else {
-            return Ok(EcoPasteResult {
-                stopped: true,
-                ..Default::default()
-            });
-        };
-        snapshot.import(
+        let mut snapshots = Vec::new();
+        for source in sources {
+            match Snapshot::open(&source.path, source.images, &stop)? {
+                Some(snapshot) => snapshots.push(snapshot),
+                None => return Ok(stopped),
+            }
+        }
+        import_all(
+            &snapshots,
             &state.storage,
             || state.settings.get(),
             &stop,

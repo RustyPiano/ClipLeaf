@@ -90,14 +90,18 @@
       labels.ecoStopped +
       labels.ecoDone(count) +
       labels.ecoExisting(count) +
-      labels.ecoUnreadable(count) +
-      labels.ecoSkipped(count)
+      labels.ecoUnreadable(count)
     );
   });
   const ecoDescription = $derived.by(() => {
-    if (ecoSource?.limited)
-      return ecoSource.recent ? labels.ecoLimited(number.format(ecoSource.recent)) : labels.ecoFull;
-    return ecoSource ? labels.ecoFound(number.format(ecoSource.total)) : '';
+    if (!ecoSource) return '';
+    const { total, recent, limited, incomplete } = ecoSource;
+    const found = !limited
+      ? labels.ecoFound(number.format(total))
+      : recent
+        ? labels.ecoLimited(number.format(recent))
+        : labels.ecoFull;
+    return incomplete ? found.replace(/[.。]$/, '') + labels.ecoIncomplete : found;
   });
   const ecoStatus = $derived.by(() => {
     if (ecoError) return labels[ecoError];
@@ -107,14 +111,23 @@
         number.format(ecoProgress.total)
       );
     if (!ecoResult) return ecoDescription;
-    const { stopped, imported, existing, unreadable, skipped } = ecoResult;
+    const { stopped, imported, existing, unreadable } = ecoResult;
     return (
       (stopped ? labels.ecoStopped : '') +
       labels.ecoDone(number.format(imported)) +
       (existing ? labels.ecoExisting(number.format(existing)) : '') +
-      (unreadable ? labels.ecoUnreadable(number.format(unreadable)) : '') +
-      (skipped > unreadable ? labels.ecoSkipped(number.format(skipped - unreadable)) : '')
+      (unreadable ? labels.ecoUnreadable(number.format(unreadable)) : '')
     );
+  });
+  const ecoReasons = $derived.by(() => {
+    if (!ecoResult || ecoError || ecoProgress) return [];
+    const { secrets, ignored, expired, full } = ecoResult;
+    return [
+      secrets ? labels.ecoSecrets(number.format(secrets)) : '',
+      ignored ? labels.ecoIgnored(number.format(ignored)) : '',
+      expired ? labels.ecoExpired(number.format(expired)) : '',
+      full ? labels.ecoOverLimit(number.format(full)) : '',
+    ].filter(Boolean);
   });
 
   onMount(() => {
@@ -154,7 +167,16 @@
         if (ecoProgress) ecoProgress = payload;
       });
       if (stopping) {
-        ecoResult = { imported: 0, existing: 0, skipped: 0, unreadable: 0, stopped: true };
+        ecoResult = {
+          imported: 0,
+          existing: 0,
+          unreadable: 0,
+          secrets: 0,
+          ignored: 0,
+          expired: 0,
+          full: 0,
+          stopped: true,
+        };
         return;
       }
       ecoResult = await invoke<EcoPasteResult>('import_ecopaste');
@@ -825,6 +847,15 @@
             {ecoStatus}
           </span>
         </div>
+        {#if ecoReasons.length}
+          <p
+            in:expand
+            class="text-xs leading-relaxed tabular-nums text-muted-foreground"
+            role="status"
+          >
+            {labels.ecoSkipped(ecoReasons)}
+          </p>
+        {/if}
       </div>
       <Button
         variant="outline"

@@ -105,8 +105,8 @@ useTauriMock('main', () => {
       w.emitTestEvent('ecopaste-import-progress', { completed: 320, total: 1234 });
       if (w.holdEco) await new Promise<void>((resolve) => (w.finishEco = resolve));
       return w.holdEco
-        ? { imported: 320, existing: 0, skipped: 0, unreadable: 0, stopped: true }
-        : { imported: 1200, existing: 31, skipped: 3, unreadable: 3, stopped: false };
+        ? { ...w.ecoSkips, imported: 320, existing: 0, unreadable: 0, stopped: true }
+        : { ...w.ecoSkips, imported: 1200, existing: 31, unreadable: 3, stopped: false };
     }
     if (cmd === 'stop_ecopaste_import') return w.finishEco();
     if (cmd === 'count_expired_clips') return 2;
@@ -2242,6 +2242,13 @@ test('storage retries failed EcoPaste import and distinguishes existing and unre
     'Imported 1,200, 31 already in ClipLeaf, 3 unreadable'
   );
   expect(await height()).toBe(initial);
+  await page.evaluate(
+    () => ((window as any).ecoSkips = { secrets: 12, ignored: 0, expired: 2900, full: 1 })
+  );
+  await action.click();
+  await expect(row).toContainText(
+    'Not imported: 12 with possible secrets, 2,900 past the retention period, 1 over the history limit.'
+  );
 });
 
 async function settleMotion(page: Page) {
