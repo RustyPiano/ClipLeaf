@@ -84,7 +84,10 @@ try {
   Start-Sleep 4
   Shot 'ready'
 
+  if ($env:QA_MODE -eq 'tall') { [Desktop]::Place('Pocket page', 500, 0, 520, 740); Start-Sleep 2 }
+  "plain $([Desktop]::Find('Plain words for a selection test', 15000))"
   $x, $y = Center ([Desktop]::Find('Plain words for a selection test', 15000))
+  if ($env:QA_MODE -eq 'skip') { $x, $y = 760, 30 }
   [Desktop]::Move($x, $y)
   [Desktop]::Press()
   [Desktop]::Shake($x, $y)
@@ -97,6 +100,7 @@ try {
   if ($env:QA_TEXT -ne '100') {
     [Desktop]::Place('Pocket page', 500, 0, 520, 740)
     Start-Sleep 2
+    "front $([Desktop]::Foreground()) picture $([Desktop]::Find('Pocket picture', 15000))"
     DragIn 'Pocket picture' 'Pocket, picture.png'
     "one $([Desktop]::InPocket($id, $card, 5000))"
     [Desktop]::List($id)
