@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{atomic::Ordering, Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
 use transfer::Receiver;
@@ -35,6 +35,10 @@ use windows::Win32::{
     System::{
         Com::IDataObject,
         Ole::{OleFlushClipboard, OleSetClipboard},
+    },
+    UI::WindowsAndMessaging::{
+        MsgWaitForMultipleObjectsEx, PeekMessageW, MSG, MWMO_INPUTAVAILABLE, PM_NOREMOVE,
+        PM_QS_SENDMESSAGE, QS_SENDMESSAGE,
     },
 };
 
@@ -1048,18 +1052,38 @@ fn set_clipboard(output: Output) -> Result<(), String> {
         Output::Image(path) => data::image_object(&path)?,
     };
     retry(|| unsafe { OleSetClipboard(&data) })?;
-    retry(|| unsafe { OleFlushClipboard() })
+    if let Err(error) = retry(|| unsafe { OleFlushClipboard() }) {
+        log::warn!("Pocket clipboard flush: {error}");
+    }
+    Ok(())
 }
 
 fn retry(action: impl Fn() -> windows::core::Result<()>) -> Result<(), String> {
-    let mut attempt = 0;
+    let deadline = Instant::now() + Duration::from_secs(1);
     loop {
         match action() {
             Ok(()) => return Ok(()),
-            Err(error) if attempt == 49 => return Err(error.to_string()),
-            Err(_) => attempt += 1,
+            Err(error) if Instant::now() >= deadline => return Err(error.to_string()),
+            Err(_) => answer_other_windows(Duration::from_millis(20)),
         }
-        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn answer_other_windows(wait: Duration) {
+    unsafe {
+        MsgWaitForMultipleObjectsEx(
+            None,
+            wait.as_millis() as u32,
+            QS_SENDMESSAGE,
+            MWMO_INPUTAVAILABLE,
+        );
+        let _ = PeekMessageW(
+            &mut MSG::default(),
+            None,
+            0,
+            0,
+            PM_NOREMOVE | PM_QS_SENDMESSAGE,
+        );
     }
 }
 
