@@ -139,6 +139,9 @@ jobs:
           Start-Process (Get-ChildItem "$env:RUNNER_TEMP/setup/*-setup.exe").FullName '/S' -Wait
           $app = Get-ChildItem "$env:LOCALAPPDATA/ClipLeaf Preview/*.exe" | Where-Object Name -NotLike 'uninstall*' | Select-Object -First 1
           scripts/windows-qa/run.ps1 -App $app.FullName -Out "$env:RUNNER_TEMP/pocket-qa"
+      - if: always()
+        shell: powershell
+        run: Get-ChildItem "$env:RUNNER_TEMP/pocket-qa/*" -Include *.log | ForEach-Object { Get-Content $_ -Tail 60 -Encoding UTF8 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
