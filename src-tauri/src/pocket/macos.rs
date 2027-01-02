@@ -105,6 +105,8 @@ enum Event {
         count: usize,
     },
     Copy,
+    Introduced,
+    Disable,
     Send {
         id: String,
         paths: Vec<String>,
@@ -127,6 +129,8 @@ extern "C" fn event(raw: *const c_char) {
     match event {
         Event::Log { status } => log::debug!("Pocket: {status}"),
         Event::Recoverable { count } => super::set_recoverable(&app, count),
+        Event::Introduced => super::introduced(&app),
+        Event::Disable => super::disable(&app),
         Event::Copy => {
             tauri::async_runtime::spawn_blocking(move || {
                 let state = app.state::<AppState>();

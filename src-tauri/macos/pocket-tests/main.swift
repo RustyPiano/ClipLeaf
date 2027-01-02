@@ -102,11 +102,16 @@ enum SelfTest {
         try Data("a".utf8).write(to: attachment)
         PocketCache.current?.copyFrom = [shared]
         var copied: URL?
-        _ = PocketItem.collect(attachment) { _, url in copied = url }
+        var held: PocketItem? = PocketItem.collect(attachment) { _, url in copied = url }
+        check(held?.isReceiving == true, "copies in the background")
         cache.work.sync {}
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         try FileManager.default.removeItem(at: attachment)
-        check(copied.map { cache.contains($0) && FileManager.default.fileExists(atPath: $0.path) } == true, "copies temporary files")
+        let clone = copied!
+        check(cache.contains(clone) && FileManager.default.fileExists(atPath: clone.path), "copies temporary files")
+        held = nil
+        cache.work.sync {}
+        check(!FileManager.default.fileExists(atPath: clone.path), "removes copies nobody can reach")
     }
 
     private static func check(_ condition: Bool, _ message: String) {
@@ -329,7 +334,7 @@ enum SelfTest {
         func json(_ value: [String: Any]) throws -> String {
             String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
         }
-        var config: [String: Any] = ["cacheDir": cache.root.path, "copyFrom": [String](), "phone": "Phone", "enabled": true, "theme": "light", "locale": "zh-CN"]
+        var config: [String: Any] = ["cacheDir": cache.root.path, "copyFrom": [String](), "phone": "Phone", "enabled": true, "introduced": false, "theme": "light", "locale": "zh-CN"]
         pocketStart(try json(config)) { raw in
             SelfTest.events.append(try! JSONSerialization.jsonObject(with: Data(bytes: raw, count: strlen(raw))) as! [String: Any])
         }
@@ -364,11 +369,28 @@ enum SelfTest {
         settle(0.1)
         let id = pocket.strip.sendID!
         check(events.contains { $0["id"] as? String == id && ($0["paths"] as? [String])?.count == 2 }, "reports send paths")
+        func withdrawn(_ id: String) -> Bool {
+            events.contains { $0["id"] as? String == id && ($0["paths"] as? [String])?.isEmpty == true }
+        }
         pocket.view.leave(pocket.view.items)
-        check(events.contains { $0["id"] as? String == id && ($0["paths"] as? [String])?.isEmpty == true }, "withdraws pending send")
+        settle(0.4)
+        check(!pocket.isShown && !pocket.panel.isVisible && pocket.stripPanel.isVisible && !withdrawn(id), "keeps sending after closing")
         pocketSendFinished(try json(["id": id, "error": NSNull()]))
+        settle(1.4)
+        check(!pocket.stripPanel.isVisible && pocket.recoverable == 2, "phone strip leaves when sent")
+        pocketRecover()
+        check(pocket.send(pocket.view.items, own: true), "sends again")
+        let second = pocket.strip.sendID!
+        pocket.view.leave(pocket.view.items)
+        pocket.cancelSend()
+        settle(0.4)
+        check(withdrawn(second) && !pocket.stripPanel.isVisible, "cancels from the strip")
         pocketRecover()
         check(pocket.isShown && pocket.view.items.count == 2 && pocket.strip.phase == .ready, "recovers after closing while sending")
+        let own = PocketItem(file: samples[3])
+        pocket.view.add([own], from: PocketView.stackCenter)
+        pocketReceive(try json(["phone": "Phone", "files": [["path": samples[2].path, "image": false]]]))
+        check(pocket.view.items.count == 3, "phone items stay out of my pile")
         config["enabled"] = false
         pocketUpdate(try json(config))
         check(PocketBridge.pocket == nil && !pocket.panel.isVisible, "disables pocket")
@@ -386,6 +408,10 @@ enum SelfTest {
             strip.phone = "iPhone"
             strip.show(.ready)
             snapshot([view, strip], output.appendingPathComponent("\(name)-1-empty.png"))
+            view.isIntro = true
+            settle(0.4)
+            snapshot([view, strip], output.appendingPathComponent("\(name)-0-intro.png"))
+            view.isIntro = false
             let board = NSPasteboard.withUniqueName()
             board.writeObjects([samples[0] as NSURL])
             check(view.accept(board, at: CGPoint(x: 150, y: 40)), "accepts one file")

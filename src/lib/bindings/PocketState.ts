@@ -5,4 +5,4 @@ import type { PocketRect } from "./PocketRect";
 import type { PocketSend } from "./PocketSend";
 import type { PocketTarget } from "./PocketTarget";
 
-export type PocketState = { revision: number, visit: number, shown: boolean, fromLeft: boolean, locale: string, area: PocketRect, entries: Array<PocketEntry>, dragged: Array<string>, arrival: [number, number] | null, source: string | null, target: PocketTarget, notice: [PocketNotice, number] | null, phone: string | null, phoneShown: boolean, send: PocketSend, progress: number, };
+export type PocketState = { revision: number, visit: number, shown: boolean, intro: boolean, fromLeft: boolean, locale: string, area: PocketRect, entries: Array<PocketEntry>, dragged: Array<string>, arrival: [number, number] | null, source: string | null, target: PocketTarget, notice: [PocketNotice, number] | null, phone: string | null, phoneShown: boolean, send: PocketSend, progress: number, };

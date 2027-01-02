@@ -80,6 +80,29 @@ pub fn unused_copies(copies: Vec<PathBuf>, storage: &ClipStorage) -> Vec<PathBuf
         .collect()
 }
 
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct Stored(PathBuf);
+
+#[cfg(windows)]
+impl Stored {
+    pub fn new(file: &Path) -> Option<Self> {
+        file.parent().map(|folder| Self(folder.to_path_buf()))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Stored {
+    fn drop(&mut self) {
+        let folder = std::mem::take(&mut self.0);
+        std::thread::spawn(move || {
+            if folder.exists() && !folder.join(TAKEN).exists() {
+                remove(vec![folder]);
+            }
+        });
+    }
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn mark_taken(root: &Path, files: &[PathBuf]) {
     let items = root.join("pocket").join("items");

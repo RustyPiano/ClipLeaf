@@ -9,6 +9,8 @@ use tauri_plugin_store::StoreExt;
 const DEFAULT_LOCALE: &str = "zh-CN";
 pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+V";
 const SETTINGS_KEY: &str = "settings";
+#[cfg(any(target_os = "macos", windows))]
+const POCKET_INTRODUCED_KEY: &str = "pocketIntroduced";
 const SETTINGS_FILE: &str = "settings.json";
 
 fn locale_for_language(language: &str) -> String {
@@ -452,6 +454,27 @@ impl SettingsManager {
             .map_err(|e| format!("Failed to access store: {}", e))?;
 
         Self::save_to_store(&store, settings)
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn pocket_introduced(&self, app: &AppHandle) -> bool {
+        app.store_builder(SETTINGS_FILE)
+            .disable_auto_save()
+            .build()
+            .map_or(true, |store| store.has(POCKET_INTRODUCED_KEY))
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn mark_pocket_introduced(&self, app: &AppHandle) -> Result<(), String> {
+        let store = app
+            .store_builder(SETTINGS_FILE)
+            .disable_auto_save()
+            .build()
+            .map_err(|e| format!("Failed to access store: {e}"))?;
+        store.set(POCKET_INTRODUCED_KEY, true);
+        store
+            .save()
+            .map_err(|e| format!("Failed to save store: {e}"))
     }
 
     fn save_to_store<R: tauri::Runtime>(

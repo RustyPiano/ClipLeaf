@@ -6,6 +6,7 @@ mod place;
 mod transfer;
 mod watcher;
 
+use super::cache::Stored;
 use super::{
     view::{
         PocketAction, PocketNotice, PocketPicture, PocketRect, PocketSend, PocketState,
@@ -44,7 +45,9 @@ const LAYOUT_MS: u64 = 500;
 const DRAG_END_MS: u64 = 250;
 const NOTICE_MS: u64 = 1400;
 const SENT_MS: u64 = 900;
+const FAILED_MS: u64 = 2500;
 const ARRIVAL_MS: u64 = 20_000;
+const INTRO_MS: u64 = 8000;
 const PICTURE_SIDE: f64 = 98.0;
 
 struct Pocket {
@@ -60,7 +63,11 @@ struct Pocket {
     items: Vec<Item>,
     last: Vec<Item>,
     last_arrived: bool,
-    direct: Vec<Item>,
+    sending: Vec<Item>,
+    direct: bool,
+    stay: u64,
+    introduced: bool,
+    disables_on_close: bool,
     arrival_timer: u64,
     waiting: bool,
     hovering: bool,
@@ -96,7 +103,7 @@ impl Pocket {
         self.state.send = PocketSend::Ready;
         self.state.progress = 0;
         self.sent.clear();
-        self.direct.clear();
+        self.sending.clear();
         self.send_id.take().filter(|_| active)
     }
 
@@ -187,7 +194,11 @@ pub(super) fn start(app: &AppHandle, config: Config) -> tauri::Result<()> {
         items: Vec::new(),
         last: Vec::new(),
         last_arrived: false,
-        direct: Vec::new(),
+        sending: Vec::new(),
+        direct: false,
+        stay: ARRIVAL_MS,
+        introduced: config.introduced,
+        disables_on_close: false,
         arrival_timer: 0,
         waiting: false,
         hovering: false,
@@ -202,6 +213,7 @@ pub(super) fn start(app: &AppHandle, config: Config) -> tauri::Result<()> {
             revision: 0,
             visit: 0,
             shown: false,
+            intro: false,
             from_left: true,
             locale: config.locale.clone(),
             area: PocketRect::default(),
@@ -232,6 +244,7 @@ pub(super) fn update(app: &AppHandle) {
 fn apply(config: Config) {
     let Config {
         enabled,
+        introduced,
         locale,
         phone,
         cache_dir,
@@ -248,12 +261,14 @@ fn apply(config: Config) {
     }
     if !enabled {
         with(|pocket| pocket.watcher.take());
+        cancel_send();
         dismiss();
         change(|pocket| pocket.last.clear());
     }
     let lost = change(|pocket| {
         let lost = pocket.state.phone.is_some() && phone.is_none();
         pocket.cache = Cache::new(cache_dir, copy_from);
+        pocket.introduced |= introduced;
         pocket.state.locale = locale;
         pocket.state.phone = phone;
         (lost, pocket.send_id.clone(), pocket.items.is_empty())
@@ -311,17 +326,26 @@ fn drag_signal(signal: Signal) {
         Signal::Ended => {
             with(|pocket| pocket.dragging = false);
             run_after(DRAG_END_MS, || {
-                let empty = change(|pocket| {
-                    if pocket.state.send != PocketSend::Ready || pocket.state.notice.is_some() {
-                        return false;
+                let next = change(|pocket| {
+                    let ready = pocket.state.send == PocketSend::Ready;
+                    if pocket.state.notice.is_some()
+                        || !(ready || pocket.state.send == PocketSend::Sending)
+                        || !pocket.state.shown
+                    {
+                        return None;
                     }
-                    if !OWN_DRAG.load(Ordering::SeqCst) {
+                    if ready && !OWN_DRAG.load(Ordering::SeqCst) {
                         pocket.set_phone_shown(false);
                     }
-                    pocket.items.is_empty()
+                    pocket
+                        .items
+                        .is_empty()
+                        .then_some(pocket.state.intro && ready)
                 });
-                if empty == Some(true) {
-                    dismiss();
+                match next.flatten() {
+                    Some(true) => wait(INTRO_MS),
+                    Some(false) => dismiss(),
+                    None => {}
                 }
             });
         }
@@ -343,7 +367,7 @@ fn area_in_window(screen: &Screen, origin: POINT) -> PocketRect {
     }
 }
 
-fn open_at(window: isize, card: (f64, f64), screen: &Screen, from_left: bool) {
+fn open_at(window: isize, card: (f64, f64), screen: &Screen, from_left: bool, intro: bool) {
     let origin = physical((card.0 - HOME.x, card.1 - HOME.y), screen.scale);
     change(|pocket| {
         pocket.clear();
@@ -353,6 +377,7 @@ fn open_at(window: isize, card: (f64, f64), screen: &Screen, from_left: bool) {
         pocket.state.visit += 1;
         pocket.hovering = false;
         pocket.state.from_left = from_left;
+        pocket.state.intro = intro;
         pocket.state.area = area_in_window(screen, origin);
     });
     place::shape(window, screen.scale, &[HOME]);
@@ -375,20 +400,21 @@ fn summon(point: POINT) {
         f64::from(point.x) / screen.scale,
         f64::from(point.y) / screen.scale,
     );
-    let Some((shown, card, scale, phone)) = with(|pocket| {
+    let Some((shown, card, scale, phone, introduced)) = with(|pocket| {
         pocket.touch();
         (
             pocket.state.shown,
             pocket.card,
             pocket.scale,
             pocket.state.phone.is_some(),
+            pocket.introduced,
         )
     }) else {
         return;
     };
     if !shown {
         let place = place::beside(pointer, (SIDE, SIDE), &screen.area, phone);
-        open_at(window, place, &screen, place.0 > pointer.0);
+        open_at(window, place, &screen, place.0 > pointer.0, !introduced);
     } else {
         let (x, y) = place::local(window, scale, point);
         let near = PocketRect {
@@ -426,37 +452,100 @@ fn open_in_corner() -> Result<(), String> {
     let screen = Screen::at(place::cursor());
     let area = &screen.area;
     let place = (area.x + area.width - EDGE - SIDE, area.y + EDGE);
-    open_at(window, place, &screen, false);
+    open_at(window, place, &screen, false, false);
     Ok(())
 }
 
 fn dismiss() {
-    let stopped = change(|pocket| {
+    let closed = change(|pocket| {
         if !pocket.state.shown {
             return None;
         }
         pocket.touch();
         pocket.copying = false;
         pocket.state.shown = false;
-        pocket.state.phone_shown = false;
-        let visit = pocket.state.visit;
-        let stopped = pocket.reset_send();
-        run_after(FADE_MS, move || {
-            let window = change(|pocket| {
-                if pocket.state.shown || pocket.state.visit != visit {
-                    return None;
-                }
-                pocket.clear();
-                pocket.window
-            });
-            if let Some(window) = window.flatten() {
-                place::hide(window);
-            }
-        });
-        stopped.map(|id| (pocket.app.clone(), id))
+        if pocket.state.send != PocketSend::Sending {
+            pocket.state.phone_shown = false;
+            pocket.reset_send();
+        }
+        let introduced = pocket.state.intro && !pocket.introduced;
+        pocket.introduced |= introduced;
+        Some((pocket.app.clone(), introduced))
     });
-    if let Some((app, id)) = stopped.flatten() {
-        super::send(&app, id, Vec::new(), Vec::new());
+    let Some((app, introduced)) = closed.flatten() else {
+        return;
+    };
+    if introduced {
+        super::introduced(&app);
+    }
+    hide_later();
+    disable_if_closed();
+}
+
+fn hide_later() {
+    let Some(visit) = with(|pocket| pocket.state.visit) else {
+        return;
+    };
+    run_after(FADE_MS, move || {
+        let hidden = change(|pocket| {
+            if pocket.state.shown || pocket.state.visit != visit {
+                return None;
+            }
+            let phone = pocket.phone_rect.filter(|_| pocket.state.phone_shown);
+            pocket.clear();
+            if let Some(phone) = phone {
+                pocket.phone_rect = Some(phone);
+                pocket.rects = vec![phone];
+                pocket.shapes += 1;
+            }
+            Some((pocket.window?, pocket.scale, phone))
+        });
+        match hidden.flatten() {
+            Some((window, scale, Some(phone))) => place::shape(window, scale, &[phone]),
+            Some((window, _, None)) => place::hide(window),
+            None => {}
+        }
+    });
+}
+
+fn cancel_send() {
+    let stopped = change(|pocket| {
+        let id = pocket.reset_send()?;
+        pocket.set_phone_shown(false);
+        let empty = pocket.items.is_empty();
+        Some((pocket.app.clone(), id, pocket.state.shown, empty))
+    });
+    let Some((app, id, shown, empty)) = stopped.flatten() else {
+        return;
+    };
+    super::send(&app, id, Vec::new(), Vec::new());
+    if !shown {
+        hide_later();
+    } else if empty {
+        dismiss();
+    }
+    disable_if_closed();
+}
+
+fn disable() {
+    let empty = with(|pocket| {
+        pocket.disables_on_close = true;
+        pocket.items.is_empty()
+    });
+    if empty == Some(true) {
+        dismiss();
+    } else {
+        say(PocketNotice::ClosesForGood, 1);
+    }
+}
+
+fn disable_if_closed() {
+    let app = with(|pocket| {
+        let closed = !pocket.state.shown && pocket.state.send != PocketSend::Sending;
+        (closed && std::mem::take(&mut pocket.disables_on_close)).then(|| pocket.app.clone())
+    });
+    if let Some(app) = app.flatten() {
+        super::disable(&app);
     }
 }
 
@@ -604,13 +693,13 @@ fn send(items: Vec<Item>, own: bool) -> bool {
         pocket.send_id = Some(id.clone());
         pocket.state.send = PocketSend::Sending;
         pocket.state.progress = 0;
-        if own {
-            pocket.sent = items.iter().map(|item| item.id.clone()).collect();
-            pocket.direct.clear();
+        pocket.direct = !own;
+        pocket.sending.clone_from(&items);
+        pocket.sent = if own {
+            items.iter().map(|item| item.id.clone()).collect()
         } else {
-            pocket.sent.clear();
-            pocket.direct.clone_from(&items);
-        }
+            Vec::new()
+        };
         pocket.app.clone()
     });
     let Some(app) = app else { return false };
@@ -652,27 +741,44 @@ fn send_ended(id: &str, result: PocketSend) {
         return;
     }
     let id = id.to_owned();
-    run_after(SENT_MS, move || {
-        let empty = change(|pocket| {
-            if pocket.send_id.as_ref() != Some(&id) {
-                return false;
-            }
-            let sent = std::mem::take(&mut pocket.sent);
-            if result == PocketSend::Done && !sent.is_empty() {
-                pocket.take_out(&sent);
-            }
-            let direct = std::mem::take(&mut pocket.direct);
-            if result == PocketSend::Failed && !direct.is_empty() {
-                pocket.add(direct, None, None);
-            }
-            pocket.reset_send();
-            pocket.set_phone_shown(false);
-            pocket.items.is_empty()
-        });
-        if empty == Some(true) {
-            dismiss();
+    let shown = with(|pocket| pocket.state.shown).unwrap_or_default();
+    let delay = if result == PocketSend::Failed && !shown {
+        FAILED_MS
+    } else {
+        SENT_MS
+    };
+    run_after(delay, move || leave_phone(&id, result));
+}
+
+fn leave_phone(id: &str, result: PocketSend) {
+    let left = change(|pocket| {
+        if pocket.send_id.as_deref() != Some(id) {
+            return None;
         }
+        let sent = std::mem::take(&mut pocket.sent);
+        if pocket.state.shown && result == PocketSend::Done && !sent.is_empty() {
+            pocket.take_out(&sent);
+        }
+        let mut kept = std::mem::take(&mut pocket.sending);
+        kept.retain(|_| result == PocketSend::Failed && pocket.direct);
+        pocket.reset_send();
+        pocket.set_phone_shown(false);
+        Some((pocket.state.shown, pocket.items.is_empty(), kept))
     });
+    let Some((shown, empty, kept)) = left.flatten() else {
+        return;
+    };
+    if !kept.is_empty() {
+        if let Err(error) = open_in_corner() {
+            return log::error!("Keep unsent items in Pocket: {error}");
+        }
+        change(|pocket| pocket.add(kept, None, None));
+    } else if !shown {
+        hide_later();
+    } else if empty {
+        dismiss();
+    }
+    disable_if_closed();
 }
 
 pub fn progress(_app: &AppHandle, id: &str, percent: u8) {
@@ -741,6 +847,8 @@ pub fn receive(_app: &AppHandle, phone: &str, path: &str, image: bool) {
     };
     let mut item = Item::new(incoming);
     item.photo = image;
+    item.from_phone = true;
+    item.movable = item.received;
     let phone = phone.to_owned();
     run(move || arrive(item, phone));
 }
@@ -749,17 +857,33 @@ fn arrive(item: Item, phone: String) {
     if creating() {
         return run_after(CREATING_MS, move || arrive(item, phone));
     }
-    let untouched = with(|pocket| pocket.untouched()).unwrap_or(false);
+    let state = with(|pocket| {
+        let joins = !pocket.state.shown
+            || (!pocket.items.is_empty() && pocket.items.iter().all(|item| item.from_phone));
+        joins.then(|| pocket.untouched())
+    });
+    let Some(untouched) = state.flatten() else {
+        return;
+    };
     if let Err(error) = open_in_corner() {
         return log::error!("Show phone item in Pocket: {error}");
     }
-    let timer = change(|pocket| {
+    change(|pocket| {
         let above = (HOME.x + SIDE / 2.0, HOME.y - 40.0);
         pocket.add(vec![item], Some(above), Some(phone));
-        pocket.waiting = untouched;
-        untouched && !pocket.hovering
     });
-    if timer == Some(true) {
+    if untouched {
+        wait(ARRIVAL_MS);
+    }
+}
+
+fn wait(stay: u64) {
+    let hovering = with(|pocket| {
+        pocket.stay = stay;
+        pocket.waiting = true;
+        pocket.hovering
+    });
+    if hovering == Some(false) {
         leave_later();
     }
 }
@@ -776,16 +900,17 @@ fn hover(on: bool) {
 }
 
 fn leave_later() {
-    let Some(timer) = with(|pocket| {
+    let Some((timer, stay)) = with(|pocket| {
         pocket.arrival_timer += 1;
-        pocket.arrival_timer
+        (pocket.arrival_timer, pocket.stay)
     }) else {
         return;
     };
-    run_after(ARRIVAL_MS, move || {
+    run_after(stay, move || {
         let expired = change(|pocket| {
             let expired = pocket.waiting && pocket.arrival_timer == timer;
-            if expired && (pocket.last.is_empty() || pocket.last_arrived) {
+            let replaces = pocket.last.is_empty() || pocket.last_arrived;
+            if expired && !pocket.items.is_empty() && replaces {
                 pocket.last = pocket.items.clone();
                 pocket.last_arrived = true;
             }
@@ -859,11 +984,23 @@ fn drag_items(ids: Vec<String>) {
         pocket.state.dragged = ids.clone();
         pocket.set_phone_shown(true);
     });
-    let movable = chosen.iter().all(|item| item.movable);
+    let sending = with(|pocket| pocket.state.send == PocketSend::Sending).unwrap_or_default();
+    let movable = !sending && chosen.iter().all(|item| item.movable);
     let dropped = transfer::drag(&data, &drag_picture(&chosen, scale), movable);
     OWN_DRAG.store(false, Ordering::SeqCst);
     if dropped && with(|pocket| pocket.phone_took) == Some(false) {
         cache.mark_taken(&files);
+    } else {
+        for file in &files {
+            let written = cache.contains(file)
+                && !chosen.iter().any(|item| {
+                    item.path()
+                        .is_some_and(|path| path.parent() == file.parent())
+                });
+            if written {
+                drop(Stored::new(file));
+            }
+        }
     }
     let empty = change(|pocket| {
         pocket.state.dragged.clear();
@@ -1052,12 +1189,16 @@ pub async fn pocket_action(app: AppHandle, action: PocketAction) -> Result<(), S
         PocketAction::Close => {
             change(|pocket| {
                 let items = pocket.items.clone();
-                pocket.remember(items);
+                if !items.is_empty() {
+                    pocket.remember(items);
+                }
             });
             dismiss();
         }
         PocketAction::Copy => start_copy(app),
         PocketAction::Move => move_window(),
+        PocketAction::Cancel => cancel_send(),
+        PocketAction::Disable => disable(),
         PocketAction::Enter => hover(true),
         PocketAction::Leave => hover(false),
         PocketAction::Touch => {

@@ -21,6 +21,7 @@ enum PocketLog {
 enum PocketBridge {
     struct Config: Decodable {
         let enabled: Bool
+        let introduced: Bool
         let theme: String
         let locale: String
         let phone: String?
@@ -90,6 +91,7 @@ public func pocketUpdate(_ json: UnsafePointer<CChar>) {
         PocketBridge.pocket = Pocket()
         PocketBridge.pocket?.watcher.start()
     }
+    if config.introduced { PocketBridge.pocket?.introduced = true }
     PocketBridge.pocket?.update(phone: config.phone)
 }
 
@@ -104,6 +106,7 @@ public func pocketReceive(_ json: UnsafePointer<CChar>) {
             pocket?.view.received(item, url)
         }
         item.photo = file.image
+        if !item.isReceiving { item.movable = false }
         return item
     }
     pocket.receiveFromPhone(items, phone: arrival.phone)

@@ -3,7 +3,7 @@ use super::{
     files::{Picture, TrackedFile},
 };
 use crate::pocket::{
-    cache::{self, inside},
+    cache::{self, inside, Stored},
     view::{PocketEntry, PocketKind},
 };
 use std::{
@@ -59,6 +59,8 @@ pub struct Item {
     pub content: Content,
     pub received: bool,
     pub movable: bool,
+    pub from_phone: bool,
+    _stored: Option<Arc<Stored>>,
     pub photo: bool,
     pub folder: bool,
     pub picture: Option<Arc<Picture>>,
@@ -67,6 +69,10 @@ pub struct Item {
 impl Item {
     pub fn new(incoming: Incoming) -> Self {
         let received = matches!(incoming, Incoming::Received(_));
+        let stored = match &incoming {
+            Incoming::Received(path) => Stored::new(path),
+            _ => None,
+        };
         let content = match incoming {
             Incoming::File(path) | Incoming::Received(path) => {
                 Content::File(TrackedFile::new(path))
@@ -79,9 +85,18 @@ impl Item {
             content,
             received,
             movable: true,
+            from_phone: false,
+            _stored: stored.map(Arc::new),
             photo: false,
             folder,
             picture: None,
+        }
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        match &self.content {
+            Content::File(file) => Some(file.original()),
+            Content::Text(_) => None,
         }
     }
 

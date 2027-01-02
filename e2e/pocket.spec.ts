@@ -28,6 +28,7 @@ const base = {
   revision: 1,
   visit: 0,
   shown: false,
+  intro: false,
   fromLeft: true,
   locale: 'zh-CN',
   area: { x: -400, y: -200, width: 1600, height: 1000 },
@@ -169,6 +170,46 @@ test('phone strip shows the send result', async ({ page }) => {
   await expect(strip).toHaveText('没能发出');
   await update(page, { locale: 'en', send: 'done' });
   await expect(strip).toHaveText('Sent');
+});
+
+test('the first Pocket says what it is and can be turned off', async ({ page }, info) => {
+  await open(page);
+  const card = page.locator('.card');
+  await expect(card).toContainText('口袋');
+  await expect(card).toContainText('拖到这里');
+  await update(page, { visit: 2, intro: true });
+  await expect(card).toContainText('先放进来，再一起拖走');
+  await expect(card).toContainText('右键可选“不再弹出”');
+  await page.screenshot({ path: info.outputPath('pocket-intro.png') });
+  await card.click({ button: 'right' });
+  const off = card.getByRole('button', { name: '不再弹出' });
+  await expect(off).toBeVisible();
+  await page.screenshot({ path: info.outputPath('pocket-menu.png') });
+  await off.click();
+  expect((await actions(page)).at(-1)).toEqual({ type: 'disable' });
+  await expect(off).toHaveCount(0);
+});
+
+test('closing Pocket leaves the sending strip in place with a cancel button', async ({
+  page,
+}, info) => {
+  await open(page);
+  await update(page, { phone: 'iPhone', phoneShown: true, entries: files(3) });
+  await page.locator('[data-entry="item-2"] img').click();
+  await page.waitForTimeout(600);
+  const strip = page.locator('.phone');
+  const before = await strip.boundingBox();
+  await update(page, { send: 'sending', progress: 40 });
+  const layouts = (await calls(page, 'pocket_layout')).length;
+  await update(page, { shown: false });
+  await update(page, { entries: [] });
+  await page.waitForTimeout(600);
+  await expect(page.locator('.card')).toHaveCSS('opacity', '0');
+  expect(await strip.boundingBox()).toEqual(before);
+  expect((await calls(page, 'pocket_layout')).length).toBe(layouts);
+  await page.screenshot({ path: info.outputPath('pocket-sending-alone.png') });
+  await strip.getByRole('button', { name: '取消发送' }).click();
+  expect((await actions(page)).at(-1)).toEqual({ type: 'cancel' });
 });
 
 test('titles name what the Pocket holds', async ({ page }) => {

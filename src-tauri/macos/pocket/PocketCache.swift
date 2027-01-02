@@ -30,6 +30,18 @@ struct PocketCache {
         }
     }
 
+    func discard(_ folder: URL) {
+        work.async {
+            guard FileManager.default.fileExists(atPath: folder.path),
+                  !FileManager.default.fileExists(atPath: folder.appendingPathComponent(".taken").path) else { return }
+            do {
+                try FileManager.default.removeItem(at: folder)
+            } catch {
+                DispatchQueue.main.async { PocketLog.write("item cleanup failed") }
+            }
+        }
+    }
+
     func directory(_ group: String) throws -> URL {
         let folder = pocket.appendingPathComponent(group).appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -39,7 +51,12 @@ struct PocketCache {
     func clone(_ url: URL, into group: String) throws -> URL {
         let dest = try directory(group).appendingPathComponent(url.lastPathComponent)
         guard !dest.path.hasPrefix(url.path + "/") else { throw CocoaError(.fileWriteInvalidFileName) }
-        try FileManager.default.copyItem(at: url, to: dest)
+        do {
+            try FileManager.default.copyItem(at: url, to: dest)
+        } catch {
+            try FileManager.default.removeItem(at: dest.deletingLastPathComponent())
+            throw error
+        }
         return dest
     }
 }

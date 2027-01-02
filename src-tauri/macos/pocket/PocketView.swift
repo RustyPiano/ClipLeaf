@@ -169,8 +169,14 @@ final class PocketView: NSView, NSDraggingSource {
     var onMove: ((CGPoint) -> Void)?
     var onCopy: (() -> Void)?
     var phoneTook = false
+    var copiesOnly = false
+    var onDisable: (() -> Void)?
+    var isIntro = false { didSet { updateHint() } }
 
+    private let welcome = CALayer()
+    private let brand = PocketFadingText(font: .systemFont(ofSize: 13, weight: .medium))
     private let hint = PocketFadingText(font: .systemFont(ofSize: 13))
+    private let tip = PocketFadingText(font: .systemFont(ofSize: 11))
     private let label = PocketFadingText(font: .systemFont(ofSize: 12, weight: .medium))
     private let labelBack = CALayer()
     private let stack = CALayer()
@@ -204,7 +210,11 @@ final class PocketView: NSView, NSDraggingSource {
         labelBack.cornerRadius = 11
         labelBack.opacity = 0
         stack.anchorPoint = .zero
-        for child in [hint, stack, labelBack, label, closeButton, copyButton, removeButton] { layer?.addSublayer(child) }
+        brand.position = CGPoint(x: 0, y: -11)
+        hint.position = CGPoint(x: 0, y: 11)
+        tip.position = CGPoint(x: 0, y: 34)
+        for child in [brand, hint, tip] { welcome.addSublayer(child) }
+        for child in [welcome, stack, labelBack, label, closeButton, copyButton, removeButton] { layer?.addSublayer(child) }
         removeButton.zPosition = 1000
         registerForDraggedTypes(dropTypes)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
@@ -247,7 +257,11 @@ final class PocketView: NSView, NSDraggingSource {
     }
 
     private func updateHint() {
-        hint.write(isTargeted ? localized("松手放入", "Release to add") : localized("拖到这里", "Drag here"), width: Self.side - 32)
+        let width = Self.side - 24
+        brand.write(localized("口袋", "Pocket"), width: width)
+        let idle = isIntro ? localized("先放进来，再一起拖走", "Collect, then drag out") : localized("拖到这里", "Drag here")
+        hint.write(isTargeted ? localized("松手放入", "Release to add") : idle, width: width)
+        tip.write(isIntro ? localized("右键可选“不再弹出”", "Right-click to turn off") : "", width: width)
     }
 
     func applyTheme() {
@@ -256,7 +270,9 @@ final class PocketView: NSView, NSDraggingSource {
         still {
             layer?.backgroundColor = (isTargeted ? theme.highlight : theme.background).cgColor
             layer?.borderColor = (isTargeted ? theme.accent.withAlphaComponent(0.55) : theme.border).cgColor
+            brand.color = theme.foreground.cgColor
             hint.color = theme.muted.cgColor
+            tip.color = theme.muted.cgColor
             label.color = theme.foreground.cgColor
             labelBack.backgroundColor = theme.foreground.withAlphaComponent(0.07).cgColor
             closeButton.draw("xmark", solid: false)
@@ -290,13 +306,13 @@ final class PocketView: NSView, NSDraggingSource {
             stack.mask = nil
             label.opacity = 0
             labelBack.opacity = 0
-            hint.opacity = 1
+            welcome.opacity = 1
             [closeButton, copyButton, removeButton].forEach { $0.hideNow() }
         }
         layout(center: Self.side / 2, top: 0, size: Self.compact)
     }
 
-    func hideHint() { still { hint.opacity = 0 } }
+    func hideHint() { still { welcome.opacity = 0 } }
 
     private func drop(_ item: PocketItem) {
         PocketMotion.stop(item.card)
@@ -337,7 +353,7 @@ final class PocketView: NSView, NSDraggingSource {
         return localized("\(items.count) 项", counted(items.count, "item"))
     }
 
-    private func say(_ text: String) {
+    func say(_ text: String) {
         notice = text
         refreshLabel()
         noticeTimer?.invalidate()
@@ -360,7 +376,7 @@ final class PocketView: NSView, NSDraggingSource {
         let bottom = top + size.height
         still {
             stack.position = origin
-            hint.position = CGPoint(x: center, y: top + size.height / 2)
+            welcome.position = CGPoint(x: center, y: top + size.height / 2)
             label.position = CGPoint(x: center, y: bottom - 25.5)
             labelBack.position = CGPoint(x: center, y: bottom - 26)
             closeButton.position = CGPoint(x: center - size.width / 2 + 21, y: top + 21)
@@ -380,7 +396,7 @@ final class PocketView: NSView, NSDraggingSource {
             PocketMotion.stop(labelBack)
             still { labelBack.bounds = pill }
         }
-        PocketMotion.spring(hint, "opacity", to: Float(empty ? 1 : 0), duration: 0.1)
+        PocketMotion.spring(welcome, "opacity", to: Float(empty ? 1 : 0), duration: 0.1)
         PocketMotion.spring(label, "opacity", to: Float(empty ? 0 : 1), duration: 0.2, delay: appearing ? 0.1 : 0)
     }
 
@@ -632,7 +648,7 @@ final class PocketView: NSView, NSDraggingSource {
 
     func updateButtons() {
         let on = isInside && !items.isEmpty && dragged.isEmpty
-        closeButton.show(on)
+        closeButton.show(isInside && !isTargeted && dragged.isEmpty)
         copyButton.show(on && !items.contains(where: \.isReceiving))
         if let hovered, on, isExpanded, !PocketMotion.isMoving, let index = items.firstIndex(where: { $0 === hovered }) {
             let cell = cellFrame(index)
@@ -732,6 +748,17 @@ final class PocketView: NSView, NSDraggingSource {
         button(for: pressed)?.press(true)
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        let item = NSMenuItem(title: localized("不再弹出（可在设置里打开）", "Don’t Show Again (Turn On in Settings)"),
+                              action: #selector(disable), keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc private func disable() { onDisable?() }
+
     private func button(for press: Press?) -> PocketRoundButton? {
         switch press {
         case .close: return closeButton
@@ -749,7 +776,7 @@ final class PocketView: NSView, NSDraggingSource {
         setStackPressed(false)
         switch press {
         case .close where closeButton.contains(at: point):
-            onLeave?(items)
+            if !items.isEmpty { onLeave?(items) }
             onClose?()
         case .copy where copyButton.contains(at: point): onCopy?()
         case .remove(let item) where removeButton.contains(at: point): leave([item])
@@ -819,7 +846,7 @@ final class PocketView: NSView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        dragged.allSatisfy(\.movable) ? [.copy, .move, .link, .generic] : [.copy, .link]
+        !copiesOnly && dragged.allSatisfy(\.movable) ? [.copy, .move, .link, .generic] : [.copy, .link]
     }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {

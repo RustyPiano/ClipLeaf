@@ -23,6 +23,7 @@ final class Pocket {
     static let edge: CGFloat = 12
     static let stripGap: CGFloat = 8
     static let arrivalStay = 20.0
+    static let introStay = 8.0
     static let entrance: CGFloat = 18
 
     let panel = PocketPanel(size: PocketView.compact)
@@ -34,6 +35,7 @@ final class Pocket {
     private var pending: [PocketItem] = []
     private var sent: [PocketItem] = []
     private var direct: [PocketItem] = []
+    private var outgoing: [URL] = []
     private var prepared: [PocketOutput]?
     private var copyRequest: UUID?
     private var copyCount = 0
@@ -50,6 +52,9 @@ final class Pocket {
     private var isWaiting = false
     private var isHovered = false
     private var lastArrived = false
+    private var stay = Pocket.arrivalStay
+    private var disablesOnClose = false
+    var introduced = false
 
     private func reportCount() {
         PocketBridge.emit(["type": "recoverable", "count": recoverable])
@@ -71,6 +76,8 @@ final class Pocket {
         view.onMove = { [weak self] origin in self.map { $0.jump(to: NSRect(origin: origin, size: $0.target.size)) } }
         PocketMotion.onRest = { [weak self] in self?.view.updateButtons() }
         view.onTouch = { [weak self] in self?.touch() }
+        view.onDisable = { [weak self] in self?.disable() }
+        strip.onCancel = { [weak self] in self?.cancelSend() }
         view.onHover = { [weak self] in self?.hover($0) }
         view.onOwnDrag = { [weak self] active in
             guard let self else { return }
@@ -92,13 +99,15 @@ final class Pocket {
             guard let self else { return }
             let leaving = self.strip.phase == .done ? self.sent.filter { sent in self.view.items.contains { $0 === sent } } : []
             let kept = self.strip.phase == .failed ? self.direct.filter { !$0.isReceiving } : []
-            self.pending = []
-            self.sent = []
-            self.direct = []
+            self.endSend()
+            guard self.isShown else {
+                self.leaveStrip(reopening: kept)
+                self.disableIfClosed()
+                return
+            }
             if !kept.isEmpty { self.view.add(kept, from: PocketView.stackCenter) }
             if !leaving.isEmpty { self.view.leave(leaving) }
             if self.view.items.isEmpty { self.dismiss() } else { self.setStrip(false) }
-            self.strip.reset()
         }
     }
 
@@ -118,6 +127,7 @@ final class Pocket {
     func send(_ items: [PocketItem], own: Bool) -> Bool {
         guard strip.phase == .ready, phoneConnected else { return false }
         touch()
+        view.copiesOnly = true
         let id = strip.begin()
         pending = items.filter { !$0.isFolder }
         guard !pending.isEmpty else {
@@ -146,8 +156,16 @@ final class Pocket {
         let english = PocketBridge.english
         cache.work.async { [weak self] in
             let entries = try? PocketOutput.materialize(output, cache: cache, forPhone: true, english: english)
+            let written = zip(output, entries ?? []).compactMap { source, entry -> URL? in
+                guard case .data = source, case .file(let url, _) = entry else { return nil }
+                return url.deletingLastPathComponent()
+            }
             DispatchQueue.main.async {
-                guard let self, self.strip.sendID == id, self.strip.phase == .sending else { return }
+                guard let self, self.strip.sendID == id, self.strip.phase == .sending else {
+                    written.forEach(cache.discard)
+                    return
+                }
+                self.outgoing = written
                 guard let entries else { self.strip.finish(id, .failed); return }
                 var paths: [String] = []
                 var texts: [String] = []
@@ -202,13 +220,12 @@ final class Pocket {
         copyRequest = nil
         prepared = nil
         touch()
-        strip.reset()
+        endSend()
+        disablesOnClose = false
         panel.orderOut(nil)
         stripPanel.orderOut(nil)
         isShown = false
-        pending = []
-        sent = []
-        direct = []
+        isStripShown = false
         remember([])
         view.reset()
         PocketMotion.reset()
@@ -266,9 +283,10 @@ final class Pocket {
 
     private func appear(at frame: NSRect, from start: CGPoint) {
         isShown = true
+        strip.lingers = false
         target = frame
         if panel.alphaValue == 0 {
-            strip.show(.ready)
+            if strip.sendID == nil { strip.show(.ready) }
             jump(to: NSRect(origin: start, size: frame.size))
         }
         panel.orderFrontRegardless()
@@ -282,6 +300,7 @@ final class Pocket {
         touch()
         if isShown, panel.frame.insetBy(dx: -Self.gap, dy: -Self.gap).contains(point) { return }
         if !isShown, panel.alphaValue == 0 { view.reset() }
+        if !isShown { view.isIntro = !introduced }
         let size = view.preferredSize
         let frame = NSRect(origin: Self.origin(beside: point, in: screen.visibleFrame, size: size, below: stripRoom), size: size)
         if isShown { move(to: frame, duration: 0.28) } else {
@@ -309,8 +328,14 @@ final class Pocket {
 
     private func externalDragEnded() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [self] in
-            guard strip.phase == .ready, !view.showingNotice else { return }
-            if view.items.isEmpty { dismiss() } else if !watcher.isOwnDrag { setStrip(false) }
+            guard isShown, strip.phase == .ready || strip.phase == .sending, !view.showingNotice else { return }
+            guard view.items.isEmpty else {
+                if strip.phase == .ready, !watcher.isOwnDrag { setStrip(false) }
+                return
+            }
+            guard view.isIntro, strip.phase == .ready else { dismiss(); return }
+            setStrip(false)
+            wait(Self.introStay)
         }
     }
 
@@ -318,20 +343,63 @@ final class Pocket {
         guard isShown else { return }
         copyRequest = nil
         prepared = nil
+        isShown = false
+        touch()
+        if view.isIntro {
+            introduced = true
+            PocketBridge.emit(["type": "introduced"])
+        }
+        PocketMotion.fade(panel, to: 0, duration: 0.16) { [weak self] in
+            guard let self, !self.isShown else { return }
+            self.panel.orderOut(nil)
+            self.view.reset()
+        }
+        if strip.phase == .sending { strip.lingers = true } else {
+            endSend()
+            leaveStrip()
+        }
+        disableIfClosed()
+    }
+
+    private func endSend() {
         strip.reset()
         pending = []
         sent = []
         direct = []
-        isShown = false
+        view.copiesOnly = false
+        if let cache = PocketCache.current { outgoing.forEach(cache.discard) }
+        outgoing = []
+    }
+
+    private func leaveStrip(reopening items: [PocketItem] = []) {
         isStripShown = false
-        touch()
-        for window in [panel, stripPanel] {
-            PocketMotion.fade(window, to: 0, duration: 0.16) { [weak self] in
-                guard let self, !self.isShown else { return }
-                window.orderOut(nil)
-                if window === self.panel { self.view.reset() }
-            }
+        guard items.isEmpty else {
+            stripPanel.alphaValue = 0
+            stripPanel.orderOut(nil)
+            if open() { view.add(items, from: PocketView.stackCenter) }
+            return
         }
+        PocketMotion.fade(stripPanel, to: 0, duration: 0.16) { [weak self] in
+            if self?.isStripShown == false { self?.stripPanel.orderOut(nil) }
+        }
+    }
+
+    func cancelSend() {
+        guard strip.phase == .sending else { return }
+        endSend()
+        if !isShown { leaveStrip() } else if view.items.isEmpty { dismiss() } else { setStrip(false) }
+        disableIfClosed()
+    }
+
+    private func disable() {
+        disablesOnClose = true
+        if view.items.isEmpty { dismiss() } else { view.say(localized("收起后不再弹出", "Turns off when closed")) }
+    }
+
+    private func disableIfClosed() {
+        guard disablesOnClose, !isShown, strip.phase != .sending else { return }
+        disablesOnClose = false
+        PocketBridge.emit(["type": "disable"])
     }
 
     private func corner() -> (frame: NSRect, start: CGPoint)? {
@@ -346,6 +414,7 @@ final class Pocket {
         guard let place = corner() else { return false }
         view.reset()
         view.hideHint()
+        view.isIntro = false
         isHovered = false
         appear(at: place.frame, from: place.start)
         return true
@@ -363,11 +432,18 @@ final class Pocket {
     }
 
     func receiveFromPhone(_ items: [PocketItem], phone: String) {
+        items.forEach { $0.fromPhone = true }
+        guard !isShown || (!view.items.isEmpty && view.items.allSatisfy(\.fromPhone)) else { return }
         let untouched = !isShown || isWaiting
         guard !items.isEmpty, open() else { return }
         view.add(items, from: CGPoint(x: PocketView.stackCenter.x, y: -40), source: phone)
         PocketLog.write("items arrived from phone")
         guard untouched else { return }
+        wait(Self.arrivalStay)
+    }
+
+    private func wait(_ seconds: Double) {
+        stay = seconds
         isWaiting = true
         if !isHovered { leaveLater() }
     }
@@ -389,9 +465,9 @@ final class Pocket {
 
     private func leaveLater() {
         arrivalTimer?.invalidate()
-        arrivalTimer = Timer.scheduledTimer(withTimeInterval: Self.arrivalStay, repeats: false) { [weak self] _ in
+        arrivalTimer = Timer.scheduledTimer(withTimeInterval: stay, repeats: false) { [weak self] _ in
             guard let self, self.isWaiting else { return }
-            if self.recoverable == 0 || self.lastArrived {
+            if !self.view.items.isEmpty, self.recoverable == 0 || self.lastArrived {
                 self.last = self.view.items
                 self.lastArrived = true
             }

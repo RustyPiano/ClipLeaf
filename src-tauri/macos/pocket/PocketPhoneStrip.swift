@@ -8,12 +8,16 @@ final class PocketPhoneStrip: NSView {
     var phone: String?
     private(set) var sendID: String?
     var onFinished: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var lingers = false
     private(set) var phase = Phase.ready
 
     private let icon = CALayer()
     private let label = CATextLayer()
     private let track = CALayer()
     private let bar = CALayer()
+    private let cancel = CALayer()
+    private var isPressed = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -34,12 +38,27 @@ final class PocketPhoneStrip: NSView {
         bar.anchorPoint = CGPoint(x: 0, y: 0.5)
         bar.frame = CGRect(x: 0, y: 0, width: 180, height: 3)
         track.addSublayer(bar)
-        for child in [icon, label, track] { layer?.addSublayer(child) }
+        cancel.frame = CGRect(x: 152, y: 20, width: 16, height: 16)
+        cancel.contentsGravity = .center
+        cancel.contentsScale = 2
+        for child in [icon, label, track, cancel] { layer?.addSublayer(child) }
         registerForDraggedTypes(dropTypes)
         show(.ready)
     }
 
     required init?(coder: NSCoder) { return nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private func isOnCancel(_ event: NSEvent) -> Bool {
+        phase == .sending && cancel.frame.insetBy(dx: -8, dy: -10).contains(convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseDown(with event: NSEvent) { isPressed = isOnCancel(event) }
+
+    override func mouseUp(with event: NSEvent) {
+        if isPressed, isOnCancel(event) { onCancel?() }
+        isPressed = false
+    }
 
     func show(_ next: Phase) {
         phase = next
@@ -62,6 +81,8 @@ final class PocketPhoneStrip: NSView {
             }
         }
         icon.contents = tintedSymbol(symbol, 16, .regular, tint).layerContents(forContentsScale: 2)
+        cancel.contents = tintedSymbol("xmark", 9, .semibold, theme.muted).layerContents(forContentsScale: 2)
+        cancel.opacity = next == .sending ? 1 : 0
         label.string = text
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width) + 4
         let left = ((bounds.width - 20 - 8 - textWidth) / 2).rounded()
@@ -74,6 +95,10 @@ final class PocketPhoneStrip: NSView {
         bar.backgroundColor = theme.accent.cgColor
         CATransaction.commit()
         setAccessibilityLabel(text)
+        setAccessibilityCustomActions(next == .sending ? [NSAccessibilityCustomAction(name: localized("取消发送", "Cancel sending")) { [weak self] in
+            self?.onCancel?()
+            return true
+        }] : [])
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -128,7 +153,7 @@ final class PocketPhoneStrip: NSView {
         if result == .done { progress(id, 100) }
         show(result)
         PocketMotion.spring(track, "opacity", to: Float(0), duration: 0.2)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (result == .failed && lingers ? 2.5 : 0.9)) { [weak self] in
             guard let self, self.sendID == id else { return }
             self.onFinished?()
         }

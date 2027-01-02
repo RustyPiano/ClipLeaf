@@ -36,6 +36,7 @@
   let wheeling = $state(false);
   let releasing = $state(false);
   let titleWidth = $state(0);
+  let menu = $state(false);
   const pictures = new SvelteMap<string, PocketPicture | null>();
 
   const labels = $derived(pocket[i18n.locale]);
@@ -44,7 +45,7 @@
   const dragging = $derived((view?.dragged.length ?? 0) > 0);
   const title = $derived(view ? pocketTitle(view, i18n.locale) : '');
   const empty = $derived(entries.length === 0 && !view?.notice);
-  const buttonsShown = $derived(inside && !targeted && !dragging);
+  const buttonsShown = $derived(inside && !targeted && !dragging && !menu);
   const overflow = $derived(expanded ? grid(entries.length).overflow : 0);
   const strip = $derived(phoneRect(frame));
   const spread = $derived(targeted ? 2.6 : overPile ? 1.8 : 1);
@@ -93,6 +94,7 @@
     i18n.setLocale(next.locale as Locale);
     if (next.visit !== previous?.visit) {
       frame = HOME;
+      menu = false;
       expanded = false;
       inside = false;
       overPile = false;
@@ -120,7 +122,7 @@
       next.visit !== previous?.visit ||
       next.entries.length !== previous.entries.length ||
       (next.phoneShown && !previous.phoneShown);
-    if (resized) {
+    if (resized && next.shown) {
       wheeling = false;
       layout(next);
       if (added.length > 0) scroll = expanded ? grid(next.entries.length).overflow : 0;
@@ -163,9 +165,11 @@
   }
 
   function press(event: PointerEvent) {
-    act({ type: 'touch' });
     const target = event.target as Element;
-    if (event.button !== 0 || target.closest('button')) return;
+    if (event.button !== 0) return;
+    act({ type: 'touch' });
+    if (target.closest('button')) return;
+    menu = false;
     const item = target.closest<HTMLElement>('[data-entry]');
     pressed = {
       x: event.clientX,
@@ -191,6 +195,11 @@
     act({ type: 'drag', ids: part === 'cell' && id ? [id] : entries.map((entry) => entry.id) });
   }
 
+  function disable() {
+    menu = false;
+    act({ type: 'disable' });
+  }
+
   function release() {
     const part = pressed?.part;
     pressed = undefined;
@@ -198,8 +207,14 @@
     if (part === 'background') setExpanded(false);
   }
 
+  function openMenu(event: MouseEvent) {
+    event.preventDefault();
+    if (!dragging) menu = true;
+  }
+
   function leave() {
     inside = false;
+    menu = false;
     overPile = false;
     hovered = undefined;
     act({ type: 'leave' });
@@ -246,14 +261,19 @@
       onpointercancel={release}
       onpointerleave={leave}
       onwheel={wheel}
+      oncontextmenu={openMenu}
     >
-      <p class="hint" class:gone={!empty}>
-        {#key releasing}
-          <span in:fade={{ speed: 'fast' }} out:fade={{ speed: 'fast' }}>
-            {releasing ? labels.release : labels.empty}
-          </span>
-        {/key}
-      </p>
+      <div class="hint" class:gone={!empty || menu}>
+        <p class="font-medium text-foreground">{labels.name}</p>
+        <p class="line">
+          {#key releasing}
+            <span in:fade={{ speed: 'fast' }} out:fade={{ speed: 'fast' }}>
+              {releasing ? labels.release : view.intro ? labels.intro : labels.empty}
+            </span>
+          {/key}
+        </p>
+        {#if view.intro}<p class="mt-1 text-[11px]">{labels.introTip}</p>{/if}
+      </div>
 
       <div
         class="clip"
@@ -362,6 +382,13 @@
           </span>
         {/key}
       </button>
+
+      {#if menu}
+        <div class="menu" transition:fade={{ speed: 'fast' }}>
+          <button type="button" class="disable" onclick={disable}>{labels.disable}</button>
+          <p>{labels.disableNote}</p>
+        </div>
+      {/if}
     </div>
 
     <div
@@ -388,6 +415,15 @@
           <span class="truncate">{pocketSendLabel(view.send, view.phone, i18n.locale)}</span>
         </span>
       {/key}
+      <button
+        type="button"
+        class="round cancel"
+        class:gone={view.send !== 'sending'}
+        aria-label={labels.cancelSend}
+        onclick={() => act({ type: 'cancel' })}
+      >
+        <X class="size-2.5" strokeWidth={2.75} />
+      </button>
       <span class="track" class:gone={view.send !== 'sending'}>
         <span style:transform="scaleX({view.progress / 100})"></span>
       </span>
@@ -438,21 +474,48 @@
     opacity: 0;
     pointer-events: none;
   }
-  .hint,
   .message,
-  .title .text {
+  .title .text,
+  .line span {
     position: absolute;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
   }
-  .hint {
+  .hint,
+  .menu {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
     font-size: 13px;
     color: var(--muted-foreground);
   }
-  .hint span {
-    position: absolute;
+  .line {
+    position: relative;
+    width: 100%;
+    height: 20px;
+    white-space: nowrap;
+  }
+  .menu {
+    gap: 8px;
+    background: var(--quickbar-bg);
+    font-size: 11px;
+  }
+  .disable {
+    border-radius: 8px;
+    padding: 6px 14px;
+    background: color-mix(in srgb, var(--foreground) 9%, transparent);
+    color: var(--foreground);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .disable:hover {
+    background: color-mix(in srgb, var(--foreground) 17%, transparent);
   }
   .clip {
     position: absolute;
@@ -553,6 +616,12 @@
   .copy {
     right: 9px;
     top: 9px;
+  }
+  .cancel {
+    right: 10px;
+    top: 17px;
+    width: 20px;
+    height: 20px;
   }
   .remove {
     left: -9px;

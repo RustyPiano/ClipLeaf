@@ -38,6 +38,7 @@ pub enum PocketNotice {
     CopyFailed,
     ReceiveFailed,
     Missing,
+    ClosesForGood,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -69,6 +70,7 @@ pub struct PocketState {
     pub revision: u32,
     pub visit: u32,
     pub shown: bool,
+    pub intro: bool,
     pub from_left: bool,
     pub locale: String,
     pub area: PocketRect,
@@ -104,6 +106,8 @@ pub enum PocketAction {
     Enter,
     Leave,
     Touch,
+    Cancel,
+    Disable,
     Remove(Vec<String>),
     Drag(Vec<String>),
 }

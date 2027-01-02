@@ -92,6 +92,18 @@ impl Received {
     }
 }
 
+fn receive(
+    folder: Result<PathBuf, String>,
+    write: impl FnOnce(&Path) -> Result<PathBuf, String>,
+) -> Result<Incoming, String> {
+    let folder = folder?;
+    write(&folder).map(Incoming::Received).inspect_err(|_| {
+        if let Err(error) = fs::remove_dir_all(&folder) {
+            log::warn!("Pocket cleanup: {error}");
+        }
+    })
+}
+
 fn format(id: u16, index: i32, medium: i32) -> FORMATETC {
     FORMATETC {
         cfFormat: id,
@@ -334,7 +346,7 @@ pub fn read(
     if !files.is_empty() {
         return Received::collect(files.into_iter().map(|path| {
             if temporary(&path) {
-                return clone_into(&path, &folder()?).map(Incoming::Received);
+                return receive(folder(), |folder| clone_into(&path, folder));
             }
             Ok(Incoming::File(path))
         }));
@@ -349,7 +361,7 @@ pub fn read(
         return Received::collect(
             promised
                 .iter()
-                .map(|entry| save_virtual(data, entry, &folder()?).map(Incoming::Received)),
+                .map(|entry| receive(folder(), |folder| save_virtual(data, entry, folder))),
         );
     }
     let plain = bytes(data, CF_UNICODETEXT.0)
@@ -365,9 +377,11 @@ pub fn read(
         return Received::collect(std::iter::once(Ok(text)));
     }
     Received::collect(image_bytes(data).into_iter().map(|png| {
-        let path = folder()?.join(image_name);
-        fs::write(&path, png).map_err(|e| e.to_string())?;
-        Ok(Incoming::Received(path))
+        receive(folder(), |folder| {
+            let path = folder.join(image_name);
+            fs::write(&path, png).map_err(|e| e.to_string())?;
+            Ok(path)
+        })
     }))
 }
 

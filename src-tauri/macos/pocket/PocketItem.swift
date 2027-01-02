@@ -13,6 +13,8 @@ final class PocketItem {
     var promised = false
     var photo = false
     var movable = true
+    var fromPhone = false
+    private var folder: URL?
     var name: String
     var image: NSImage
     var isPaper: Bool
@@ -24,6 +26,10 @@ final class PocketItem {
         self.name = name
         self.image = image
         self.isPaper = isPaper
+    }
+
+    deinit {
+        if let folder { PocketCache.current?.discard(folder) }
     }
 
     convenience init(file url: URL) {
@@ -164,7 +170,10 @@ final class PocketItem {
         item.promised = true
         cache.work.async {
             let copy = try? cache.clone(url, into: "items")
-            DispatchQueue.main.async { received(item, copy) }
+            DispatchQueue.main.async {
+                item.folder = copy?.deletingLastPathComponent()
+                received(item, copy)
+            }
         }
         return item
     }
@@ -176,6 +185,7 @@ final class PocketItem {
             DispatchQueue.main.async { received(item, nil) }
             return item
         }
+        item.folder = folder
         receiver.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { url, error in
             DispatchQueue.main.async { received(item, error == nil ? url : nil) }
         }
