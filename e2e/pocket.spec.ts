@@ -182,15 +182,13 @@ test('the first Pocket says what it is and can be turned off', async ({ page }, 
   await expect(card).toContainText('右键可选“不再弹出”');
   await page.screenshot({ path: info.outputPath('pocket-intro.png') });
   const fits = () =>
-    card
-      .locator('.hint p')
-      .evaluateAll((lines) =>
-        lines.every((line) => {
-          const range = document.createRange();
-          range.selectNodeContents(line.querySelector('span') ?? line);
-          return range.getBoundingClientRect().width <= 172;
-        })
-      );
+    card.locator('.hint p').evaluateAll((lines) =>
+      lines.every((line) => {
+        const range = document.createRange();
+        range.selectNodeContents(line.querySelector('span') ?? line);
+        return range.getBoundingClientRect().width <= 172;
+      })
+    );
   expect(await fits()).toBe(true);
   await update(page, { locale: 'en' });
   await expect(card).toContainText('Right-click to turn off');
