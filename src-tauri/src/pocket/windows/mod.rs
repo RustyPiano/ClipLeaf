@@ -1047,15 +1047,19 @@ fn set_clipboard(output: Output) -> Result<(), String> {
         Output::Files(paths) => data::files_object(&paths)?,
         Output::Image(path) => data::image_object(&path)?,
     };
+    retry(|| unsafe { OleSetClipboard(&data) })?;
+    retry(|| unsafe { OleFlushClipboard() })
+}
+
+fn retry(action: impl Fn() -> windows::core::Result<()>) -> Result<(), String> {
     let mut attempt = 0;
     loop {
-        let result = unsafe { OleSetClipboard(&data).and_then(|()| OleFlushClipboard()) };
-        match result {
+        match action() {
             Ok(()) => return Ok(()),
-            Err(error) if attempt == 9 => return Err(error.to_string()),
+            Err(error) if attempt == 49 => return Err(error.to_string()),
             Err(_) => attempt += 1,
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
