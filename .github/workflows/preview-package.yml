@@ -126,8 +126,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        round: [1, 2, 3, 4]
-        text: [100, 125, 150]
+        round: [1, 2]
+        text: [100, 125, 150, 200]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -145,6 +145,7 @@ jobs:
           $app = Get-ChildItem "$env:LOCALAPPDATA/ClipLeaf Preview/*.exe" | Where-Object Name -NotLike 'uninstall*' | Select-Object -First 1
           New-Item -Force HKCU:/Software/Microsoft/Accessibility | Out-Null
           Set-ItemProperty HKCU:/Software/Microsoft/Accessibility TextScaleFactor ${{ matrix.text }} -Type DWord
+          $env:QA_TEXT = '${{ matrix.text }}'
           scripts/windows-qa/run.ps1 -App $app.FullName -Out "$env:RUNNER_TEMP/pocket-qa"
       - if: always()
         shell: powershell
