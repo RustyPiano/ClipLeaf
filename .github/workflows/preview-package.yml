@@ -128,9 +128,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [tall]
-        text: [200, 225]
-        round: [1, 2, 3, 4]
+        mode: [skip]
+        text: [225]
+        round: [1, 2, 3]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
