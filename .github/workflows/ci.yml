@@ -6,6 +6,7 @@ on:
       - main
       - '3.0'
       - '3.1'
+      - 'claude/3.1-merge-3.0.0'
   pull_request:
 
 permissions:
@@ -108,6 +109,13 @@ jobs:
       - name: browser interaction tests
         run: bun run test:ui --project=${{ matrix.browser }} --shard=${{ matrix.shard }}
 
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.browser == 'chromium'
+        with:
+          name: ui-${{ strategy.job-index }}
+          path: test-results
+          retention-days: 3
+
   rust:
     runs-on: macos-latest
     steps:
@@ -131,6 +139,18 @@ jobs:
 
       - name: Pocket tests
         run: scripts/pocket-test.sh
+
+      - name: Pocket window tests
+        continue-on-error: true
+        run: |
+          scripts/pocket-test.sh --ui "$RUNNER_TEMP/pocket-ui" 2>&1 | tee pocket-ui.log || true
+          echo "::notice::$(tail -3 pocket-ui.log | tr '\n' ' ')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-ui
+          path: ${{ runner.temp }}/pocket-ui
+          retention-days: 3
 
       - name: cargo fmt --check
         working-directory: src-tauri
