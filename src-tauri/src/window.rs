@@ -832,22 +832,8 @@ fn show_floating_panel(window: &WebviewWindow) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn show_quickbar_macos(window: &WebviewWindow) -> Result<(), String> {
-    use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSWorkspace};
-
     pinch::listen();
-    let panel = ns_window(window)?;
-    if panel.isVisible() || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-    {
-        panel.setAlphaValue(1.0);
-        return focus_quickbar(window);
-    }
-    panel.setAlphaValue(0.0);
-    focus_quickbar(window)?;
-    NSAnimationContext::beginGrouping();
-    NSAnimationContext::currentContext().setDuration(0.13);
-    panel.animator().setAlphaValue(1.0);
-    NSAnimationContext::endGrouping();
-    Ok(())
+    focus_quickbar(window)
 }
 
 #[cfg(target_os = "macos")]

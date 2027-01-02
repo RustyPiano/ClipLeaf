@@ -550,32 +550,32 @@ test('color formats omit icons and align with the other menu labels', async ({ p
   ).toBe(1);
 });
 
-test('macOS leaves the opening fade to the native window even on rapid reopen', async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'userAgent', { get: () => 'Macintosh' });
+for (const os of ['Macintosh', 'Windows']) {
+  test(`QuickBar opens without animation on ${os} even on rapid reopen`, async ({ page }) => {
+    await page.addInitScript((os) => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => os });
+    }, os);
+    await page.reload();
+    await expect(page.getByRole('row').first()).toBeVisible();
+    const panel = page.locator('.quickbar-panel');
+    const frames = await panel.evaluate(async (el) => {
+      const emit = (window as any).emitTestEvent;
+      const results = [];
+      for (const panel of ['recent', 'pinned', 'recent']) {
+        emit('quickbar-hidden');
+        emit('quickbar-opened', { panel });
+        await new Promise(requestAnimationFrame);
+        results.push([getComputedStyle(el).opacity, el.getAnimations().length]);
+      }
+      return results;
+    });
+    expect(frames).toEqual([
+      ['1', 0],
+      ['1', 0],
+      ['1', 0],
+    ]);
   });
-  await page.reload();
-  await expect(page.getByRole('row').first()).toBeVisible();
-  const panel = page.locator('[data-os=mac] .quickbar-panel');
-  const frames = await panel.evaluate(async (el) => {
-    const emit = (window as any).emitTestEvent;
-    const results = [];
-    for (const panel of ['recent', 'pinned', 'recent']) {
-      emit('quickbar-hidden');
-      emit('quickbar-opened', { panel });
-      await new Promise(requestAnimationFrame);
-      results.push([getComputedStyle(el).opacity, el.getAnimations().length]);
-    }
-    return results;
-  });
-  expect(frames).toEqual([
-    ['1', 0],
-    ['1', 0],
-    ['1', 0],
-  ]);
-});
+}
 
 test('hiding QuickBar removes the menu without animation frames', async ({ page }) => {
   await page.keyboard.press('Control+k');

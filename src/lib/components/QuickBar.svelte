@@ -4,8 +4,7 @@
   import { practice } from '$lib/stores/practice.svelte';
   import { trackSelectionOutput } from '$lib/stores/selection-output.svelte';
   import Toast from './Toast.svelte';
-  import { prefersReducedMotion } from 'svelte/motion';
-  import { expand, fade, motionDuration, motionEasing, pauseMotion } from '$lib/motion';
+  import { expand, fade, pauseMotion } from '$lib/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide, type FeatureId } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
@@ -302,7 +301,6 @@
     () => selectedClips,
     () => showPreview || !!menu
   );
-  let quickbar: HTMLDivElement;
   let showNews = $state(false);
   type Shortcut = 'globalShortcut' | 'previousShortcut' | 'pinnedShortcut';
   type BackendKey = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat'>;
@@ -346,8 +344,6 @@
         if (!signal.aborted) reportError(error);
       });
   });
-
-  let openAnimation: Animation | undefined;
 
   function finishHiddenAnimations() {
     for (const animation of document.getAnimations()) {
@@ -1290,13 +1286,6 @@
           view =
             content.kind === 'annotate' || content.kind === 'split' ? content : { kind: 'list' };
           void checkShortcuts();
-          if (opening && !isMac && !prefersReducedMotion.current) {
-            openAnimation?.cancel();
-            openAnimation = quickbar.animate([{ opacity: 0 }, { opacity: 1 }], {
-              duration: motionDuration('base'),
-              easing: motionEasing(),
-            });
-          }
           const { panel = 'recent', unfocused } = event.payload;
           if (selectionStore.panel !== panel) selectionStore.cancelUse();
           const id = clipboardStore.editingClipId;
@@ -1348,7 +1337,6 @@
         practice.close();
         clipboardStore.quickbarOpen = false;
         settingsReturnFocus = null;
-        openAnimation?.cancel();
         resizing = false;
         clipActions.feedback = '';
         if (clipboardStore.keepOpen) clipActions.useNotice = '';
@@ -1406,7 +1394,6 @@
 />
 
 <div
-  bind:this={quickbar}
   style:opacity={quickbarOpen || isMac ? undefined : 0}
   inert={editorOpen}
   role="presentation"
