@@ -122,15 +122,13 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
   pocket:
-    permissions:
-      actions: read
-      contents: read
+    needs: package
     strategy:
       fail-fast: false
       matrix:
         mode: [skip]
-        text: [225]
-        round: [1, 2, 3]
+        text: [100, 150, 225]
+        round: [1, 2]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -141,8 +139,6 @@ jobs:
         with:
           name: clipleaf-preview-windows-x64
           path: ${{ runner.temp }}/setup
-          run-id: 53336962867
-          github-token: ${{ github.token }}
       - name: Drag items through Pocket with the installed app
         shell: powershell
         run: |
