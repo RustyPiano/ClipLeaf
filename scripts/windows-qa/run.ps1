@@ -93,7 +93,7 @@ try {
   [Desktop]::Release()
 
   $front = [Desktop]::Foreground()
-  "file $([Desktop]::Find('drag-me', 15000)) picture $([Desktop]::Find('Pocket picture', 15000)) source $([Desktop]::Bounds('source'))"
+  "file $([Desktop]::Find('drag-me', 15000)) picture $([Desktop]::Find('Pocket picture', 15000))"
   if ($env:QA_TEXT -ne '100') {
     [Desktop]::Place('Pocket page', 500, 0, 520, 740)
     Start-Sleep 2
