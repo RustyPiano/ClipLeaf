@@ -153,6 +153,18 @@ test('the grid scrolls and stays inside the screen', async ({ page }) => {
   await expect(page.locator('.clip')).not.toHaveClass(/below/);
 });
 
+test('the buttons stay on a screen too short for the grid', async ({ page }) => {
+  await open(page);
+  await update(page, { entries: files(14), area: { x: 0, y: 100, width: 420, height: 340 } });
+  await page.locator('[data-entry="item-13"] img').click();
+  const layout = (await calls(page, 'pocket_layout')).at(-1).card;
+  expect(layout).toEqual({ x: 74, y: 112, width: 280, height: 370 });
+  await page.waitForTimeout(600);
+  await page.mouse.move(layout.x + 140, layout.y + 200);
+  await page.getByRole('button', { name: '关闭' }).click();
+  expect((await actions(page)).at(-1)).toEqual({ type: 'close' });
+});
+
 test('phone strip shows the send result', async ({ page }) => {
   await open(page);
   await update(page, { phone: 'iPhone', phoneShown: true });

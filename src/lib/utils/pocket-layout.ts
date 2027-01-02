@@ -32,7 +32,7 @@ export function cardSize(count: number, expanded: boolean) {
 }
 
 function between(value: number, low: number, high: number) {
-  return Math.min(Math.max(value, low), high);
+  return Math.max(Math.min(value, high), low);
 }
 
 export function resizeCard(
