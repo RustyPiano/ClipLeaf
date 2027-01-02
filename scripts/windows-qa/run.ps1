@@ -105,6 +105,8 @@ try {
   Start-Sleep -Milliseconds 900
   $rect = [Desktop]::InPocket($id, $card, 5000)
   Shot 'expanded'
+  "card $rect"
+  [Desktop]::List($id)
   Check ($rect.Width -gt 250) 'clicking the pile spreads it out'
 
   $x, $y = Center ([Desktop]::InPocket($id, 'Copy', 5000))
