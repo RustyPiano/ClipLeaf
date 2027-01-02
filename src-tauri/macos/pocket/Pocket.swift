@@ -129,6 +129,7 @@ final class Pocket {
         touch()
         view.copiesOnly = true
         let id = strip.begin()
+        setStrip(true)
         pending = items.filter { !$0.isFolder }
         guard !pending.isEmpty else {
             strip.finish(id, items.isEmpty ? .failed : .folders)
