@@ -1,7 +1,7 @@
 name: Preview package
 on:
   push:
-    branches: ['3.0', '3.1', 'claude/3.1-merge-3.0.0']
+    branches: ['3.0', '3.1']
     paths:
       - 'src/**'
       - 'src-tauri/**'
@@ -123,10 +123,6 @@ jobs:
           if-no-files-found: ignore
   pocket:
     needs: package
-    strategy:
-      fail-fast: false
-      matrix:
-        round: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -143,13 +139,10 @@ jobs:
           Start-Process (Get-ChildItem "$env:RUNNER_TEMP/setup/*-setup.exe").FullName '/S' -Wait
           $app = Get-ChildItem "$env:LOCALAPPDATA/ClipLeaf Preview/*.exe" | Where-Object Name -NotLike 'uninstall*' | Select-Object -First 1
           scripts/windows-qa/run.ps1 -App $app.FullName -Out "$env:RUNNER_TEMP/pocket-qa"
-      - if: always()
-        shell: powershell
-        run: Get-ChildItem "$env:RUNNER_TEMP/pocket-qa/*" -Include *.log | ForEach-Object { Get-Content $_ -Tail 60 -Encoding UTF8 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pocket-qa-${{ matrix.round }}
+          name: pocket-qa
           path: ${{ runner.temp }}/pocket-qa
           retention-days: 3
           if-no-files-found: ignore
