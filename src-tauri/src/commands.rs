@@ -485,6 +485,9 @@ pub async fn clear_non_pinned_history(
         state
             .capture_generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(stop) = state.ecopaste_import.lock().unwrap().as_ref() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         storage.clear_non_pinned().map_err(|e| e.to_string())
     })
     .await

@@ -32,6 +32,7 @@ useTauriMock('main', () => {
     autoCheckUpdates: true,
     shareUsageStats: true,
     pocket: true,
+    pocketPhone: false,
     trayClickOpensQuickbar: false,
     winVOpensQuickbar: false,
     cleanTrackingLinks: false,
@@ -2209,6 +2210,10 @@ test('storage shows EcoPaste capacity and stops after committed progress', async
   await expect(row.getByRole('status')).toHaveText('已停止，已导入 320 条');
   expect(await height()).toBe(initial);
   expect(await calls(page, 'stop_ecopaste_import')).toHaveLength(1);
+  await page.getByRole('button', { name: '常规', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByPlaceholder('搜索设置').fill('EcoPaste');
+  await expect(row.getByRole('status')).toHaveText('已停止，已导入 320 条');
 });
 
 test('storage retries failed EcoPaste import and distinguishes existing and unreadable items', async ({
@@ -2727,11 +2732,15 @@ for (const [platform, visible] of [
     await expect(
       page.getByText('Shake while dragging to open Pocket', { exact: true })
     ).toBeVisible();
+    const phone = page.locator('#pocket-phone');
+    await expect(phone).not.toBeChecked();
+    const saved = async () => (await calls(page, 'update_settings')).at(-1)?.args.settings;
+    await phone.check();
+    await expect.poll(saved).toEqual({ pocketPhone: true });
     await toggle.uncheck();
-    await expect
-      .poll(async () => (await calls(page, 'update_settings')).at(-1)?.args.settings)
-      .toEqual({ pocket: false });
+    await expect.poll(saved).toEqual({ pocket: false });
     await expect(toggle).not.toBeChecked();
+    await expect(phone).toHaveCount(0);
   });
 
   test(`Win+V switch visibility on ${platform}`, async ({ page }) => {

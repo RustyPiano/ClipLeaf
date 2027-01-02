@@ -6,7 +6,7 @@ fn legacy(path: &Path) -> Result<Connection> {
     let db = Connection::open(path)?;
     db.execute_batch(
         "CREATE TABLE history(type TEXT, value TEXT, favorite INTEGER, createTime TEXT,
-                              note TEXT, width INTEGER, height INTEGER);",
+                              note TEXT, width INTEGER, height INTEGER, search TEXT);",
     )?;
     Ok(db)
 }
@@ -21,7 +21,8 @@ fn modern(path: &Path, version: Format) -> Result<Connection> {
          INSERT INTO clipboard_apps VALUES('editor', 'Notes');
          CREATE TABLE clipboard_items(
              kind TEXT, sub_kind TEXT, content TEXT, search_text TEXT, source_app_id TEXT,
-             note TEXT, is_pinned INTEGER, is_favorite INTEGER, created_at TEXT, updated_at TEXT
+             note TEXT, is_pinned INTEGER, is_favorite INTEGER, created_at TEXT, updated_at TEXT,
+             is_sensitive INTEGER NOT NULL DEFAULT 0
          );",
     )?;
     if version == Format::V1 {
@@ -33,7 +34,7 @@ fn modern(path: &Path, version: Format) -> Result<Connection> {
 }
 
 fn read(path: &Path) -> Result<Snapshot> {
-    Snapshot::open(path, &AtomicBool::new(false))?.context("No snapshot")
+    Snapshot::open(path, Vec::new(), &AtomicBool::new(false))?.context("No snapshot")
 }
 
 fn find(root: &Path, storage: &Mutex<ClipStorage>, settings: &Settings) -> Result<Candidate> {
@@ -59,7 +60,7 @@ fn legacy_favorites_promote_without_touching_times_or_overwriting_labels() -> Re
     let path = dir.path().join("EcoPaste/EcoPaste.v2.db");
     let db = legacy(&path)?;
     db.execute_batch(
-        r#"INSERT INTO history VALUES
+        r#"INSERT INTO history(type,value,favorite,createTime,note,width,height) VALUES
            ('text','keep',1,'2026-01-01 10:00:01','  hello  ',NULL,NULL),
            ('text','local',0,'2026-01-01 10:00:02','overwrite',NULL,NULL),
            ('files','["/a","/b"]',0,'2026-01-01 10:00:03',NULL,NULL,NULL),
@@ -130,7 +131,7 @@ fn v1_reads_live_wal_and_preserves_full_text_and_favorite_order() -> Result<()> 
         VALUES('text','html',?1,?2,'editor',' rich ',0,1,'2026-01-02T08:00:01.300023+08:00','2026-01-03T00:00:02.456Z')",
         rusqlite::params![format!("<p>{plain}</p>"),plain])?;
     db.execute_batch(
-        "INSERT INTO clipboard_items VALUES
+        "INSERT INTO clipboard_items(kind,sub_kind,content,search_text,source_app_id,note,is_pinned,is_favorite,created_at,updated_at,platform) VALUES
         ('text','rtf','{rtf}','plain',NULL,NULL,1,0,'2025-12-01T00:00:00Z','2025-12-02T00:00:00Z','macos');"
     )?;
     let wal = path.with_file_name("clipboard.db-wal");
@@ -184,7 +185,7 @@ fn v2_converts_files_and_sharded_images_and_skips_missing_images() -> Result<()>
     let png = crate::clipboard::encode_png(&image::DynamicImage::new_rgba8(3, 2)).unwrap();
     fs::write(image_dir.join("ab12.png"), &png)?;
     db.execute_batch(
-        "INSERT INTO clipboard_items VALUES
+        "INSERT INTO clipboard_items(kind,sub_kind,content,search_text,source_app_id,note,is_pinned,is_favorite,created_at,updated_at) VALUES
          ('image',NULL,'ab12.png',NULL,NULL,NULL,0,1,'2026-01-01T00:00:00Z','2026-01-02T00:00:00Z'),
          ('image',NULL,'gone.png',NULL,NULL,NULL,0,0,'2026-01-01T00:00:00Z','2026-01-02T00:00:00Z'),
          ('files',NULL,'/a'||char(10)||'/b',NULL,NULL,NULL,0,0,'2026-01-01T00:00:00Z','2026-01-02T00:00:00Z');"
@@ -192,7 +193,7 @@ fn v2_converts_files_and_sharded_images_and_skips_missing_images() -> Result<()>
     let other = dir.path().join("EcoPaste/EcoPaste.db");
     let old = legacy(&other)?;
     old.execute_batch(
-        "INSERT INTO history VALUES
+        "INSERT INTO history(type,value,favorite,createTime,note,width,height) VALUES
          ('text','a',0,'2025-01-01 00:00:00',NULL,NULL,NULL),
          ('text','b',0,'2025-01-02 00:00:00',NULL,NULL,NULL),
          ('image','missing',0,'2025-01-03 00:00:00',NULL,NULL,NULL),
@@ -247,7 +248,7 @@ fn discovery_counts_images_even_when_the_image_directory_is_unreadable() -> Resu
     let root = dir.path().join("EcoPaste");
     let db = legacy(&root.join("EcoPaste.db"))?;
     db.execute_batch(
-        "INSERT INTO history VALUES
+        "INSERT INTO history(type,value,favorite,createTime,note,width,height) VALUES
          ('image','a.png',1,'2026-01-01 00:00:00',NULL,NULL,NULL),
          ('image','b.png',0,'2026-01-02 00:00:00',NULL,NULL,NULL),
          ('image','b.png',0,'2026-01-03 00:00:00',NULL,NULL,NULL);",
@@ -290,7 +291,7 @@ fn discovery_skips_broken_databases_and_configs_but_reports_errors_without_a_sou
     let path = root.join("EcoPaste.db");
     let db = legacy(&path)?;
     db.execute_batch(
-        "INSERT INTO history VALUES ('text','ok',0,'2026-01-01 00:00:00',NULL,NULL,NULL)",
+        "INSERT INTO history(type,value,favorite,createTime,note,width,height) VALUES ('text','ok',0,'2026-01-01 00:00:00',NULL,NULL,NULL)",
     )?;
     assert_eq!(discover()?.unwrap().path, path);
     fs::write(root.join(".store.json"), b"{")?;
@@ -307,7 +308,7 @@ fn stop_keeps_commits_and_releases_storage_for_capture() -> Result<()> {
     let db = legacy(&path)?;
     db.execute_batch(
         "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<90)
-        INSERT INTO history SELECT 'text','entry'||x,0,'2026-01-01 12:00:00',NULL,NULL,NULL FROM n",
+        INSERT INTO history(type,value,favorite,createTime,note,width,height) SELECT 'text','entry'||x,0,'2026-01-01 12:00:00',NULL,NULL,NULL FROM n",
     )?;
     let snapshot = read(&path)?;
     let storage = Mutex::new(memory());
@@ -343,7 +344,7 @@ fn expiry_exempts_favorites_and_secrets_follow_settings() -> Result<()> {
     let db = legacy(&path)?;
     let secret = format!("ghp_{}", "z".repeat(36));
     db.execute(
-        "INSERT INTO history VALUES
+        "INSERT INTO history(type,value,favorite,createTime,note,width,height) VALUES
         ('text','expired',0,'2000-01-01 00:00:00',NULL,NULL,NULL),
         ('text','safe',1,'2000-01-01 00:00:00',NULL,NULL,NULL),
         ('text','private',1,'2000-01-01 00:00:00',?1,NULL,NULL),
@@ -374,5 +375,69 @@ fn expiry_exempts_favorites_and_secrets_follow_settings() -> Result<()> {
         )?,
         2
     );
+    Ok(())
+}
+
+#[test]
+fn legacy_rich_text_and_moved_images_are_readable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("com.ayangweb.EcoPaste");
+    let db = legacy(&root.join("EcoPaste.db"))?;
+    db.execute_batch(
+        "INSERT INTO history(type,value,search,favorite,createTime) VALUES
+         ('html','<b>粗体</b>','粗体',1,'2026-01-01 10:00:00'),
+         ('rtf','{\\rtf1 plain}','plain',1,'2026-01-01 10:00:01'),
+         ('image','a.png',NULL,1,'2026-01-01 10:00:02');",
+    )?;
+    let moved = root.join("tauri-plugin-clipboard-x/images");
+    fs::create_dir_all(&moved)?;
+    let png = crate::clipboard::encode_png(&image::DynamicImage::new_rgb8(3, 2)).unwrap();
+    fs::write(moved.join("a.png"), &png)?;
+    let storage = Mutex::new(memory());
+    let source = find(dir.path(), &storage, &Settings::default())?;
+    let snapshot = Snapshot::open(&source.path, source.images, &AtomicBool::new(false))?
+        .context("Snapshot")?;
+    let result = run(&snapshot, &storage, &Settings::default())?;
+    assert_eq!((result.imported, result.unreadable), (3, 0));
+    let target = storage.lock().unwrap();
+    let pinned = target.get_pinned_clip_previews(10)?;
+    let clip = |index: usize| target.get_by_id(&pinned[index].id).unwrap().unwrap();
+    let captured = process_clipboard_image(3, 2, [0, 0, 0, 255].repeat(6), 0).unwrap();
+    assert_eq!(clip(0).content, captured.content_png);
+    assert_eq!((clip(1).content, clip(1).html), (b"plain".to_vec(), None));
+    assert_eq!(clip(2).content, "粗体".as_bytes());
+    assert_eq!(clip(2).html.as_deref(), Some("<b>粗体</b>"));
+    Ok(())
+}
+
+#[test]
+fn sensitive_entries_follow_secret_rules_and_odd_times_are_clamped() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir
+        .path()
+        .join("com.ayangweb.eco-paste/prod/db/clipboard.db");
+    let db = modern(&path, Format::V2)?;
+    db.execute_batch(
+        "INSERT INTO clipboard_items(kind,content,is_pinned,is_favorite,created_at,updated_at,is_sensitive) VALUES
+         ('text','masked',0,1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',1),
+         ('text','early',0,1,'1969-12-30T00:00:00Z','2999-01-01T00:00:00Z',0);",
+    )?;
+    let snapshot = read(&path)?;
+    let storage = Mutex::new(memory());
+    let mut settings = Settings::default();
+    let first = run(&snapshot, &storage, &settings)?;
+    assert_eq!((first.imported, first.skipped), (1, 1));
+    settings.skip_secrets = false;
+    assert_eq!(run(&snapshot, &storage, &settings)?.imported, 1);
+    let target = storage.lock().unwrap();
+    for preview in target.get_pinned_clip_previews(10)? {
+        let item = target.get_by_id(&preview.id)?.unwrap();
+        if item.content == b"masked" {
+            assert_eq!(item.local_only, Some(true));
+        } else {
+            assert_eq!(item.copied_at, Some(0.0));
+            assert!(item.timestamp <= Timestamp::now().as_second() as f64);
+        }
+    }
     Ok(())
 }

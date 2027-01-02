@@ -14,6 +14,7 @@ use super::{
     encode_file_paths, hash_bytes, normalize_label, sync, ClipItem, ClipStorage, ContentType,
     MAX_IMAGE_BYTES,
 };
+use crate::clipboard::{process_clipboard_image, ProcessedClipboardImage};
 use crate::settings::Settings;
 use crate::AppState;
 
@@ -98,9 +99,11 @@ impl Format {
 
     fn content_sql(self) -> &'static str {
         if self == Self::Legacy {
-            "SELECT type,NULL,value,NULL,note,NULL FROM history WHERE rowid=?1"
+            "SELECT CASE WHEN type IN ('html','rtf') THEN 'text' ELSE type END,type,value,search,
+                    note,NULL,0
+             FROM history WHERE rowid=?1"
         } else {
-            "SELECT i.kind,i.sub_kind,i.content,i.search_text,i.note,a.name
+            "SELECT i.kind,i.sub_kind,i.content,i.search_text,i.note,a.name,i.is_sensitive
              FROM clipboard_items i LEFT JOIN clipboard_apps a ON i.source_app_id=a.id
              WHERE i.rowid=?1"
         }
@@ -109,6 +112,7 @@ impl Format {
 
 struct Candidate {
     path: PathBuf,
+    images: Vec<PathBuf>,
     format: Format,
     info: EcoPasteSource,
 }
@@ -153,6 +157,7 @@ impl Candidate {
         info.limited = eligible > remaining;
         Ok((info.total > 0).then(|| Self {
             path: path.to_owned(),
+            images: Vec::new(),
             format,
             info,
         }))
@@ -174,7 +179,7 @@ struct Entry {
 struct Snapshot {
     db: Connection,
     format: Format,
-    images: PathBuf,
+    images: Vec<PathBuf>,
     entries: Vec<Entry>,
 }
 
@@ -195,7 +200,7 @@ fn row_time(row: &Row<'_>, index: usize, format: Format) -> Option<f64> {
 }
 
 impl Snapshot {
-    fn open(path: &Path, stop: &AtomicBool) -> Result<Option<Self>> {
+    fn open(path: &Path, mut images: Vec<PathBuf>, stop: &AtomicBool) -> Result<Option<Self>> {
         let mut db = Connection::open("")?;
         {
             let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -219,7 +224,7 @@ impl Snapshot {
         }
         let format = Format::detect(&db, path)?;
         let parent = path.parent().context("Missing EcoPaste folder")?;
-        let (images, sql) = if format != Format::Legacy {
+        let (folder, sql) = if format != Format::Legacy {
             (
                 parent
                     .parent()
@@ -233,6 +238,7 @@ impl Snapshot {
                 "SELECT rowid,0,coalesce(favorite,0),createTime,createTime FROM history",
             )
         };
+        images.insert(0, folder);
         let mut entries = Vec::new();
         {
             let mut stmt = db.prepare(sql)?;
@@ -264,33 +270,37 @@ impl Snapshot {
         }))
     }
 
-    fn image(&self, name: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    fn image(&self, name: &str, max_dimension: u32) -> Option<ProcessedClipboardImage> {
         if Path::new(name).file_name()?.to_str()? != name || name.contains(['/', '\\', ':']) {
             return None;
         }
-        let mut dir = self.images.clone();
-        if self.format != Format::Legacy {
-            let shard = name.get(..2)?;
-            if shard == ".." || dir.join(shard).is_symlink() {
-                return None;
+        let path = self.images.iter().find_map(|folder| {
+            let mut dir = folder.clone();
+            if self.format != Format::Legacy {
+                let shard = name.get(..2)?;
+                if shard == ".." || dir.join(shard).is_symlink() {
+                    return None;
+                }
+                dir.push(shard);
             }
-            dir.push(shard);
-        }
-        let path = dir.join(name);
-        let metadata = path.symlink_metadata().ok()?;
-        if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
-            return None;
-        }
-        let mut bytes = fs::read(path).ok()?;
-        let image = image::load_from_memory(&bytes).ok()?;
-        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            bytes = crate::clipboard::encode_png(&image).ok()?;
-        }
-        let thumb = crate::clipboard::image_thumbnail(&image, &bytes).ok()?;
-        Some((bytes, thumb))
+            let path = dir.join(name);
+            let metadata = path.symlink_metadata().ok()?;
+            (metadata.is_file() && metadata.len() <= MAX_IMAGE_BYTES).then_some(path)
+        })?;
+        let image = image::load_from_memory(&fs::read(path).ok()?)
+            .ok()?
+            .into_rgba8();
+        let (width, height) = image.dimensions();
+        process_clipboard_image(
+            width as usize,
+            height as usize,
+            image.into_raw(),
+            max_dimension,
+        )
+        .ok()
     }
 
-    fn convert(&self, entry: &Entry, row: &Row<'_>) -> Option<ClipItem> {
+    fn convert(&self, entry: &Entry, row: &Row<'_>, max_dimension: u32) -> Option<ClipItem> {
         let kind: String = row.get(0).ok()?;
         let sub: Option<String> = row.get(1).ok()?;
         let raw: String = row.get(2).ok()?;
@@ -323,23 +333,25 @@ impl Snapshot {
                 (ContentType::Files, encode_file_paths(&paths).into_bytes())
             }
             "image" => {
-                let (bytes, thumb) = self.image(&raw)?;
-                thumbnail = Some(thumb);
-                (ContentType::Image, bytes)
+                let image = self.image(&raw, max_dimension)?;
+                thumbnail = Some(image.thumbnail_png);
+                (ContentType::Image, image.content_png)
             }
             _ => return None,
         };
         let label = normalize_label(row.get(4).ok()?);
-        let private = sync::private_label(label.as_deref())
+        let private = row.get(6).ok()?
+            || sync::private_label(label.as_deref())
             || (content_type != ContentType::Image
                 && crate::secrets::detect_secret(std::str::from_utf8(&content).ok()?).is_some());
+        let now = Timestamp::now().as_second() as f64;
         Some(ClipItem {
             id: uuid::Uuid::new_v4().to_string(),
             content_type,
             content,
             thumbnail,
-            timestamp: entry.updated?,
-            copied_at: Some(entry.copied?),
+            timestamp: entry.updated?.clamp(0.0, now),
+            copied_at: Some(entry.copied?.clamp(0.0, now)),
             source_url: None,
             local_only: private.then_some(true),
             is_pinned: entry.favorite,
@@ -354,6 +366,7 @@ impl Snapshot {
 
     fn batches(
         &self,
+        max_dimension: impl Fn() -> u32,
         stop: &AtomicBool,
         mut process: impl FnMut(Vec<Option<Prepared>>, usize) -> Result<()>,
     ) -> Result<()> {
@@ -364,7 +377,9 @@ impl Snapshot {
             if stop.load(Ordering::Relaxed) {
                 break;
             }
-            let item = stmt.query_row([entry.rowid], |row| Ok(self.convert(entry, row)))?;
+            let item = stmt.query_row([entry.rowid], |row| {
+                Ok(self.convert(entry, row, max_dimension()))
+            })?;
             batch.push(item.map(|item| {
                 bytes += item.content.len() + item.html.as_ref().map_or(0, String::len);
                 let hash = hash_bytes(&item.content);
@@ -398,62 +413,69 @@ impl Snapshot {
         mut progress: impl FnMut(EcoPasteProgress),
     ) -> Result<EcoPasteResult> {
         let mut result = EcoPasteResult::default();
-        self.batches(stop, |batch, completed| {
-            {
-                let storage = storage.lock().unwrap();
-                let settings = settings();
-                let tx = storage.conn.unchecked_transaction()?;
-                let mut count = history_count(&tx)?;
-                let cutoff = ClipStorage::history_cutoff(settings.history_retention_days);
-                for clip in batch {
-                    let Some(clip) = clip else {
-                        result.skipped += 1;
-                        result.unreadable += 1;
-                        continue;
-                    };
-                    if !clip.allowed(&settings, cutoff) {
-                        result.skipped += 1;
-                        continue;
+        self.batches(
+            || settings().max_image_dimension,
+            stop,
+            |batch, completed| {
+                {
+                    let storage = storage.lock().unwrap();
+                    if stop.load(Ordering::Relaxed) {
+                        return Ok(());
                     }
-                    let existing = clip.existing(&tx)?;
-                    let mut item = clip.item;
-                    if let Some((id, pinned)) = existing {
-                        if item.label.is_some() {
-                            storage.write_label(&tx, &id, item.label, None)?;
+                    let settings = settings();
+                    let tx = storage.conn.unchecked_transaction()?;
+                    let mut count = history_count(&tx)?;
+                    let cutoff = ClipStorage::history_cutoff(settings.history_retention_days);
+                    for clip in batch {
+                        let Some(clip) = clip else {
+                            result.skipped += 1;
+                            result.unreadable += 1;
+                            continue;
+                        };
+                        if !clip.allowed(&settings, cutoff) {
+                            result.skipped += 1;
+                            continue;
                         }
-                        if item.is_pinned && !pinned {
-                            let order = storage.first_pin_position(&tx, 1, false)?;
-                            storage.pin_at(&tx, &id, order)?;
-                            count = count.saturating_sub(1);
+                        let existing = clip.existing(&tx)?;
+                        let mut item = clip.item;
+                        if let Some((id, pinned)) = existing {
+                            if item.label.is_some() {
+                                storage.write_label(&tx, &id, item.label, None)?;
+                            }
+                            if item.is_pinned && !pinned {
+                                let order = storage.first_pin_position(&tx, 1, false)?;
+                                storage.pin_at(&tx, &id, order)?;
+                                count = count.saturating_sub(1);
+                            }
+                            result.existing += 1;
+                            continue;
                         }
-                        result.existing += 1;
-                        continue;
+                        if item.is_pinned {
+                            item.pin_order = Some(storage.first_pin_position(&tx, 1, false)?);
+                        } else if count >= settings.max_history_items {
+                            result.skipped += 1;
+                            continue;
+                        } else {
+                            count += 1;
+                        }
+                        if settings.skip_secrets && clip.private_html {
+                            item.html = None;
+                        }
+                        ClipStorage::insert_row(&tx, &item, &clip.hash)?;
+                        if item.is_pinned && storage.paired {
+                            sync::stamp_local(&tx, &item.id, sync::Change::Create)?;
+                        }
+                        result.imported += 1;
                     }
-                    if item.is_pinned {
-                        item.pin_order = Some(storage.first_pin_position(&tx, 1, false)?);
-                    } else if count >= settings.max_history_items {
-                        result.skipped += 1;
-                        continue;
-                    } else {
-                        count += 1;
-                    }
-                    if settings.skip_secrets && clip.private_html {
-                        item.html = None;
-                    }
-                    ClipStorage::insert_row(&tx, &item, &clip.hash)?;
-                    if item.is_pinned && storage.paired {
-                        sync::stamp_local(&tx, &item.id, sync::Change::Create)?;
-                    }
-                    result.imported += 1;
+                    tx.commit()?;
                 }
-                tx.commit()?;
-            }
-            progress(EcoPasteProgress {
-                completed,
-                total: self.entries.len(),
-            });
-            Ok(())
-        })?;
+                progress(EcoPasteProgress {
+                    completed,
+                    total: self.entries.len(),
+                });
+                Ok(())
+            },
+        )?;
         result.stopped = stop.load(Ordering::Relaxed);
         Ok(result)
     }
@@ -497,6 +519,9 @@ fn select_source(
         error.get_or_insert(err);
     };
     let mut paths = Vec::new();
+    let moved_images: Vec<PathBuf> = ["com.ayangweb.EcoPaste", "EcoPaste"]
+        .map(|folder| data.join(folder).join("tauri-plugin-clipboard-x/images"))
+        .into();
     for (default, legacy) in [
         (local.join("com.ayangweb.eco-paste/prod"), false),
         (data.join("com.ayangweb.EcoPaste"), true),
@@ -537,11 +562,14 @@ fn select_source(
             continue;
         }
         match Candidate::inspect(path, remaining, cutoff, stop) {
-            Ok(Some(candidate))
+            Ok(Some(mut candidate))
                 if best
                     .as_ref()
                     .is_none_or(|old| candidate.rank() > old.rank()) =>
             {
+                if candidate.format == Format::Legacy {
+                    candidate.images.clone_from(&moved_images);
+                }
                 best = Some(candidate);
             }
             Ok(_) => {}
@@ -594,7 +622,7 @@ pub async fn import_ecopaste(app: AppHandle) -> Result<EcoPasteResult, String> {
         let state = worker.state::<AppState>();
         let source = discover(&state, &stop)?;
         let snapshot = match source {
-            Some(candidate) => Snapshot::open(&candidate.path, &stop)?,
+            Some(candidate) => Snapshot::open(&candidate.path, candidate.images, &stop)?,
             None if stop.load(Ordering::Relaxed) => None,
             None => bail!("EcoPaste data no longer available"),
         };

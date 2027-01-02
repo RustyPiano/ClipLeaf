@@ -118,7 +118,7 @@
   });
 
   onMount(() => {
-    if (!importing) void findEcoPaste();
+    if (!importing && !ecoResult) void findEcoPaste();
     return () => {
       ecoRequests.next();
     };
@@ -806,7 +806,12 @@
   {#if ecoSource || ecoError}
     <section in:expand class="flex items-center justify-between gap-3" aria-label={labels.ecoTitle}>
       <div class="min-w-0 flex-1 space-y-0.5">
-        <h3 class="text-sm font-medium leading-snug text-foreground">{labels.ecoTitle}</h3>
+        <h3
+          {@attach highlight('EcoPaste')}
+          class="text-sm font-medium leading-snug text-foreground"
+        >
+          {labels.ecoTitle}
+        </h3>
         <div
           class="eco-status grid text-xs leading-relaxed tabular-nums text-muted-foreground"
           data-description={ecoDescription}

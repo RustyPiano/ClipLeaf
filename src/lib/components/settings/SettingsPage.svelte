@@ -161,6 +161,9 @@
       ],
       [t.autostart, '启动 登录 startup'],
       ...(!isLinux ? [[t.pocket, t.pocketDesc, '口袋 拖放 Pocket shake']] : []),
+      ...(!isLinux && settings?.pocket
+        ? [[t.pocketPhone, t.pocketPhoneDesc, '口袋 手机 Pocket phone']]
+        : []),
       [t.settingsTray, '菜单栏图标 托盘菜单 menu bar icon tray menu'],
       ...(!isLinux ? [[t.trayClickOpensQuickbar, t.trayClickOpensQuickbarDesc]] : []),
       [labels.trayLabelsOnly],
@@ -248,6 +251,7 @@
 
         '导出 导入 备份 backup import export',
       ],
+      ['EcoPaste'],
       [labels.backupGuide, '备份与恢复 备份指南 backup and restore guide'],
     ],
     phone: [
