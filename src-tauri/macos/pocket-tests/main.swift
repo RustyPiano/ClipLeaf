@@ -205,7 +205,7 @@ enum SelfTest {
         check(!shelf.stripPanel.isVisible, "phone strip leaves after a drop")
         shelf.summon(at: CGPoint(x: area.minX + 60, y: area.maxY - 80))
         let xs = (0..<25).map { _ -> CGFloat in settle(0.02); return shelf.panel.frame.minX }
-        check(xs == xs.sorted(by: >) && Set(xs).count > 5, "moves to the pointer without a jump: \(xs)")
+        check(xs == xs.sorted(by: >) && Set(xs).count > (PocketMotion.reduced ? 0 : 5), "moves to the pointer without a jump: \(xs)")
         check(shelf.view.items.count == 1, "keeps its content when moved")
         features(shelf, output)
         shelf.summon(at: first)
@@ -237,7 +237,7 @@ enum SelfTest {
         view.setExpanded(true)
         var widths: [CGFloat] = []
         for _ in 0..<20 { settle(0.02); widths.append(shelf.panel.frame.width) }
-        check(widths == widths.sorted() && Set(widths).count > 3, "opens without a jump: \(widths)")
+        check(widths == widths.sorted() && Set(widths).count > (PocketMotion.reduced ? 0 : 3), "opens without a jump: \(widths)")
         check(shelf.panel.frame.size == view.preferredSize && abs(shelf.panel.frame.maxY - before.maxY) < 0.5, "grows from its top edge")
         capture(shelf.panel, output.appendingPathComponent("\(PocketTheme.choice)-6-open.png"))
         shelf.prepareCopy()
