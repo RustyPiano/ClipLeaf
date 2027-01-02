@@ -49,7 +49,7 @@ impl Screen {
         let _ = unsafe {
             GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &mut info)
         };
-        let scale = scale_at(point);
+        let scale = scale_at(point) * text_scale();
         let work = info.rcWork;
         Self {
             area: PocketRect {
@@ -61,6 +61,14 @@ impl Screen {
             scale,
         }
     }
+}
+
+fn text_scale() -> f64 {
+    let percent = winreg::HKCU
+        .open_subkey("Software\\Microsoft\\Accessibility")
+        .and_then(|key| key.get_value::<u32, _>("TextScaleFactor"))
+        .unwrap_or(100);
+    f64::from(percent.clamp(100, 225)) / 100.0
 }
 
 pub fn cursor() -> POINT {

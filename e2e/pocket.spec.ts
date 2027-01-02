@@ -244,3 +244,112 @@ test('titles name what the Pocket holds', async ({ page }) => {
   await update(page, { notice: ['copied', 1] });
   await expect(title).toHaveText('Copied');
 });
+
+test('a press the system interrupts is not a click', async ({ page }) => {
+  await open(page);
+  await update(page, { entries: files(3) });
+  await page.waitForTimeout(600);
+  const pile = page.locator('[data-entry="item-2"] img');
+  const box = (await pile.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await pile.dispatchEvent('pointercancel', { bubbles: true });
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  await expect(page.locator('.title')).toHaveAttribute('aria-expanded', 'false');
+  await pile.click();
+  await expect(page.locator('.title')).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('round buttons take clicks just outside their circle', async ({ page }) => {
+  await open(page);
+  await update(page, { phone: 'iPhone', phoneShown: true, entries: files(3) });
+  await page.locator('[data-entry="item-2"] img').click();
+  await page.waitForTimeout(600);
+  const beside = async (name: string, x: number) => {
+    const box = (await page.getByRole('button', { name, exact: true }).first().boundingBox())!;
+    await page.mouse.click(x < 0 ? box.x + x : box.x + box.width + x, box.y - 4);
+    return (await actions(page)).at(-1).type;
+  };
+  await page.locator('[data-entry="item-0"] img').hover();
+  expect(await beside('移除', 4)).toBe('remove');
+  expect(await beside('复制', -4)).toBe('copy');
+  expect(await beside('关闭', -4)).toBe('close');
+  await update(page, { send: 'sending' });
+  expect(await beside('取消发送', -4)).toBe('cancel');
+});
+
+test('Pocket holds together with the worst names and dozens of files', async ({ page }, info) => {
+  await open(page);
+  const phone = '一台名字特别特别长的手机 Nano’s iPhone 17 Pro Max 1TB';
+  const long = [
+    '第三季度华东区经销商返利核对明细表最终版不要再改了'.repeat(9) + '.xlsx',
+    'W'.repeat(250) + '.png',
+    '👨‍👩‍👧‍👦'.repeat(20) + '.heic',
+    'تقرير المبيعات السنوي النهائي '.repeat(8) + '.pdf',
+  ];
+  const entries = files(60).map((entry, index) => ({ ...entry, name: long[index] ?? entry.name }));
+  const card = page.locator('.card');
+  const title = page.locator('.title .text:not([inert])');
+  const inside = (outer: string, inner: string) =>
+    page.evaluate(
+      ([outer, inner]) => {
+        const limit = document.querySelector(outer)!.getBoundingClientRect();
+        return [...document.querySelectorAll(inner)].every((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const box = range.getBoundingClientRect();
+          return box.left >= limit.left && box.right <= limit.right;
+        });
+      },
+      [outer, inner]
+    );
+  const settled = () => page.waitForTimeout(600);
+
+  await update(page, { phone, phoneShown: true });
+  await settled();
+  const strip = (await page.locator('.phone').boundingBox())!;
+  const icon = (await page.locator('.phone .message svg').boundingBox())!;
+  expect(icon.x).toBeGreaterThanOrEqual(strip.x + 8);
+  expect(icon.width).toBe(20);
+  const label = (await page.locator('.phone .truncate').boundingBox())!;
+  expect(label.x + label.width).toBeLessThanOrEqual(strip.x + strip.width - 8);
+
+  for (const entry of entries.slice(0, 4)) {
+    await update(page, { entries: [entry] });
+    await settled();
+    await expect(title).toContainText('…');
+    expect(await inside('.title', '.title .text:not([inert])')).toBe(true);
+  }
+  await update(page, { source: phone, entries: entries.map((e) => ({ ...e, photo: true })) });
+  await settled();
+  await expect(title).toContainText('60 张照片');
+  expect(await inside('.title', '.title .text:not([inert])')).toBe(true);
+  await page.screenshot({ path: info.outputPath('pocket-worst-pile.png') });
+
+  await page.locator('[data-entry="item-59"] img').click();
+  await settled();
+  for (const index of [0, 1, 2, 3]) {
+    const name = page.locator('.name').nth(index);
+    const width = await name.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect().width;
+    });
+    expect(width).toBeLessThanOrEqual(78);
+  }
+  await page.screenshot({ path: info.outputPath('pocket-worst-grid.png') });
+  const box = (await card.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 20000);
+  await settled();
+  const last = (await page.locator('[data-entry="item-59"] img').boundingBox())!;
+  expect(last.y).toBeGreaterThan(box.y + 40);
+  expect(last.y + last.height).toBeLessThan(box.y + box.height - 42);
+
+  for (const locale of ['zh-CN', 'en'])
+    for (const notice of ['copied', 'copyFailed', 'receiveFailed', 'missing', 'closesForGood']) {
+      await update(page, { locale, notice: [notice, 88] });
+      await expect(title).not.toContainText('…');
+    }
+});

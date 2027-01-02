@@ -32,6 +32,7 @@ final class PocketPhoneStrip: NSView {
         label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         label.fontSize = 13
         label.contentsScale = 2
+        label.truncationMode = .end
         label.frame = CGRect(x: 62, y: 19, width: 104, height: 18)
         track.frame = CGRect(x: 0, y: 0, width: 180, height: 3)
         track.opacity = 0
@@ -84,7 +85,7 @@ final class PocketPhoneStrip: NSView {
         cancel.contents = tintedSymbol("xmark", 9, .semibold, theme.muted).layerContents(forContentsScale: 2)
         cancel.opacity = next == .sending ? 1 : 0
         label.string = text
-        let textWidth = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width) + 4
+        let textWidth = min(bounds.width - 60, ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width) + 4)
         let left = ((bounds.width - 20 - 8 - textWidth) / 2).rounded()
         icon.frame.origin.x = left
         label.frame = CGRect(x: left + 28, y: 19, width: textWidth, height: 18)
@@ -105,6 +106,11 @@ final class PocketPhoneStrip: NSView {
         super.viewDidChangeEffectiveAppearance()
         if PocketTheme.choice == "system" { show(phase) }
     }
+
+#if POCKET_TEST
+    var contentFrame: CGRect { icon.frame.union(label.frame) }
+
+#endif
 
     private func setTargeted(_ on: Bool) {
         let theme = PocketTheme.current

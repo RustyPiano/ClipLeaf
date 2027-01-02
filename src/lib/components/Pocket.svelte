@@ -258,7 +258,7 @@
       onpointerdown={press}
       onpointermove={move}
       onpointerup={release}
-      onpointercancel={release}
+      onpointercancel={() => (pressed = undefined)}
       onpointerleave={leave}
       onwheel={wheel}
       oncontextmenu={openMenu}
@@ -602,6 +602,11 @@
     place-items: center;
     border-radius: 50%;
     background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  }
+  .round::after {
+    position: absolute;
+    inset: -5px;
+    content: '';
   }
   .round:hover {
     background: color-mix(in srgb, var(--foreground) 17%, transparent);

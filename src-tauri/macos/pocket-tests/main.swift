@@ -435,6 +435,27 @@ enum SelfTest {
             snapshot([view], output.appendingPathComponent("\(name)-4-text.png"))
             strip.show(.done)
             snapshot([strip], output.appendingPathComponent("\(name)-5-sent.png"))
+            strip.phone = "一台名字特别特别长的手机 Nano’s iPhone 17 Pro Max 1TB"
+            strip.show(.ready)
+            check(strip.bounds.insetBy(dx: 8, dy: 0).contains(strip.contentFrame), "long phone name fits the strip")
+            view.reset()
+            let crowd = FileManager.default.temporaryDirectory.appendingPathComponent("pocket-crowd-" + UUID().uuidString)
+            try! FileManager.default.createDirectory(at: crowd, withIntermediateDirectories: true)
+            let names = [String(repeating: "返利核对明细表", count: 11) + ".xlsx", String(repeating: "W", count: 250) + ".png"]
+                + (0..<58).map { "文件 \($0).txt" }
+            let files = names.map { crowd.appendingPathComponent($0) }
+            for file in files { try! Data("x".utf8).write(to: file) }
+            board.clearContents()
+            board.writeObjects(files as [NSURL])
+            check(view.accept(board, at: CGPoint(x: 90, y: 90)), "accepts dozens of files")
+            view.setExpanded(true)
+            panel.setContentSize(view.preferredSize)
+            view.layout(center: view.preferredSize.width / 2, top: 0, size: view.preferredSize)
+            settle(1)
+            check(view.items.count == 60 && view.preferredSize == NSSize(width: 280, height: 370), "dozens of files scroll")
+            snapshot([view, strip], output.appendingPathComponent("\(name)-6-worst.png"))
+            view.reset()
+            try! FileManager.default.removeItem(at: crowd)
             board.releaseGlobally()
             panel.orderOut(nil)
         }

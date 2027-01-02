@@ -565,7 +565,7 @@ final class PocketView: NSView, NSDraggingSource {
             drop(items.remove(at: index))
         }
         settle()
-        if url == nil { say(localized("有 1 项没能接收", "Couldn’t receive 1 item")) }
+        if url == nil { say(localized("有 1 项没能接收", "1 item not received")) }
     }
 
     var onReceived: (() -> Void)?

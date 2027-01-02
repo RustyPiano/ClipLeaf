@@ -49,7 +49,7 @@ const en: typeof zh = {
   remove: 'Remove',
   copied: () => 'Copied',
   copyFailed: () => 'Couldn’t copy',
-  receiveFailed: (count) => `Couldn’t receive ${plural(count, 'item')}`,
+  receiveFailed: (count) => `${plural(count, 'item')} not received`,
   missing: (count) => `${plural(count, 'file')} missing`,
   items: (count) => plural(count, 'item'),
   files: (count) => plural(count, 'file'),
