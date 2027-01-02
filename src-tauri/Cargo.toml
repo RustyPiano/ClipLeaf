@@ -1,9 +1,9 @@
 [package]
 name = "clipleaf"
-version = "2.10.1"
+version = "3.0.0"
 description = "Modern clipboard manager for Windows, macOS, and Linux"
 authors = ["ClipLeaf Team"]
-license = "MIT"
+license = "GPL-3.0-only"
 repository = "https://github.com/RustyPiano/ClipLeaf"
 edition = "2021"
 rust-version = "1.96"
@@ -32,6 +32,7 @@ enigo = { version = "0.3.0", default-features = false, features = ["x11rb"] }
 rusqlite = { version = "0.43", features = ["bundled", "backup", "fallible_uint", "functions", "blob"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+semver = "1"
 
 tokio = { version = "1.54", features = ["sync", "time", "macros", "rt", "fs", "io-util"] }
 iroh = { version = "1.7.0", default-features = false, features = ["tls-ring", "portmapper"] }
@@ -53,7 +54,8 @@ sha2 = "0.11"
 getrandom = "0.4"
 
 uuid = { version = "1.29", features = ["v4"] }
-chrono = "0.4"
+jiff = { version = "1.1", features = ["serde"] }
+time = { version = "0.3", features = ["parsing"] }
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1.13"
 pinyin = { version = "0.10", default-features = false, features = ["plain", "heteronym"] }
@@ -66,7 +68,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 img-parts = "0.4.2"
 rqrr = { version = "0.11", default-features = false }
 url = "2.5"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 clipboard-master = "4.1.0"
 tauri-plugin-log = "2.10.2"
 ts-rs = "12.0.1"
@@ -111,6 +113,8 @@ windows-core = "0.58"
 image = { version = "0.25", default-features = false, features = ["bmp"] }
 
 [target.'cfg(not(any(target_os = "macos", target_os = "windows")))'.dependencies]
+gtk = "0.19"
+raw-window-handle = "0.6"
 x11rb = { version = "0.13", features = ["xfixes"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

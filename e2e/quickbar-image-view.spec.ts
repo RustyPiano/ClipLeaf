@@ -40,6 +40,7 @@ async function show(page: Page, id: string) {
 
 test.describe('image preview', () => {
   test('zooms around the pointer, pans, and returns to the default view', async ({ page }) => {
+    await page.clock.install();
     await capture(page, 'other', 640, 480);
     await capture(page, 'desk', 1920, 1080);
     await show(page, 'desk');
@@ -68,7 +69,7 @@ test.describe('image preview', () => {
     await expect.poll(async () => (await box(page, image)).y).toBeCloseTo(panned.y - 50, 0);
 
     await page.mouse.click(pointer.x, pointer.y);
-    await page.waitForTimeout(400);
+    await page.clock.runFor(400);
     await expect(page.locator('section[aria-label="Annotate"]')).toHaveCount(0);
     await percent(page).click();
     await expect.poll(() => box(page, image)).toEqual(home);
@@ -139,6 +140,7 @@ test.describe('stitch', () => {
     );
 
   test('dragging, arrow keys and removing set the pasted order', async ({ page }) => {
+    await page.clock.install();
     await select(page);
     const first = await box(page, piece('a'));
     const last = await box(page, piece('c'));
@@ -147,7 +149,7 @@ test.describe('stitch', () => {
     await page.mouse.move(first.x + 20, last.y + last.height, { steps: 8 });
     await expect.poll(() => order(page)).toEqual(['b', 'c', 'a']);
     const before = (await calls(page, 'prepare_stitch')).length;
-    await page.waitForTimeout(150);
+    await page.clock.runFor(150);
     expect(await calls(page, 'prepare_stitch')).toHaveLength(before);
     await page.mouse.up();
 

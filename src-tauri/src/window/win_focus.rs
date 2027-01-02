@@ -15,7 +15,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowThreadProcessId, IsChild,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GUITHREADINFO, GWL_EXSTYLE, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 pub fn hwnd(value: isize) -> HWND {
@@ -78,8 +79,12 @@ pub fn no_activate(panel: isize, enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn show_no_activate(panel: isize) -> Result<(), String> {
-    no_activate(panel, true)?;
+pub fn set_visible_no_activate(panel: isize, visible: bool) -> Result<(), String> {
+    let flags = if visible {
+        SWP_SHOWWINDOW
+    } else {
+        SWP_HIDEWINDOW | SWP_NOZORDER
+    };
     unsafe {
         SetWindowPos(
             hwnd(panel),
@@ -88,7 +93,7 @@ pub fn show_no_activate(panel: isize) -> Result<(), String> {
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | flags,
         )
         .map_err(|error| error.to_string())?;
     }

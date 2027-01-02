@@ -30,6 +30,7 @@ useTauriMock('main', () => {
     capturePaused: true,
     onboardingCompleted: true,
     autoCheckUpdates: true,
+    shareUsageStats: true,
     pocket: true,
     trayClickOpensQuickbar: false,
     winVOpensQuickbar: false,
@@ -89,6 +90,7 @@ useTauriMock('main', () => {
       return w.path ?? '/qa/data';
     }
     if (cmd === 'open_folder' && w.failOpenFolder) throw new Error('folder unavailable');
+    if (cmd === 'open_feedback_email' && w.failEmail) throw new Error('no email client');
     if (cmd === 'choose_settings_path')
       return args.purpose === 'location' ? '/qa/new-data' : '/qa/favorites.json';
     if (cmd === 'export_favorites') return { exported: 3, skipped: 2 };
@@ -107,7 +109,8 @@ useTauriMock('main', () => {
     }
     if (cmd === 'stop_ecopaste_import') return w.finishEco();
     if (cmd === 'count_expired_clips') return 2;
-    if (cmd === 'get_diagnostics') return 'ClipLeaf diagnostics';
+    if (cmd === 'get_diagnostics')
+      return 'ClipLeaf 2.5.3\nOS: macos aarch64 Version 27.3\nLog folder: /Users/A & B/Logs';
     if (cmd === 'get_storage_usage') {
       if (w.failUsage) throw new Error('storage unavailable');
       return structuredClone(w.storageUsage);
@@ -173,6 +176,7 @@ useTauriMock('main', () => {
         w.finishCheck = () => resolve(w.update);
       });
     if (cmd === 'install_update') {
+      if (w.updateError) throw new Error(w.updateError);
       w.update = { ...w.update, progress: null, readyToRestart: true };
       return null;
     }
@@ -296,6 +300,17 @@ test('ordinary settings allow blur to hide the window and reopen on the list', a
   await expect(page.getByRole('combobox')).toBeFocused();
 });
 
+test('restoring the QuickBar position leaves other settings untouched', async ({ page }) => {
+  await openSettings(page);
+  await page.getByPlaceholder('Search settings').fill('window position');
+  await expect(page.locator('#settings-tabs [aria-current]')).toHaveText('General');
+  await page.getByRole('button', { name: 'Restore default position' }).click();
+  expect(await calls(page, 'reset_quickbar_position')).toHaveLength(1);
+  expect(await calls(page, 'update_settings', 'hide_quickbar', 'set_quickbar_keep_open')).toEqual(
+    []
+  );
+});
+
 test('failed settings load cannot expose or save invented defaults; retry reads backend', async ({
   page,
 }) => {
@@ -359,7 +374,10 @@ test('rapid changes submit only the edited field and keep both values', async ({
 test('reset delegates defaults to backend and keeps the saved value on failure', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await openSettings(page);
+  const theme = page.getByRole('radiogroup', { name: 'Theme' });
+  await theme.getByText('Dark', { exact: true }).click();
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const shortcut = page.getByRole('group', { name: 'Open favorites' });
   await shortcut.getByRole('button').click();
@@ -373,6 +391,7 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(page.getByText('Failed to save', { exact: true })).toBeVisible();
+  await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked();
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await expect(shortcut.getByText('F', { exact: true })).toBeVisible();
   await page.evaluate(() => {
@@ -382,6 +401,7 @@ test('reset delegates defaults to backend and keeps the saved value on failure',
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked();
   await page.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   await expect(shortcut.getByText('Not set')).toBeVisible();
   expect((await calls(page, 'update_settings'))[0].args.settings.pinnedShortcut).toMatch(
@@ -504,25 +524,46 @@ test('settings refresh keeps an unfinished number and updates other controls', a
     .toEqual([{ cmd: 'update_settings', args: { settings: { maxImageDimension: 1234 } } }]);
 });
 
-test('tray disclosure stays still on press and reverses from its current height', async ({
-  page,
-}) => {
+async function trayDisclosure(page: Page) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await openSettings(page);
+  await page.locator('.quickbar-panel').evaluate(async (panel) => {
+    await Promise.all(panel.getAnimations().map((animation) => animation.finished));
+  });
   const toggle = page.getByRole('button', { name: /^(Menu bar icon|Tray menu)$/ });
   const id = await toggle.getAttribute('aria-controls');
-  const panel = '#' + id;
-  const button = `button[aria-controls="${id}"]`;
+  return { toggle, panel: '#' + id, button: `button[aria-controls="${id}"]` };
+}
+
+test('tray disclosure stays still on press and opens and closes smoothly', async ({ page }) => {
+  const { toggle, panel, button } = await trayDisclosure(page);
+  const motion = { frameMs: 1000 / 120 };
   await toggle.hover();
   const press = await record(page, { title: button + ' span' }, () => page.mouse.down());
   expectMotion(press, { title: 'still' });
-  const opening = await record(page, { panel }, () => page.mouse.up());
+  const opening = await record(page, { panel }, () => page.mouse.up(), motion);
   expectMotion(opening, { panel: 'smooth' });
   const full = opening.frames.at(-1)!.panel.height;
   expect(opening.frames.some(({ panel }) => panel.height > 0 && panel.height < full)).toBe(true);
-  expectMotion(await record(page, { panel }, () => toggle.click()), { panel: 'smooth' });
+  expectMotion(await record(page, { panel }, () => toggle.click(), motion), { panel: 'smooth' });
   await expect(page.locator('#tray-text-length')).toBeHidden();
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(
+    await toggle.evaluate(async (button: HTMLButtonElement) => {
+      const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+      button.click();
+      await Promise.resolve();
+      return panel.getBoundingClientRect().height;
+    })
+  ).toBe(full);
+});
+
+test('tray disclosure reverses from its current height and stays inert', async ({ page }) => {
+  const { toggle, panel, button } = await trayDisclosure(page);
+  const full = await page.locator(panel + ' > .body').evaluate((node) => node.scrollHeight);
   const reversed = await record(page, { panel }, () => toggle.click(), {
+    frameMs: 1000 / 120,
     reverse: { target: 'panel', height: full / 2, click: button },
   });
   expectMotion(reversed, { panel: 'smooth' });
@@ -544,16 +585,6 @@ test('tray disclosure stays still on press and reverses from its current height'
       return panel.inert && !panel.contains(document.activeElement);
     })
   ).toBe(true);
-
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(
-    await toggle.evaluate(async (button: HTMLButtonElement) => {
-      const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
-      button.click();
-      await Promise.resolve();
-      return panel.getBoundingClientRect().height;
-    })
-  ).toBe(full);
 });
 
 test('tray slider previews input and saves on change', async ({ page }) => {
@@ -951,7 +982,7 @@ test('a closing dialog releases focus and input while it fades out', async ({ pa
       .evaluate(async (button: HTMLButtonElement) => {
         const dialog = button.closest('dialog')!;
         button.click();
-        await new Promise((resolve) => setTimeout(resolve));
+        await new Promise(requestAnimationFrame);
         const box = dialog.getBoundingClientRect();
         return {
           open: dialog.open,
@@ -1079,35 +1110,245 @@ test('a reset confirmed while a save is in flight runs after it', async ({ page 
     .toEqual([false, true]);
 });
 
-test('About keeps updates beside the version and groups diagnostic actions', async ({ page }) => {
+test('About expires notices and feature switches preserve preferences', async ({ page }) => {
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  await expect(page.getByText('v2.5.3', { exact: true })).toBeVisible();
+  await page.clock.install();
+  await page.evaluate(() => {
+    const w = window as any;
+    const announcements = [
+      {
+        id: 'news',
+        rollout: 100,
+        title: { en: 'Service notice', 'zh-CN': '服务公告' },
+        startsAt: new Date(Date.now() + 30_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+      { id: 'general', rollout: 100, title: { en: 'General notice', 'zh-CN': '普通公告' } },
+    ];
+    const config = { announcements, features: { phoneLink: false, deviceSync: false } };
+    w.emitTestEvent('update-status', { ...w.update, config });
+  });
+  const notice = page.getByText('Service notice');
+  const general = page.getByText('General notice');
+  const shown = async () =>
+    (await calls(page, 'record_usage'))
+      .filter(({ args }) => args.event === 'noticeShown')
+      .map(({ args }) => args.id);
+  await expect(general).toBeVisible();
+  await expect.poll(shown).toEqual(['general']);
+  await expect(notice).toHaveCount(0);
+  await page.clock.fastForward(31_000);
+  await expect(notice).toBeVisible();
+  await expect(general).toHaveCount(0);
+  await expect.poll(shown).toEqual(['general', 'news']);
+  await page.clock.fastForward(30_000);
+  await expect(notice).toHaveCount(0);
+  await expect(general).toBeVisible();
+  for (const name of ['Devices', 'Connect phone']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByText(/temporarily unavailable/)).toBeVisible();
+  }
+  expect(await calls(page, 'start_phone_link', 'update_settings', 'start_pairing')).toEqual([]);
+});
+
+test('About shares usage statistics by default and saves only that preference', async ({
+  page,
+}) => {
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: 'Share usage statistics' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect
+    .poll(() => calls(page, 'update_settings'))
+    .toEqual([{ cmd: 'update_settings', args: { settings: { shareUsageStats: false } } }]);
+});
+
+test('About keeps updates beside the version and lists help in rows', async ({ page }) => {
   await openSettings(page);
   await page.getByRole('button', { name: 'About', exact: true }).click();
   const row = page.locator('.settings-shell main div:has(> img)').filter({ hasText: 'v2.5.3' });
-  const github = row.getByRole('button', { name: 'GitHub' });
-  await expect(row.locator('p').filter({ has: page.getByText('GitHub') })).toContainText(
-    'Clipboard manager ·'
-  );
-  await github.click();
+  const footer = page.locator('.settings-sheet footer');
+  await expect(row.getByText('Clipboard manager', { exact: true })).toBeVisible();
+  await expect(footer.getByRole('button', { name: 'Support ClipLeaf' })).toBeVisible();
+  await footer.getByRole('button', { name: 'GitHub', exact: true }).click();
   await row.getByRole('button', { name: 'Check for updates' }).click();
   await expect(row.getByRole('button', { name: 'Checking' })).toBeDisabled();
   await page.evaluate(() => (window as any).finishCheck());
   await expect(row.getByText('You are on the latest version')).toBeVisible();
-  const report = page.getByRole('button', { name: 'Report an issue' });
-  await expect(report.locator('svg')).toBeVisible();
-  const outline = await report.getAttribute('class');
-  for (const name of ['Open log folder', 'Copy diagnostics']) {
-    expect(await page.getByRole('button', { name }).getAttribute('class')).toBe(outline);
+  const help = page.locator('.settings-sheet .settings-rows').last();
+  await expect(help.getByRole('button', { name: 'Email feedback' })).toBeVisible();
+  await expect(help.getByRole('button', { name: 'Report on GitHub' })).toBeVisible();
+  await expect(help.getByRole('button', { name: 'Copy diagnostics' })).toBeVisible();
+  const logs = help.getByRole('button', { name: 'Open log folder' });
+  await page.getByPlaceholder('Search settings').fill('Open log folder');
+  await expect(logs).toBeInViewport();
+  await logs.click();
+  expect(await calls(page, 'open_log_folder')).toHaveLength(1);
+  expect(await calls(page, 'open_url')).toEqual([
+    { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf' } },
+  ]);
+});
+
+async function switchToChinese(page: Page) {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.settings.locale = 'zh-CN';
+    w.emitTestEvent('settings-changed');
+  });
+}
+
+test('Guides and support links follow the language and email stays private', async ({ page }) => {
+  await page.setViewportSize({ width: 510, height: 600 });
+  await openSettings(page);
+  const pages = [
+    ['Devices', '同步电脑', [['How to sync', '同步教程', 'sync/']]],
+    ['Storage', '存储', [['How to back up', '备份教程', 'backup/']]],
+    [
+      'About',
+      '关于',
+      [
+        ['Website', '官网', ''],
+        ['Support ClipLeaf', '支持 ClipLeaf', 'support/'],
+        ['Open user guide', '打开使用指南', 'guide/'],
+        ['Privacy', '隐私政策', 'privacy/'],
+        ['Terms', '服务条款', 'terms/'],
+      ],
+    ],
+  ] as const;
+  for (const locale of ['en', 'zh'] as const) {
+    if (locale === 'zh') await switchToChinese(page);
+    const chinese = locale === 'zh';
+    const base = chinese ? 'https://clipleaf.app/' : 'https://clipleaf.app/en/';
+    for (const [tab, tabZh, links] of pages) {
+      await page.getByRole('button', { name: chinese ? tabZh : tab, exact: true }).click();
+      for (const [en, zh, path] of links) {
+        await page.getByRole('button', { name: chinese ? zh : en, exact: true }).click();
+        expect((await calls(page, 'open_url')).at(-1)?.args.url).toBe(base + path);
+      }
+    }
+    await expect(page.getByText('me@rustypiano.com')).toHaveCount(0);
+    const name = chinese ? '邮件反馈' : 'Email feedback';
+    await page.getByRole('button', { name, exact: true }).click();
   }
-  await report.click();
-  expect((await calls(page, 'get_diagnostics', 'copy_plain_text', 'open_url')).slice(-3)).toEqual([
-    { cmd: 'get_diagnostics', args: {} },
-    { cmd: 'copy_plain_text', args: { text: 'ClipLeaf diagnostics' } },
-    { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf/issues/new' } },
+  expect(await calls(page, 'open_feedback_email')).toHaveLength(2);
+  await page.evaluate(() => ((window as any).failEmail = true));
+  await page.getByRole('button', { name: '邮件反馈', exact: true }).click();
+  await expect(page.getByText('没能打开邮件应用，请写信到 me@rustypiano.com')).toBeVisible();
+  expect(await calls(page, 'get_diagnostics', 'copy_plain_text')).toEqual([]);
+});
+
+test('About opens the localized issue form with diagnostics without copying', async ({ page }) => {
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const diagnostics =
+    'ClipLeaf 2.5.3\nOS: macos aarch64 Version 27.3\nLog folder: /Users/A & B/Logs';
+  async function checkForm(name: string, template: string) {
+    await page.getByRole('button', { name }).click();
+    const url = new URL((await calls(page, 'open_url')).at(-1)!.args.url);
+    expect(url.origin + url.pathname).toBe('https://github.com/RustyPiano/ClipLeaf/issues/new');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      template,
+      version: '2.5.3',
+      system: 'macos aarch64 Version 27.3',
+      diagnostics,
+    });
+  }
+  await checkForm('Report on GitHub', 'bug-en.yml');
+  await switchToChinese(page);
+  await checkForm('GitHub 反馈', 'bug-zh.yml');
+  expect(await calls(page, 'copy_plain_text')).toEqual([]);
+  await page.getByRole('button', { name: '复制诊断信息' }).click();
+  expect(await calls(page, 'copy_plain_text')).toEqual([
+    { cmd: 'copy_plain_text', args: { text: diagnostics } },
   ]);
-  expect((await calls(page, 'open_url')).map((call) => call.args.url)).toEqual([
-    'https://github.com/RustyPiano/ClipLeaf',
-    'https://github.com/RustyPiano/ClipLeaf/issues/new',
+});
+
+test('About renders release notes in the current language', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.update = {
+      ...w.update,
+      available: true,
+      latestVersion: '3.0.0',
+      body: '## ClipLeaf v3.0.0\n\n### 改进\n\n- **搜索**\n\n---\n\n# ClipLeaf v3.0.0\n\n### Improvements\n\n- **Search** with `Ctrl+K`\n\n[Details](https://clipleaf.app/)',
+    };
+  });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const notes = page.getByText('Release Notes', { exact: true }).locator('..');
+  await expect(notes.getByRole('heading')).toHaveText('Improvements');
+  await expect(notes.locator('li strong')).toHaveText('Search');
+  await expect(notes.locator('code')).toHaveText('Ctrl+K');
+  await expect(notes).not.toContainText('搜索');
+  await notes.getByRole('button', { name: 'Details' }).click();
+  expect(await calls(page, 'open_url')).toEqual([
+    { cmd: 'open_url', args: { url: 'https://clipleaf.app/' } },
   ]);
+  await switchToChinese(page);
+  const chinese = page.getByText('更新内容', { exact: true }).locator('..');
+  await expect(chinese.getByRole('heading')).toHaveText('改进');
+  await expect(chinese.locator('li strong')).toHaveText('搜索');
+  await expect(chinese).not.toContainText('Search');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitTestEvent('update-status', { ...w.update, body: '中文\n\nEnglish' });
+  });
+  await expect(chinese.locator(':scope > div > p')).toHaveText(['中文', 'English']);
+});
+
+for (const width of [510, 820]) {
+  test(`release notes push the About settings down smoothly at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width, height: 600 });
+    await openSettings(page);
+    await page.getByRole('button', { name: 'About', exact: true }).click();
+    await page.evaluate(() => {
+      const w = window as any;
+      w.update = {
+        ...w.update,
+        available: true,
+        latestVersion: '3.0.0',
+        body: '### New\n\n- One\n- Two\n- Three\n- Four\n- Five\n- Six\n- Seven\n- Eight',
+      };
+    });
+    await page.getByRole('button', { name: 'Check for updates' }).click();
+    const film = await record(page, { below: 'label:has(#auto-check-updates)' }, () =>
+      page.evaluate(() => (window as any).finishCheck())
+    );
+    expectMotion(film, { below: 'smooth' });
+  });
+}
+
+test('update failures stay visible when the final status arrives after the error', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.update = { ...w.update, available: true, latestVersion: '2.6.0' };
+    w.updateError = 'Failed to download the update: timeout';
+  });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  const install = page.getByRole('button', { name: 'Install update', exact: true });
+  await install.click();
+  const failure = page.getByText('Download failed. Check your connection and try again.');
+  await expect(failure).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitTestEvent('update-status', { ...w.update, body: 'Final status received' });
+    w.updateError = 'Failed to verify the update: signature';
+  });
+  await expect(page.getByText('Final status received')).toBeVisible();
+  await expect(failure).toBeVisible();
+  await install.click();
+  await expect(
+    page.getByText('Update signature verification failed. Installation stopped.')
+  ).toBeVisible();
+  await expect(failure).toHaveCount(0);
 });
 
 test('an installed update keeps the restart button after switching tabs', async ({ page }) => {
@@ -1289,6 +1530,7 @@ test.describe('Devices', () => {
       Object.assign(w.syncStatus, {
         devices: [{ ...w.peer, id: 'home', name: 'Home' }],
         receiveToClipboard: false,
+        syncHistory: true,
         syncFavorites: true,
       });
       w.emitTestEvent('sync-status', structuredClone(w.syncStatus));
@@ -1301,8 +1543,9 @@ test.describe('Devices', () => {
     await expect(dialog).toContainText('ABCD 2345 EFGH');
     await expect(dialog).toContainText('Favorites will also sync');
     await page.evaluate(() => (window as any).finishPairing());
-    await expect(dialog.getByLabel('Save to history only')).toBeChecked();
-    await expect(dialog.getByLabel('Sync', { exact: true })).toBeChecked();
+    await expect(dialog.getByRole('switch', { name: 'Shared clipboard' })).not.toBeChecked();
+    await expect(dialog.getByRole('switch', { name: 'Sync history' })).toBeChecked();
+    await expect(dialog.getByRole('switch', { name: 'Sync favorites' })).toBeChecked();
     await expect(dialog.getByText('Set up later')).toHaveCount(0);
     await dialog.getByText('Done').click();
     await expect(dialog).toBeHidden();
@@ -1315,8 +1558,8 @@ test.describe('Devices', () => {
     await expect(dialog).toContainText('ABCD 2345 EFGH');
     await page.evaluate(() => (window as any).finishPairing());
     await expect(dialog).toContainText('Paired with Office PC');
-    await dialog.getByLabel('Save to history only').check();
-    await dialog.getByLabel('Sync', { exact: true }).check();
+    await dialog.getByRole('switch', { name: 'Sync history' }).check();
+    await dialog.getByRole('switch', { name: 'Sync favorites' }).check();
     await page.evaluate(() => {
       const w = window as any;
       w.syncStatus.devices[0].name = 'Study';
@@ -1437,7 +1680,7 @@ test.describe('Devices', () => {
     await expect.poll(() => calls(page, 'cancel_pairing')).toHaveLength(2);
   });
 
-  test('Chinese settings resume only the unanswered question and keep the saved choice', async ({
+  test('Chinese sync settings keep the clipboard choice when enabling favorites', async ({
     page,
   }) => {
     await page.getByRole('button', { name: 'General', exact: true }).click();
@@ -1453,49 +1696,69 @@ test.describe('Devices', () => {
       });
     });
     await page.getByRole('button', { name: '同步电脑', exact: true }).click();
-    await expect(page.getByRole('radio')).toHaveCount(2);
-    await expect(page.getByText('这台电脑的 8 条收藏')).toBeVisible();
-    await page.getByRole('radio', { name: '同步', exact: true }).check();
+    await expect(page.getByRole('switch', { name: '同步历史记录' })).not.toBeChecked();
+    await page.getByRole('switch', { name: '同步收藏' }).check();
     await expect(page.getByText('有 1 条收藏可能含有密钥，将留在本机。')).toBeVisible();
-    await page.getByRole('button', { name: '完成' }).click();
     await expect(page.getByRole('switch', { checked: true })).toHaveCount(2);
     await expect(
       page.getByRole('switch', { name: '共享剪贴板', exact: true })
-    ).toHaveAccessibleDescription('其他电脑复制的内容，可以直接在这里粘贴');
+    ).toHaveAccessibleDescription(
+      '在线时，其他电脑复制的内容可直接粘贴，也会保存在本机历史记录中。'
+    );
     await expect(page.getByRole('button', { name: '连接手机' })).toBeVisible();
   });
 
-  test('the host answers both questions even with no favorites, or returns later', async ({
-    page,
-  }) => {
+  test('first pairing starts live clipboard only after confirmation', async ({ page }) => {
+    await page.getByText('Add computer').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ABCD 2345 EFGH');
+    await page.evaluate(() => (window as any).finishPairing());
+    await expect(dialog.getByRole('switch', { name: 'Shared clipboard' })).toBeChecked();
+    await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(1);
+    expect(await calls(page, 'set_sync_choices')).toEqual([]);
+    await dialog.getByText('Done').click();
+    await expect(dialog).toBeHidden();
+    expect(await calls(page, 'set_sync_choices')).toEqual([
+      {
+        cmd: 'set_sync_choices',
+        args: { receiveToClipboard: true, syncHistory: false, syncFavorites: false },
+      },
+    ]);
+  });
+
+  test('the host can set up live clipboard only after dismissing pairing', async ({ page }) => {
     await page.getByText('Add computer').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('ABCD 2345 EFGH');
     await page.evaluate(() => (window as any).finishPairing());
     await expect(dialog).toContainText('Paired with Office PC');
-    await expect(dialog).toContainText('Favorites on this computer');
+    await expect(dialog.getByRole('switch', { name: 'Sync favorites' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Set up later' })).toBeVisible();
-    await expect(dialog.getByRole('radio')).toHaveCount(4);
-    await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
-    await expect(dialog.getByRole('radio').first()).toBeFocused();
-    await expect(dialog.getByText('Done')).toBeDisabled();
+    await expect(dialog.getByRole('switch')).toHaveCount(3);
+    await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(1);
+    await expect(dialog.getByRole('switch').first()).toBeFocused();
+    await dialog.getByRole('switch', { name: 'Sync history' }).check();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     expect(await calls(page, 'cancel_pairing', 'set_sync_choices')).toEqual([]);
     await page.getByRole('button', { name: 'General', exact: true }).click();
     await page.getByRole('button', { name: 'Devices' }).click();
-    await page.getByLabel('Save to history only').check();
-    await expect(page.getByText('Done')).toBeDisabled();
-    await page.getByLabel('Keep on this computer').check();
-    await page.getByText('Done').click();
-    await expect(page.getByRole('switch')).toHaveCount(2);
+    await expect(page.getByRole('switch')).toHaveCount(3);
     await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
-    expect(await calls(page, 'set_sync_choices')).toEqual([
-      { cmd: 'set_sync_choices', args: { receiveToClipboard: false, syncFavorites: false } },
-    ]);
+    await page.getByRole('switch', { name: 'Shared clipboard' }).check();
+    await expect
+      .poll(() => calls(page, 'set_sync_choices'))
+      .toEqual([
+        {
+          cmd: 'set_sync_choices',
+          args: { receiveToClipboard: true, syncHistory: false, syncFavorites: false },
+        },
+      ]);
   });
 
-  test('joining normalizes pasted codes and preserves both explicit choices', async ({ page }) => {
+  test('joining normalizes pasted codes and saves the three switches independently', async ({
+    page,
+  }) => {
     await page.evaluate(() => {
       const w = window as any;
       w.holdPairing = true;
@@ -1519,32 +1782,36 @@ test.describe('Devices', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Paired with Office PC');
     await expect(dialog).toContainText('128 favorites on this computer');
-    await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
-    await dialog.getByLabel('Sync', { exact: true }).check();
+    await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(1);
+    await expect(dialog.getByRole('switch', { name: 'Shared clipboard' })).toBeChecked();
+    await dialog.getByRole('switch', { name: 'Sync favorites' }).check();
     await expect(dialog).toContainText(/3 favorites.*secret keys/);
-    await expect(dialog.getByText('Done')).toBeDisabled();
-    await dialog.getByLabel('Also put it on the clipboard').check();
+    await dialog.getByRole('switch', { name: 'Sync history' }).check();
     await dialog.getByText('Done').click();
     await expect(enter).toBeFocused();
-    await expect(page.getByRole('switch', { checked: true })).toHaveCount(2);
+    await expect(page.getByRole('switch', { checked: true })).toHaveCount(3);
     await page.getByRole('switch', { name: 'Sync favorites' }).uncheck();
     await expect(page.getByText(/secret keys/)).toHaveCount(0);
+    const history = page.getByRole('switch', { name: 'Sync history' });
+    await history.uncheck();
     const shared = page.getByRole('switch', { name: 'Shared clipboard', exact: true });
+    await expect(shared).toBeChecked();
     await expect(shared).toHaveAccessibleDescription(
-      'Paste what you copy on your other computers.'
+      'While online, paste what you copy on other computers and keep it in local history.'
     );
     await shared.uncheck();
     await expect
       .poll(async () => (await calls(page, 'set_sync_choices')).map((call) => call.args))
       .toEqual([
-        { receiveToClipboard: true, syncFavorites: true },
-        { receiveToClipboard: true, syncFavorites: false },
-        { receiveToClipboard: false, syncFavorites: false },
+        { receiveToClipboard: true, syncHistory: true, syncFavorites: true },
+        { receiveToClipboard: true, syncHistory: true, syncFavorites: false },
+        { receiveToClipboard: true, syncHistory: false, syncFavorites: false },
+        { receiveToClipboard: false, syncHistory: false, syncFavorites: false },
       ]);
     await page.evaluate(() => {
       (window as any).failChoices = true;
     });
-    await page.getByRole('switch', { name: 'Sync favorites' }).click();
+    await history.click();
     await expect(page.getByRole('alert')).toContainText('Operation failed');
     await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   });

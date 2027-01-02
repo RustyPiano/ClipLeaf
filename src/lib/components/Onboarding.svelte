@@ -14,6 +14,7 @@
     permissionText,
   } from './PermissionCheck.svelte';
   import Button from './ui/Button.svelte';
+  import Checkbox from './ui/Checkbox.svelte';
   import { i18n } from '$lib/i18n';
   import { guide } from '$lib/i18n/guide';
   import { isMac } from '$lib/utils/platform';
@@ -36,6 +37,7 @@
   const shortcutKeys = $derived(formatShortcut(clipboardStore.globalShortcut));
 
   let saving = $state(false);
+  let enableAutostart = $state(true);
   type Sample = 'address' | 'link' | 'image';
   const examples = ['address', 'link', 'image'] as const;
   const text = $derived(settingsText[i18n.locale]);
@@ -81,7 +83,7 @@
   async function finish(autoPaste: boolean) {
     if (saving) return;
     saving = true;
-    await clipboardStore.completeOnboarding(autoPaste);
+    await clipboardStore.completeOnboarding(autoPaste, enableAutostart);
     saving = false;
   }
 </script>
@@ -137,6 +139,10 @@
     {/if}
 
     <div class="flex w-full flex-wrap items-center justify-end gap-3">
+      <label class="mr-auto flex cursor-pointer items-center gap-2 text-sm">
+        <Checkbox bind:checked={enableAutostart} disabled={saving} />
+        {t.autostart}
+      </label>
       {#if isMac && accessibility.level !== null}
         {#if accessibility.level !== 'full'}
           <span class="min-w-40 flex-1 text-xs text-muted-foreground">

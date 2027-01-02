@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::ops::{ControlFlow, Range};
 use std::sync::LazyLock;
 
-use chrono::{Datelike, Days, Months, NaiveDate};
 use icu_normalizer::ComposingNormalizer;
+use jiff::{civil::Date, fmt::strtime, ToSpan};
 use memchr::memmem;
 use pinyin::ToPinyinMulti;
 use regex::Regex;
@@ -13,7 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 pub struct Term {
     pub words: Vec<String>,
     pub quoted: bool,
-    pub dates: Option<Range<NaiveDate>>,
+    pub dates: Option<Range<Date>>,
 }
 
 fn cjk(ch: char) -> bool {
@@ -154,7 +154,7 @@ fn tokenize(input: &str) -> Vec<(String, bool)> {
     tokens
 }
 
-pub fn parse(input: &str, today: NaiveDate) -> Vec<Term> {
+pub fn parse(input: &str, today: Date) -> Vec<Term> {
     let tokens = tokenize(input);
     let mut rest = tokens.as_slice();
     let mut terms = Vec::new();
@@ -191,23 +191,23 @@ pub fn parse(input: &str, today: NaiveDate) -> Vec<Term> {
     terms
 }
 
-fn date_range(text: &str, today: NaiveDate) -> Option<Range<NaiveDate>> {
-    let monday = today - Days::new(today.weekday().num_days_from_monday().into());
-    let first = today.with_day(1)?;
+fn date_range(text: &str, today: Date) -> Option<Range<Date>> {
+    let monday = today - today.weekday().to_monday_zero_offset().days();
+    let first = today.first_of_month();
     let day = match text {
         "今天" | "today" => today,
-        "昨天" | "yesterday" => today.pred_opt()?,
-        "前天" => today - Days::new(2),
-        "本周" | "this week" => return Some(monday..monday + Days::new(7)),
-        "上周" | "last week" => return Some(monday - Days::new(7)..monday),
-        "本月" | "this month" => return Some(first..first + Months::new(1)),
-        "上月" | "last month" => return Some(first - Months::new(1)..first),
+        "昨天" | "yesterday" => today.yesterday().ok()?,
+        "前天" => today - 2.days(),
+        "本周" | "this week" => return Some(monday..monday + 1.week()),
+        "上周" | "last week" => return Some(monday - 1.week()..monday),
+        "本月" | "this month" => return Some(first..first + 1.month()),
+        "上月" | "last month" => return Some(first - 1.month()..first),
         _ => calendar_day(text, today)?,
     };
-    Some(day..day.succ_opt()?)
+    Some(day..day.tomorrow().ok()?)
 }
 
-fn calendar_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
+fn calendar_day(text: &str, today: Date) -> Option<Date> {
     static NUMERIC: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(?:([0-9]{4})-)?([0-9]{1,2})-([0-9]{1,2})$").unwrap());
     static CHINESE: LazyLock<Regex> = LazyLock::new(|| {
@@ -216,7 +216,8 @@ fn calendar_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
     static ENGLISH: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([a-z]+) ([0-9]{1,2})(?:,? ([0-9]{4}))?$").unwrap());
     if let Some(c) = ENGLISH.captures(text) {
-        let month = c[1].parse::<chrono::Month>().ok()?.number_from_month();
+        let format = if c[1].len() == 3 { "%b" } else { "%B" };
+        let month = strtime::parse(format, &c[1]).ok()?.month()?;
         return resolve_day(
             c.get(3).map(|m| m.as_str()),
             month,
@@ -236,13 +237,13 @@ fn calendar_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
     )
 }
 
-fn resolve_day(year: Option<&str>, month: u32, day: u32, today: NaiveDate) -> Option<NaiveDate> {
+fn resolve_day(year: Option<&str>, month: i8, day: i8, today: Date) -> Option<Date> {
     if let Some(year) = year {
-        return NaiveDate::from_ymd_opt(year.parse().ok()?, month, day);
+        return Date::new(year.parse().ok()?, month, day).ok();
     }
     (today.year() - 8..=today.year())
         .rev()
-        .filter_map(|year| NaiveDate::from_ymd_opt(year, month, day))
+        .filter_map(|year| Date::new(year, month, day).ok())
         .find(|date| *date <= today)
 }
 
@@ -531,10 +532,7 @@ fn excerpt_window(text: &str, at: usize, field: Field) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn day(year: i32, month: u32, day: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(year, month, day).unwrap()
-    }
+    use jiff::civil::date as day;
 
     #[test]
     fn fold_matches_whole_string_nfkc_with_monotone_source_ranges() {

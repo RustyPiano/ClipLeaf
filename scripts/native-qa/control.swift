@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 
+_ = NSApplication.shared
 let args = CommandLine.arguments
 func app(_ id: String) -> NSRunningApplication {
   NSRunningApplication.runningApplications(withBundleIdentifier: id).first!
@@ -259,6 +260,26 @@ case "copy":
   NSPasteboard.general.clearContents()
   NSPasteboard.general.setString(args[2], forType: .string)
   print("Synthetic text copied")
+case "copy-rtf":
+  let rich = NSMutableAttributedString(string: args[2], attributes: [.font: NSFont.systemFont(ofSize: 14)])
+  let range = (args[2] as NSString).range(of: "Bold", options: .backwards)
+  rich.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: 14), range: range)
+  let rtf = try rich.data(from: NSRange(location: 0, length: rich.length),
+                          documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+  let item = NSPasteboardItem()
+  NSPasteboard.general.clearContents()
+  guard item.setString(args[2], forType: .string), item.setData(rtf, forType: .rtf),
+    NSPasteboard.general.writeObjects([item])
+  else { fatalError("Could not write RTF and plain text") }
+case "check-rtf":
+  let data = try Data(contentsOf: URL(fileURLWithPath: args[2]))
+  guard let rich = NSAttributedString(rtf: data, documentAttributes: nil), rich.string == args[3]
+  else { print(false); break }
+  let expected = (args[3] as NSString).range(of: "Bold", options: .backwards)
+  print((0..<rich.length).allSatisfy { index in
+    guard let font = rich.attribute(.font, at: index, effectiveRange: nil) as? NSFont else { return false }
+    return font.fontDescriptor.symbolicTraits.contains(.bold) == NSLocationInRange(index, expected)
+  })
 case "copyfiles":
   let urls = args.dropFirst(2).map { NSURL(fileURLWithPath: $0) }
   NSPasteboard.general.clearContents()

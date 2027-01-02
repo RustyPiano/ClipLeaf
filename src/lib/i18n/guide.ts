@@ -9,6 +9,7 @@ const zh = {
   shortcutFailed: '无法使用当前快捷键',
   changeShortcut: '更改快捷键',
   whatsNew: '新功能',
+  usageStats: 'ClipLeaf 每天发送匿名使用和故障统计，可在「关于」里关闭。',
   whatsNewTitle: 'ClipLeaf 新功能',
   features: [
     ...(isLinux
@@ -65,6 +66,8 @@ const en: typeof zh = {
   shortcutFailed: 'Shortcut unavailable',
   changeShortcut: 'Change shortcut',
   whatsNew: 'What’s new',
+  usageStats:
+    'ClipLeaf sends anonymous usage and error statistics daily. You can turn this off in About.',
   whatsNewTitle: 'What’s new in ClipLeaf',
   features: [
     ...(isLinux

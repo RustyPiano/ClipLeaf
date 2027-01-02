@@ -66,6 +66,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Build or warm the release dependencies
+        id: build
         if: "!steps.ready.outputs.url || (inputs.refresh_dependencies && steps.rust-cache.outputs.cache-hit != 'true')"
         shell: pwsh
         env:
@@ -73,8 +74,12 @@ jobs:
         run: |
           bun install --frozen-lockfile
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
           if ($env:READY_URL) {
             bun tauri build --ci --no-bundle -- --locked
+          } elseif ($version -like '*-beta.*') {
+            'beta=true' >> $env:GITHUB_OUTPUT
+            bun tauri build --ci --no-sign --bundles nsis -- --locked
           } else {
             bun tauri build --ci --no-sign -- --locked
           }
@@ -82,12 +87,18 @@ jobs:
       - name: Assemble the installer archive
         if: '!steps.ready.outputs.url'
         shell: pwsh
+        env:
+          BETA: ${{ steps.build.outputs.beta }}
         run: |
           $out = New-Item -ItemType Directory "$env:RUNNER_TEMP/windows-package"
-          $msi = @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
-          $nsis = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe')
-          if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected one MSI and one NSIS installer' }
-          $files = foreach ($file in @($msi[0], $nsis[0])) {
+          $installers = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe')
+          if ($installers.Count -ne 1) { throw 'Expected one NSIS installer' }
+          if ($env:BETA -ne 'true') {
+            $msi = @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
+            if ($msi.Count -ne 1) { throw 'Expected one MSI installer' }
+            $installers += $msi
+          }
+          $files = foreach ($file in $installers) {
             Copy-Item $file.FullName $out.FullName
             @{name=$file.Name; size=$file.Length; sha256=(Get-FileHash $file.FullName).Hash}
           }

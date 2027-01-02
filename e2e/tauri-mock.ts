@@ -17,6 +17,7 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
     device: { id: 'local', name: 'MacBook Pro', platform: 'macos' },
     devices: [],
     receiveToClipboard: null,
+    syncHistory: false,
     syncFavorites: null,
     favorites: 0,
     keptFavorites: 0,
@@ -204,6 +205,7 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
       if (cmd === 'set_sync_choices') {
         if (w.failChoices) throw new Error('Save failed');
         status.receiveToClipboard = args.receiveToClipboard;
+        status.syncHistory = args.syncHistory;
         status.syncFavorites = args.syncFavorites;
         publish();
         return structuredClone(status);
@@ -221,6 +223,7 @@ function installTauriMock(label: string, createHandler: () => CommandHandler) {
           cmd === 'leave_sync_group' ? [] : status.devices.filter((d) => d.id !== args.id);
         if (!status.devices.length) {
           status.receiveToClipboard = null;
+          status.syncHistory = false;
           status.syncFavorites = null;
         }
         publish();
@@ -240,6 +243,29 @@ export function useTauriMock(label: string, createHandler: () => CommandHandler)
   test.afterEach(async ({ page }) => {
     expect(await page.pageErrors({ filter: 'all' })).toEqual([]);
   });
+}
+
+export async function hold(page: Page, command: string) {
+  const gate = await page.evaluateHandle((command) => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    const state = { waiting: false, release };
+    api.invoke = async (cmd: string, ...args: unknown[]) => {
+      if (cmd !== command) return invoke(cmd, ...args);
+      api.invoke = invoke;
+      const result = await invoke(cmd, ...args);
+      state.waiting = true;
+      await pending;
+      return result;
+    };
+    return state;
+  }, command);
+  return {
+    waiting: () => page.waitForFunction((state) => state.waiting, gate),
+    release: () => gate.evaluate((state) => state.release()),
+  };
 }
 
 export async function expectFixedWindow(page: Page) {

@@ -376,6 +376,7 @@ export function useQuickbarMock() {
       capturePaused: false,
       onboardingCompleted: true,
       autoCheckUpdates: true,
+      shareUsageStats: true,
       pocket: true,
       trayClickOpensQuickbar: false,
       winVOpensQuickbar: false,
@@ -471,9 +472,8 @@ export function useQuickbarMock() {
       if (cmd === 'get_recent_clips') {
         if (initialHistory) {
           initialHistory = false;
-          setTimeout(() => w.emitTestEvent('quickbar-opened'), 5);
+          w.emitTestEvent('quickbar-opened');
         }
-        await new Promise((resolve) => setTimeout(resolve, 30));
         const pool = clips.filter((item) => !item.isPinned && matchesFilter(item, args.filter));
         const start = args.beforeId ? pool.findIndex((item) => item.id === args.beforeId) + 1 : 0;
         const items = structuredClone(pool.slice(start, start + args.limit));
@@ -555,7 +555,6 @@ export function useQuickbarMock() {
         return { textRanges: [], imageRanges: [] };
       }
       if (cmd === 'search_clips') {
-        await new Promise((resolve) => setTimeout(resolve, 90));
         if (args.query === 'entry 800') return clips.filter((item) => item.id === 'clip-800');
         if (args.query === 'needle' || args.query === 'abc "设计"') {
           const needle = args.query === 'needle';
@@ -749,7 +748,6 @@ export function useQuickbarMock() {
       }
       if (cmd === 'get_clip_html') return args.id === 'split-example' ? w.splitHtml : null;
       if (cmd === 'preview_table_cells') {
-        if (w.delayCells) await new Promise((resolve) => setTimeout(resolve, w.delayCells));
         return args.ids.map((id: string) => {
           const item = clips.find((entry) => entry.id === id)!;
           if (item.contentType !== 'files') return item.content;
@@ -963,6 +961,8 @@ export function useQuickbarMock() {
     });
     await page.goto('/');
     await expect(page.getByRole('row').first()).toBeVisible();
+    await expect(page.getByRole('grid')).toHaveAttribute('aria-busy', 'false');
+    await page.mouse.move(20, 4);
     await page.waitForFunction(() =>
       [...document.querySelectorAll<HTMLImageElement>('.clip-row img')].every(
         (image) => image.complete && image.naturalWidth > 0
@@ -1012,7 +1012,7 @@ export async function pressCenter(page: Page, target: Locator) {
 
 export async function openFavorites(page: Page, ids = ['clip-1', 'clip-2', 'clip-3']) {
   await page.evaluate(async (ids) => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     await clipboardStore.batchTogglePin(ids);
   }, ids);

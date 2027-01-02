@@ -43,6 +43,7 @@ class ClipboardStore {
   lastDeleted = $state.raw<{ id: string } | null>(null);
   private static readonly PAGE_SIZE = 100;
   private pageRequests = new RequestSequencer();
+  private pinnedLoaded = false;
   private historyRead: { incoming: ClipItem[]; removed: Set<string> } | null = null;
   private pendingReload: Promise<void> | null = null;
   private reloadNeeded = false;
@@ -291,26 +292,30 @@ class ClipboardStore {
       this.resetRecentPagination();
     });
 
-    await listen<UpdateInfo>('update-status', (event) => {
-      this.update = event.payload;
-    });
+    await listen<UpdateInfo>('update-status', ({ payload }) => this.setUpdateStatus(payload));
 
     await this.refreshSettings();
     void this.refreshUpdateStatus();
     await this.loadHistory();
   }
 
+  private setUpdateStatus(status: UpdateInfo) {
+    this.update = status;
+    phoneLink.setAvailable(status.config?.features.phoneLink !== false);
+  }
+
   private async refreshUpdateStatus() {
     try {
-      this.update = await invoke<UpdateInfo>('get_update_status');
+      const status = await invoke<UpdateInfo>('get_update_status');
+      if (!this.update) this.setUpdateStatus(status);
     } catch (error) {
       toastStore.add(userError(error), 'error');
     }
   }
 
-  async completeOnboarding(autoPaste: boolean) {
+  async completeOnboarding(autoPaste: boolean, enableAutostart?: boolean) {
     try {
-      await invoke('complete_onboarding', { autoPaste });
+      await invoke('complete_onboarding', { autoPaste, enableAutostart });
       this.autoPaste = autoPaste;
       this.onboardingCompleted = true;
     } catch (error) {
@@ -318,9 +323,10 @@ class ClipboardStore {
     }
   }
 
-  async loadHistory(options: { showLoading?: boolean } = {}) {
+  async loadHistory(options: { showLoading?: boolean; filterOnly?: boolean } = {}) {
     const showLoading = options.showLoading ?? true;
     const read = { incoming: [] as ClipItem[], removed: new Set<string>() };
+    if (!options.filterOnly || this.orderChanged) this.pinnedLoaded = false;
     this.orderChanged = false;
     this.historyRead = read;
     this.pageRequests.next();
@@ -349,14 +355,14 @@ class ClipboardStore {
           limit: pageLimit,
           ...this.filterArgs,
         }),
-        invoke<ClipItem[]>('get_pinned_clips'),
+        this.pinnedLoaded ? null : invoke<ClipItem[]>('get_pinned_clips'),
       ]);
 
       if (this.historyRead === read && this.incomingCount === incomingCount) {
         this.incomingCount = 0;
         selectionStore.retain(this.recentItems);
         selectionStore.retain(this.pinnedItems);
-        let nextItems = { recentItems: page.items, pinnedItems: pinned };
+        let nextItems = { recentItems: page.items, pinnedItems: pinned ?? this.pinnedItems };
         for (const incoming of read.incoming) {
           nextItems = applyClipboardChanged({
             ...nextItems,
@@ -369,9 +375,12 @@ class ClipboardStore {
         this.recentItems = read.removed.size
           ? nextItems.recentItems.filter(keep)
           : nextItems.recentItems;
-        this.pinnedItems = read.removed.size
-          ? nextItems.pinnedItems.filter(keep)
-          : nextItems.pinnedItems;
+        if (pinned) {
+          this.pinnedItems = read.removed.size
+            ? nextItems.pinnedItems.filter(keep)
+            : nextItems.pinnedItems;
+          this.pinnedLoaded = true;
+        }
         this.recentRemaining = page.remaining;
         this.isLoadingMore = false;
         this.historyError = null;
@@ -508,7 +517,7 @@ class ClipboardStore {
       void this.search(this.searchQuery);
     } else {
       this.recentItems = [];
-      this.pendingFilter = this.loadHistory({ showLoading: false });
+      this.pendingFilter = this.loadHistory({ showLoading: false, filterOnly: true });
     }
   }
 

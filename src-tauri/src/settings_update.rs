@@ -51,7 +51,14 @@ pub fn apply_settings_update(
     settings.custom_data_path = old.custom_data_path.clone();
     settings.capture_paused = old.capture_paused;
     settings.onboarding_completed = old.onboarding_completed;
+    save_with_effects(old, settings, effects)
+}
 
+fn save_with_effects(
+    old: &Settings,
+    settings: Settings,
+    effects: &impl SettingsEffects,
+) -> Result<Settings, String> {
     let autostart_changed = old.enable_autostart != settings.enable_autostart;
     let rollback_autostart = |reason: &str| {
         if autostart_changed {
@@ -107,6 +114,9 @@ fn requested_settings(
     } else {
         Settings {
             max_history_items: old.max_history_items,
+            ignored_apps: old.ignored_apps.clone(),
+            tracking_excluded_domains: old.tracking_excluded_domains.clone(),
+            share_usage_stats: old.share_usage_stats,
             ..Settings::default()
         }
     };
@@ -124,6 +134,9 @@ pub fn update_settings_blocking(
     let settings = apply_settings_update(&old, settings, &AppSettingsEffects { app, state })?;
 
     state.settings.set(settings.clone());
+    if old.share_usage_stats != settings.share_usage_stats {
+        crate::usage::settings_changed(app, settings.share_usage_stats);
+    }
     let _ = app.emit("settings-changed", ());
 
     #[cfg(any(target_os = "macos", windows))]
@@ -243,15 +256,20 @@ pub fn complete_onboarding(
     app: &AppHandle,
     state: &AppState,
     auto_paste: bool,
+    enable_autostart: Option<bool>,
 ) -> Result<(), String> {
     let _settings_write_guard = state.settings_write_lock.lock().unwrap();
-    let mut settings = state.settings.get();
-    if settings.onboarding_completed && settings.auto_paste == auto_paste {
+    let old = state.settings.get();
+    if old.onboarding_completed && old.auto_paste == auto_paste {
         return Ok(());
+    }
+    let mut settings = old.clone();
+    if !old.onboarding_completed {
+        settings.enable_autostart = enable_autostart.unwrap_or(old.enable_autostart);
     }
     settings.auto_paste = auto_paste;
     settings.onboarding_completed = true;
-    state.settings.save(app, &settings)?;
+    let settings = save_with_effects(&old, settings, &AppSettingsEffects { app, state })?;
     state.settings.set(settings);
     let _ = app.emit("settings-changed", ());
     Ok(())
@@ -333,15 +351,30 @@ mod tests {
     }
 
     #[test]
-    fn reset_preserves_history_limit_and_disables_expiration() {
+    fn reset_restores_defaults_without_losing_limits_exclusions_or_stats_choice() {
         let old = Settings {
             max_history_items: 321,
             history_retention_days: 7,
+            follow_system_locale: false,
+            tray_text_length: 120,
+            max_recent_in_tray: 25,
+            share_usage_stats: false,
+            ignored_apps: vec!["Private App".into()],
+            tracking_excluded_domains: vec!["example.com".into()],
             ..Settings::default()
         };
         let reset = requested_settings(&old, None).unwrap();
         assert_eq!(reset.max_history_items, 321);
         assert_eq!(reset.history_retention_days, 0);
+        assert!(reset.follow_system_locale);
+        assert_eq!(reset.tray_text_length, 40);
+        assert_eq!(reset.max_recent_in_tray, 5);
+        assert!(!reset.share_usage_stats);
+        assert_eq!(reset.ignored_apps, old.ignored_apps);
+        assert_eq!(
+            reset.tracking_excluded_domains,
+            old.tracking_excluded_domains
+        );
     }
 
     #[test]

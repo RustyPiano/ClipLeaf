@@ -11,6 +11,8 @@
   import { i18n } from '$lib/i18n';
   import { userError } from '$lib/utils/user-error';
   import { toastStore } from '$lib/stores/toast.svelte';
+  import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { themeStore } from '$lib/stores/theme.svelte';
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Checkbox from '$lib/components/ui/Checkbox.svelte';
@@ -97,6 +99,10 @@
   const MIGRATION_CANCEL_ID = 'migration-dialog-cancel';
 
   let activeTab = $state<SettingsTab>('general');
+  const unavailable = $derived(
+    (activeTab === 'devices' && clipboardStore.update?.config?.features.deviceSync === false) ||
+      (activeTab === 'phone' && clipboardStore.update?.config?.features.phoneLink === false)
+  );
   const search = $derived(query.trim().toLowerCase());
   const needsApps = $derived((isMac || isWindows) && (!!search || activeTab === 'clipboard'));
   $effect(() => {
@@ -147,6 +153,12 @@
         '浅色 深色 粉色 theme dark light pink',
       ],
       [t.language, '简体中文 English language'],
+      [
+        labels.windowPosition,
+        labels.windowPositionHint,
+        labels.resetPosition,
+        '窗口位置 window position',
+      ],
       [t.autostart, '启动 登录 startup'],
       ...(!isLinux ? [[t.pocket, t.pocketDesc, '口袋 拖放 Pocket shake']] : []),
       [t.settingsTray, '菜单栏图标 托盘菜单 menu bar icon tray menu'],
@@ -236,6 +248,7 @@
 
         '导出 导入 备份 backup import export',
       ],
+      [labels.backupGuide, '备份与恢复 备份指南 backup and restore guide'],
     ],
     phone: [
       [
@@ -247,17 +260,12 @@
       ],
     ],
     devices: [
-      [
-        devices.pasteHere,
-        devices.pasteHereDesc,
-        devices.receive,
-        devices.clipboard,
-        devices.history,
-        '共享',
-      ],
+      [devices.pasteHere, devices.pasteHereDesc, '共享'],
+      [devices.syncHistory, devices.historyDesc, '历史 history'],
       [devices.syncFavorites, devices.favoritesMergeHint, '收藏 favorites'],
       [devices.add, devices.emptyTitle, devices.intro, '配对 pair'],
       [devices.enter],
+      [labels.syncGuide, '同步教程 sync guide'],
       [devices.computers, devices.rename, devices.leave, devices.remove],
       [
         labels.computers,
@@ -268,12 +276,31 @@
     ],
     about: [
       [t.checkUpdate, t.installUpdate, t.restartNow, '版本 更新 version update'],
-      [t.autoCheckUpdates, t.autoCheckUpdatesDesc],
+      [labels.website, '官网 官方网站 website clipleaf.app'],
+      ['GitHub', '源码 source code'],
+      [labels.supportProject, '赞赏 打赏 赞助 donate sponsor'],
+      [labels.userGuide, labels.openGuide, '使用指南 使用帮助 user guide help'],
+      [t.diagnostics, t.diagnosticsDesc, '诊断'],
+      [labels.reportProblem, labels.feedbackHint, '反馈问题 feedback report an issue'],
+      [labels.emailFeedback, '邮件 邮箱 email me@rustypiano.com'],
+      [labels.privacyPolicy, '隐私政策 privacy policy'],
+      [labels.serviceTerms, '在线服务条款 online service terms'],
+      [labels.licenses, '开源许可 licenses open source GPL'],
+      [
+        t.autoCheckUpdates,
+        t.autoCheckUpdatesDesc,
+        '应用更新 link cleaning rules feature availability',
+      ],
+      [
+        t.shareUsageStats,
+        t.shareUsageStatsDesc,
+        t.shareUsageStatsHint,
+        '统计 隐私 telemetry privacy',
+      ],
       [guide[i18n.locale].whatsNew],
       [t.copyDiagnostics],
       [t.openLogs, '日志 log'],
-      [labels.feedback, labels.feedbackHint, '反馈 feedback'],
-      [t.diagnostics, t.diagnosticsDesc, '诊断'],
+      [labels.feedback],
     ],
   });
   const tabs = $derived(Object.keys(tabLabels) as SettingsTab[]);
@@ -457,7 +484,12 @@
           i18n.setLocale(settings.locale);
         }
         if (result.warning) toastStore.add(t.historyCleanupFailed, 'info');
-        if (!changes) toastStore.add(t.saved, 'success');
+        if (!changes) {
+          if (themeStore.current !== 'system') {
+            themeStore.setTheme('system', window.innerWidth / 2, window.innerHeight / 2);
+          }
+          toastStore.add(t.saved, 'success');
+        }
       } catch (error) {
         toastStore.add(userError(error, 'saveSettingsFailed'), 'error');
         void refreshSettings();
@@ -557,6 +589,8 @@
               <ShortcutSettings bind:this={shortcuts} {settings} {save} {highlight} />
             {:else if activeTab === 'clipboard'}
               <ClipboardSettings {settings} {save} {highlight} {apps} {match} />
+            {:else if unavailable}
+              <p class="py-3 text-sm text-muted-foreground" role="status">{t.featureUnavailable}</p>
             {:else if activeTab === 'devices'}
               <DeviceSettings bind:this={devicesPage} {highlight} />
             {:else if activeTab === 'phone'}
@@ -685,6 +719,7 @@
   }
   main > * {
     width: calc(100cqw - 2 * var(--inset));
+    max-width: 100%;
   }
   .pane :global(.settings-rows > *) {
     padding: 8px 0;

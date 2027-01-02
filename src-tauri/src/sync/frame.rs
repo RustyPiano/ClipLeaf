@@ -119,7 +119,7 @@ pub fn validate(message: &Message) -> Result<(), Error> {
                     .as_ref()
                     .is_none_or(|r| r.is_valid() && r.last() < i64::MAX)
         }
-        Message::Copied { record } => valid_record(record),
+        Message::Copied { record, .. } => valid_record(record),
         Message::Have { have, .. } => have.values().all(|r| r.is_valid() && r.last() < i64::MAX),
         _ => true,
     };

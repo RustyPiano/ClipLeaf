@@ -954,7 +954,7 @@
             {#if !loading && (!full || full.truncated)}
               <div class="mt-3 flex flex-col gap-2 text-[11px] text-muted-foreground">
                 {#if !full}
-                  <Button variant="outline" size="sm" onclick={expand}>
+                  <Button variant="outline" size="sm" class="preview-expand" onclick={expand}>
                     {t.fullPreview}
                   </Button>
                   <span>{t.previewTruncated}</span>
@@ -1170,6 +1170,7 @@
             >
               <SwapLabel
                 value={!clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
+                instant={copied === 'item'}
                 class="gap-1"
               >
                 {#if !clipboardStore.keepOpen && clipboardStore.autoPaste && copied === 'item'}
@@ -1193,6 +1194,7 @@
               {#if clipboardStore.keepOpen}
                 <SwapLabel
                   value={clipActions.feedback}
+                  instant={!!clipActions.feedback}
                   reserve={[primary === t.copied ? t.copy : primary, t.copied]}
                 >
                   <span>{clipActions.feedback || primary}</span>
@@ -1216,7 +1218,9 @@
   .tinted {
     background: var(--tint);
     --foreground: rgb(var(--ink));
-    --muted-foreground: rgb(var(--ink)/0.74);
+    --muted-foreground: rgb(var(--ink)/0.86);
+    --color-foreground: var(--foreground);
+    --color-muted-foreground: var(--muted-foreground);
     --pin-accent: var(--foreground);
     --qb-hover: rgb(var(--ink)/0.1);
     --qb-pick: rgb(var(--ink)/0.18);

@@ -10,16 +10,18 @@
   import { ArrowLeft, ChevronRight } from 'lucide-svelte';
   import { actionIcons } from './action-icons';
   import { createHighlight } from './highlight';
+  import { createPointerAim } from '$lib/utils/pointer-aim';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { shortcutLabel } from '$lib/utils/shortcut';
   import { matchesAction, type MenuEntry } from '$lib/actions';
   import ActionResult from './ActionResult.svelte';
   import { quickbarAction, quickbarLabel } from '$lib/utils/quickbar-shortcuts';
-  import { motionDuration } from '$lib/motion';
+  import { fade, motionDuration } from '$lib/motion';
   import { selectionStore } from '$lib/stores/selection.svelte';
   import { selectionOutput } from '$lib/stores/selection-output.svelte';
   import { clipActions } from '$lib/stores/clip-actions.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
+  import { appIconStore } from '$lib/stores/app-icons.svelte';
   import { growButton } from './grow-button';
   import { userError } from '$lib/utils/user-error';
   import { i18n } from '$lib/i18n';
@@ -29,6 +31,8 @@
     item,
     selected,
     narrow,
+    showPreview,
+    pasteTarget,
     close: dismiss,
     copySelection,
     host,
@@ -36,6 +40,8 @@
     item: ClipItem;
     selected: ClipItem[];
     narrow: boolean;
+    showPreview: boolean;
+    pasteTarget: string | null;
     close: () => void;
     copySelection: () => void;
     host: ActionHost;
@@ -175,6 +181,7 @@
   let closing = false;
 
   let hoverTimer: ReturnType<typeof setTimeout>;
+  const aim = createPointerAim();
 
   function hide() {
     closing = true;
@@ -213,12 +220,26 @@
     return () => clearTimeout(hoverTimer);
   });
 
+  const appName = $derived(!multi && active?.id === 'paste' ? pasteTarget : null);
+  const appIcon = $derived(appName && appIconStore.get(appName));
+
+  function stay(node: HTMLElement) {
+    return { duration: motionDuration(node.inert ? 'fast' : 'base') };
+  }
+
   function side(node: HTMLElement) {
     return {
-      duration: motionDuration(node.inert ? 'base' : 'slow'),
-      css: (t: number) =>
-        `opacity:${Math.min(Math.max(t * 2 - 0.7, 0), 1)};translate:${22 * (1 - t) ** 3}px 0`,
+      ...stay(node),
+      css: (t: number) => {
+        const x = 22 * (1 - t) ** 3;
+        const opacity = node.inert ? Math.max(t * 1.5 - 0.5, 0) : Math.min(t * 1.5, 1);
+        return `opacity:${opacity};translate:${x}px 0;clip-path:inset(0 ${x}px 0 0)`;
+      },
     };
+  }
+
+  function pane(node: HTMLElement) {
+    return showPreview ? { duration: 0 } : fade(node, { speed: 'fast' });
   }
 
   function filter() {
@@ -255,14 +276,15 @@
 
   function hover(entry: MenuEntry, event: PointerEvent & { currentTarget: HTMLElement }) {
     clearTimeout(hoverTimer);
+    const { right } = menu.getBoundingClientRect();
+    const aiming = aim.reaches(event, event.movementX, event.movementY, right);
     if (layer.inert || entry.disabled || event.buttons || event.pointerType !== 'mouse') return;
     const row = event.currentTarget;
     const choose = () => {
       if (layer.inert || !row.matches(':hover')) return;
       selectedId = entry.id;
     };
-    if (event.movementX > 0 && event.movementX >= Math.abs(event.movementY) * 0.3)
-      hoverTimer = setTimeout(choose, 140);
+    if (aiming && !narrow) hoverTimer = setTimeout(choose, 140);
     else choose();
   }
 
@@ -392,13 +414,13 @@
 <div
   bind:this={layer}
   data-actions-menu
-  class="qb-body absolute inset-0 z-40 grid"
+  class="qb-body pointer-events-auto absolute inset-0 z-40 grid"
   class:split={!narrow}
   onoutrostart={() => layer.inert && hide()}
   onintrostart={restore}
-  transition:side
+  transition:stay
 >
-  <div class="flex min-h-0 flex-col bg-[var(--qb-surface)]">
+  <div transition:side class="flex min-h-0 flex-col bg-[var(--qb-surface)]">
     <div class="flex h-[54px] shrink-0 items-center gap-2 px-3 pt-1">
       <button
         type="button"
@@ -492,7 +514,12 @@
     </div>
   </div>
   {#if !narrow}
-    <aside class="qb-preview flex min-w-0 flex-col overflow-hidden">
+    <aside
+      transition:pane|global
+      class="qb-preview flex min-w-0 flex-col overflow-hidden"
+      class:through={!result}
+      class:in-place={showPreview}
+    >
       {#if result}
         {#key result.id + subjectKey}
           <ActionResult
@@ -506,24 +533,17 @@
           />
         {/key}
       {:else if active}
-        {@const Icon = actionIcons[active.id]}
-        <div
-          class="qb-fade-enter flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-8 text-center"
-        >
-          {#if Icon}<Icon size={36} class="text-muted-foreground" />{/if}
-          <strong class="max-w-full truncate text-base font-semibold">{active.label}</strong>
-          <p class="line-clamp-4 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-            {subject}
-          </p>
-        </div>
-        <footer class="qb-takebar">
+        <footer class="qb-takebar mt-auto">
           <button
             type="button"
             class="qb-go ml-auto"
+            class:single={!multi}
             {@attach growButton}
             onclick={() => activate(active)}
           >
-            <span>{active.label}</span><kbd>{shortcutLabel('Enter')}</kbd>
+            {#if appIcon}<img src={appIcon} alt="" width="18" height="18" />{/if}
+            <span>{appName ? i18n.format(labels.pasteTo, { app: appName }) : active.label}</span>
+            <kbd>{shortcutLabel('Enter')}</kbd>
           </button>
         </footer>
       {/if}
@@ -532,16 +552,27 @@
 </div>
 
 <style>
+  .through {
+    background: none;
+    box-shadow: -0.5px 0 0 var(--border);
+  }
+  .single {
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  .in-place:global([inert]) {
+    visibility: hidden;
+  }
   .op {
     position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
     width: 100%;
-    height: 40px;
+    height: 32px;
     padding: 0 12px;
-    border-radius: 10px;
-    font-size: 14px;
+    border-radius: 8px;
+    font-size: 13.5px;
   }
   .op kbd {
     color: var(--muted-foreground);
@@ -554,7 +585,7 @@
     position: absolute;
     overflow-anchor: none;
     inset: 0 8px auto;
-    border-radius: 10px;
+    border-radius: 8px;
     background: var(--qb-preview-surface);
     box-shadow:
       0 1px 3px rgb(0 0 0 / 0.1),

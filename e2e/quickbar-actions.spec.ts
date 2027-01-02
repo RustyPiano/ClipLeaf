@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { calls } from './tauri-mock';
+import { calls, hold } from './tauri-mock';
 import { expectMotion, record } from './motion';
 import { useQuickbarMock, expectMenu, take, save, organize } from './quickbar-fixture';
 
@@ -264,6 +264,7 @@ test('hover keeps the parent menu until ArrowRight opens the submenu', async ({ 
 });
 
 test('moving diagonally from the menu to its result keeps the current action', async ({ page }) => {
+  await page.clock.install();
   await page.locator('#clip-item-clip-0 .clip-hit').click({ button: 'right' });
   await page.locator('#action-transform').click();
   const upper = page.locator('#action-upper');
@@ -275,8 +276,26 @@ test('moving diagonally from the menu to its result keeps the current action', a
   await page.mouse.move(x, y);
   await page.mouse.move(x + 100, y + 90, { steps: 10 });
   await expect(page.locator('[data-result=upper]')).toBeVisible();
-  await page.waitForTimeout(200);
+  await page.clock.runFor(200);
   await expect(upper).toHaveAttribute('data-active', 'true');
+});
+
+test('moving from any action to the main button keeps the action', async ({ page }) => {
+  await page.getByRole('combobox').press('ControlOrMeta+k');
+  const button = page.locator('[data-actions-menu] .qb-go');
+  const box = (await button.boundingBox())!;
+  for (const id of ['paste', 'copy', 'pin']) {
+    const action = page.locator('#action-' + id);
+    const row = (await action.boundingBox())!;
+    for (const from of [60, 300]) {
+      await page.mouse.move(from, row.y + row.height / 2 - 4);
+      await page.mouse.move(from, row.y + row.height / 2);
+      await expect(action).toHaveAttribute('data-active', 'true');
+      await page.waitForTimeout(100);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 40 });
+      await expect(action).toHaveAttribute('data-active', 'true');
+    }
+  }
 });
 
 test('late QR preview cannot take a result after canceling the result', async ({ page }) => {
@@ -827,7 +846,7 @@ test('only hovering the glyph shows the selection circle and footer shortcuts ar
   await expect(row.locator('.clip-check')).toBeVisible();
   await expect(row.locator('.clip-check')).toHaveCSS('width', '20px');
   await expect(row.locator('.clip-check svg')).toHaveCount(0);
-  await expect(row.locator('.clip-glyph')).toHaveCSS('width', '42px');
+  await expect(row.locator('.clip-glyph')).toHaveCSS('width', '36px');
   await page.keyboard.press('Control+Shift+i');
   const hints = page.locator('.qb-hints');
   await expect(hints).toContainText('More actions');
@@ -974,7 +993,19 @@ test('hidden selection loads only when requested and keeps filters available', a
   const input = page.getByRole('combobox');
   await input.press('Control+Shift+i');
   await expect(page.locator('aside')).toHaveCount(0);
-  for (let i = 0; i < 99; i++) await input.press('Shift+ArrowDown');
+  await input.evaluate(async (node) => {
+    for (let i = 0; i < 99; i++) {
+      node.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'ArrowDown',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await Promise.resolve();
+    }
+  });
   await expect(page.locator('.selection')).toContainText('100 selected');
   await expect(page.locator('.qb-hints')).toContainText('6 files');
   expect(await calls(page, 'preview_table_cells')).toEqual([]);
@@ -996,11 +1027,13 @@ test('selection reads each text once while extending and reordering with no sepa
   const panel = page.locator('[data-selection]');
   const field = panel.getByRole('textbox', { name: 'Name' });
   await field.fill('Jay');
-  await page.evaluate(() => ((window as any).delayCells = 220));
+  const read = await hold(page, 'preview_table_cells');
   for (const id of [0, 1]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
+  await read.waiting();
   await panel.getByRole('button', { name: 'None', exact: true }).click();
   await panel.locator('.grip').first().press('ArrowDown');
   await panel.locator('.grip').nth(1).press('ArrowDown');
+  await read.release();
   await expect(field).toHaveValue('Jay');
   expect((await calls(page, 'preview_table_cells')).flatMap((call) => call.args.ids)).toEqual([
     'template',
@@ -1223,6 +1256,7 @@ for (const action of ['copy', 'copyFile', 'column', 'sequence', 'change'])
   });
 
 test('menu copy of selected images shares the preview request', async ({ page }) => {
+  await page.clock.install();
   for (const id of [2, 9]) await page.locator('#clip-item-clip-' + id + ' .clip-glyph').click();
   await page.getByRole('combobox').press('Control+k');
   const query = page.getByPlaceholder('Search actions');
@@ -1232,7 +1266,7 @@ test('menu copy of selected images shares the preview request', async ({ page })
   const before = (await calls(page, 'prepare_stitch')).length;
   await query.press('Control+c');
   await page.waitForFunction(() => !!(window as any).finishStitch);
-  await page.waitForTimeout(180);
+  await page.clock.runFor(180);
   expect(await calls(page, 'prepare_stitch')).toHaveLength(before + 1);
   await page.evaluate(() => (window as any).finishStitch());
   await expect.poll(async () => (await calls(page, 'use_image_result'))[0]?.args.mode).toBe('copy');
@@ -1277,3 +1311,62 @@ test.describe('preview motion', () => {
     await expect(page.locator('aside svg[role=img]')).toBeVisible();
   });
 });
+
+test('the temporary menu preview loads original images and photo thumbnails', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.fileInfo = { 'clip-8': [{ bytes: 2048, thumbnail: w.readImage('thumb', 'clip-9') }] };
+  });
+  await page.keyboard.press('ControlOrMeta+Shift+i');
+  const pane = page.locator('.quickbar-panel > .qb-body > aside');
+  await expect(pane).toHaveCount(0);
+  await page.locator('#clip-item-clip-2 .clip-hit').click({ button: 'right' });
+  await expect(pane.locator('.img-checkerboard img:visible')).toHaveAttribute(
+    'src',
+    /\/image\/clip-2\?v=original$/
+  );
+  await expect(pane).toContainText('https://clipleaf.app/');
+  await page.keyboard.press('Escape');
+  await expect(pane).toHaveCount(0);
+  await page.locator('#clip-item-clip-8 .clip-hit').click({ button: 'right' });
+  await expect(pane.locator('img.photo')).toBeVisible();
+});
+
+test('actions hide every preview control that cannot be clicked', async ({ page }) => {
+  for (const id of ['clip-0', 'clip-2', 'clip-4']) {
+    await page.locator('#clip-item-' + id + ' .clip-hit').click({ button: 'right' });
+    await expect(page.locator('#action-delete')).toBeVisible();
+    await expect
+      .poll(() =>
+        page.locator('.qb-body.side > aside').evaluate((aside) =>
+          [...aside.querySelectorAll('.preview-icon-btn, .qb-action, .qb-go, .zoom')]
+            .map((node) => (node.matches('.preview-icon-btn') ? node.firstElementChild! : node))
+            .filter((node) => {
+              const { opacity, visibility } = getComputedStyle(node);
+              return visibility === 'visible' && Number(opacity) > 0;
+            })
+            .map((node) => node.outerHTML.slice(0, 80))
+        )
+      )
+      .toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-actions-menu]')).toHaveCount(0);
+  }
+});
+
+for (const preview of [true, false]) {
+  test(`menu fits and keeps the clip in view with preview ${preview ? 'on' : 'off'}`, async ({
+    page,
+  }) => {
+    if (!preview) await page.keyboard.press('ControlOrMeta+Shift+i');
+    await page.getByRole('combobox').press('ControlOrMeta+k');
+    await expect(page.locator('#action-delete')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.qb-body > aside [data-select-text]')).toContainText(
+      'Keep common actions close to the content.'
+    );
+    await expect(page.locator('[data-actions-menu] footer .qb-go')).toContainText('Paste');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-actions-menu]')).toHaveCount(0);
+    await expect(page.locator('.qb-body > aside')).toHaveCount(preview ? 1 : 0);
+  });
+}

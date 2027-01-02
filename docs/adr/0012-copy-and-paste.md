@@ -13,10 +13,10 @@
 - macOS 每次粘贴都重新判断[授权范围](0024-onboarding-updates-and-diagnostics.md)。只有全部授权时，普通粘贴才能用 enigo 发送系统级 ⌘V。macOS 27.3 的部分授权会丢弃这类事件，即使目标已获准。[按进程发送的实测结果](https://github.com/makecindy/cindy/pull/12506)表明，获准的应用可以接收定向按键。
 - 部分授权时，普通粘贴、钉住、连续粘贴和[粘贴上一条](0035-templates-and-previous.md)都按目标 PID 取得 bundle ID，用 `AXIsProcessTrustedWithOptions` 检查该应用，获准才用 `CGEventPostToPid`。目标没有 bundle ID 或未获准时保留剪贴板内容，返回 `copiedOnly`，开启自动粘贴时引导授权。连续粘贴就此停止，当前项不计入进度。
 - macOS 在后台线程模拟粘贴。目标进程已在前台时跳过激活，否则由主线程恢复目标。普通粘贴等待 [QuickBar](0014-quickbar-macos-window.md) 隐藏并交出键盘，并要求 `NSWorkspace.frontmostApplication` 指向目标 PID。不查询系统辅助功能的 `AXFocusedApplication`，它在 macOS 27.3 的部分授权下返回错误。每 10 ms 检查一次，最多等 500 ms。就绪后再等 20 ms，发送 ⌘V 前复查面板状态和目标。超时或目标不符且窗口编号与剪贴板序号仍一致时返回 `copiedOnly`。钉住时按 [ADR 0036](0036-keep-open.md) 定向发送。
-- Windows 恢复原窗口且 QuickBar 未钉住时，最多等 500 ms 让目标进程的窗口到达前台，超时或 QuickBar 重新显示就不发送 Ctrl+V。原窗口一直保持焦点或 QuickBar 已钉住时，前台窗口句柄必须与目标一致。
+- Windows 恢复原窗口且 QuickBar 未钉住时，最多等 500 ms 让目标进程的窗口到达前台，超时或 QuickBar 重新显示就不发送 Ctrl+V。原窗口一直保持焦点或 QuickBar 已钉住时，前台窗口句柄必须与目标一致。粘贴时使用固定虚拟键 `VK_V`，不依赖当前键盘布局能否输入字母 v。
 - macOS 复制后收起、按 Esc 或再次按面板快捷键时，仅在目标已离开前台时恢复它。自动粘贴失败后不再收起新打开的面板或切走用户刚选中的应用。
 - macOS 上用 V 键的虚拟键码 `kVK_ANSI_V = 9`，不用 `Key::Unicode('v')`：`enigo` 解析字符时会调用要求主队列执行的 `TSMGetInputSourceProperty`，在后台线程调用会触发 `EXC_BREAKPOINT`。
-- Linux X11 等待修饰键松开时，每轮等待共用一条连接，每 10 ms 查询一次。连接出错就结束本轮等待，下次粘贴重新连接。
+- Linux X11 普通粘贴和粘贴上一条都等修饰键松开，每轮用同一条连接每 10 ms 查询一次，最多等 1 秒。连接出错时结束本轮等待，Wayland 下只复制并返回不支持模拟粘贴的错误。
 - Linux 上写入剪贴板复用进程内一个长期存在的 arboard `Clipboard`。X11 下最后一个实例释放时，arboard 会把内容交给剪贴板管理器并停止提供数据；没有剪贴板管理器时，目标应用随后粘贴会读不到内容。
 - 外部链接打开与文件定位统一通过 `tauri-plugin-opener` 执行，不直接调用 `cmd /C start` 或未回收子进程的 `Command::spawn()`。
 - 操作列表的文本转换和编辑时的“粘贴一次”或“复制一次”共用 `use_draft`，按本次选定的动作把结果作为纯文本写入系统剪贴板，沿用粘贴锁、自身复制标记和焦点恢复。原记录及其使用时间保持不变。

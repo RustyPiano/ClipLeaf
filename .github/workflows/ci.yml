@@ -7,7 +7,6 @@ on:
       - '3.0'
       - '3.1'
   pull_request:
-  workflow_call:
 
 permissions:
   contents: read
@@ -17,8 +16,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   versions:
@@ -34,7 +33,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends minisign
 
       - name: release verification tests
-        run: python3 -B -m unittest discover -s scripts -p 'test_verify_release.py' -v
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: verify bundled licenses
+        run: |
+          bun install --frozen-lockfile
+          bash scripts/third-party-licenses.sh
+          git show HEAD:src-tauri/licenses/third-party.html | cmp - src-tauri/licenses/third-party.html
 
   frontend:
     runs-on: ubuntu-latest
@@ -44,7 +55,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
@@ -86,7 +97,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
@@ -105,7 +116,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
@@ -151,12 +162,12 @@ jobs:
       - name: install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb
 
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
@@ -178,6 +189,10 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+      - name: X11 clipboard tests
+        working-directory: src-tauri
+        run: xvfb-run -a cargo test x11_ -- --ignored --test-threads=1
+
   rust-windows:
     runs-on: windows-latest
     steps:
@@ -186,7 +201,7 @@ jobs:
       - name: setup bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile

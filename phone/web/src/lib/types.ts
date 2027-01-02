@@ -22,6 +22,7 @@ export interface Entry {
   transferred: number;
   status: EntryStatus;
   url?: string;
+  blob?: Blob;
   at: number;
 }
 

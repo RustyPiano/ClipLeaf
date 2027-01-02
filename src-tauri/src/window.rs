@@ -3,11 +3,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
 
 pub const QUICKBAR_WINDOW_LABEL: &str = "main";
-const QUICKBAR_MAX_WIDTH: f64 = 820.0;
-const QUICKBAR_MAX_HEIGHT: f64 = 600.0;
 pub const QUICKBAR_HIDDEN_EVENT: &str = "quickbar-hidden";
 const TRAY_CLICK_AFTER_BLUR: Duration = Duration::from_millis(500);
 
@@ -19,6 +17,7 @@ mod input;
 mod panel;
 #[cfg(target_os = "macos")]
 mod pinch;
+pub(crate) mod placement;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod target;
 #[cfg(windows)]
@@ -88,9 +87,6 @@ pub async fn set_quickbar_keep_open(app: AppHandle, enabled: bool) -> Result<(),
     run_action_on_main_thread(&app, "set_quickbar_keep_open", move || {
         if !window.is_visible().map_err(to_string)? {
             return Err("QuickBar is closed".into());
-        }
-        if !enabled && position_quickbar(&window)? {
-            invalidate_panel_shadow(&window);
         }
         WINDOW_PINNED.store(enabled, Ordering::SeqCst);
         Ok(())
@@ -301,6 +297,8 @@ pub fn toggle_quickbar_with_panel(
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
     let visible = quickbar.is_visible().map_err(to_string)?;
     let focused = quickbar.is_focused().map_err(to_string)?;
+    #[cfg(target_os = "linux")]
+    let focused = focused || (visible && has_x11_focus(&quickbar).map_err(to_string)?);
     let no_focus_open = {
         #[cfg(windows)]
         {
@@ -375,6 +373,7 @@ fn show_quickbar_internal(
     panel: QuickBarPanel,
     force_focus: bool,
 ) -> Result<(), String> {
+    let started = std::time::Instant::now();
     app.state::<crate::AppState>().sequence.pause();
     let quickbar = get_window(app, QUICKBAR_WINDOW_LABEL)?;
 
@@ -386,7 +385,8 @@ fn show_quickbar_internal(
     }
     QUICKBAR_SESSION.lock().unwrap().transition(true);
     remember_foreground_window(foreground_store);
-    let geometry_changed = position_quickbar(&quickbar)?;
+    placement::remember_drag(&quickbar);
+    let geometry_changed = placement::restore(&quickbar)?;
 
     if quickbar.is_minimized().map_err(to_string)? {
         quickbar.unminimize().map_err(to_string)?;
@@ -407,12 +407,12 @@ fn show_quickbar_internal(
                 && input::available()
                 && target == Some(foreground)
                 && win_focus::can_open_without_focus(foreground, panel_hwnd);
+            win_focus::no_activate(panel_hwnd, no_focus)?;
             if no_focus {
-                win_focus::show_no_activate(panel_hwnd)?;
+                win_focus::set_visible_no_activate(panel_hwnd, true)?;
                 input::begin_session(foreground);
             } else {
                 input::direct_show();
-                win_focus::no_activate(panel_hwnd, false)?;
                 quickbar.show().map_err(to_string)?;
                 focus_quickbar(&quickbar)?;
             }
@@ -436,6 +436,7 @@ fn show_quickbar_internal(
     }
     set_window_held(false);
     *panel_store.lock().unwrap() = panel;
+    crate::usage::opened(app, started.elapsed());
     app.emit(
         "quickbar-opened",
         serde_json::json!({ "panel": panel, "unfocused": opened_unfocused, "captureFailed": app.state::<crate::AppState>().capture_failed.load(Ordering::SeqCst) }),
@@ -513,6 +514,22 @@ pub fn restore_recorded_foreground_window(target: Option<isize>) -> Result<(), S
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn has_x11_focus(window: &WebviewWindow) -> anyhow::Result<bool> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::protocol::xproto::ConnectionExt;
+
+    let RawWindowHandle::Xlib(handle) = window.window_handle()?.as_raw() else {
+        return Ok(false);
+    };
+    let id = handle.window as u32;
+    let (connection, _) = x11rb::connect(None)?;
+    let focus = connection.get_input_focus()?;
+    let tree = connection.query_tree(id)?;
+    let focus = focus.reply()?.focus;
+    Ok(focus == id || tree.reply()?.children.contains(&focus))
+}
+
 fn register_quickbar_events(window: &WebviewWindow) {
     let window_for_event = window.clone();
     window.on_window_event(move |event| match event {
@@ -527,6 +544,8 @@ fn register_quickbar_events(window: &WebviewWindow) {
         }
         #[cfg(windows)]
         tauri::WindowEvent::Focused(true) => input::mark_focus_taken(),
+        #[cfg(target_os = "linux")]
+        tauri::WindowEvent::Focused(true) => placement::remember_drag(&window_for_event),
         tauri::WindowEvent::Focused(false) if !TEMPORARY_HOLD.load(Ordering::SeqCst) => {
             #[cfg(windows)]
             if input::session_active() && !input::focus_taken() {
@@ -578,6 +597,10 @@ fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bo
         return Ok(false);
     }
     if !matches!(reason, HideReason::Use | HideReason::Dismiss) {
+        #[cfg(target_os = "linux")]
+        if has_x11_focus(window).map_err(to_string)? {
+            return Ok(false);
+        }
         #[cfg(target_os = "macos")]
         if !reason.current_focus_loss(
             window.is_visible().map_err(to_string)?,
@@ -594,17 +617,24 @@ fn hide_quickbar_window(window: &WebviewWindow, reason: HideReason) -> Result<bo
         }
         session.transition(false);
     }
-    #[cfg(windows)]
-    {
-        input::end_session(reason == HideReason::Use);
-        if let Ok(hwnd) = webview_hwnd(window) {
-            if let Err(error) = win_focus::no_activate(hwnd.0 as isize, false) {
-                log::warn!("Failed to clear QuickBar activation style: {error}");
-            }
-        }
-    }
     crate::shortcuts::hold::cancel();
     window.state::<crate::AppState>().sequence.discard_paused();
+    placement::remember_drag(window);
+    #[cfg(windows)]
+    {
+        let shown_without_focus = input::session_active();
+        input::end_session(reason == HideReason::Use);
+        if shown_without_focus {
+            let panel = webview_hwnd(window)?.0 as isize;
+            win_focus::set_visible_no_activate(panel, false)?;
+            if let Err(error) = win_focus::no_activate(panel, false) {
+                log::warn!("Failed to clear QuickBar activation style: {error}");
+            }
+        } else {
+            window.hide().map_err(to_string)?;
+        }
+    }
+    #[cfg(not(windows))]
     window.hide().map_err(to_string)?;
     WINDOW_PINNED.store(false, Ordering::SeqCst);
     set_window_held(false);
@@ -626,51 +656,19 @@ fn ns_window(window: &WebviewWindow) -> Result<&objc2_app_kit::NSWindow, String>
     }
 }
 
-fn position_quickbar(window: &WebviewWindow) -> Result<bool, String> {
-    let Some(monitor) = quickbar_monitor(window) else {
-        log::warn!("No monitor detected for QuickBar positioning");
-        return Ok(false);
-    };
-
-    let work_area = monitor.work_area();
-    let work_width = work_area.size.width as i32;
-    let work_height = work_area.size.height as i32;
-
-    let scale = monitor.scale_factor().max(0.1);
-    let logical_w = (work_width as f64 / scale * 0.92).min(QUICKBAR_MAX_WIDTH);
-    let logical_h = (work_height as f64 / scale * 0.7).min(QUICKBAR_MAX_HEIGHT);
-
-    let width = (logical_w * scale).round() as i32;
-    let height = (logical_h * scale).round() as i32;
-
-    let size = PhysicalSize::new(width.max(1) as u32, height.max(1) as u32);
-    let resized = window.inner_size().ok() != Some(size);
-    if resized {
-        window.set_size(size).map_err(to_string)?;
-    }
-
-    let x = work_area.position.x + ((work_width - width) / 2).max(0);
-    let y = work_area.position.y + ((work_height - height) / 3).max(0);
-
-    let position = PhysicalPosition::new(x, y);
-    let moved = window.outer_position().ok() != Some(position);
-    if moved {
-        window.set_position(position).map_err(to_string)?;
-    }
-    Ok(resized || moved)
-}
-
 fn quickbar_monitor(window: &WebviewWindow) -> Option<tauri::Monitor> {
-    if let Ok(cursor) = window.cursor_position() {
-        if let Ok(Some(monitor)) = window.monitor_from_point(cursor.x, cursor.y) {
-            return Some(monitor);
-        }
-    }
-
     window
-        .current_monitor()
+        .cursor_position()
         .ok()
-        .flatten()
+        .and_then(|cursor| {
+            #[cfg(target_os = "macos")]
+            let cursor =
+                cursor.to_logical::<f64>(window.primary_monitor().ok().flatten()?.scale_factor());
+            #[cfg(target_os = "linux")]
+            let cursor = cursor.to_logical::<f64>(window.scale_factor().ok()?);
+            window.monitor_from_point(cursor.x, cursor.y).ok().flatten()
+        })
+        .or_else(|| window.current_monitor().ok().flatten())
         .or_else(|| window.primary_monitor().ok().flatten())
 }
 

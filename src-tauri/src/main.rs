@@ -18,6 +18,7 @@ mod photos;
 mod pocket;
 mod preview;
 mod qr;
+mod remote_config;
 mod search;
 mod secrets;
 mod sequence;
@@ -28,6 +29,7 @@ mod storage;
 mod sync;
 mod tray;
 mod updates;
+mod usage;
 mod window;
 
 use commands::{
@@ -39,8 +41,8 @@ use commands::{
     get_diagnostics, get_image_qr, get_image_text, get_pinned_clips, get_recent_clips,
     get_settings, get_storage_usage, get_update_status, hide_quickbar, import_favorites,
     install_update, list_old_backups, migrate_data_location, move_pinned,
-    open_accessibility_settings, open_folder, open_log_folder, open_url, paste_clip, paste_clips,
-    reorder_pinned, restart_app, reveal_in_folder, search_clips, set_clip_label,
+    open_accessibility_settings, open_folder, open_licenses, open_log_folder, open_url, paste_clip,
+    paste_clips, reorder_pinned, restart_app, reveal_in_folder, search_clips, set_clip_label,
     set_quickbar_panel, show_quickbar, toggle_pin, undo_delete_clip, update_clip_content,
     update_settings,
 };
@@ -75,6 +77,7 @@ pub struct AppState {
     pub quickbar_foreground_window: window::ForegroundWindowStore,
     pub quickbar_panel: window::QuickBarPanelStore,
     pub link_rules: Mutex<Arc<links::LinkRules>>,
+    remote_config: Mutex<remote_config::RemoteConfig>,
 }
 
 fn initialize_storage_core(
@@ -275,6 +278,15 @@ fn spawn_fatal_alert(app: &tauri::AppHandle, message: String) {
 fn main() {
     diagnostics::install_panic_hook();
 
+    #[cfg(target_os = "linux")]
+    if !matches!(
+        std::env::var("XDG_SESSION_TYPE").as_deref(),
+        Ok("x11" | "wayland")
+    ) {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        std::env::set_var("XDG_SESSION_TYPE", if wayland { "wayland" } else { "x11" });
+    }
+
     #[cfg(target_os = "macos")]
     match identity::relaunch_from_renamed_bundle() {
         Ok(true) => return,
@@ -417,15 +429,20 @@ fn main() {
                 quickbar_foreground_window: quickbar_foreground_window.clone(),
                 quickbar_panel: quickbar_panel.clone(),
                 link_rules: Mutex::new(Arc::new(links::load(app.handle()))),
+                remote_config: Mutex::new(remote_config::load(app.handle())),
             });
+
+            if let Err(e) = usage::start(app.handle()) {
+                log::warn!("Could not start usage statistics: {e}");
+            }
 
             if let Err(e) = window::setup_windows(app.handle()) {
                 log::error!("Failed to set up QuickBar windows: {}", e);
             }
 
             if settings.enable_autostart {
-                if let Err(e) = autostart::migrate_legacy_autostart(app.handle(), identity_migrated) {
-                    log::error!("Failed to migrate the legacy autostart entry: {e}");
+                if let Err(e) = autostart::initialize_autostart(app.handle(), identity_migrated) {
+                    log::error!("Failed to initialize autostart: {e}");
                 }
             }
 
@@ -526,6 +543,7 @@ fn main() {
             batch_delete_clips,
             get_settings,
             update_settings,
+            usage::record_usage,
             check_clipboard_permission,
             check_accessibility_permission,
             open_accessibility_settings,
@@ -568,6 +586,8 @@ fn main() {
             window::sequence_pointer_inside,
             window::set_window_held,
             window::set_quickbar_keep_open,
+            window::placement::start_quickbar_drag,
+            window::placement::reset_quickbar_position,
             window::quickbar_target_name,
             window::request_quickbar_focus,
             window::set_quickbar_search_focus,
@@ -608,6 +628,8 @@ fn main() {
             storage::ecopaste::import_ecopaste,
             storage::ecopaste::stop_ecopaste_import,
             get_diagnostics,
+            commands::open_feedback_email,
+            open_licenses,
             open_log_folder,
             disable_global_shortcut,
             enable_global_shortcut,
@@ -633,9 +655,11 @@ fn main() {
                     state.sync.shutdown();
                 }
             }
-            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
-                if app.try_state::<RecoveringStorage>().is_some() {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+                if code.is_none() && app.try_state::<RecoveringStorage>().is_some() {
                     api.prevent_exit();
+                } else if let Some(bar) = app.get_webview_window(window::QUICKBAR_WINDOW_LABEL) {
+                    window::placement::remember_drag(&bar);
                 }
             }
         });

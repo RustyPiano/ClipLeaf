@@ -1,6 +1,6 @@
 use super::*;
 use crate::storage::test_support::{memory, test_item};
-use crate::sync::clipboard::Conditions;
+use crate::sync::clipboard::{Conditions, Recopy};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::time::timeout;
 
@@ -12,12 +12,14 @@ struct Mock {
     sequence: AtomicU64,
     text: Mutex<Vec<u8>>,
     failures: Mutex<Vec<String>>,
+    refreshed: tokio::sync::Notify,
     writing: Mutex<Option<WriteGate>>,
     offsets: Mutex<Vec<u64>>,
     hold: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Host for Mock {
+    fn usage(&self, _: crate::usage::Metric) {}
     fn settings(&self) -> Settings {
         Settings::default()
     }
@@ -35,21 +37,23 @@ impl Host for Mock {
         self.offsets.lock().unwrap().push(offset);
         let hold = self.hold.lock().unwrap().take();
         if let Some(rx) = hold {
-            let _ = rx.recv_timeout(Duration::from_secs(5));
+            rx.recv().unwrap();
         }
     }
-    fn refresh(&self, _: usize, _: Vec<String>) {}
+    fn refresh(&self, _: usize, _: Vec<String>) {
+        self.refreshed.notify_one();
+    }
     fn status(&self, _: SyncStatus) {}
     fn paired(&self, result: Finished) {
         if let Finished::Failure { error } = result {
             self.failures.lock().unwrap().push(error);
         }
     }
-    fn install(&self, item: ClipItem, job: &Install) -> Result<(), String> {
+    fn install(&self, item: &ClipItem, job: &Install) -> Result<bool, String> {
         let writing = self.writing.lock().unwrap().take();
         if let Some((started, hold)) = writing {
             let _ = started.send(());
-            hold.recv_timeout(Duration::from_secs(4)).unwrap();
+            hold.recv().unwrap();
         }
         let conditions = Conditions {
             origin: (job.peer.device.clone(), job.seq),
@@ -62,7 +66,7 @@ impl Host for Mock {
             sequence: self.sequence(),
         };
         self.tracker.install(
-            &item,
+            item,
             job.question,
             job.age,
             job.answered,
@@ -117,11 +121,12 @@ impl Node {
             sequence: AtomicU64::new(1),
             text: Mutex::new(vec![]),
             failures: Default::default(),
+            refreshed: Default::default(),
             writing: Default::default(),
             offsets: Default::default(),
             hold: Default::default(),
         });
-        let (mut engine, requests) = Engine::new(db.clone(), host.clone(), "test".into());
+        let (mut engine, requests) = Engine::new(db.clone(), host.clone(), "test".into(), true);
         engine.local = Some((endpoint, vec![]));
         engine.me = device;
         let (commands, rx) = mpsc::unbounded_channel();
@@ -148,7 +153,24 @@ impl Node {
     }
 
     fn group(&self, g: &Group, joining: bool) {
-        self.db.lock().unwrap().save_group(g, joining).unwrap();
+        let mut db = self.db.lock().unwrap();
+        db.save_group(g, joining).unwrap();
+        db.set_sync_clipboard(false, true).unwrap();
+    }
+
+    fn remember_history_start(&self, peer: &Node) {
+        let since = peer
+            .db
+            .lock()
+            .unwrap()
+            .sync_options()
+            .unwrap()
+            .history_since;
+        self.db
+            .lock()
+            .unwrap()
+            .save_peer_have(&peer.identity.device, &Have::new(), false, since)
+            .unwrap();
     }
 
     fn copy(&self, text: &str) {
@@ -164,6 +186,27 @@ impl Node {
         self.host
             .tracker
             .saved(seq, item.id.clone(), db.captured_stamp(&item.id).unwrap());
+    }
+
+    fn recopy(&self, id: &str) {
+        let db = self.db.lock().unwrap();
+        let item = db.get_by_id(id).unwrap().unwrap();
+        let seq = self.host.sequence.fetch_add(1, Ordering::SeqCst) + 1;
+        let now = self.host.now();
+        let hash = crate::storage::hash_bytes(&item.content);
+        *self.host.text.lock().unwrap() = item.content;
+        self.host.tracker.observe(Some(seq), now, now);
+        self.host.tracker.self_write(Some(seq));
+        let copy = Recopy {
+            time: now,
+            hash,
+            html: item.html,
+            plain: false,
+        };
+        self.host
+            .tracker
+            .recopy(&db, id, copy, Some(seq), || self.host.sequence())
+            .unwrap();
     }
 
     fn count(&self) -> usize {
@@ -198,21 +241,26 @@ impl Node {
     }
 
     async fn choices(&self, share: bool) {
+        self.options(true, true, share).await;
+    }
+
+    async fn options(&self, clipboard: bool, history: bool, favorites: bool) {
         let (reply, rx) = oneshot::channel();
         self.commands
-            .send(Command::Choices(true, share, reply))
+            .send(Command::Choices(clipboard, history, favorites, reply))
             .unwrap();
         rx.await.unwrap().unwrap();
     }
 
     async fn confirmed(&self, author: String) -> bool {
         self.inspect(move |e| {
-            e.peers.values().all(|s| {
-                s.remote
-                    .as_ref()
-                    .and_then(|h| h.get(&author))
-                    .is_some_and(|r| r.contains(2))
-            })
+            !e.peers.is_empty()
+                && e.peers.values().all(|s| {
+                    s.remote
+                        .as_ref()
+                        .and_then(|h| h.get(&author))
+                        .is_some_and(|r| r.contains(2))
+                })
         })
         .await
     }
@@ -248,21 +296,20 @@ fn roster(nodes: &[&Node]) -> Group {
 
 #[tokio::test]
 async fn pair_both_directions_favorite_choices_and_leave() {
+    let mut a = Node::new("A").await;
+    let mut b = Node::new("B").await;
+    a.connect(&[&b]);
+    b.connect(&[&a]);
+    a.db.lock()
+        .unwrap()
+        .create_pinned_text("private-a", None)
+        .unwrap();
+    b.db.lock()
+        .unwrap()
+        .create_pinned_text("private-b", None)
+        .unwrap();
+    let (left, right) = pairing::tests::loopback_pair(a.identity.clone(), b.identity.clone()).await;
     timeout(Duration::from_secs(10), async {
-        let mut a = Node::new("A").await;
-        let mut b = Node::new("B").await;
-        a.connect(&[&b]);
-        b.connect(&[&a]);
-        a.db.lock()
-            .unwrap()
-            .create_pinned_text("private-a", None)
-            .unwrap();
-        b.db.lock()
-            .unwrap()
-            .create_pinned_text("private-b", None)
-            .unwrap();
-        let (left, right) =
-            pairing::tests::loopback_pair(a.identity.clone(), b.identity.clone()).await;
         a.engine.as_mut().unwrap().paired(left, true).await.unwrap();
         b.engine
             .as_mut()
@@ -274,6 +321,12 @@ async fn pair_both_directions_favorite_choices_and_leave() {
         b.start();
         a.ready(1).await;
         b.ready(1).await;
+        for node in [&a, &b] {
+            assert_eq!(
+                node.db.lock().unwrap().sync_options().unwrap(),
+                SyncOptions::default()
+            );
+        }
         let local = a.inspect(|e| e.status().unwrap().device.id).await;
         let remote = b
             .inspect(|e| e.status().unwrap().devices[0].id.clone())
@@ -284,10 +337,12 @@ async fn pair_both_directions_favorite_choices_and_leave() {
             a.choices(x).await;
             b.choices(y).await;
             while !a
-                .inspect(move |e| e.peers.values().all(|p| p.favorites == y))
+                .inspect(move |e| e.peers.len() == 1 && e.peers.values().all(|p| p.favorites == y))
                 .await
                 || !b
-                    .inspect(move |e| e.peers.values().all(|p| p.favorites == x))
+                    .inspect(move |e| {
+                        e.peers.len() == 1 && e.peers.values().all(|p| p.favorites == x)
+                    })
                     .await
             {
                 tokio::task::yield_now().await;
@@ -342,6 +397,44 @@ async fn removing_last_online_peer_notifies_and_stops_network() {
         rx.await.unwrap().unwrap();
         until(|| !b.db.lock().unwrap().is_paired()).await;
         assert!(a.inspect(|e| e.network.is_none()).await);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn disabling_sync_stops_network_without_losing_pairing_or_choices() {
+    timeout(Duration::from_secs(10), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.group(&group, false);
+        b.group(&group, false);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        a.engine.as_mut().unwrap().enabled = false;
+        a.start();
+        assert!(a.inspect(|e| e.network.is_none()).await);
+        let (reply, rx) = oneshot::channel();
+        a.commands.send(Command::Show(reply)).unwrap();
+        assert!(matches!(rx.await.unwrap(), Err(e) if e == "pairing_cancelled"));
+
+        a.commands.send(Command::SetEnabled(true)).unwrap();
+        b.start();
+        a.ready(1).await;
+        a.choices(false).await;
+        a.commands.send(Command::SetEnabled(false)).unwrap();
+        assert!(
+            a.inspect(|e| e.network.is_none() && e.peers.is_empty())
+                .await
+        );
+        let (reply, rx) = oneshot::channel();
+        a.commands.send(Command::Status(reply)).unwrap();
+        let status = rx.await.unwrap().unwrap();
+        assert_eq!(status.devices[0].id, b.identity.device);
+        assert!(!status.devices[0].connected);
+        assert_eq!(status.receive_to_clipboard, Some(true));
+        assert_eq!(status.sync_favorites, Some(false));
     })
     .await
     .unwrap();
@@ -442,6 +535,7 @@ async fn interrupted_image_does_not_block_text_or_confirm_the_batch() {
         let group = roster(&[&a, &b]);
         a.group(&group, false);
         b.group(&group, false);
+        a.remember_history_start(&b);
         a.connect(&[&b]);
         b.connect(&[&a]);
         a.db.lock().unwrap().insert(&shared_photo(), 100).unwrap();
@@ -481,6 +575,7 @@ async fn shared_image_retries_on_the_same_surviving_connection_before_confirming
         for node in [&a, &b, &c] {
             node.group(&group, false);
         }
+        a.remember_history_start(&c);
         let (tx, mut first) = mpsc::unbounded_channel();
         a.engine.as_mut().unwrap().requests = tx;
         let (tx, mut second) = mpsc::unbounded_channel();
@@ -515,6 +610,221 @@ async fn shared_image_retries_on_the_same_surviving_connection_before_confirming
         b.inspect(move |e| e.serve(next)).await;
         until(|| c.count() == 1).await;
         assert!(c.db.lock().unwrap().sync_have().unwrap()[other].contains(1));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn live_clipboard_keeps_local_history_without_backfill_or_shared_deletions() {
+    timeout(Duration::from_secs(10), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        for (node, history) in [(&a, false), (&b, true)] {
+            node.group(&group, false);
+            let db = node.db.lock().unwrap();
+            db.set_sync_clipboard(true, history).unwrap();
+            db.set_sync_favorites(false).unwrap();
+        }
+        a.start();
+        a.copy("offline");
+        a.flush().await;
+        b.start();
+        a.ready(1).await;
+        b.ready(1).await;
+        a.db.lock()
+            .unwrap()
+            .batch_update_pin(&["offline".into()], true, 100)
+            .unwrap();
+        a.flush().await;
+        a.copy("online");
+        until(|| b.count() > 0).await;
+        assert_eq!(*b.host.text.lock().unwrap(), b"online");
+        let received =
+            b.db.lock()
+                .unwrap()
+                .get_recent_clip_previews(1)
+                .unwrap()
+                .remove(0);
+        assert!(b
+            .db
+            .lock()
+            .unwrap()
+            .captured_stamp(&received.id)
+            .unwrap()
+            .is_none());
+        a.recopy("online");
+        until(|| b.host.sequence() == Some(3)).await;
+        assert!(a
+            .db
+            .lock()
+            .unwrap()
+            .update_text_content("online", "edited")
+            .unwrap());
+        a.db.lock().unwrap().delete("online").unwrap();
+        let favorite =
+            a.db.lock()
+                .unwrap()
+                .create_pinned_text("favorite", Some("private label".into()))
+                .unwrap();
+        a.recopy(&favorite.id);
+        until(|| b.count() >= 2).await;
+        assert_eq!(*b.host.text.lock().unwrap(), b"favorite");
+        assert_eq!(b.db.lock().unwrap().usage().unwrap().pinned, 0);
+        let photo = shared_photo();
+        a.db.lock().unwrap().insert(&photo, 100).unwrap();
+        a.recopy(&photo.id);
+        until(|| b.count() >= 3).await;
+        assert_eq!(*b.host.text.lock().unwrap(), photo.content);
+        assert!(b
+            .db
+            .lock()
+            .unwrap()
+            .get_by_id(&received.id)
+            .unwrap()
+            .is_some());
+        a.options(true, true, false).await;
+        while !b
+            .inspect(|e| e.peers.len() == 1 && e.peers.values().all(|s| s.history_since.is_some()))
+            .await
+        {
+            tokio::task::yield_now().await;
+        }
+        a.copy("after");
+        until(|| *b.host.text.lock().unwrap() == b"after").await;
+        assert_eq!(b.count(), 4);
+        assert_eq!(
+            b.db.lock()
+                .unwrap()
+                .get_by_id(&received.id)
+                .unwrap()
+                .unwrap()
+                .content,
+            b"online"
+        );
+        a.options(true, false, false).await;
+        a.db.lock().unwrap().delete("after").unwrap();
+        a.copy("next");
+        until(|| *b.host.text.lock().unwrap() == b"next" && b.count() >= 5).await;
+        assert_eq!(b.count(), 5);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn live_clipboard_skips_a_racing_local_write_and_favorites_can_sync_alone() {
+    timeout(Duration::from_secs(10), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        for node in [&mut a, &mut b] {
+            node.group(&group, false);
+            node.db
+                .lock()
+                .unwrap()
+                .set_sync_clipboard(true, false)
+                .unwrap();
+            node.start();
+        }
+        a.ready(1).await;
+        b.ready(1).await;
+        let (started, writing) = oneshot::channel();
+        let (release, hold) = std::sync::mpsc::channel();
+        *b.host.writing.lock().unwrap() = Some((started, hold));
+        a.copy("missed");
+        writing.await.unwrap();
+        b.host.sequence.fetch_add(1, Ordering::SeqCst);
+        release.send(()).unwrap();
+        while !b.inspect(|e| e.installs.is_empty()).await {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(b.count(), 0);
+        for node in [&a, &b] {
+            node.options(false, false, true).await;
+        }
+        for node in [&a, &b] {
+            while !node
+                .inspect(|e| {
+                    e.peers.len() == 1 && e.peers.values().all(|s| s.favorites && !s.clipboard)
+                })
+                .await
+            {
+                tokio::task::yield_now().await;
+            }
+        }
+        a.copy("private");
+        a.db.lock()
+            .unwrap()
+            .create_pinned_text("favorite", None)
+            .unwrap();
+        until(|| b.db.lock().unwrap().usage().unwrap().pinned == 1).await;
+        assert_eq!(b.count(), 0);
+        assert!(b.host.text.lock().unwrap().is_empty());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn recopy_shares_history_and_favorite_content_without_sharing_favorites() {
+    timeout(Duration::from_secs(10), async {
+        let mut a = Node::new("A").await;
+        let mut b = Node::new("B").await;
+        let group = roster(&[&a, &b]);
+        a.connect(&[&b]);
+        b.connect(&[&a]);
+        for node in [&mut a, &mut b] {
+            node.group(&group, false);
+            node.start();
+        }
+        for node in [&a, &b] {
+            node.ready(1).await;
+            node.choices(false).await;
+        }
+        let favorite =
+            a.db.lock()
+                .unwrap()
+                .create_pinned_text("favorite", Some("local label".into()))
+                .unwrap();
+        a.copy("history");
+        until(|| *b.host.text.lock().unwrap() == b"history").await;
+        assert_eq!(b.count(), 1);
+        a.recopy(&favorite.id);
+        until(|| *b.host.text.lock().unwrap() == b"favorite").await;
+        let remote =
+            b.db.lock()
+                .unwrap()
+                .get_recent_clip_previews(1)
+                .unwrap()
+                .remove(0);
+        assert!(!remote.is_pinned);
+        assert!(remote.label.is_none());
+        a.recopy("history");
+        until(|| *b.host.text.lock().unwrap() == b"history").await;
+        assert_eq!(b.count(), 2);
+        let offset = Duration::from_secs(1);
+        for node in [&a, &b] {
+            let mut now = node.host.time.lock().unwrap();
+            now.mono += offset;
+            now.wall += offset;
+        }
+        b.recopy(&remote.id);
+        until(|| *a.host.text.lock().unwrap() == b"favorite").await;
+        let local =
+            a.db.lock()
+                .unwrap()
+                .get_by_id(&favorite.id)
+                .unwrap()
+                .unwrap();
+        assert!(local.is_pinned);
+        assert_eq!(local.label, favorite.label);
+        assert_eq!(a.count(), 1);
     })
     .await
     .unwrap();

@@ -99,7 +99,7 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={() => onCopy(index, path)}
         >
-          <SwapLabel value={copied === index}>
+          <SwapLabel value={copied === index} instant={copied === index}>
             {#if copied === index}
               <Check class="qb-success-text h-4 w-4" />
             {:else}

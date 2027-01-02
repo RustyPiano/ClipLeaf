@@ -201,12 +201,11 @@ fn relay_index(value: &str) -> Result<usize, Error> {
         .ok_or(Error::InvalidRelay)
 }
 
-pub(crate) async fn phone_relay() -> Result<RelayUrl, String> {
-    let index = select_relay()
-        .await
-        .map_err(|e| format!("{e:?}"))?
-        .ok_or("Relay unreachable")?;
-    relay(index).map_err(|e| format!("{e:?}"))
+pub(crate) fn phone_relays() -> Result<Vec<RelayUrl>, String> {
+    std::iter::once(CLIPLEAF_RELAY)
+        .chain(0..CLIPLEAF_RELAY)
+        .map(|index| relay(index).map_err(|e| format!("{e:?}")))
+        .collect()
 }
 
 async fn select_relay() -> Result<Option<usize>, Error> {

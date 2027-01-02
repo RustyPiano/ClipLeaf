@@ -542,10 +542,9 @@
             {#if !showActions && !transfer && sending === undefined}
               <span class="row-meta">
                 <span class="at">
-                  {clock}
                   {#if item.isPinned && (clipboardStore.displayPanel !== 'pinned' || history)}
                     <span
-                      class="qb-pin-text animate-pin-pop ml-auto block w-fit"
+                      class="qb-pin-text animate-pin-pop"
                       data-pin-badge
                       data-tip={t.pinnedBadge}
                       aria-label={t.pinnedBadge}
@@ -553,6 +552,7 @@
                       <Star size={11} class="fill-current" />
                     </span>
                   {/if}
+                  {clock}
                 </span>
                 {#if slotLabel}
                   <span class="slot-hint" aria-hidden="true" data-tip={slotLabel}>
@@ -637,7 +637,7 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={takeAlternate}
         >
-          <SwapLabel value={copied}>
+          <SwapLabel value={copied} instant={copied}>
             {#if !clipboardStore.autoPaste}
               <ClipboardPaste class="h-4 w-4" />
             {:else if copied}
@@ -723,7 +723,7 @@
   .tile {
     display: grid;
     place-items: center;
-    width: 42px;
+    width: 36px;
     height: 40px;
     position: relative;
     color: var(--muted-foreground);
@@ -731,18 +731,20 @@
   }
 
   .tile {
+    width: 32px;
+    height: 32px;
     transition: opacity var(--motion-fast);
   }
   .app {
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
   }
   .tile :global(.file-badge) {
-    width: 26px;
-    height: 31px;
+    width: 24px;
+    height: 28px;
   }
   .shot {
-    width: 40px;
+    width: 32px;
     max-width: none;
     height: 32px;
     object-fit: cover;
@@ -760,22 +762,26 @@
     display: grid;
     place-items: center;
   }
-  .badge {
-    right: -3px;
-  }
   .device {
-    right: 0;
-    bottom: 0;
+    right: -4px;
+    bottom: -4px;
   }
   .device.overlay {
-    right: -2px;
-    bottom: -1px;
+    right: -8px;
+    bottom: -5px;
     border-radius: 5px;
     background: var(--qb-surface);
     color: var(--foreground);
   }
+  .clip-row[data-active='true'] .device.overlay {
+    background: var(--qb-preview-surface);
+  }
+  :global(.dark) .clip-row[data-active='true'] .device.overlay {
+    background: #303034;
+  }
   .annotated {
-    left: -2px;
+    left: -4px;
+    bottom: -4px;
     color: var(--primary-foreground);
     background: var(--primary);
     border-radius: 50%;
@@ -850,7 +856,7 @@
   }
   .summary.compact {
     gap: 11px;
-    height: 100%;
+    align-items: flex-start;
   }
   .summary.transferring {
     padding-right: 26px;
@@ -881,8 +887,6 @@
   .summary > .row-meta {
     position: relative;
     flex: none;
-    align-self: flex-start;
-    margin-top: 9px;
     min-width: 24px;
     text-align: right;
     font-size: 11.5px;
@@ -894,6 +898,12 @@
   .photo-slot {
     display: block;
     transition: opacity var(--motion-fast);
+  }
+  .at {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
   }
   .slot-hint {
     position: absolute;

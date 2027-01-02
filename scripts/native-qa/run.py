@@ -75,9 +75,9 @@ def main():
         configured = saved.get('settings', saved)
         if configured.get('customDataPath') or configured.get('custom_data_path'):
             raise RuntimeError('QA must use its default data directory; customDataPath is not allowed')
-    receiver = work / f'receiver-{work.name}.txt'
+    receiver = work / f'receiver-{work.name}.rtf'
     os.environ['CLIPLEAF_QA_RECEIVER'] = receiver.name
-    receiver.write_text('ClipLeaf native QA target\n')
+    receiver.write_text(r'{\rtf1\ansi ClipLeaf native QA target}')
     backup = work / 'clipboard.plist'
     ctl('backup', backup)
     print('Test evidence:', work, flush=True)
@@ -221,6 +221,24 @@ def main():
             wait(lambda: ctl('read-receiver', receiver.name) == ordinary,
                  'Ordinary paste did not resume after the sequence')
             results.append({'pasteSequence': True, 'ordinaryPasteRestored': True})
+
+            modifiers = [] if settings.get('pasteFormat', 'original') == 'original' else ['alt']
+            for index, sample in enumerate(('Rich Bold 789', '第一行\nRich Bold 789', 'Rich Bold 789\n')):
+                rich = f'{marker}_{index} {sample}'
+                ctl('copy-rtf', rich)
+                wait(lambda: captured(rich), 'RTF text was not captured')
+                distractor = f'{marker}_after_rtf_{index}'
+                ctl('copy', distractor)
+                wait(lambda: captured(distractor), 'RTF test distractor missing')
+                ctl('key', TARGET, 0, 'cmd')
+                open_quickbar()
+                ctl('key', TARGET, 125)
+                ctl('key', TARGET, 36, *modifiers)
+                check_dismissed()
+                wait(lambda: ctl('read-receiver', receiver.name) == rich, f'RTF text changed for {sample!r}')
+                ctl('key', TARGET, 1, 'cmd')
+                wait(lambda: ctl('check-rtf', receiver, rich).strip() == 'true', f'Bold range lost for {sample!r}')
+                results.append({'richTextPaste': True, 'sample': sample})
 
         for index in range(0 if storage_only else 4):
             paths = [work / f'文件 {index}.txt', work / f'item-{index}.txt']

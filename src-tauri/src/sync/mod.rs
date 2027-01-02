@@ -6,7 +6,7 @@ pub(crate) mod machine;
 mod net;
 mod pacing;
 mod pairing;
-pub(crate) use pairing::phone_relay;
+pub(crate) use pairing::phone_relays;
 pub mod ranges;
 mod transfer;
 mod types;
@@ -29,6 +29,10 @@ struct Desktop {
 }
 
 impl Host for Desktop {
+    fn usage(&self, metric: crate::usage::Metric) {
+        crate::usage::record(&self.app, metric);
+    }
+
     fn settings(&self) -> crate::settings::Settings {
         self.app.state::<AppState>().settings.get()
     }
@@ -55,6 +59,9 @@ impl Host for Desktop {
     }
 
     fn refresh(&self, added: usize, removed: Vec<String>) {
+        if added > 0 {
+            crate::usage::received(&self.app, added);
+        }
         let app = self.app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             if let Err(e) = app.emit(
@@ -78,13 +85,13 @@ impl Host for Desktop {
         &self.tracker
     }
 
-    fn install(&self, item: ClipItem, job: &engine::Install) -> Result<(), String> {
+    fn install(&self, item: &ClipItem, job: &engine::Install) -> Result<bool, String> {
         let state = self.app.state::<AppState>();
         let question = job.question;
         if self.sequence() != Some(question.sequence) || self.settings().capture_paused {
-            return Ok(());
+            return Ok(false);
         }
-        let prepared = crate::paste::PreparedClip::new(&item)?;
+        let prepared = crate::paste::PreparedClip::new(item)?;
         let safe = match self.tracker.known(question.sequence) {
             Some(Some(id)) => state
                 .storage
@@ -95,20 +102,21 @@ impl Host for Desktop {
                 .is_some(),
             known => crate::clipboard::current_in_history(&state, known.is_some())?,
         };
-        if state
-            .storage
-            .lock()
-            .unwrap()
-            .copied_id(&job.key, &job.peer.device, job.seq)
-            .map_err(|e| e.to_string())?
-            .as_ref()
-            != Some(&item.id)
+        if job.live.is_none()
+            && state
+                .storage
+                .lock()
+                .unwrap()
+                .copied_id(&job.key, &job.peer.device, job.seq)
+                .map_err(|e| e.to_string())?
+                .as_ref()
+                != Some(&item.id)
         {
-            return Ok(());
+            return Ok(false);
         }
         let locked = machine::locked()?;
         let Ok(_guard) = state.clipboard_use_lock.try_lock() else {
-            return Ok(());
+            return Ok(false);
         };
         let settings = self.settings();
         let conditions = Conditions {
@@ -122,7 +130,7 @@ impl Host for Desktop {
             sequence: self.sequence(),
         };
         self.tracker
-            .install(&item, question, job.age, job.answered, conditions, || {
+            .install(item, question, job.age, job.answered, conditions, || {
                 prepared.write(
                     &state.last_copied_by_us,
                     settings.takes_plain_text(),
@@ -175,7 +183,9 @@ impl Service {
             app: app.clone(),
             tracker: self.tracker.clone(),
         });
-        let (engine, requests) = Engine::new(db, host, app.config().identifier.clone());
+        let state = app.state::<AppState>();
+        let enabled = state.remote_config.lock().unwrap().features.device_sync;
+        let (engine, requests) = Engine::new(db, host, app.config().identifier.clone(), enabled);
         let (tx, rx) = mpsc::unbounded_channel();
         tauri::async_runtime::spawn(engine.run(rx, requests));
         *active = Some(tx.clone());
@@ -185,6 +195,14 @@ impl Service {
     pub fn resume(&self, app: &AppHandle, db: &Arc<Mutex<ClipStorage>>) {
         if db.lock().unwrap().is_paired() {
             self.start(app, db.clone());
+        }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        if let Some(tx) = self.commands.lock().unwrap().as_ref() {
+            if tx.send(Command::SetEnabled(enabled)).is_err() {
+                log::warn!("Sync stopped before applying the feature switch");
+            }
         }
     }
 
@@ -273,10 +291,11 @@ pub async fn join_with_code(app: AppHandle, code: String) -> Result<SyncDevice, 
 pub async fn set_sync_choices(
     app: AppHandle,
     receive_to_clipboard: bool,
+    sync_history: bool,
     sync_favorites: bool,
 ) -> Result<SyncStatus, String> {
     request(app, |reply| {
-        Command::Choices(receive_to_clipboard, sync_favorites, reply)
+        Command::Choices(receive_to_clipboard, sync_history, sync_favorites, reply)
     })
     .await
 }

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Local, NaiveDateTime};
+use jiff::{civil::DateTime, tz::TimeZone, Timestamp};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags, Row};
 use tauri::{AppHandle, Emitter, Manager};
@@ -179,16 +179,15 @@ struct Snapshot {
 }
 
 fn timestamp(raw: &str, format: Format) -> Option<f64> {
+    let raw = raw.trim();
     let time = if format == Format::Legacy {
-        NaiveDateTime::parse_from_str(raw.trim(), "%Y-%m-%d %H:%M:%S%.f")
+        TimeZone::system()
+            .to_timestamp(DateTime::strptime("%Y-%m-%d %H:%M:%S%.f", raw).ok()?)
             .ok()?
-            .and_local_timezone(Local)
-            .earliest()?
-            .fixed_offset()
     } else {
-        DateTime::parse_from_rfc3339(raw.trim()).ok()?
+        raw.parse::<Timestamp>().ok()?
     };
-    Some(time.timestamp() as f64 + f64::from(time.timestamp_subsec_nanos()) / 1_000_000_000.0)
+    Some(time.as_second() as f64 + f64::from(time.subsec_nanosecond()) / 1_000_000_000.0)
 }
 
 fn row_time(row: &Row<'_>, index: usize, format: Format) -> Option<f64> {

@@ -1,3 +1,5 @@
+import { createPointerAim } from './pointer-aim';
+
 interface HoverContext {
   displayItems: readonly { id: string }[];
   layer: string;
@@ -13,9 +15,7 @@ export function createQuickbarHover(
   select: (index: number) => void
 ) {
   let armed: { index: number; scrollTop: number | undefined } | undefined;
-  let directionX = 0;
-  let directionY = 0;
-  let lastMove = 0;
+  const aim = createPointerAim();
   let pointerX = 0;
   let pointerY = 0;
   let disarmedX = 0;
@@ -32,23 +32,24 @@ export function createQuickbarHover(
     pointerY = event.clientY;
   }
 
+  function pointerEnter(event: PointerEvent) {
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    disarm();
+  }
+
   function pointerMove(event: PointerEvent) {
     if (event.clientX === pointerX && event.clientY === pointerY) return;
-    if (event.timeStamp - lastMove > 90) {
-      directionX = 0;
-      directionY = 0;
-    }
-    lastMove = event.timeStamp;
-    directionX = directionX * 0.6 + event.clientX - pointerX;
-    directionY = directionY * 0.6 + event.clientY - pointerY;
+    const row = (event.target as HTMLElement).closest<HTMLElement>('.clip-row');
+    const list = row?.parentElement;
+    const edge = list?.getBoundingClientRect().right ?? 0;
+    const aiming = aim.reaches(event, event.clientX - pointerX, event.clientY - pointerY, edge);
     pointerX = event.clientX;
     pointerY = event.clientY;
     cancel();
     const { showPreview, blocked } = context();
     if (event.pointerType !== 'mouse' || event.buttons || blocked) return;
     if (!armed && Math.hypot(pointerX - disarmedX, pointerY - disarmedY) <= 6) return;
-    const row = (event.target as HTMLElement).closest<HTMLElement>('.clip-row');
-    const list = row?.parentElement;
     const scrollTop = list ? list.scrollTop : scrollPosition();
     armed = { index: selectedIndex(), scrollTop };
     if (!row || !list) return;
@@ -58,7 +59,7 @@ export function createQuickbarHover(
       armed = { index, scrollTop };
       select(index);
     };
-    if (showPreview && directionX > 0 && directionX >= Math.abs(directionY) * 0.3) {
+    if (showPreview && aiming) {
       hoverTimer = setTimeout(() => {
         if (list.scrollTop === scrollTop && row.matches(':hover')) choose();
       }, 140);
@@ -67,7 +68,7 @@ export function createQuickbarHover(
 
   function disarm() {
     cancel();
-    lastMove = 0;
+    aim.reset();
     armed = undefined;
     disarmedX = pointerX;
     disarmedY = pointerY;
@@ -86,5 +87,5 @@ export function createQuickbarHover(
     if (scrollPosition() !== armed?.scrollTop) disarm();
   });
 
-  return { pointerMove, pointerDown };
+  return { pointerMove, pointerDown, pointerEnter };
 }

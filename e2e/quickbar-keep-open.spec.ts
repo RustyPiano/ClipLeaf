@@ -1,22 +1,69 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 import { calls } from './tauri-mock';
 import { useQuickbarMock, editRowLabel, showTemplate, keepQuickBarOpen } from './quickbar-fixture';
 
 useQuickbarMock();
 
+async function dragHeader(region: Locator, x: number, y: number) {
+  await region.dragTo(region, {
+    sourcePosition: { x, y },
+    targetPosition: { x: x + 12, y },
+  });
+}
+
 test.describe('Keep open', () => {
   test.use({ userAgent: 'Windows NT 10.0' });
 
+  test('double-clicking empty header space restores position without dragging', async ({
+    page,
+  }) => {
+    const header = page.locator('.qb-header');
+    const search = page.getByRole('combobox');
+    const reset = 'reset_quickbar_position';
+    await search.dblclick();
+    await page.locator('.qb-filter-pill').first().dblclick();
+    await header.click({ position: { x: 100, y: 10 } });
+    expect(await calls(page, reset)).toHaveLength(0);
+
+    await header.dblclick({ position: { x: 100, y: 10 } });
+    expect(await calls(page, reset)).toHaveLength(1);
+    await expect(search).toBeFocused();
+    await keepQuickBarOpen(page);
+    await page.locator('.qb-preview header').dblclick({ position: { x: 8, y: 3 } });
+    await page.locator('.qb-filter-bar').dblclick({ position: { x: 4, y: 16 } });
+    expect(await calls(page, reset)).toHaveLength(3);
+    expect(await calls(page, 'start_quickbar_drag', 'hide_quickbar')).toEqual([]);
+    await expect(page.getByRole('button', { name: 'Unpin window' })).toBeVisible();
+  });
+
   test('pin, drag regions, unpin and action search', async ({ page }) => {
     const header = page.locator('.qb-header');
+    const filters = page.locator('.qb-filter-bar');
     const previewHeader = page.locator('.qb-preview header');
-    const drag = 'plugin:window|start_dragging';
-    await header.click({ position: { x: 24, y: 3 } });
+    const drag = 'start_quickbar_drag';
+    const search = page.getByRole('combobox');
+    for (const element of [
+      header,
+      filters,
+      previewHeader,
+      header.getByRole('button', { name: 'Settings', exact: true }),
+      header.getByRole('button', { name: 'Toggle preview' }),
+      filters.getByRole('button', { name: /^Favorites/ }),
+    ]) {
+      await expect(element).toHaveCSS('cursor', 'default');
+    }
+    await expect(search).toHaveCSS('cursor', /^(auto|text)$/);
+    await search.click();
+    await header.click({ button: 'right', position: { x: 24, y: 3 } });
     expect(await calls(page, drag)).toHaveLength(0);
-    await keepQuickBarOpen(page);
-    await header.click({ position: { x: 24, y: 3 } });
-    await previewHeader.click({ position: { x: 8, y: 3 } });
+    await dragHeader(header, 100, 10);
+    await dragHeader(previewHeader, 8, 3);
     expect(await calls(page, drag)).toHaveLength(2);
+    await expect(search).toBeFocused();
+    await keepQuickBarOpen(page);
+    await dragHeader(header, 24, 3);
+    await dragHeader(previewHeader, 8, 3);
+    expect(await calls(page, drag)).toHaveLength(4);
     const unpin = page.getByRole('button', { name: 'Unpin window' });
     await unpin.click();
     await expect(unpin).toHaveCount(0);
@@ -24,8 +71,9 @@ test.describe('Keep open', () => {
       'aria-pressed',
       'false'
     );
-    expect(await calls(page, 'hide_quickbar')).toHaveLength(0);
-    const search = page.getByRole('combobox');
+    await dragHeader(filters, 4, 16);
+    expect(await calls(page, drag)).toHaveLength(5);
+    expect(await calls(page, 'hide_quickbar', 'reset_quickbar_position')).toEqual([]);
     await search.press('Control+k');
     await expect(page.locator('#action-keepOpen')).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -201,8 +249,10 @@ test.describe('Keep open', () => {
 
 test.describe('Linux', () => {
   test.use({ userAgent: 'Linux' });
-  test('does not offer Keep open', async ({ page }) => {
+  test('allows dragging without offering Keep open', async ({ page }) => {
     await expect(page.getByRole('button', { name: 'Keep open' })).toHaveCount(0);
+    await dragHeader(page.locator('.qb-header'), 24, 3);
+    expect(await calls(page, 'start_quickbar_drag')).toHaveLength(1);
     await page.getByRole('combobox').press('Control+k');
     await expect(page.locator('#action-delete')).toBeVisible();
     await expect(page.locator('#action-keepOpen')).toHaveCount(0);

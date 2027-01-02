@@ -350,7 +350,7 @@ describe('clipboard store races', () => {
     expect(clipboardStore.recentItems.map((row) => row.id)).toEqual(['first', 'third']);
     expect(clipboardStore.undo()).toBe(true);
     expect(restored).toEqual(['second']);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await clipboardStore['listChange'];
     expect(clipboardStore.recentItems).toEqual(rows);
   });
 

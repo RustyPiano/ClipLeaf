@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { encode as encodeQrCode } from 'uqr';
-import { calls, expectFixedWindow, expectInternalScroll } from './tauri-mock';
+import { calls, expectFixedWindow, expectInternalScroll, hold } from './tauri-mock';
 import {
   useQuickbarMock,
   editRowLabel,
@@ -187,7 +187,10 @@ test('Enter submits the current query once without waiting for debounce', async 
 test('takePlain paste format makes Enter plain and ⌥Enter rich', async ({ page }) => {
   await page.evaluate(() => (window as any).__setPasteFormat('takePlain'));
   await page.evaluate(() => (window as any).emitTestEvent('settings-changed'));
-  await page.waitForTimeout(100);
+  await page.waitForFunction(async () => {
+    const path = '/clipboard.js';
+    return (await import(path)).clipboardStore.pasteFormat === 'takePlain';
+  });
   await page.getByRole('combobox').fill('plain-default');
   await page.keyboard.press('Enter');
   await expect
@@ -201,13 +204,16 @@ test('takePlain paste format makes Enter plain and ⌥Enter rich', async ({ page
 });
 
 test('closing the session cancels Enter while a search is running', async ({ page }) => {
+  const pending = await hold(page, 'search_clips');
   await page.getByRole('combobox').evaluate((input: HTMLInputElement) => {
     input.value = 'cancelled';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     for (const key of ['Enter', 'Escape'])
       input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
   });
-  await page.waitForTimeout(150);
+  await pending.waiting();
+  await pending.release();
+  await expect(page.getByRole('grid')).toHaveAttribute('aria-busy', 'false');
   const used = await calls(page, 'search_clips', 'paste_clip');
   expect(used.map((c) => c.cmd)).toEqual(['search_clips']);
   expect(used[0].args.query).toBe('cancelled');
@@ -227,11 +233,12 @@ test('large searches show a truncation notice and reset the scroller', async ({ 
 });
 
 test('IME composition does not search or paste before composition ends', async ({ page }) => {
+  await page.clock.install();
   const input = page.getByRole('combobox');
   await input.dispatchEvent('compositionstart');
   await input.fill('中');
   await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true });
-  await page.waitForTimeout(60);
+  await page.clock.runFor(60);
   expect(await calls(page, 'search_clips', 'paste_clip')).toEqual([]);
   await input.dispatchEvent('compositionend');
   await expect.poll(async () => (await calls(page, 'search_clips')).length > 0).toBe(true);
@@ -468,12 +475,14 @@ for (const layout of ['split', 'hidden', 'narrow']) {
       await page.keyboard.press('Control+p');
       const pill = page.locator('.qb-toast-pill');
       await expect(pill).toContainText('Added to Favorites');
+      const { toast, list } = await pill.evaluate((node) => ({
+        toast: node.getBoundingClientRect().toJSON(),
+        list: document.querySelector('main')!.getBoundingClientRect().toJSON(),
+      }));
       await page.screenshot({
         path: info.outputPath('quickbar-toast-' + layout + '.png'),
         animations: 'disabled',
       });
-      const toast = (await pill.boundingBox())!;
-      const list = (await page.locator('main').boundingBox())!;
 
       expect(Math.abs(toast.x + toast.width / 2 - list.x - list.width / 2)).toBeLessThan(1);
       expect(toast.y).toBeGreaterThan(list.y + list.height / 2);
@@ -484,18 +493,23 @@ for (const layout of ['split', 'hidden', 'narrow']) {
 }
 
 test('one tooltip follows neighboring buttons and leaves on press', async ({ page }) => {
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 1000);
   const tip = page.locator('.tip');
   const settings = page.getByRole('button', { name: 'Settings', exact: true });
   const toggle = page.getByRole('button', { name: 'Toggle preview', exact: true });
   await page.locator('aside footer [data-tip-clipped]').last().hover();
-  await page.waitForTimeout(700);
+  await page.clock.runFor(700);
   await expect(tip).toBeHidden();
   await settings.hover();
   await expect(tip).toBeHidden();
+  await page.clock.runFor(700);
   await expect(tip).toBeVisible();
   await expect(tip.locator('span')).toHaveText('Settings');
   await expect(tip.locator('kbd')).toHaveText(/^(Ctrl\+|⌘),$/);
   await toggle.hover();
+  await page.clock.runFor(32);
   expect(await tip.locator('span').innerText()).toBe('Toggle preview');
   const box = (await tip.boundingBox())!;
   const anchor = (await toggle.boundingBox())!;
@@ -763,13 +777,13 @@ test('QuickBar actions keep 16px icons when labels collapse', async ({ page }) =
 
 test('10000 loaded results keep the DOM bounded', async ({ page }) => {
   await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     const item = clipboardStore.recentItems[0];
     clipboardStore.recentItems = Array.from({ length: 10000 }, (_, index) => ({
       ...item,
       id: `scale-${index}`,
-      timestamp: item.timestamp - index * 3600,
+      timestamp: item.timestamp - index * 14400,
     }));
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
@@ -781,8 +795,12 @@ test('10000 loaded results keep the DOM bounded', async ({ page }) => {
     node.scrollTop = node.scrollHeight / 2;
     return node.scrollHeight;
   });
-  await expect(grid.locator('.day').first()).toBeInViewport();
   await expect(grid.locator('#clip-item-scale-0')).toHaveCount(0);
+  const day = grid.locator('.day').first();
+  const top = (await grid.boundingBox())!.y;
+  expect((await day.boundingBox())!.y).toBe(top);
+  expect((await grid.locator('.day-backdrop').boundingBox())!.y).toBe(top);
+  await expect(grid.locator('.day').last()).toHaveCSS('background', /none/);
   expect(await grid.evaluate((node) => node.scrollHeight)).toBe(height);
   expect(await grid.getByRole('row').count()).toBeLessThan(20);
 });
@@ -1416,7 +1434,7 @@ test('opening a link requests the stored record by id, including a partial previ
   page,
 }) => {
   await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore: store } = await import(path);
     store.recentItems = [
       {
@@ -1465,11 +1483,16 @@ test('switching panels searches within favorites before truncating results', asy
 });
 
 test('deletion during page load permits a new page request', async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+  const read = await hold(page, 'get_recent_clips');
+  const pending = await page.evaluateHandle(async () => {
+    const path = '/clipboard.js';
     const { clipboardStore: store } = await import(path);
-    const fetch = store.loadMoreRecent();
-    await store.deleteItem('clip-3');
+    return { store, fetch: store.loadMoreRecent() };
+  });
+  await read.waiting();
+  await pending.evaluate(({ store }) => store.deleteItem('clip-3'));
+  await read.release();
+  const result = await pending.evaluate(async ({ store, fetch }) => {
     await fetch;
     await store.loadMoreRecent();
     return [store.isLoadingMore, store.recentItems.length];
@@ -1606,10 +1629,23 @@ test('row content preserves full width before and during hover', async ({ page }
   const content = row.locator('[role=gridcell]').nth(1);
   const rowWidth = await row.evaluate((node) => node.clientWidth);
   const before = await content.evaluate((node) => node.clientWidth);
-  expect(before).toBe(rowWidth - 9 - 42 - 11 - 11);
+  expect(before).toBe(rowWidth - 9 - 36 - 11 - 11);
   await row.hover();
   expect(await content.evaluate((node) => node.clientWidth)).toBe(before);
   await expect(row.locator('.row-actions')).toHaveCount(0);
+});
+
+test('row times line up with the first line of the title', async ({ page }) => {
+  for (const [id, title] of [
+    ['clip-0', '.two'],
+    ['clip-1', '.line'],
+    ['clip-7', '.truncate'],
+  ]) {
+    const row = page.locator('#clip-item-' + id);
+    const top = (await row.locator(title).first().boundingBox())!.y;
+    const time = (await row.locator('.at').boundingBox())!.y;
+    expect(Math.abs(time - top)).toBeLessThanOrEqual(1);
+  }
 });
 
 test('file rows show basenames with +N badge and Windows paths split correctly', async ({
@@ -1799,6 +1835,29 @@ test('moving the highlight across a scrolled list keeps rows in place', async ({
   }
 });
 
+test('opening under a stationary pointer keeps the first row selected until the mouse moves', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const row = page.locator('#clip-item-clip-3');
+  const bounds = (await row.boundingBox())!;
+  const x = Math.round(bounds.x + bounds.width / 2);
+  const y = Math.round(bounds.y + bounds.height / 2);
+  await page.locator('.quickbar-panel').dispatchEvent('pointerenter', {
+    pointerType: 'mouse',
+    clientX: x,
+    clientY: y,
+  });
+  await page.mouse.move(x, y);
+  await page.clock.runFor(180);
+  const active = page.locator('[data-active=true]');
+  await expect(active).toHaveId('clip-item-clip-0');
+  await page.keyboard.press('ArrowDown');
+  await expect(active).toHaveId('clip-item-clip-1');
+  await page.mouse.move(x - 12, y);
+  await expect(active).toHaveId('clip-item-clip-3');
+});
+
 test('keyboard selection survives stationary pointer events until the mouse moves', async ({
   page,
 }) => {
@@ -1848,6 +1907,64 @@ for (const [dwell, expected] of [
     await page.mouse.down();
     await page.mouse.up();
     await expect.poll(async () => (await calls(page, 'paste_clip'))[0]?.args.id).toBe(expected);
+  });
+}
+
+test('hover follows a downward stroke that drifts toward the preview', async ({ page }) => {
+  const first = (await page.locator('#clip-item-clip-0').boundingBox())!;
+  await page.mouse.move(first.x + 80, first.y + 10);
+  await page.mouse.move(first.x + 80, first.y + 20);
+  await page.mouse.move(first.x + 160, first.y + 220, { steps: 40 });
+  const row = page.locator('.clip-row:hover');
+  await expect(row).not.toHaveId('clip-item-clip-0');
+  await expect(row).toHaveAttribute('data-active', 'true', { timeout: 100 });
+});
+
+test('Escape hides at once and later keys leave the list alone', async ({ page }) => {
+  const animated = await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      const result = invoke(cmd, args);
+      if (cmd === 'hide_quickbar') await new Promise<void>((resolve) => (w.hidden = resolve));
+      return result;
+    };
+    const press = (key: string, ctrlKey = false) =>
+      document
+        .querySelector('#quickbar-search')!
+        .dispatchEvent(
+          new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true })
+        );
+    press('Escape');
+    press('Backspace', true);
+    press('Enter');
+    return document.querySelector('.quickbar-panel')!.getAnimations().length;
+  });
+  expect(animated).toBe(0);
+  await expect.poll(() => calls(page, 'hide_quickbar')).toHaveLength(1);
+  expect(await calls(page, 'delete_clip', 'paste_clip')).toEqual([]);
+  await page.evaluate(() => (window as any).hidden());
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#clip-item-clip-1')).toHaveAttribute('data-active', 'true');
+});
+
+for (const from of [60, 176, 330]) {
+  test(`moving from ${from} px to any preview button keeps the clip`, async ({ page }) => {
+    const active = page.locator('.clip-row[data-active=true]');
+    const row = (await page.locator('#clip-item-clip-0').boundingBox())!;
+    const y = row.y + row.height / 2;
+    const buttons = page.locator('.qb-body > aside').locator('.qb-takebar button:visible');
+    for (const button of await buttons.all()) {
+      const box = (await button.boundingBox())!;
+      for (const steps of [12, 50]) {
+        await page.mouse.move(from, y - 8);
+        await page.mouse.move(from, y);
+        await expect(active).toHaveId('clip-item-clip-0');
+        await page.waitForTimeout(100);
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps });
+        await expect(active).toHaveId('clip-item-clip-0');
+      }
+    }
   });
 }
 
@@ -1936,6 +2053,55 @@ test('context menu opens the selected link in a narrow preview and restores the 
   expect(await calls(page, 'paste_clip', 'hide_quickbar')).toEqual([]);
 });
 
+test('beta invitations respect rollout and stay dismissed across restarts', async ({ page }) => {
+  const invite = (id: string, rollout: number) =>
+    page.evaluate(
+      ({ id, rollout }) => {
+        const announcement = {
+          id,
+          rollout,
+          action: 'viewBeta',
+          title: { en: 'Try the beta', 'zh-CN': '试用测试版' },
+        };
+        (window as any).emitTestEvent('update-status', {
+          config: {
+            announcements: [announcement],
+            features: { phoneLink: true, deviceSync: true },
+          },
+        });
+      },
+      { id, rollout }
+    );
+
+  const button = page.getByRole('button', { name: 'Try the beta' });
+  await page.evaluate(() => localStorage.setItem('announcement-group', '20'));
+  await invite('first', 20);
+  await expect(button).toHaveCount(0);
+  const events = async () =>
+    (await calls(page, 'record_usage'))
+      .filter(({ args }) => args.id === 'first')
+      .map(({ args }) => args.event);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
+  await invite('first', 21);
+  await expect(button).toHaveCount(0);
+  expect(await events()).toEqual([]);
+  await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
+  await expect.poll(events).toEqual(['noticeShown']);
+  await button.click();
+  expect(await calls(page, 'open_url', 'install_update')).toEqual([
+    { cmd: 'open_url', args: { url: 'https://github.com/RustyPiano/ClipLeaf/releases' } },
+  ]);
+  await button.locator('..').getByRole('button', { name: 'Close' }).click();
+  await expect(button).toHaveCount(0);
+  expect(await events()).toEqual(['noticeShown', 'noticeClicked', 'noticeDismissed']);
+  await page.reload();
+  await expect(page.getByRole('grid')).toBeVisible();
+  await invite('first', 100);
+  await expect(button).toHaveCount(0);
+  await invite('next', 100);
+  await expect(button).toBeVisible();
+});
+
 test('release highlights can be dismissed and restart supersedes the available badge', async ({
   page,
 }) => {
@@ -1993,8 +2159,9 @@ test('What’s new opens each feature from the dialog and from About', async ({ 
   const title = page.locator('.settings-sheet h2');
   const about = async () => {
     await page.evaluate(() => (window as any).emitTestEvent('settings-open-tab', 'about'));
-    await page.locator('.settings-sheet').getByRole('button', { name: 'What’s new' }).click();
-    const panel = page.locator('.settings-sheet .panel');
+    const toggle = page.locator('.settings-sheet').getByRole('button', { name: 'What’s new' });
+    await toggle.click();
+    const panel = page.locator('#' + (await toggle.getAttribute('aria-controls')));
     await panel.evaluate((node) =>
       Promise.all(node.getAnimations().map((animation) => animation.finished))
     );
@@ -2128,7 +2295,8 @@ test('filter waits for Enter, and Escape clears a filter with a single history l
   const before = await calls(page, 'get_recent_clips', 'get_pinned_clips');
   await page.keyboard.press('Escape');
   await expect(page.locator('#clip-item-clip-0')).toBeVisible();
-  expect(await calls(page, 'get_recent_clips', 'get_pinned_clips')).toHaveLength(before.length + 2);
+  const after = await calls(page, 'get_recent_clips', 'get_pinned_clips');
+  expect(after.slice(before.length).map((call) => call.cmd)).toEqual(['get_recent_clips']);
 });
 
 test('clearing a search waits for history under the current filter before pasting', async ({
@@ -2448,6 +2616,7 @@ test('merged text starts at the first character', async ({ page }) => {
 test('moving through a menu while it opens or closes keeps the window in place', async ({
   page,
 }) => {
+  await page.clock.install();
   await page.setViewportSize({ width: 510, height: 480 });
   const panel = page.locator('.quickbar-panel');
   await page.evaluate(() => {
@@ -2468,7 +2637,9 @@ test('moving through a menu while it opens or closes keeps the window in place',
   await page.mouse.move(entry.x + 60, entry.y + 12);
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-hidden'));
   await expect(page.locator('[data-actions-menu]')).toHaveCount(0);
-  await page.waitForTimeout(200);
+  await page.clock.runFor(200);
+  expect(await page.evaluate(() => (window as any).shift)).toBe(0);
+  expect(await panel.evaluate((element) => element.scrollLeft)).toBe(0);
 });
 
 test('arrow keys pressed before results arrive move the item that Enter takes', async ({
@@ -2476,19 +2647,27 @@ test('arrow keys pressed before results arrive move the item that Enter takes', 
 }) => {
   const search = page.locator('#quickbar-search');
   const pasted = async () => (await calls(page, 'paste_clip')).map((call) => call.args.id);
-  await page.keyboard.type('many');
+  const first = await hold(page, 'search_clips');
+  await search.fill('many');
+  await first.waiting();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
+  expect(await pasted()).toEqual([]);
+  await first.release();
   await expect.poll(pasted).toEqual(['clip-2']);
 
   await page.evaluate(() => (window as any).emitTestEvent('quickbar-opened'));
   await expect(search).toBeFocused();
   await expect(page.locator('#clipboard-results')).toHaveAttribute('aria-busy', 'false');
   await search.fill('');
-  await page.keyboard.type('many');
+  const second = await hold(page, 'search_clips');
+  await search.fill('many');
+  await second.waiting();
   await page.keyboard.press('Enter');
   await page.keyboard.press('ArrowDown');
+  expect(await pasted()).toEqual(['clip-2']);
+  await second.release();
   await expect.poll(pasted).toEqual(['clip-2', 'clip-0']);
 });
 

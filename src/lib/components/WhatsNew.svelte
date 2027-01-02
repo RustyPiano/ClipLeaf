@@ -131,6 +131,7 @@
       {/if}
     </div>
   {/if}
+  <p class="mt-4 text-xs leading-relaxed text-muted-foreground">{labels.usageStats}</p>
 {/snippet}
 
 {#snippet footer()}
@@ -173,11 +174,11 @@
   <Disclosure
     label={labels.whatsNew}
     {highlight}
-    class="rounded-xl border border-border bg-card text-card-foreground"
-    buttonClass="px-4 py-3.5 text-sm font-medium sm:px-5"
+    class="border-t border-border"
+    buttonClass="py-4 text-sm font-medium"
   >
-    <div class="border-t border-border px-4 pb-4 sm:px-5">
-      <div class="my-4">{@render features()}</div>
+    <div class="pb-2">
+      <div class="mb-4">{@render features()}</div>
       {@render footer()}
     </div>
   </Disclosure>

@@ -433,7 +433,9 @@ test.describe('split paste', () => {
     );
     await page.screenshot({ path: info.outputPath('split-narrow-390.png') });
     const reader = region.locator('.reader');
+    await expect.poll(() => reader.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
     await reader.hover();
+    await reader.evaluate(() => new Promise(requestAnimationFrame));
     await page.mouse.wheel(160, 0);
     await expect.poll(() => reader.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
   });

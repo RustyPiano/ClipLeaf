@@ -23,6 +23,7 @@
   import Radio from '$lib/components/ui/Radio.svelte';
   import Swap from '$lib/components/ui/Swap.svelte';
   import SwapLabel from '$lib/components/ui/SwapLabel.svelte';
+  import WebLink from './WebLink.svelte';
   import {
     AlertCircle,
     Check,
@@ -40,6 +41,7 @@
   import { confirmStore } from '$lib/stores/confirm.svelte';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { formatBytes } from '$lib/utils/format-bytes';
+  import { websiteUrl } from '$lib/utils/website';
   import { RequestSequencer } from '$lib/utils/request-sequencer';
   import type {
     HighlightSetting,
@@ -744,9 +746,10 @@
       {t.favoritesBackup}
     </h3>
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <p class="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
-        {t.favoritesBackupDesc}
-      </p>
+      <div class="min-w-0 flex-1">
+        <p class="text-xs leading-relaxed text-muted-foreground">{t.favoritesBackupDesc}</p>
+        <WebLink label={labels.backupGuide} url={websiteUrl('backup/')} {highlight} icon />
+      </div>
       <div class="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"

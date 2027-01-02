@@ -125,6 +125,7 @@ test.describe('remote files', () => {
   });
 
   test('fast downloads do not display progress', async ({ page }) => {
+    await page.clock.install();
     await page.evaluate(() => {
       const w = window as any;
       w.fastFiles = true;
@@ -141,7 +142,7 @@ test.describe('remote files', () => {
     });
     await page.keyboard.press('Enter');
     await expect.poll(() => calls(page, 'paste_clip')).toHaveLength(1);
-    await page.waitForTimeout(350);
+    await page.clock.runFor(350);
     expect(await page.evaluate(() => (window as any).progressShown)).toBe(false);
   });
 
@@ -280,7 +281,7 @@ test('remote clips show the computer in the list and keep the source filter in t
   page,
 }) => {
   await page.evaluate(async () => {
-    const path = '/src/lib/stores/clipboard.svelte.ts';
+    const path = '/clipboard.js';
     const { clipboardStore } = await import(path);
     const w = window as any;
     w.syncStatus.devices = [w.peer];

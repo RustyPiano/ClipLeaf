@@ -7,14 +7,17 @@ useTauriMock('main', () => {
   const params = new URLSearchParams(location.search);
   w.accessibility = params.get('permission') ?? 'full';
   w.autoPaste = true;
+  w.enableAutostart = false;
   const sample = params.get('sample') ?? 'sample';
   return async (cmd: string, args: any) => {
     if (cmd === 'get_settings')
       return {
         autoPaste: w.autoPaste,
+        enableAutostart: w.enableAutostart,
         autoCheckUpdates: true,
+        shareUsageStats: true,
         ignoredApps: [],
-        maxHistoryItems: 100,
+        maxHistoryItems: 5000,
         capturePaused: false,
         pasteFormat: 'original',
         locale: 'en',
@@ -34,6 +37,8 @@ useTauriMock('main', () => {
     if (cmd === 'shortcut_failures')
       return location.search.includes('shortcut=failed') ? ['globalShortcut'] : [];
     if (cmd === 'complete_onboarding') {
+      if (w.failAutostart && args.enableAutostart) throw new Error('Launch at startup failed');
+      w.enableAutostart = args.enableAutostart ?? w.enableAutostart;
       w.onboardingCompleted = true;
       w.autoPaste = args.autoPaste;
       return null;
@@ -72,14 +77,35 @@ test('first launch shows the welcome page until the user starts', async ({ page 
   await expect(welcome).toBeVisible();
   const start = welcome.getByRole('button', { name: 'Get started', exact: true });
   await expect(start).toBeFocused();
+  await expect(welcome.getByRole('checkbox', { name: 'Launch at startup' })).toBeChecked();
+  expect(await calls(page, 'complete_onboarding', 'update_settings')).toEqual([]);
   await expect(page.getByText('Allow auto-paste')).toHaveCount(0);
 
   await page.keyboard.press('Enter');
   await expect(welcome).toHaveCount(0);
-  expect((await calls(page, 'complete_onboarding')).length).toBe(1);
+  expect(await calls(page, 'complete_onboarding')).toEqual([
+    { cmd: 'complete_onboarding', args: { autoPaste: true, enableAutostart: true } },
+  ]);
   await expect(page.locator('#quickbar-search')).toBeFocused();
   await expect(page.getByText('Nothing copied yet')).toBeVisible();
   await expect(page.getByText('Copy some text to get started')).toBeVisible();
+});
+
+test('startup is optional and a failed registration keeps the welcome page usable', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const startup = page.getByRole('checkbox', { name: 'Launch at startup' });
+  await expect(startup).toBeChecked();
+  expect(await calls(page, 'complete_onboarding', 'update_settings')).toEqual([]);
+  await page.evaluate(() => ((window as any).failAutostart = true));
+  await page.getByRole('button', { name: 'Get started' }).click();
+  await expect.poll(() => calls(page, 'complete_onboarding')).toHaveLength(1);
+  await expect(startup).toBeChecked();
+  await startup.uncheck();
+  await page.getByRole('button', { name: 'Get started' }).click();
+  await expect(page.locator('#quickbar-search')).toBeFocused();
+  expect(await page.evaluate(() => (window as any).enableAutostart)).toBe(false);
 });
 
 test('welcome offers to change an unavailable shortcut instead of showing its keys', async ({
@@ -117,10 +143,11 @@ test.describe('macOS Accessibility', () => {
     await page.goto('/?permission=partial&pane=protectionOverride');
     const welcome = page.getByRole('region', { name: 'Try pasting with ClipLeaf' });
     await expect(welcome.getByText('Pastes only into the apps you chose')).toBeVisible();
+    await welcome.getByRole('checkbox', { name: 'Launch at startup' }).uncheck();
     await welcome.getByRole('button', { name: 'Get started' }).click();
     await expect(page.getByRole('button', { name: 'Open System Settings' })).toBeVisible();
     expect(await calls(page, 'complete_onboarding', 'open_accessibility_settings')).toEqual([
-      { cmd: 'complete_onboarding', args: { autoPaste: true } },
+      { cmd: 'complete_onboarding', args: { autoPaste: true, enableAutostart: false } },
     ]);
   });
 
@@ -129,10 +156,11 @@ test.describe('macOS Accessibility', () => {
   }) => {
     await page.goto('/?permission=missing');
     await expect(page.getByRole('button', { name: 'Enable auto-paste' })).toBeFocused();
+    await expect(page.getByRole('checkbox', { name: 'Launch at startup' })).toBeChecked();
     await page.getByRole('button', { name: 'Copy only' }).click();
     await expect(page.locator('#quickbar-search')).toBeFocused();
     expect(await calls(page, 'complete_onboarding', 'open_accessibility_settings')).toEqual([
-      { cmd: 'complete_onboarding', args: { autoPaste: false } },
+      { cmd: 'complete_onboarding', args: { autoPaste: false, enableAutostart: true } },
     ]);
     await page.evaluate(() => {
       (window as any).emitTestEvent('quickbar-opened');
@@ -206,7 +234,7 @@ test('Escape hides QuickBar without finishing the welcome page', async ({ page }
   await expect(page.getByRole('button', { name: 'Get started', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect.poll(async () => (await calls(page, 'hide_quickbar')).length).toBe(1);
-  expect(await calls(page, 'complete_onboarding')).toEqual([]);
+  expect(await calls(page, 'complete_onboarding', 'update_settings')).toEqual([]);
 });
 
 test('an available update opens About in QuickBar and Escape returns to search', async ({

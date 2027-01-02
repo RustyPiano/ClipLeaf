@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 validate_version() {
-  if ! [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-    echo "::error::版本必须为 X.Y.Z，不带 v 或前导零：$1" >&2
+  if ! [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$ ]]; then
+    echo "::error::版本必须为 X.Y.Z 或 X.Y.Z-beta.N，N 从 1 起，不带 v 或前导零：$1" >&2
     return 1
   fi
 }
@@ -12,8 +12,8 @@ require_version_not_older() {
   local candidate_parts current_parts
   validate_version "$candidate" || return 1
   validate_version "$current" || return 1
-  IFS=. read -r -a candidate_parts <<< "$candidate"
-  IFS=. read -r -a current_parts <<< "$current"
+  IFS=. read -r -a candidate_parts <<< "${candidate%%-*}"
+  IFS=. read -r -a current_parts <<< "${current%%-*}"
   for index in 0 1 2; do
     if ((candidate_parts[index] > current_parts[index])); then
       return 0
@@ -23,6 +23,11 @@ require_version_not_older() {
       return 1
     fi
   done
+  if [[ "$candidate" == *-beta.* ]] &&
+     { [[ "$current" != *-beta.* ]] || (( ${candidate##*.} < ${current##*.} )); }; then
+    echo "::error::版本不能从 $current 倒退到 $candidate" >&2
+    return 1
+  fi
 }
 
 require_unused_release_tag() {

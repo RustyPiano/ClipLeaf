@@ -1,0 +1,39 @@
+name: Report a bug
+description: Something doesn’t work or gives the wrong result
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did and what you saw. Screenshots and recordings help.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ClipLeaf version
+      description: Shown in Settings → About.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System version
+      description: For example, macOS 27.3 or Windows 11.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: In Settings → About, choose Copy diagnostics. Clipboard contents are not included.
+      render: text
+    validations:
+      required: false

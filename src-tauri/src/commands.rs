@@ -755,6 +755,7 @@ pub async fn create_pinned_clip(
     })
     .await?;
 
+    crate::usage::record(&app, crate::usage::Metric::Favorite);
     update_tray_menu(&app);
     Ok(FrontendClipItem::from_preview(preview))
 }
@@ -784,6 +785,9 @@ pub async fn batch_toggle_pin(
     .await?;
 
     crate::clipboard::emit_history_trimmed(&app, removed);
+    if changed > 0 && is_pinned {
+        crate::usage::record(&app, crate::usage::Metric::Favorite);
+    }
     update_tray_menu(&app);
     Ok(changed)
 }
@@ -940,12 +944,17 @@ pub fn restart_app(app: AppHandle) {
 }
 
 #[tauri::command]
-pub async fn complete_onboarding(app: AppHandle, auto_paste: bool) -> Result<(), String> {
+pub async fn complete_onboarding(
+    app: AppHandle,
+    auto_paste: bool,
+    enable_autostart: Option<bool>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::settings_update::complete_onboarding(
             &app,
             app.state::<AppState>().inner(),
             auto_paste,
+            enable_autostart,
         )
     })
     .await
@@ -1176,6 +1185,37 @@ pub async fn import_favorites(
 pub async fn get_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let usage = get_storage_usage(app.clone()).await?;
     crate::diagnostics::report(&app, &state.settings.get(), &usage)
+}
+
+#[tauri::command]
+pub async fn open_feedback_email(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let mut email = url::Url::parse("mailto:me@rustypiano.com").map_err(|e| e.to_string())?;
+    email.set_query(Some(if state.settings.get().locale == "zh-CN" {
+        "subject=ClipLeaf 使用反馈"
+    } else {
+        "subject=ClipLeaf feedback"
+    }));
+    app.opener()
+        .open_url(email.as_str(), None::<&str>)
+        .map_err(|e| format!("Failed to open email client: {e}"))
+}
+
+#[tauri::command]
+pub async fn open_licenses(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let path = app
+        .path()
+        .resolve(
+            "licenses/third-party.html",
+            tauri::path::BaseDirectory::Resource,
+        )
+        .map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| format!("Failed to open third-party licenses: {e}"))
 }
 
 #[tauri::command]

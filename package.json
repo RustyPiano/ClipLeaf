@@ -1,7 +1,8 @@
 {
   "name": "clipleaf",
-  "version": "2.10.1",
+  "version": "3.0.0",
   "description": "A modern clipboard manager",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "bun --bun vite",
@@ -24,6 +25,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-log": "^2.10.2",
     "lucide-svelte": "^1.0.1",
+    "marked": "^18.4.4",
     "papaparse": "5.7.1",
     "svelte": "^5.60.2",
     "uqr": "^0.1.3"

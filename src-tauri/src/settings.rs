@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_store::StoreExt;
 
 const DEFAULT_LOCALE: &str = "zh-CN";
+pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+V";
 const SETTINGS_KEY: &str = "settings";
 const SETTINGS_FILE: &str = "settings.json";
 
@@ -62,7 +63,7 @@ const LEGACY_SETTINGS_KEYS: [&str; 11] = [
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", default = "Settings::legacy_defaults")]
 #[ts(export)]
 pub struct Settings {
     pub global_shortcut: String,
@@ -91,6 +92,7 @@ pub struct Settings {
     pub capture_paused: bool,
     pub onboarding_completed: bool,
     pub auto_check_updates: bool,
+    pub share_usage_stats: bool,
     pub pocket: bool,
     pub tray_click_opens_quickbar: bool,
     pub win_v_opens_quickbar: bool,
@@ -101,23 +103,23 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            global_shortcut: "CommandOrControl+Shift+V".to_string(),
+            global_shortcut: DEFAULT_SHORTCUT.to_string(),
             auto_paste: true,
             paste_format: PASTE_FORMATS[0].to_string(),
             ignore_concealed: true,
             pinned_shortcut: None,
             previous_shortcut: None,
-            max_history_items: 100,
+            max_history_items: 5000,
             tray_labels_only: false,
             hide_tray_recent: false,
             history_retention_days: 0,
-            tray_text_length: 70,
+            tray_text_length: 40,
             max_pinned_in_tray: 5,
-            max_recent_in_tray: 20,
+            max_recent_in_tray: 5,
             custom_data_path: None,
             enable_autostart: false,
             locale: system_locale(),
-            follow_system_locale: false,
+            follow_system_locale: true,
             max_text_bytes: 2_000_000,
             max_image_dimension: 4096,
             skip_secrets: true,
@@ -125,8 +127,9 @@ impl Default for Settings {
             capture_paused: false,
             onboarding_completed: true,
             auto_check_updates: true,
+            share_usage_stats: true,
             pocket: true,
-            tray_click_opens_quickbar: false,
+            tray_click_opens_quickbar: cfg!(windows),
             win_v_opens_quickbar: false,
             clean_tracking_links: false,
             tracking_excluded_domains: Vec::new(),
@@ -135,6 +138,17 @@ impl Default for Settings {
 }
 
 impl Settings {
+    fn legacy_defaults() -> Self {
+        Self {
+            max_history_items: 100,
+            follow_system_locale: false,
+            tray_text_length: 70,
+            max_recent_in_tray: 20,
+            tray_click_opens_quickbar: false,
+            ..Self::default()
+        }
+    }
+
     pub fn validate_and_normalize(mut self) -> Result<Self, String> {
         if let Some(invalid) = self
             .tracking_excluded_domains
@@ -304,7 +318,7 @@ fn normalize_ignored_apps(apps: Vec<String>) -> Vec<String> {
 }
 
 fn settings_from_legacy_store(mut get: impl FnMut(&str) -> Option<serde_json::Value>) -> Settings {
-    let mut candidate = Settings::default();
+    let mut candidate = Settings::legacy_defaults();
 
     if let Some(v) = get("global_shortcut").and_then(|v| v.as_str().map(String::from)) {
         candidate.global_shortcut = v;
@@ -362,8 +376,6 @@ fn settings_from_store(
             .map_err(|e| format!("Failed to parse settings store: {e}")),
         None if store.is_empty() && !has_history_database => Ok(Settings {
             onboarding_completed: false,
-            follow_system_locale: true,
-            max_history_items: 5000,
             ..Settings::default()
         }),
         None => Ok(Settings {
@@ -405,6 +417,9 @@ impl SettingsManager {
             matches!(&result, Ok((settings, true)) if !settings.onboarding_completed);
         self.apply_load_result(result.map(|(settings, _)| settings))?;
         if first_launch {
+            if let Err(e) = crate::usage::mark_new_install(app) {
+                log::warn!("Failed to record new installation: {e}");
+            }
             if let Err(e) = self.save(app, &self.get()) {
                 log::error!("Failed to record the first launch: {e}");
             }
@@ -419,7 +434,9 @@ impl SettingsManager {
                 Ok(())
             }
             Err(error) => {
-                self.settings.lock().unwrap().capture_paused = true;
+                let mut settings = self.settings.lock().unwrap();
+                settings.capture_paused = true;
+                settings.share_usage_stats = false;
                 Err(error)
             }
         }
@@ -539,6 +556,7 @@ mod tests {
             .apply_load_result(Err("unreadable settings".into()))
             .is_err());
         assert!(manager.get().capture_paused);
+        assert!(!manager.get().share_usage_stats);
         assert_eq!(manager.get().ignored_apps, ["Private App"]);
         manager.apply_load_result(Ok(Settings::default())).unwrap();
         assert!(!manager.get().capture_paused);
@@ -734,6 +752,7 @@ mod tests {
     fn locale_and_paste_format_are_trimmed_and_unknown_values_handled() {
         let padded = Settings {
             locale: " en ".into(),
+            follow_system_locale: false,
             paste_format: " takePlain ".into(),
             ..Settings::default()
         };
@@ -747,6 +766,7 @@ mod tests {
 
         let loaded = Settings {
             locale: "fr-FR".into(),
+            follow_system_locale: false,
             paste_format: "unknown".into(),
             ..Settings::default()
         }
@@ -757,6 +777,7 @@ mod tests {
         for settings in [
             Settings {
                 locale: "fr-FR".into(),
+                follow_system_locale: false,
                 ..Settings::default()
             },
             Settings {
@@ -894,27 +915,22 @@ mod tests {
 
     #[test]
     fn only_a_fresh_install_starts_onboarding() {
-        assert!(
-            settings_from_store(&HashMap::new(), false)
-                .unwrap()
-                .follow_system_locale
-        );
-        assert_eq!(
-            settings_from_store(&HashMap::new(), false)
-                .unwrap()
-                .max_history_items,
-            5000
-        );
+        let fresh = settings_from_store(&HashMap::new(), false).unwrap();
+        assert!(fresh.follow_system_locale);
+        assert_eq!(fresh.max_history_items, 5000);
+        assert_eq!(fresh.history_retention_days, 0);
+        assert!(fresh.auto_paste && fresh.ignore_concealed && fresh.skip_secrets);
+        assert!(!fresh.enable_autostart);
+        assert!(fresh.auto_check_updates && fresh.share_usage_stats);
+        assert_eq!(fresh.tray_click_opens_quickbar, cfg!(windows));
+        assert_eq!(fresh.tray_text_length, 40);
+        assert_eq!((fresh.max_pinned_in_tray, fresh.max_recent_in_tray), (5, 5));
+        assert!(!fresh.onboarding_completed);
         assert_eq!(
             settings_from_store(&HashMap::new(), true)
                 .unwrap()
                 .max_history_items,
             100
-        );
-        assert!(
-            !settings_from_store(&HashMap::new(), false)
-                .unwrap()
-                .onboarding_completed
         );
         assert!(
             settings_from_store(&HashMap::new(), true)
@@ -937,6 +953,10 @@ mod tests {
         assert!(loaded.onboarding_completed);
         assert!(loaded.auto_check_updates);
         assert!(!loaded.follow_system_locale);
+        assert_eq!(loaded.max_history_items, 100);
+        assert_eq!(loaded.tray_text_length, 70);
+        assert_eq!(loaded.max_recent_in_tray, 20);
+        assert!(!loaded.tray_click_opens_quickbar);
 
         let first_run_saved = HashMap::from([(
             SETTINGS_KEY.to_string(),

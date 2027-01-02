@@ -5,7 +5,7 @@
 ## 决定
 
 - `settings.onboarding_completed` 记录是否看过欢迎页。`settings.json` 不存在或为空、默认数据目录里也没有历史数据库（`clipleaf.db` 或 `clipman.db`）时才是首次启动，取值为 `false`，并立即写入 `settings.json`，用户没点“开始使用”就退出时下次仍显示欢迎页。旧版本一直使用默认设置时不会写 `settings.json`，所以要同时看数据库；旧版本保存的设置缺少这个字段时也按已完成处理，升级用户不会看到欢迎页。`Settings::default()` 取 `true`，恢复默认设置不会重新触发引导。这个字段只由 `complete_onboarding` 修改，`update_settings` 和重置都保留现值。
-- 欢迎页叠在 QuickBar 上（`Onboarding.svelte`），页面加载后自己调用 `show_quickbar`。macOS 首次打开和授权后返回都通过[非激活面板](0014-quickbar-macos-window.md)接收键盘输入。用户点击“开始使用”或选择“仅使用复制”后完成引导。按 Esc 只隐藏窗口，下次打开仍显示欢迎页。欢迎页背后的控件设为 `inert`。“更改快捷键”在同一窗口打开快捷键录入框，返回时恢复欢迎页和开始按钮的焦点。
+- 欢迎页叠在 QuickBar 上（`Onboarding.svelte`），页面加载后自己调用 `show_quickbar`。macOS 首次打开和授权后返回都通过[非激活面板](0014-quickbar-macos-window.md)接收键盘输入。欢迎页默认勾选“开机自启动”，用户可以取消勾选。点击“开始使用”或“仅使用复制”后，ClipLeaf 才按选择设置自启动并保存引导状态。保存失败时撤销自启动变更，保留欢迎页。按 Esc 只隐藏窗口，下次打开仍显示欢迎页。欢迎页背后的控件设为 `inert`。“更改快捷键”在同一窗口打开快捷键录入框，返回时恢复欢迎页和开始按钮的焦点。
 - macOS 的欢迎页、权限提示条、“常规”页和粘贴失败弹窗共用 `request_access`。后端按系统版本选择权限名称。26 及更早为“辅助功能”，可拖入当前应用包。27.0–27.2 为“设备控制和数据访问”，可打开开关或点 + 添加。27.3 起为“系统与 App 保护覆盖”，从 + 添加后选“覆盖系统保护”。三个版本都通过 `Privacy_Accessibility` 打开系统设置。
 - 按 macOS 27.4 SDK 的 `AXUIElement.h`，用 `dlsym` 读取 `kAXTrustedCheckOptionTargetBundleIdentifier` 和 `kAXTrustedCheckTargetAllApplications`。任一常量不可用时沿用 `AXIsProcessTrusted`，申请时保持静默。两个常量可用时，[AXIsProcessTrustedWithOptions](https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions) 检查全部应用，只有主动申请时设置 `prompt = true`，让 ClipLeaf 短暂出现在“最近请求”中。升级后已有授权仍有效。
 - 全部应用检查失败时，`AXIsProcessTrusted` 为真表示部分授权，为假表示未授权。授权结果不缓存。[自动粘贴](0012-copy-and-paste.md)按目标检查。部分授权可以开始使用，设置页和提示条说明可用范围，仅复制模式不提示。
@@ -22,5 +22,5 @@
 - 界面立即显示新值。保存和重置按操作顺序执行，最后一个请求完成后采用后端返回值。保存失败时提示错误并重新读取设置。收到 `settings-changed` 后刷新，保留输入中的内容。快捷键录入后等待保存完成再恢复注册。
 - 日志使用 `tauri-plugin-log`，同时写到 stdout 和系统日志目录下的 `clipleaf.log`，单个文件上限 2 MB，保留 3 个。插件在 single-instance 之后注册，`tauri::Builder` 之前的日志不会写入文件。panic hook 在 `panic = "abort"` 终止进程前把 panic 信息和 backtrace 写进日志。前端错误只记录预定义的错误类别，原始异常可能包含剪贴板中的文本、链接和文件路径。日志不记录剪贴板内容。
 - 收藏导出先写入同目录的临时文件，写完并 `sync_all` 后再替换目标文件，磁盘写满时原有的备份不受影响。导入前校验每一项：文件列表必须是 JSON 字符串数组，图片和缩略图必须能解码，任何一项不合格整个文件都不导入。内容与已有收藏相同的跳过；与未收藏的历史记录相同时把那一行设为收藏，并补上它缺少的 HTML、缩略图和标签。
-- “关于”页的“复制诊断信息”只包含版本、系统、条目数量、数据库大小和设置摘要，不包含剪贴板内容、忽略的应用名称和数据路径。点击“反馈问题”会先复制诊断信息，再打开 GitHub 反馈页，用户自行决定是否粘贴和提交。
+- “关于”页的“复制诊断信息”只包含版本、系统、条目数量、数据库大小和设置摘要，不包含剪贴板内容、忽略的应用名称和数据路径。“反馈问题”可以发邮件或打开 GitHub 反馈页，GitHub 表单自动填好版本和诊断信息，由用户检查后提交。邮件应用打不开时，提示中显示邮箱地址。同步教程和备份教程的入口分别在“同步电脑”和“存储”页。
 - 点击返回、按 Esc 或在空搜索框按退格键退出设置。搜索框有内容时，Esc 先清空搜索。搜索定位见 [ADR 0011](0011-settings.md)。托盘选项在“常规”页展开，历史数量和内容大小在“记录”页的“容量限制”中设置。

@@ -10,8 +10,13 @@
     ExecWait '"$R8\uninstall.exe" /S _?=$R8' $R6
     ${If} ${Errors}
     ${OrIf} $R6 != 0
-      MessageBox MB_ICONSTOP|MB_OK "Could not uninstall the previous version in $R8 (exit code: $R6). Close ClipLeaf or ClipMan and run Setup again." /SD IDOK
-      Abort "Could not uninstall the previous version in $R8."
+      ${If} $LANGUAGE == 2052
+        MessageBox MB_ICONSTOP|MB_OK "无法卸载 $R8 中的旧版本（退出码：$R6）。请退出 ClipLeaf 或 ClipMan 后重新运行安装程序。" /SD IDOK
+        Abort "无法卸载 $R8 中的旧版本。"
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "Could not uninstall the previous version in $R8 (exit code: $R6). Close ClipLeaf or ClipMan and run Setup again." /SD IDOK
+        Abort "Could not uninstall the previous version in $R8."
+      ${EndIf}
     ${EndIf}
     Delete "$R8\uninstall.exe"
     RMDir "$R8"

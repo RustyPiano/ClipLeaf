@@ -286,7 +286,16 @@ html.quickbar-window body {
   --qb-status-danger-bg: color-mix(in srgb, var(--destructive) 6.5%, transparent);
 
   background: var(--qb-surface);
+}
+
+.quickbar-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  border-radius: inherit;
   box-shadow: inset 0 0 0 0.5px var(--quickbar-border);
+  pointer-events: none;
 }
 
 .dark {
@@ -821,8 +830,11 @@ html.quickbar-window body {
     }
   }
 
-  .qb-body.resizing.split .qb-preview {
+  .qb-body.resizing .qb-preview {
     width: calc(100vw - var(--list-width) - 8px);
+  }
+
+  .qb-body.resizing.split .qb-preview {
     animation: qb-fade-enter var(--motion-base) ease-out;
   }
 
@@ -943,19 +955,45 @@ html.switching-theme::view-transition-new(root) {
   }
 }
 
-@container (width < 315px) {
-  .qb-count {
-    display: none;
-  }
+.qb-body.side > .qb-hint-slot,
+:is(.qb-body.side .qb-preview, .qb-preview.temporary)
+  :is(
+    .preview-icon-btn > *,
+    .qb-action,
+    .remove,
+    .preview-expand,
+    .zoom,
+    .qb-takebar > .qb-fade-enter
+  ) {
+  opacity: 0;
+}
+
+:is(.qb-body.side .qb-preview, .qb-preview.temporary) .qb-takebar .qb-go {
+  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .qb-body > main > :is(.qb-filter-bar, #clipboard-results) {
-    transition:
-      opacity var(--motion-fast) 60ms,
-      translate var(--motion-slow) var(--qb-ease);
+  .qb-body:not(.split, .resizing) > .qb-hint-slot,
+  .qb-preview .preview-icon-btn > *,
+  .qb-preview .qb-takebar > .qb-fade-enter {
+    transition: opacity var(--motion-fast);
   }
-  .qb-body.side > main > :is(.qb-filter-bar, #clipboard-results) {
+
+  .qb-body .qb-preview :is(.qb-action, .remove, .preview-expand) {
+    transition:
+      opacity var(--motion-fast),
+      background-color var(--motion-fast),
+      color var(--motion-fast),
+      scale var(--motion-fast);
+  }
+
+  .qb-body > main > :is(.qb-header, .qb-filter-bar, #clipboard-results) {
+    transition:
+      opacity var(--motion-fast) 40ms,
+      translate var(--motion-base) var(--qb-ease);
+  }
+  .qb-body.side > main > :is(.qb-header, .qb-filter-bar, #clipboard-results) {
+    transition-duration: 60ms, var(--motion-base);
     transition-delay: 0ms;
     opacity: 0;
     translate: -22px 0;

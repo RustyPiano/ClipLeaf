@@ -67,7 +67,12 @@ pub fn report(
     settings: &crate::settings::Settings,
     usage: &crate::storage::StorageUsage,
 ) -> Result<String, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
     let log_dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    let log_dir = log_dir.strip_prefix(&home).map_or_else(
+        |_| log_dir.clone(),
+        |path| std::path::Path::new("~").join(path),
+    );
     Ok([
         format!("ClipLeaf {}", app.package_info().version),
         format!(
@@ -85,7 +90,7 @@ pub fn report(
         format!(
             "Settings: autoPaste={} pasteFormat={} maxHistoryItems={} capturePaused={} \
              ignoreConcealed={} skipSecrets={} ignoredApps={} autostart={} \
-             autoCheckUpdates={} customDataPath={}",
+             autoCheckUpdates={} shareUsageStats={} customDataPath={}",
             settings.auto_paste,
             settings.paste_format,
             settings.max_history_items,
@@ -95,6 +100,7 @@ pub fn report(
             settings.ignored_apps.len(),
             settings.enable_autostart,
             settings.auto_check_updates,
+            settings.share_usage_stats,
             settings.custom_data_path.is_some()
         ),
         format!("Log folder: {}", log_dir.display()),

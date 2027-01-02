@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { recordUsage } from '$lib/usage';
   import { themeStore } from '$lib/stores/theme.svelte';
   import { practice } from '$lib/stores/practice.svelte';
   import { trackSelectionOutput } from '$lib/stores/selection-output.svelte';
@@ -8,6 +9,7 @@
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { guide, type FeatureId } from '$lib/i18n/guide';
   import WhatsNew from './WhatsNew.svelte';
+  import Announcement from './Announcement.svelte';
   import PhoneLinkDialog from './PhoneLinkDialog.svelte';
   import { phoneLink } from '$lib/stores/phone.svelte';
   import ItemMenu from './quickbar/ItemMenu.svelte';
@@ -15,7 +17,6 @@
   import AnnotationEditor from '$lib/annotation/AnnotationEditor.svelte';
   import { flushSync, getAbortSignal, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { listen } from '@tauri-apps/api/event';
   import { clipboardStore } from '$lib/stores/clipboard.svelte';
   import { clipActions, type TemplateForm } from '$lib/stores/clip-actions.svelte';
@@ -70,7 +71,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import SettingsPage from './settings/SettingsPage.svelte';
   import SelectionPreview from './quickbar/SelectionPreview.svelte';
-  import { ArrowDownCircle, PanelRight, Pin, Settings, Smartphone, Sparkles } from 'lucide-svelte';
+  import { ArrowDownCircle, PanelRight, Pin, Settings, Smartphone, Gift } from 'lucide-svelte';
 
   const t = $derived(i18n.t);
   const onboardingOpen = $derived(!clipboardStore.onboardingCompleted && !practice.open);
@@ -129,6 +130,7 @@
   const showPreview = $derived(
     !!form || !!result || !!selectionStore.pendingSelection || previewVisible
   );
+  const previewMounted = $derived(showPreview || (!!menu && !narrow));
   const listInert = $derived(layer === 'template' || (narrow && showPreview));
   $effect(() => {
     if (listInert) return;
@@ -257,7 +259,8 @@
       if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
       resetPanel('recent');
       clipboardStore.setFilter('image');
-    } else if (phoneLink.connected || phoneLink.reconnecting) openSettings('phone');
+    } else if (!phoneLink.available || phoneLink.connected || phoneLink.reconnecting)
+      openSettings('phone');
     else {
       focusSearch();
       phoneLink.openDialog();
@@ -355,7 +358,7 @@
   let lastPreviewAt = -Infinity;
   $effect.pre(() => {
     const item = selectedItem;
-    const visible = showPreview;
+    const visible = previewMounted;
     void clipDetails.revision;
     const stale = untrack(() => clipDetails.stale);
     if (stale && (item?.id !== stale.id || multiCount || !visible)) clipDetails.stale = null;
@@ -386,6 +389,7 @@
       cached = undefined;
     }
     clipDetails.current = cached ?? null;
+    if (cached && stale?.id === id) clipDetails.stale = null;
     if (!visible && download) return;
     const textOnly = !visible && image;
     if (cached && !textOnly) return;
@@ -470,7 +474,7 @@
     void fileRefresh;
     void remoteReady;
     const signal = getAbortSignal();
-    const previewFile = showPreview && !multiCount && !result;
+    const previewFile = previewMounted && !multiCount && !result;
     const timer = setTimeout(() => void clipDetails.checkFiles(item, signal, previewFile), 80);
     return () => clearTimeout(timer);
   });
@@ -665,7 +669,8 @@
   });
 
   function previewFade(node: HTMLElement) {
-    return narrow && quickbarOpen ? fade(node, { speed: 'fast' }) : { duration: 0 };
+    if (!quickbarOpen || (showPreview && !narrow)) return { duration: 0 };
+    return fade(node, { speed: resizing ? 'base' : 'fast' });
   }
 
   function finishResize(body: HTMLElement) {
@@ -801,25 +806,78 @@
     else void useSelection('copy');
   }
 
+  let dismissFavoriteDiscard: (() => void) | undefined;
+
   function openNewPinned() {
+    dismissFavoriteDiscard?.();
+    dismissFavoriteDiscard = undefined;
     requestQuickbarFocus();
     if (clipboardStore.searchQuery) void clipboardStore.clearSearch({ resetFilter: true });
     resetPanel('pinned');
     clipboardStore.newFavoriteOpen = true;
   }
 
+  function cancelNewPinned() {
+    if (clipboardStore.newFavoriteSaving) return;
+    const { newFavoriteLabel: label, newFavoriteContent: content } = clipboardStore;
+    clipboardStore.resetNewFavoriteDraft();
+    focusSearch();
+    if (!label && !content) return;
+    dismissFavoriteDiscard = toastStore.add(
+      i18n.locale === 'zh-CN' ? '已放弃新建收藏' : 'Favorite draft discarded',
+      'info',
+      () => {
+        clipboardStore.newFavoriteLabel = label;
+        clipboardStore.newFavoriteContent = content;
+        openNewPinned();
+      },
+      () => (dismissFavoriteDiscard = undefined)
+    );
+  }
+
+  const quickbarHeader = '.qb-header, .qb-filter-bar, .qb-preview header';
+  const headerControls = 'button, input, textarea, select, a, [contenteditable], [role=menu], kbd';
+  let windowPress: PointerEvent | undefined;
+
   function handleWindowPointerDown(event: PointerEvent) {
     hover.pointerDown(event);
     const target = event.target as Element;
-    if (
-      event.button === 0 &&
-      ((!isLinux && target.closest('.settings-sheet h2, .settings-shell .search')) ||
-        (clipboardStore.keepOpen && target.closest('.qb-header, .qb-preview header'))) &&
-      !target.closest('button, input, [role=menu], kbd, span')
-    ) {
+    if (event.button !== 0 || target.closest(headerControls)) return;
+    if (target.closest(quickbarHeader)) {
       event.preventDefault();
-      void getCurrentWindow().startDragging().catch(reportError);
+      target.setPointerCapture(event.pointerId);
+      windowPress = event;
+    } else if (!isLinux && target.closest('.settings-sheet h2, .settings-shell .search')) {
+      event.preventDefault();
+      void invoke('start_quickbar_drag').catch(reportError);
     }
+  }
+
+  function handleWindowPointerMove(event: PointerEvent) {
+    if (isLinux && event.button === 0 && event.buttons === 1) {
+      handleWindowPointerDown(event);
+      return;
+    }
+    hover.pointerMove(event);
+    if (windowPress?.pointerId !== event.pointerId || !(event.buttons & 1)) return;
+    if (Math.hypot(event.clientX - windowPress.clientX, event.clientY - windowPress.clientY) <= 5)
+      return;
+    windowPress = undefined;
+    (event.target as Element).releasePointerCapture(event.pointerId);
+    void invoke('start_quickbar_drag').catch(reportError);
+  }
+
+  function handleWindowDoubleClick(event: MouseEvent) {
+    const target = event.target as Element;
+    if (
+      event.button !== 0 ||
+      !target.closest(quickbarHeader) ||
+      target.closest(headerControls) ||
+      target.closest('span, strong, dd, svg, img')
+    )
+      return;
+    event.preventDefault();
+    void invoke('reset_quickbar_position').catch(reportError);
   }
 
   function keepSearchFocus(event: MouseEvent) {
@@ -835,39 +893,21 @@
     }
   }
 
-  let closing = $state.raw<Animation>();
+  let hiding = false;
 
   async function dismiss() {
-    if (closing) return;
     if (practice.open) return practice.close();
-    if (!prefersReducedMotion.current) {
-      const opacity = getComputedStyle(quickbar).opacity;
-      openAnimation?.cancel();
-      closing = quickbar.animate([{ opacity }, { opacity: 0 }], {
-        duration: motionDuration('fast'),
-        easing: 'ease-in',
-        fill: 'forwards',
-      });
-      const finished = await closing.finished.then(
-        () => true,
-        () => false
-      );
-      if (!finished) return;
-    }
+    hiding = true;
     await clipboardStore.hideQuickbar();
-    closing?.cancel();
-    closing = undefined;
+    hiding = false;
   }
 
   function handleEscape() {
     if ((!previewVisible && selectionStore.pendingSelection) || (narrow && narrowOpen))
       return togglePreview();
     selectionStore.cancelUse();
-    if (clipboardStore.newFavoriteVisible) {
-      if (clipboardStore.newFavoriteSaving) return;
-      clipboardStore.resetNewFavoriteDraft();
-      focusSearch();
-    } else if (multiCount) selectionStore.clearSelection();
+    if (clipboardStore.newFavoriteVisible) return cancelNewPinned();
+    if (multiCount) selectionStore.clearSelection();
     else if (history) clipboardStore.leaveCopyHistory();
     else if (clipboardStore.searchQuery.trim()) {
       void clipboardStore.clearSearch();
@@ -912,7 +952,7 @@
   }
 
   function handleKey(event: KeyboardEvent) {
-    if (closing) return event.preventDefault();
+    if (hiding) return event.preventDefault();
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return cancelHold();
     const { key, repeat, altKey, shiftKey } = event;
     if (!listActive) {
@@ -1151,6 +1191,24 @@
 
   $effect(() => void checkAccessibility());
 
+  const visibleQuery = $derived(quickbarOpen ? clipboardStore.activeSearchQuery : '');
+  $effect(() => {
+    if (!visibleQuery) return;
+    untrack(() => {
+      if (!clipboardStore.searchError)
+        recordUsage(clipboardStore.searchResults.length ? 'search' : 'emptySearch');
+    });
+  });
+
+  const previewImage = $derived(
+    quickbarOpen && showPreview && selectedItem?.contentType === 'image' ? selectedItem.id : null
+  );
+  $effect(() => {
+    if (!previewImage) return;
+    const timer = setTimeout(() => recordUsage('imagePreview'), 200);
+    return () => clearTimeout(timer);
+  });
+
   onMount(() => {
     document.documentElement.classList.add('quickbar-window');
     void clipboardStore.initialize().then(() => {
@@ -1220,8 +1278,6 @@
         (event) => {
           captureFailed = event.payload.captureFailed;
           cancelHold();
-          closing?.cancel();
-          closing = undefined;
           const opening = !quickbarOpen;
           pauseMotion(false);
           if (opening) {
@@ -1284,12 +1340,11 @@
       listen('quickbar-target-changed', () => targetRevision++, { target: 'main' }),
       listen<[string, number]>('quickbar-hold', ({ payload }) => handleHold(payload)),
       listen('quickbar-hidden', () => {
+        windowPress = undefined;
         pauseMotion(true);
         dismissSequence?.();
         dismissSequence = undefined;
         cancelHold();
-        closing?.cancel();
-        closing = undefined;
         practice.close();
         clipboardStore.quickbarOpen = false;
         settingsReturnFocus = null;
@@ -1326,7 +1381,11 @@
   oncontextmenu={contextMenu}
   onkeydowncapture={handleKey}
   onresize={() => (viewportWidth = window.innerWidth)}
-  onpointermove={hover.pointerMove}
+  onpointermove={handleWindowPointerMove}
+  onlostpointercapture={(event) => {
+    if (windowPress?.pointerId === event.pointerId) windowPress = undefined;
+  }}
+  ondblclick={handleWindowDoubleClick}
   onpointerdowncapture={(event) => {
     cancelHold();
     const target = event.target as Element | null;
@@ -1349,7 +1408,9 @@
 <div
   bind:this={quickbar}
   style:opacity={quickbarOpen || isMac ? undefined : 0}
-  inert={editorOpen || !!closing}
+  inert={editorOpen}
+  role="presentation"
+  onpointerenter={hover.pointerEnter}
   class="quickbar-panel relative flex h-screen flex-col overflow-hidden rounded-xl"
 >
   <div class="contents" inert={layer === 'template' || layer === 'settings'}>
@@ -1370,20 +1431,6 @@
     {/if}
   </div>
   {#snippet controls()}
-    {#if (displayItems.length || clipboardStore.searchQuery) && !history && !clipboardStore.sourceApp}
-      <span
-        class="qb-count shrink-0 text-right text-[11.5px] tabular-nums text-muted-foreground"
-        class:invisible={!displayItems.length}
-        style:min-width={clipboardStore.searchQuery
-          ? i18n.locale === 'zh-CN'
-            ? '5em'
-            : '6.5em'
-          : undefined}
-      >
-        {clipboardStore.displayCount}{clipboardStore.searchHasMore ? '+' : ''}
-        {i18n.locale === 'zh-CN' ? '条' : clipboardStore.displayCount === 1 ? 'item' : 'items'}
-      </span>
-    {/if}
     <div class="flex shrink-0 items-center text-[12px]">
       {#if clipboardStore.update?.latestVersion}
         <button
@@ -1405,7 +1452,7 @@
           data-tip={guideText.whatsNew}
           onclick={() => (view = { kind: 'news', content })}
         >
-          <Sparkles class="size-4" />
+          <Gift class="size-4" />
         </button>
       {/if}
       {#if phoneLink.connected || phoneLink.reconnecting}
@@ -1492,9 +1539,18 @@
           onMoreActions={() => openMenu(selectedIndex, 'preview')}
           onMerge={() => void useSelection()}
           onFilter={(filter) => {
-            if (filter === clipboardStore.filter) list?.scrollToTop();
-            else clipboardStore.setFilter(filter);
+            if (filter !== clipboardStore.filter) clipboardStore.setFilter(filter);
+            else if (filter === 'all' && selectionStore.panel === 'pinned')
+              resetPanel('recent', false, true);
+            else list?.scrollToTop();
           }}
+        />
+      {/if}
+      {#if !onboardingOpen && !history && !captureFailed && !clipboardStore.capturePaused}
+        <Announcement
+          quickbar
+          active={quickbarOpen && listActive && !listInert}
+          notices={clipboardStore.update?.config?.announcements}
         />
       {/if}
       {#if captureFailed}
@@ -1556,6 +1612,7 @@
         {shortcutFailed}
         {focusSearch}
         {openNewPinned}
+        {cancelNewPinned}
         onShowRecent={() => resetPanel('recent')}
         {showPreview}
         featured={rowFeatured}
@@ -1606,12 +1663,14 @@
     {/if}
 
     {#key narrow && !quickbarOpen}
-      {#if showPreview}
+      {#if previewMounted}
         <aside
           transition:previewFade
           class="qb-preview min-w-0 overflow-hidden {narrow
             ? 'absolute inset-0 z-10 col-start-1 col-end-2 row-start-1 row-end-3'
-            : 'col-start-2 row-span-2'}"
+            : showPreview
+              ? 'col-start-2 row-span-2'
+              : 'temporary absolute inset-y-0 right-0 left-[var(--list-width)]'}"
         >
           <div bind:this={pane} class="relative h-full">
             {#if form}
@@ -1665,14 +1724,18 @@
 
   {#key quickbarOpen}
     {#if menu && (selectedItem || selectedClips.length)}
-      <ItemMenu
-        selected={selectedClips}
-        item={selectedItem ?? selectedClips[0]}
-        close={closeContent}
-        {copySelection}
-        {host}
-        {narrow}
-      />
+      <div class="pointer-events-none absolute inset-0 overflow-clip">
+        <ItemMenu
+          selected={selectedClips}
+          item={selectedItem ?? selectedClips[0]}
+          close={closeContent}
+          {copySelection}
+          {host}
+          {narrow}
+          {showPreview}
+          {pasteTarget}
+        />
+      </div>
     {/if}
     {#if view.kind === 'settings'}
       <SettingsPage

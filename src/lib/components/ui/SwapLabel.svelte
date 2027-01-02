@@ -5,17 +5,27 @@
   let {
     value,
     reserve = [],
+    instant = false,
     class: className,
     children,
   }: {
     value: unknown;
     reserve?: string[];
+    instant?: boolean;
     class?: string;
     children: Snippet;
   } = $props();
 
   const current = $derived(value);
   const turn = $derived({ value: current });
+
+  function enter(node: HTMLElement) {
+    return instant ? { duration: 0 } : fadeAfterLeave(node);
+  }
+
+  function leave(node: HTMLElement) {
+    return instant ? { duration: 0 } : leaveInPlace(node);
+  }
 </script>
 
 <span class={['stack', className]}>
@@ -23,7 +33,7 @@
     <span class="reserve" data-label={label} aria-hidden="true"></span>
   {/each}
   {#key turn}
-    <span class="content" in:fadeAfterLeave out:leaveInPlace>{@render children()}</span>
+    <span class="content" in:enter out:leave>{@render children()}</span>
   {/key}
 </span>
 

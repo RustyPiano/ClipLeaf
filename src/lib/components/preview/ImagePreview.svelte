@@ -243,7 +243,7 @@
       onmousedown={(event) => event.preventDefault()}
       onclick={() => imageQrText && onCopy(imageQrText)}
     >
-      <SwapLabel value={!!copied}>
+      <SwapLabel value={!!copied} instant={!!copied}>
         {#if copied}
           <Check class="qb-success-text h-4 w-4" />
         {:else}

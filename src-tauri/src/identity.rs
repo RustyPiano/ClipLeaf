@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const RELEASE_IDENTIFIER: &str = "app.clipleaf.desktop";
+pub const RELEASE_IDENTIFIER: &str = "app.clipleaf.desktop";
 pub const LEGACY_IDENTIFIER: &str = "com.clipman.manager";
 pub const DATABASE_FILE: &str = "clipleaf.db";
 const LEGACY_DATABASE_FILE: &str = "clipman.db";

@@ -2,7 +2,6 @@
   import type { Content, Span } from '$lib/split/model';
   import type { Template } from '$lib/utils/template';
   import { highlightSegments } from '$lib/utils/clip-items';
-  import { textSize } from './parts';
 
   let {
     text,
@@ -31,7 +30,6 @@
   const hostname = $derived(
     link && URL.canParse(text) ? new URL(text).host.replace(/^www\./, '') : ''
   );
-  const size = $derived(code || rich || link ? '' : textSize(text));
 
   const syntax =
     /(\/\/[^\n]*|'[^'\n]*'|"[^"\n]*"|\b(?:export|async|function|const|await|if|else|return|let|import|class|def|fn|pub|from|var|new|true|false|null)\b|\b\d+\b)/g;
@@ -85,7 +83,6 @@
 
 {#if hostname}<strong>{hostname}</strong>{/if}
 <pre
-  class={size}
   class:code
   class:rich
   class:link
@@ -112,30 +109,12 @@
 <style>
   pre {
     margin: 0;
-    font: 16px/1.8 var(--font-sans);
+    font: 15px/1.7 var(--font-sans);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
     -webkit-user-select: text;
     cursor: text;
-  }
-  .short {
-    font-size: 30px;
-    line-height: 1.4;
-    letter-spacing: -0.012em;
-    font-weight: 600;
-    padding-top: 10px;
-  }
-  .medium {
-    font-size: 23px;
-    line-height: 1.5;
-    letter-spacing: -0.006em;
-    font-weight: 500;
-    padding-top: 6px;
-  }
-  .excerpt {
-    font-size: 18.5px;
-    line-height: 1.75;
   }
   .template {
     line-height: 2.1;
@@ -163,10 +142,6 @@
   .code {
     font: 12.5px/1.75 var(--font-mono);
   }
-  .rich {
-    font-size: 15px;
-    line-height: 1.7;
-  }
   .heading {
     font-size: 21px;
     font-weight: 600;
@@ -192,10 +167,9 @@
   }
   strong {
     display: block;
-    margin: 12px 0 10px;
-    font-size: 24px;
-    line-height: 1.35;
-    letter-spacing: -0.01em;
+    margin: 4px 0 6px;
+    font-size: 18px;
+    line-height: 1.4;
     overflow-wrap: anywhere;
   }
   .link {

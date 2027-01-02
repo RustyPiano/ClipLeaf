@@ -1,5 +1,5 @@
 use super::wire::{Age, Record, Stamp};
-use crate::storage::{ClipItem, ContentType};
+use crate::storage::{ClipItem, ClipStorage, ContentType};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -38,6 +38,13 @@ struct Change {
 
 #[derive(Default)]
 pub struct Tracker(Mutex<Option<Change>>);
+
+pub(crate) struct Recopy {
+    pub time: Time,
+    pub hash: String,
+    pub html: Option<String>,
+    pub plain: bool,
+}
 
 #[derive(Clone, Copy)]
 pub struct Question {
@@ -84,6 +91,43 @@ impl Tracker {
         {
             change.saved = Some(id);
             change.author = author;
+        }
+    }
+
+    pub(crate) fn recopy(
+        &self,
+        storage: &ClipStorage,
+        id: &str,
+        copy: Recopy,
+        sequence: Option<u64>,
+        current: impl FnOnce() -> Option<u64>,
+    ) -> rusqlite::Result<()> {
+        let Some(author) = storage.recopy(id, &copy.hash, copy.html.as_deref(), copy.plain)? else {
+            return Ok(());
+        };
+        let mut last = self.0.lock().unwrap();
+        if sequence.is_some() && sequence == current() {
+            *last = Some(Change {
+                time: copy.time,
+                earliest: copy.time,
+                edited: false,
+                sequence,
+                saved: Some(id.to_owned()),
+                author: Some(author),
+                own: true,
+                received: None,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn saved_live(&self, temporary: &str, id: String) {
+        let mut last = self.0.lock().unwrap();
+        if let Some(c) = last
+            .as_mut()
+            .filter(|c| c.saved.as_deref() == Some(temporary))
+        {
+            c.saved = Some(id);
         }
     }
 
@@ -166,9 +210,10 @@ impl Tracker {
         })
     }
 
-    pub fn current_key(&self) -> Option<String> {
+    pub fn current_copy(&self) -> Option<(String, i64)> {
         let last = self.0.lock().unwrap();
-        Some(last.as_ref()?.author.as_ref()?.0.clone())
+        let (key, stamp) = last.as_ref()?.author.as_ref()?;
+        Some((key.clone(), stamp.seq))
     }
 
     pub fn fresh(&self, r: &Record, sequence: Option<u64>, now: Time) -> bool {
@@ -189,7 +234,7 @@ impl Tracker {
         now: Time,
         conditions: Conditions,
         write: impl FnOnce() -> Result<Option<u64>, String>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if millis.min > millis.max
             || !conditions.connected
             || !conditions.enabled
@@ -200,14 +245,14 @@ impl Tracker {
             || conditions.sequence != Some(question.sequence)
             || item.content_type == ContentType::Files
         {
-            return Ok(());
+            return Ok(false);
         }
         let age = Duration::from_millis(millis.max);
         if question.time.elapsed(now).saturating_add(age) > Duration::from_secs(10) {
-            return Ok(());
+            return Ok(false);
         }
         let Some(earliest) = question.time.mono.checked_sub(age) else {
-            return Ok(());
+            return Ok(false);
         };
         let mut last = self.0.lock().unwrap();
         if last.as_ref().is_some_and(|c| {
@@ -216,7 +261,7 @@ impl Tracker {
             });
             c.edited || c.sequence != conditions.sequence || (!later && c.time.mono >= earliest)
         }) {
-            return Ok(());
+            return Ok(false);
         }
         let lower_age = Duration::from_millis(millis.min);
         let time = Time {
@@ -234,7 +279,7 @@ impl Tracker {
             own: true,
             received: Some(conditions.origin),
         });
-        Ok(())
+        Ok(true)
     }
 }
 

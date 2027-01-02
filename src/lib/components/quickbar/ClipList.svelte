@@ -5,7 +5,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { quickbarLabels } from '$lib/i18n/quickbar';
   import { tick, untrack } from 'svelte';
-  import { ClipboardList, Loader2, Plus, Search } from 'lucide-svelte';
+  import { ClipboardList, Loader2, Plus, Search, Star } from 'lucide-svelte';
   import { ROW_HEIGHT_REM } from '$lib/constants';
   import type { Action } from '$lib/actions';
   import type { ClipItem } from '$lib/types';
@@ -36,6 +36,7 @@
     shortcutFailed,
     focusSearch,
     openNewPinned,
+    cancelNewPinned,
     onShowRecent,
     menuId,
     onMenu,
@@ -53,6 +54,7 @@
     shortcutFailed: boolean;
     focusSearch: () => void;
     openNewPinned: () => void;
+    cancelNewPinned: () => void;
     onShowRecent: () => void;
     menuId?: string;
     suggestMenu: boolean;
@@ -124,6 +126,10 @@
     return index * rowHeight + (dayByRow[index]?.number ?? 0) * DAY_HEIGHT;
   }
 
+  function dayTop(day: { start: number }) {
+    return rowTop(day.start) - DAY_HEIGHT;
+  }
+
   function firstRow(offset: number) {
     if (gallery) return 2 * Math.floor(offset / itemHeight);
     if (!dayByRow.length) return Math.floor(offset / rowHeight);
@@ -148,6 +154,8 @@
   );
   const firstDay = $derived(dayByRow[startIndex]);
   const leadingSpace = $derived(rowTop(startIndex) - (firstDay ? DAY_HEIGHT : 0));
+  const topDay = $derived(dayByRow[firstRow(scrollTop)]);
+  const dayPinned = $derived(!!topDay && scrollTop > dayTop(topDay));
   const trailingSpace = $derived(rowTop(displayItems.length - 1) - rowTop(endIndex - 1));
   const visibleItems = $derived(displayItems.slice(startIndex, endIndex));
   let modifier = $state(false);
@@ -421,6 +429,8 @@
   }
 
   function collapse(row: HTMLElement) {
+    const duration = motionDuration('base');
+    if (!duration) return;
     const copy = row.cloneNode(true) as HTMLElement;
     copy.removeAttribute('id');
     copy.removeAttribute('role');
@@ -440,7 +450,7 @@
         { height: rowHeight + 'px', opacity: 1 },
         { height: '0px', opacity: 0 },
       ],
-      { duration: motionDuration('base'), easing: motionEasing() }
+      { duration, easing: motionEasing() }
     );
     animation.oncancel = animation.onfinish = () => copy.remove();
   }
@@ -476,15 +486,14 @@
         if (before && Math.abs(before.top - after.top) > viewportHeight + rowHeight) continue;
         const moved = before && after.height === before.height;
         if (moved && before.top === after.top && before.left === after.left) continue;
+        const duration = motionDuration(!deleting && moved ? 'slow' : 'base');
+        if (!duration) continue;
         const from = moved
           ? {
               transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`,
             }
           : { opacity: before ? 0.35 : 0 };
-        const timing = {
-          duration: motionDuration(!deleting && moved ? 'slow' : 'base'),
-          easing: motionEasing(),
-        };
+        const timing = { duration, easing: motionEasing() };
         row.animate([from, {}], timing);
         if (!deleting && moved && row.matches('[data-active=true]')) {
           const indicator = resultsScroller.querySelector('.row-indicator');
@@ -519,6 +528,12 @@
   }
 </script>
 
+{#snippet dayHeader(day: { start: number; midnight: number })}
+  <div class="day" class:covering={dayTop(day) < scrollTop + DAY_HEIGHT} aria-hidden="true">
+    {dayLabel(day.midnight)}
+  </div>
+{/snippet}
+
 <svelte:window
   onkeydown={(event) => {
     if (event.key === 'Meta' || event.key === 'Control') modifier = true;
@@ -540,7 +555,7 @@
         selectionStore.selectedId = id;
         focusSearch();
       }}
-      onCancel={focusSearch}
+      onCancel={cancelNewPinned}
     />
   {:else if favoriteStep === 'button'}
     <button
@@ -564,8 +579,12 @@
   <div
     class="flex flex-1 flex-col items-center justify-center gap-2.5 p-5 text-center text-sm text-muted-foreground"
   >
-    {#if !displayError && !clipboardStore.hasFilter && !clipboardStore.activeSearchQuery && selectionStore.panel === 'recent'}
-      <ClipboardList class="h-7 w-7 opacity-60" />
+    {#if !displayError && !clipboardStore.hasFilter && !clipboardStore.activeSearchQuery}
+      {#if selectionStore.panel === 'recent'}
+        <ClipboardList class="h-7 w-7 opacity-60" />
+      {:else}
+        <Star class="h-7 w-7 opacity-60" />
+      {/if}
     {:else}
       <Search class="h-7 w-7 opacity-60" />
     {/if}
@@ -663,15 +682,18 @@
         }}
       ></div>
     {/if}
+    {#if dayPinned}
+      <div class="day-backdrop" aria-hidden="true"></div>
+    {/if}
     <div style:height={leadingSpace + 'px'} aria-hidden="true"></div>
     {#if firstDay}
-      <div class="day" aria-hidden="true">{dayLabel(firstDay.midnight)}</div>
+      {@render dayHeader(firstDay)}
     {/if}
     {#each rows as { item, position } (item.id)}
       {@const dragged = drag?.item.id === item.id}
       {@const day = dayByRow[position]}
       {#if position > startIndex && day?.start === position}
-        <div class="day" aria-hidden="true">{dayLabel(day.midnight)}</div>
+        {@render dayHeader(day)}
       {/if}
       {#if dragged && position >= startIndex && position < endIndex}
         <div aria-hidden="true" style:height={rowHeight + 'px'}></div>
@@ -710,14 +732,27 @@
     <div style:height={trailingSpace + 'px'} aria-hidden="true"></div>
   </div>
 {/if}
-{#if !history && clipboardStore.searchHasMore}
-  <p class="px-3 py-1 text-xs text-muted-foreground" role="status">{t.searchLimit}</p>
+{#if clipboardStore.displayQuery && displayItems.length}
+  <p
+    class="qb-count px-4 pt-1 text-xs tabular-nums text-muted-foreground {showPreview
+      ? 'pb-2.5'
+      : 'pb-1'}"
+    class:opacity-0={toastStore.toasts.length}
+    role="status"
+  >
+    {#if clipboardStore.searchHasMore}
+      {t.searchLimit}
+    {:else}
+      {displayItems.length}
+      {i18n.locale === 'zh-CN' ? '条结果' : displayItems.length === 1 ? 'result' : 'results'}
+    {/if}
+  </p>
 {/if}
 
 <style>
   #clipboard-results {
     margin-bottom: 4px;
-    padding-block: var(--list-inset);
+    padding-block: var(--list-inset) 44px;
     scrollbar-width: none;
   }
   #clipboard-results.gallery {
@@ -731,28 +766,38 @@
   .gallery > div {
     grid-column: 1 / -1;
   }
-  .day {
+  .day,
+  .day-backdrop {
     position: sticky;
-    top: 0;
-    height: 30px;
-    border-block: 2px solid transparent;
-    padding: 0 12px;
+    top: calc(-1 * var(--list-inset));
     z-index: 3;
+    height: 30px;
+  }
+  .day-backdrop {
+    margin: 0 -4px -30px;
+    background: linear-gradient(var(--qb-surface) 22px, transparent);
+  }
+  .day {
+    padding: 2px 12px;
     color: var(--muted-foreground);
-    background: var(--qb-surface);
-    background-clip: padding-box;
     font-size: 12px;
     font-weight: 600;
     line-height: 26px;
+  }
+  .day.covering {
+    background: linear-gradient(var(--qb-surface) 22px, transparent 22px);
+  }
+  .qb-count {
+    transition: opacity var(--motion-fast);
   }
   .new-favorite {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 11px;
+    gap: 21px;
     height: 44px;
     margin-inline: 8px;
-    padding: 0 20px;
+    padding: 0 19px;
     border-radius: 11px;
     color: var(--muted-foreground);
     font-size: 13.5px;

@@ -42,7 +42,7 @@
 </script>
 
 <div class="qb-fade-enter flex h-full min-w-0 flex-col text-foreground">
-  <div class="min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] py-5 text-base">
+  <div class="min-h-0 flex-1 overflow-auto overscroll-contain px-[22px] py-5 text-[15px]">
     <TemplateFields
       bind:this={fields}
       {missing}

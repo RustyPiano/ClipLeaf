@@ -1,0 +1,60 @@
+name: Mirror downloads
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      installers:
+        required: true
+        type: string
+    secrets:
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
+      VERCEL_DEPLOY_HOOK:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Sync verified installers to Cloudflare R2
+        env:
+          TAG: ${{ inputs.tag }}
+          VERIFIED_INSTALLERS: ${{ inputs.installers }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python3 -B scripts/mirror_downloads.py --tag "$TAG" --upload
+
+  website:
+    needs: mirror
+    if: ${{ !cancelled() && (needs.mirror.result == 'success' || needs.mirror.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refresh download links
+        env:
+          DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+          MIRROR_RESULT: ${{ needs.mirror.result }}
+        run: |
+          if [[ "$MIRROR_RESULT" != success ]]; then
+            echo "::warning::镜像同步失败。官网重建时会重新校验镜像，校验失败将使用 GitHub 下载。"
+          fi
+          if [[ -z "$DEPLOY_HOOK" ]]; then
+            echo "::warning::未配置 VERCEL_DEPLOY_HOOK，请在 Vercel 重新部署官网。"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 --request POST "$DEPLOY_HOOK" --output /dev/null

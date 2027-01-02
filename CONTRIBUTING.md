@@ -2,17 +2,17 @@
 
 Bug reports and pull requests are welcome. Please open an issue before starting a large change.
 
+Submit code you have the right to contribute under [GPL-3.0-only](LICENSE). Preserve existing [notices](NOTICE) and identify any third-party material and its license. For independent distributions, see the [brand policy](BRANDING.md) and [online service terms](SERVICES.md).
+
 ## Setup
 
 You need Bun 1.3+ and the Rust version pinned in `rust-toolchain.toml`. On Linux, also install `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`.
 
 ```bash
 bun install
-bun tauri dev --config src-tauri/tauri.preview.conf.json
-bun tauri build --config src-tauri/tauri.preview.conf.json
+bun tauri dev
+bun tauri build
 ```
-
-On the `3.0` branch, use the preview configuration. It keeps development data separate from an installed ClipLeaf.
 
 | Directory | Contents |
 | --- | --- |
@@ -52,6 +52,7 @@ bun tauri build --bundles app --config '{"productName":"ClipLeaf QA","identifier
 - Read the related decision in `docs/adr/` before changing clipboard capture, pasting, the database, window behavior or releases. Update it if the decision changes.
 - Keep code free of comments and record non-obvious reasons in `docs/adr/` ([ADR 0001](docs/adr/0001-no-code-comments.md)).
 - Types shared by Rust and TypeScript are generated into `src/lib/bindings/` by `cargo test`. Commit the result.
+- After changing dependencies, run `scripts/third-party-licenses.sh` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) 0.9.3 and commit the result.
 - Return errors where they happen. Do not switch silently to another path or format.
 - Use [Conventional Commits](https://www.conventionalcommits.org/), such as `fix: keep the selection after deleting a clip`.
 
